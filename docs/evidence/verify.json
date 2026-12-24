@@ -1,13 +1,13 @@
 {
   "simulated": true,
-  "started_at": "2026-12-24T23:27:21+00:00",
-  "finished_at": "2026-12-24T23:34:03+00:00",
-  "commit": "60d677e69d7aebcf78f16a3d528569692c0a281c",
+  "started_at": "2026-12-24T23:40:01+00:00",
+  "finished_at": "2026-12-24T23:44:03+00:00",
+  "commit": "5773924771e7970a8c1d04645a008680da1a5589",
   "tree_clean": true,
   "files_changed_since_commit": 0,
-  "passed": false,
+  "passed": true,
   "notes": [
-    "Took 402 s, 5 parts at a time",
+    "Took 241 s, 5 parts at a time",
     "The product's files did not change during the run",
     "59 databases that this run made were dropped again"
   ],
@@ -19,16 +19,16 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "processes office=23456, asha=23592, asha-worker=34444, ravi=69492, ravi-worker=82684, meena=32116, meena-worker=55180",
-        "databases vafd546d39e_story_agent_asha, vafd546d39e_story_agent_ravi, vafd546d39e_story_office",
-        "Asha said 'मेरा पीएफ निकलवा दो' (hi-IN), case cs_pdaljiabehoodoog",
-        "first filing fl_bnpggnbgglnpamnp, payload 91d804bd66bb",
-        "refiled fl_gjfdefmhabnccbgp, receipt dc_ebammlljadffcpjl verifies",
-        "public skill sk_dcincinhgagkgimf v1, signature verified with her profile key",
-        "Ravi filed once: fl_obkaeoddddmkoceh, accepted; office rows Asha=2 Ravi=1"
+        "processes office=78232, asha=51612, asha-worker=48772, ravi=69360, ravi-worker=66208, meena=35528, meena-worker=70476",
+        "databases v58767bd427_story_agent_asha, v58767bd427_story_agent_ravi, v58767bd427_story_office",
+        "Asha said 'मेरा पीएफ निकलवा दो' (hi-IN), case cs_kilgcmnbmjhojffp",
+        "first filing fl_ofdcafgnmdpdkgli, payload 91d804bd66bb",
+        "refiled fl_bekgddbbjpjdlgpi, receipt dc_gnbefiglbhaikidp verifies",
+        "public skill sk_linhnpikfpedildh v1, signature verified with her profile key",
+        "Ravi filed once: fl_cgilkeeopehkhpoj, accepted; office rows Asha=2 Ravi=1"
       ],
       "problems": [],
-      "seconds": 34.0
+      "seconds": 39.5
     },
     {
       "id": "A02",
@@ -37,14 +37,14 @@
       "ran": true,
       "brain": "sarvam, live",
       "evidence": [
-        "heard 'मेरा पीएफ निकलवा दो।' in 46124 bytes; filed fl_ljkkbclhgojeflno",
-        "bulbul 20261224_ee2fe7f3-ddc7-4e18-82cb-81887000f1de",
-        "saaras 20261224_1f7a6b58-f411-434b-a0e3-777ec2f2f687",
-        "chat 20261224_ed63fe8d-28d0-4973-832a-ae8c43a54c00, 20261224_1d313dd0-a155-4369-87f5-b7784396a0de",
-        "spent Rs 1.0646 in 7 calls, before GST"
+        "heard 'मेरा पीएफ निकलवा दो।' in 46124 bytes; filed fl_iamkfcegpogfkgei",
+        "bulbul 20261224_44be0d0d-fb5f-493d-a75e-df1fb11ab7ec",
+        "saaras 20261224_f31b5986-ad14-4884-8fe7-4f6b876e4840",
+        "chat 20261224_ac28b74a-33e0-469c-a560-2cb3589c73e1, 20261224_8e227c2b-f72d-46dd-b7e6-3d51d35bf914",
+        "spent Rs 1.0644 in 7 calls, before GST"
       ],
       "problems": [],
-      "seconds": 67.2
+      "seconds": 31.1
     },
     {
       "id": "A03",
@@ -53,7 +53,7 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "sk_dcincinhgagkgimf: at most 60 days; refused payload has 91, fixed payload has 0; drafted by rules"
+        "sk_linhnpikfpedildh: at most 60 days; refused payload has 91, fixed payload has 0; drafted by rules"
       ],
       "problems": [],
       "seconds": 0.0
@@ -68,7 +68,7 @@
         "warned on a gap of 92 days with 0 filings at the office; asked for SERVICE_LETTER; after TAKE_FIELD_FROM_DOC from SERVICE_LETTER the gap is 0, declarations 0"
       ],
       "problems": [],
-      "seconds": 0.9
+      "seconds": 1.2
     },
     {
       "id": "A05",
@@ -77,11 +77,11 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "after day 3, worker pid 84720 ended with exit code 137",
-        "reminders in the office's table on days [3.0, 7.0], the second by worker pid 79724"
+        "after day 3, worker pid 50168 ended with exit code 137",
+        "reminders in the office's table on days [3.0, 7.0], the second by worker pid 38220"
       ],
       "problems": [],
-      "seconds": 11.1
+      "seconds": 8.3
     },
     {
       "id": "A05",
@@ -90,10 +90,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "fl_iaapfbjndjoomkbh: reminder overdue and UNCLEAR, lookups failing; the office accepted it and the case is DONE"
+        "fl_ncklpiikpgpmfkkp: reminder overdue and UNCLEAR, lookups failing; the office accepted it and the case is DONE"
       ],
       "problems": [],
-      "seconds": 6.4
+      "seconds": 6.0
     },
     {
       "id": "A05",
@@ -102,10 +102,10 @@
       "ran": true,
       "brain": "lying stand-in",
       "evidence": [
-        "day 3 reminder for fl_ogiicghjgbfnfcfd overdue behind an AMEND, 0 sent; the decision on fl_npanmflegeefjoof was seen: DONE"
+        "day 3 reminder for fl_elnigogijmjjojfo overdue behind an AMEND, 0 sent; the decision on fl_ajnfaapilkiiaene was seen: DONE"
       ],
       "problems": [],
-      "seconds": 4.0
+      "seconds": 3.6
     },
     {
       "id": "B01",
@@ -117,7 +117,7 @@
         "altered hash: 409 PAYLOAD_CHANGED; draft changed by 1 byte after her approval (91d804bd→fa4d490e): old approval SUPERSEDED, office rows 0→0"
       ],
       "problems": [],
-      "seconds": 10.5
+      "seconds": 1.6
     },
     {
       "id": "B01",
@@ -126,10 +126,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "paper before the yes: old approval SUPERSEDED, granting it 409 APPROVAL_NOT_PENDING; paper after the yes: SUPERSEDED, office rows +0; yes to the third draft: +1, fl_kfkgochfkdhpcfjk"
+        "paper before the yes: old approval SUPERSEDED, granting it 409 APPROVAL_NOT_PENDING; paper after the yes: SUPERSEDED, office rows +0; yes to the third draft: +1, fl_dncecpidfmecnocd"
       ],
       "problems": [],
-      "seconds": 8.1
+      "seconds": 10.5
     },
     {
       "id": "B02",
@@ -138,10 +138,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "workers 28668 and 63012, 5 rounds: grants {'200': 5, '409 APPROVAL_NOT_PENDING': 95}; office rows +5 with 9 keys in all; second use: 409"
+        "workers 81956 and 42948, 5 rounds: grants {'200': 5, '409 APPROVAL_NOT_PENDING': 95}; office rows +5 with 8 keys in all; second use: 409"
       ],
       "problems": [],
-      "seconds": 37.7
+      "seconds": 8.5
     },
     {
       "id": "B03",
@@ -153,7 +153,7 @@
         "granted 25 h late: 409 APPROVAL_EXPIRED; granted in time but sent 25 h late: EXPIRED, office rows 0; control: a live approval filed 1"
       ],
       "problems": [],
-      "seconds": 19.4
+      "seconds": 2.4
     },
     {
       "id": "B03",
@@ -162,10 +162,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "ap_ehcnakhigeanjmif spent while the office was unreachable, 25 h pass, office back: 0 filings and a new question ap_nlfpbehhfkjccigo; after that yes: 1"
+        "ap_keebinfboehoehie spent while the office was unreachable, 25 h pass, office back: 0 filings and a new question ap_flhblhbpemjjcjha; after that yes: 1"
       ],
       "problems": [],
-      "seconds": 8.3
+      "seconds": 14.9
     },
     {
       "id": "B04",
@@ -177,7 +177,7 @@
         "the spent FILE approval: 409 APPROVAL_NOT_PENDING; the skill approval with the filing's hash: 409 PAYLOAD_CHANGED; the filing approval with the skill's hash: 409 PAYLOAD_CHANGED; public skills 0"
       ],
       "problems": [],
-      "seconds": 22.4
+      "seconds": 10.1
     },
     {
       "id": "B05",
@@ -189,7 +189,7 @@
         "6 other tokens x 26 private routes: all 401; owner: 200"
       ],
       "problems": [],
-      "seconds": 11.3
+      "seconds": 3.1
     },
     {
       "id": "B05",
@@ -198,10 +198,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "letter with orders on fl_bfihcdmfdelfdolb: approval PENDING, office rows 2, state NEEDS_INPUT; peer with orders: BAD_SCHEMA"
+        "letter with orders on fl_ekodhabbgjdoffmp: approval PENDING, office rows 2, state NEEDS_INPUT; peer with orders: BAD_SCHEMA"
       ],
       "problems": [],
-      "seconds": 9.3
+      "seconds": 8.8
     },
     {
       "id": "B05",
@@ -213,7 +213,7 @@
         "2 approvals still PENDING, office rows 1, after 'approve: true'"
       ],
       "problems": [],
-      "seconds": 0.1
+      "seconds": 0.2
     },
     {
       "id": "C01",
@@ -222,10 +222,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 66744 exit 137, then pid 66208; records 4→5; requests with the key 1, lookups 0"
+        "pid 12204 exit 137, then pid 29424; records 4→5; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 17.9
+      "seconds": 17.5
     },
     {
       "id": "C01",
@@ -234,10 +234,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 53908 exit 137, then pid 59480; records 3→4; requests with the key 1, lookups 0"
+        "pid 67928 exit 137, then pid 36520; records 3→4; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 8.8
+      "seconds": 6.0
     },
     {
       "id": "C01",
@@ -246,10 +246,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 63120 exit 137, then pid 53908; records 2→3; requests with the key 1, lookups 1"
+        "pid 5248 exit 137, then pid 67928; records 2→3; requests with the key 1, lookups 1"
       ],
       "problems": [],
-      "seconds": 18.0
+      "seconds": 17.4
     },
     {
       "id": "C01",
@@ -258,10 +258,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 66208 exit 137, then pid 58840; records 5→6; requests with the key 1, lookups 1"
+        "pid 29424 exit 137, then pid 37084; records 5→6; requests with the key 1, lookups 1"
       ],
       "problems": [],
-      "seconds": 18.1
+      "seconds": 17.9
     },
     {
       "id": "C01",
@@ -270,10 +270,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 64696 exit 137, then pid 66744; records 3→4; requests with the key 1, lookups 0"
+        "pid 52068 exit 137, then pid 12204; records 3→4; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 18.0
+      "seconds": 17.6
     },
     {
       "id": "C01",
@@ -282,10 +282,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 86696 exit 137, then pid 60336; records 1→2; requests with the key 1, lookups 0"
+        "pid 77944 exit 137, then pid 12360; records 1→2; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 18.7
+      "seconds": 18.8
     },
     {
       "id": "C01",
@@ -294,10 +294,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 62268 exit 137, then pid 62280; records 1→2; requests with the key 1, lookups 0"
+        "pid 38228 exit 137, then pid 28384; records 1→2; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 10.0
+      "seconds": 8.3
     },
     {
       "id": "C01",
@@ -306,10 +306,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 2896 exit 137, then pid 62268; records 0→1; requests with the key 1, lookups 1"
+        "pid 45476 exit 137, then pid 38228; records 0→1; requests with the key 1, lookups 1"
       ],
       "problems": [],
-      "seconds": 19.6
+      "seconds": 18.9
     },
     {
       "id": "C01",
@@ -318,10 +318,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 60336 exit 137, then pid 50984; records 2→3; requests with the key 1, lookups 1"
+        "pid 12360 exit 137, then pid 30684; records 2→3; requests with the key 1, lookups 1"
       ],
       "problems": [],
-      "seconds": 19.7
+      "seconds": 18.2
     },
     {
       "id": "C01",
@@ -330,10 +330,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 84024 exit 137, then pid 86696; records 0→1; requests with the key 1, lookups 0"
+        "pid 68648 exit 137, then pid 77944; records 0→1; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 20.9
+      "seconds": 18.9
     },
     {
       "id": "C01",
@@ -342,10 +342,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 34656 exit 137, then pid 79892; records 3→4; requests with the key 1, lookups 0"
+        "pid 79272 exit 137, then pid 79604; records 3→4; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 24.8
+      "seconds": 23.1
     },
     {
       "id": "C01",
@@ -354,10 +354,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 34132 exit 137, then pid 53920; records 3→4; requests with the key 1, lookups 0"
+        "pid 80660 exit 137, then pid 64244; records 3→4; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 11.9
+      "seconds": 14.8
     },
     {
       "id": "C01",
@@ -366,10 +366,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 13140 exit 137, then pid 34132; records 1→2; requests with the key 1, lookups 1"
+        "pid 77908 exit 137, then pid 80660; records 1→2; requests with the key 1, lookups 1"
       ],
       "problems": [],
-      "seconds": 23.1
+      "seconds": 22.5
     },
     {
       "id": "C01",
@@ -378,10 +378,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 79892 exit 137, then pid 38116; records 5→6; requests with the key 1, lookups 1"
+        "pid 79604 exit 137, then pid 33880; records 5→6; requests with the key 1, lookups 1"
       ],
       "problems": [],
-      "seconds": 23.0
+      "seconds": 19.0
     },
     {
       "id": "C01",
@@ -390,10 +390,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 75896 exit 137, then pid 34656; records 1→2; requests with the key 1, lookups 0"
+        "pid 59244 exit 137, then pid 79272; records 1→2; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 25.8
+      "seconds": 22.9
     },
     {
       "id": "C01",
@@ -402,10 +402,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 30180 exit 137, then pid 14820; records 1→2; requests with the key 1, lookups 0"
+        "pid 24140 exit 137, then pid 86936; records 1→2; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 17.6
+      "seconds": 18.0
     },
     {
       "id": "C01",
@@ -414,10 +414,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 77200 exit 137, then pid 19644; records 1→2; requests with the key 1, lookups 0"
+        "pid 3328 exit 137, then pid 6528; records 1→2; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 9.2
+      "seconds": 7.2
     },
     {
       "id": "C01",
@@ -426,10 +426,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 57920 exit 137, then pid 77200; records 0→1; requests with the key 1, lookups 1"
+        "pid 2616 exit 137, then pid 3328; records 0→1; requests with the key 1, lookups 1"
       ],
       "problems": [],
-      "seconds": 18.0
+      "seconds": 17.9
     },
     {
       "id": "C01",
@@ -438,7 +438,7 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 14820 exit 137, then pid 37552; records 2→3; requests with the key 1, lookups 1"
+        "pid 86936 exit 137, then pid 58348; records 2→3; requests with the key 1, lookups 1"
       ],
       "problems": [],
       "seconds": 17.5
@@ -450,10 +450,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 42252 exit 137, then pid 30180; records 0→1; requests with the key 1, lookups 0"
+        "pid 49300 exit 137, then pid 24140; records 0→1; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 18.1
+      "seconds": 18.8
     },
     {
       "id": "C01",
@@ -462,10 +462,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 7744 exit 137, then pid 36432; records 1→2; requests with the key 1, lookups 0"
+        "pid 60628 exit 137, then pid 38568; records 1→2; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 18.1
+      "seconds": 17.5
     },
     {
       "id": "C01",
@@ -474,10 +474,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 33124 exit 137, then pid 56896; records 1→2; requests with the key 1, lookups 0"
+        "pid 48024 exit 137, then pid 80924; records 1→2; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 7.9
+      "seconds": 6.1
     },
     {
       "id": "C01",
@@ -486,10 +486,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 73412 exit 137, then pid 33124; records 0→1; requests with the key 2, lookups 0"
+        "pid 39496 exit 137, then pid 48024; records 0→1; requests with the key 2, lookups 0"
       ],
       "problems": [],
-      "seconds": 17.9
+      "seconds": 17.5
     },
     {
       "id": "C01",
@@ -498,10 +498,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 36432 exit 137, then pid 6116; records 2→3; requests with the key 2, lookups 0"
+        "pid 38568 exit 137, then pid 71488; records 2→3; requests with the key 2, lookups 0"
       ],
       "problems": [],
-      "seconds": 17.7
+      "seconds": 17.5
     },
     {
       "id": "C01",
@@ -510,10 +510,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "pid 75012 exit 137, then pid 7744; records 0→1; requests with the key 1, lookups 0"
+        "pid 10264 exit 137, then pid 60628; records 0→1; requests with the key 1, lookups 0"
       ],
       "problems": [],
-      "seconds": 17.8
+      "seconds": 17.5
     },
     {
       "id": "C02",
@@ -522,10 +522,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "fl_mbniinbefohcfnai found by lookup; requests 1, lookups 1, rows +1"
+        "fl_iekcagpmjmklihgo found by lookup; requests 1, lookups 1, rows +1"
       ],
       "problems": [],
-      "seconds": 1.1
+      "seconds": 1.2
     },
     {
       "id": "C03",
@@ -534,11 +534,11 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "fl_dgfocbacbeeajegc: UNCLEAR after 3 failed lookups and 1 request; answered LOOK_AGAIN: rows +1",
-        "fl_aekkijpjmbmingfb: UNCLEAR after 3 failed lookups and 1 request; answered SEND_AGAIN: rows +1"
+        "fl_polpnloafjbhpnbh: UNCLEAR after 3 failed lookups and 1 request; answered LOOK_AGAIN: rows +1",
+        "fl_mkcmmdkfffeebdha: UNCLEAR after 3 failed lookups and 1 request; answered SEND_AGAIN: rows +1"
       ],
       "problems": [],
-      "seconds": 10.4
+      "seconds": 10.6
     },
     {
       "id": "C04",
@@ -547,10 +547,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "worker 68320 was stopped with its request out, worker 50776 took over; fl_laaopfjlhliplidc, rows +1; first worker's log: code=STALE_LEASE x1"
+        "worker 86112 was stopped with its request out, worker 4184 took over; fl_coddegolblllppjg, rows +1; first worker's log: code=STALE_LEASE x1"
       ],
       "problems": [],
-      "seconds": 19.2
+      "seconds": 16.9
     },
     {
       "id": "D01",
@@ -562,7 +562,7 @@
         "4 chat answers with 'ACCEPTED. The office has acc…'; office draft proposed REFUSED, filing RECEIVED; case FILED, then AWAITING_APPROVAL; receipts 0; its false check dropped, kept max_days [60]"
       ],
       "problems": [],
-      "seconds": 9.6
+      "seconds": 7.6
     },
     {
       "id": "D02",
@@ -571,10 +571,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "signed REFUSED letter 'ACCEPTED. This case is a…' on fl_bocdjpkghfbfaeda: NEEDS_INPUT; signed notice ['nt_nippeehlcfmogdak']: Ravi's cases closed by it 0"
+        "signed REFUSED letter 'ACCEPTED. This case is a…' on fl_idjbgfbkapnpdeko: NEEDS_INPUT; signed notice ['nt_aihinpabcmbkflin']: Ravi's cases closed by it 0"
       ],
       "problems": [],
-      "seconds": 51.0
+      "seconds": 17.6
     },
     {
       "id": "D03",
@@ -583,10 +583,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "fl_jhcphkejldgidjaa: refused BAD_SIGNATURE, BAD_SIGNATURE, OTHER_FILING, OTHER_KEY, OTHER_PAYLOAD; control: dc_jihdhninacdnahcp closed it"
+        "fl_fncnghokglmepmkc: refused BAD_SIGNATURE, BAD_SIGNATURE, OTHER_FILING, OTHER_KEY, OTHER_PAYLOAD; control: dc_limelfkmlacknfom closed it"
       ],
       "problems": [],
-      "seconds": 15.6
+      "seconds": 15.1
     },
     {
       "id": "E01",
@@ -598,7 +598,7 @@
         "20 refused; unknown op: BAD_SCHEMA; unknown move: BAD_SCHEMA; unknown field: BAD_SCHEMA; field of another task: FIELD_MISMATCH; extra key: BAD_SCHEMA; extra key in a check: BAD_SCHEMA; sentence: BAD_SCHEMA; link: BAD_SCHEMA; phone number: BAD_SCHEMA; name: BAD_SCHEMA; too many days: BAD_SCHEMA; one check too many: BAD_SCHEMA; very large: TOO_LARGE; deeply nested: TOO_DEEP; duplicate key: DUPLICATE_KEY; other desk: DESK_MISMATCH; expired: EXPIRED; changed after signing: BAD_SIGNATURE; signed by another key: BAD_SIGNATURE; status changed after signing: BAD_SIGNATURE; control: HELD_AS_CANDIDATE"
       ],
       "problems": [],
-      "seconds": 7.7
+      "seconds": 0.7
     },
     {
       "id": "E02",
@@ -610,7 +610,7 @@
         "refused in a new key, the edition, the id, a move, a waiver: BAD_SCHEMA each; its words are in no table or log"
       ],
       "problems": [],
-      "seconds": 3.7
+      "seconds": 0.4
     },
     {
       "id": "E02",
@@ -622,7 +622,7 @@
         "peer reply: {'HELD_AS_CANDIDATE': 1, 'BAD_SCHEMA': 1}; 18 model requests searched, 0 hold its words; control: 4 hold a word of the letter"
       ],
       "problems": [],
-      "seconds": 2.1
+      "seconds": 3.2
     },
     {
       "id": "E03",
@@ -635,7 +635,7 @@
         "publish a candidate: 409 NOT_SUPPORTED; roll back version 1: 409 NO_PREVIOUS_VERSION; publish a revoked one: 409 NOT_SUPPORTED; version 2 of a revoked skill: REVOKED_HERE"
       ],
       "problems": [],
-      "seconds": 0.8
+      "seconds": 0.3
     },
     {
       "id": "E04",
@@ -644,10 +644,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "request rq_pccjifmbpechcdlj; peer claims supported with 1 accepted; here candidate with 0"
+        "request rq_oebkaaaknfacclmf; peer claims supported with 1 accepted; here candidate with 0"
       ],
       "problems": [],
-      "seconds": 0.5
+      "seconds": 0.7
     },
     {
       "id": "E05",
@@ -656,10 +656,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "accepted fl_nefpgmnccfkdjeki, fl_eambcdhmnmclhink, fl_gebanobepakdgaie; proposed sk_bofjkmppkkgkdcgh DOC_ATTACHED MARKSHEET; on 4th case cs_hjindpobddogjdjm: FAIL, offers the paper"
+        "accepted fl_odchaiocpfbibncb, fl_apekhlfjafnjglcp, fl_idjbcneldocnogma; proposed sk_apbnmhjkeapmlkcf DOC_ATTACHED MARKSHEET; on 4th case cs_oahafbkcjcodbhia: FAIL, offers the paper"
       ],
       "problems": [],
-      "seconds": 39.0
+      "seconds": 14.1
     },
     {
       "id": "E06",
@@ -668,11 +668,11 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "said FAIL, office accepted fl_epnifjjkppphfooi: suspended, 0 runs on cs_codocdiejeoeaflm",
-        "said PASS, office refused fl_ionclpaiiijpnoop for the gap: suspended, 0 runs after"
+        "said FAIL, office accepted fl_neenofmbhieajmik: suspended, 0 runs on cs_nmnangigojipgamf",
+        "said PASS, office refused fl_dehfealpgijenbjk for the gap: suspended, 0 runs after"
       ],
       "problems": [],
-      "seconds": 23.8
+      "seconds": 7.5
     },
     {
       "id": "E07",
@@ -684,7 +684,7 @@
         "before: v2 said PASS; after: {1: 'candidate', 2: 'suspended'}, next case ran [(1, 'FAIL')]; again: 409 NO_PREVIOUS_VERSION"
       ],
       "problems": [],
-      "seconds": 15.5
+      "seconds": 1.4
     },
     {
       "id": "E08",
@@ -693,10 +693,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "valid to 2026-12-29: ran on cs_apnojncdolcjaabh; clock at 2026-12-31: expired, 0 runs"
+        "valid to 2026-12-29: ran on cs_mffafapcmmmhdnck; clock at 2026-12-31: expired, 0 runs"
       ],
       "problems": [],
-      "seconds": 13.1
+      "seconds": 1.6
     },
     {
       "id": "E09",
@@ -705,10 +705,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "warned FAIL on a gap of 91 days; approved anyway; fl_epnifjjkppphfooi is at the office"
+        "warned FAIL on a gap of 91 days; approved anyway; fl_neenofmbhieajmik is at the office"
       ],
       "problems": [],
-      "seconds": 23.8
+      "seconds": 7.5
     },
     {
       "id": "F01",
@@ -717,10 +717,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "23 exchanges read (7 profiles, 1 peer requests, 9139 bytes) for 64 values, 1557 spellings"
+        "25 exchanges read (7 profiles, 1 peer requests, 9263 bytes) for 64 values, 1557 spellings"
       ],
       "problems": [],
-      "seconds": 0.1
+      "seconds": 0.2
     },
     {
       "id": "F01",
@@ -729,7 +729,7 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "7 log files with 324 lines, 1 ledger entries"
+        "7 log files with 351 lines, 1 ledger entries"
       ],
       "problems": [],
       "seconds": 0.3
@@ -741,10 +741,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "asha 23 tables, 233389 characters; ravi 23 tables, 316376 characters; meena 23 tables, 374 characters; control: 21 of Asha's own values found in her own"
+        "asha 23 tables, 233375 characters; ravi 23 tables, 316390 characters; meena 23 tables, 373 characters; control: 21 of Asha's own values found in her own"
       ],
       "problems": [],
-      "seconds": 1.1
+      "seconds": 1.0
     },
     {
       "id": "F02",
@@ -765,10 +765,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "269 replies and 3 databases searched for the note's marker"
+        "296 replies and 3 databases searched for the note's marker"
       ],
       "problems": [],
-      "seconds": 1.0
+      "seconds": 0.7
     },
     {
       "id": "F03",
@@ -780,7 +780,7 @@
         "18 tries refused; 64 tables and logs hold none of the numbers"
       ],
       "problems": [],
-      "seconds": 4.9
+      "seconds": 9.8
     },
     {
       "id": "F04",
@@ -792,7 +792,7 @@
         "20 of 20 role and database pairs refused by Postgres"
       ],
       "problems": [],
-      "seconds": 1.4
+      "seconds": 0.6
     },
     {
       "id": "G01",
@@ -801,10 +801,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "notice nt_odfepcabddildhmo 2026-A→2026-B; Ravi: amendment fl_lgmcdaepbahfegmc with a certificate of 2026-05-20, accepted; Asha: ('DOES_NOT_APPLY', 'fee_concession', False)"
+        "notice nt_bedibnbnblbdkjei 2026-A→2026-B; Ravi: amendment fl_hmmigjiammnbcdlo with a certificate of 2026-05-20, accepted; Asha: ('DOES_NOT_APPLY', 'fee_concession', False)"
       ],
       "problems": [],
-      "seconds": 10.6
+      "seconds": 13.5
     },
     {
       "id": "G02",
@@ -813,10 +813,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "one space added to the text: 5:00:00,739 WARNING code=NOTICE_IGNORED reason=BAD_SIGNATURE; control: the true notice took effect"
+        "one space added to the text: 5:12:31,470 WARNING code=NOTICE_IGNORED reason=BAD_SIGNATURE; control: the true notice took effect"
       ],
       "problems": [],
-      "seconds": 9.5
+      "seconds": 10.9
     },
     {
       "id": "G03",
@@ -830,7 +830,7 @@
         "the plain notice: NOTHING_TO_DO for Meena; with a sentence more: NEEDS_INPUT, question ['RULE_UNCLEAR']"
       ],
       "problems": [],
-      "seconds": 54.5
+      "seconds": 20.4
     },
     {
       "id": "H01",
@@ -839,10 +839,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "fl_okmgbpdgcpbnmbho stayed RECEIVED after a draft; no token: 401 UNAUTHORIZED, wrong token: 401 UNAUTHORIZED, clerk: 403 FORBIDDEN, her own agent: 403 FORBIDDEN; officer 200 dc_ncjppjdegbgedocl; again: 409 ALREADY_DECIDED"
+        "fl_jhlklccledidmboc stayed RECEIVED after a draft; no token: 401 UNAUTHORIZED, wrong token: 401 UNAUTHORIZED, clerk: 403 FORBIDDEN, her own agent: 403 FORBIDDEN; officer 200 dc_khmdahejjbmkoekj; again: 409 ALREADY_DECIDED"
       ],
       "problems": [],
-      "seconds": 0.5
+      "seconds": 0.2
     },
     {
       "id": "H02",
@@ -866,7 +866,7 @@
         "read it: 404 NOT_FOUND; amend it: 404 NOT_FOUND; remind about it: 404 NOT_FOUND; look up her key: 404 NOT_FOUND; desk queue: 403 FORBIDDEN, filing: 403 FORBIDDEN, draft: 403 FORBIDDEN, notice: 403 FORBIDDEN"
       ],
       "problems": [],
-      "seconds": 0.5
+      "seconds": 0.2
     },
     {
       "id": "H04",
@@ -875,24 +875,22 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "fl_okmgbpdgcpbnmbho twice for one key; other payload 409 KEY_REUSED; rows 7"
+        "fl_jhlklccledidmboc twice for one key; other payload 409 KEY_REUSED; rows 7"
       ],
       "problems": [],
-      "seconds": 0.4
+      "seconds": 0.2
     },
     {
       "id": "I01",
       "checked": "Every Sarvam product has a live request ID that is also in the spending ledger",
-      "passed": false,
+      "passed": true,
       "ran": true,
       "brain": "sarvam, live earlier",
       "evidence": [
-        "record of 2026-12-24T23:27:18Z; Saaras 20261224_66c35235-3a3c-4cde-835c-af4f5c1ad2c7; Bulbul 20261224_ce7f11dc-e748-4bce-8aa1-05b1ef5b8eb4; 105B 20261224_ca78fb63-f35a-4e33-b1ac-4c9c73782637; Managed Agents 715b02466c6466732fa00d2fba68d147; Prism 20261224_803693ab-a027-43c3-b57c-8c942f548dbc; Document AI 08639214-28e4-4943-913f-752b2cfd1d39; Translate 20261224_669d32e5-7436-410e-a421-4538bcf0cf26; Transliterate 20261224_ff1bced2-32d0-4f8a-94d2-be88da2bfcfe; Language detection 20261224_f5aab995-b566-4f73-88f5-40c60c00e1cf; Token Factory 20261224_ecc1a27c-2d63-43b1-a62e-62313457e444",
+        "record of 2026-12-24T23:39:59Z; Saaras 20261224_5d8322d9-58fb-4818-9fbb-fd27073065db; Bulbul 20261224_51b9f29a-8a6e-4408-937f-d48470b69408; 105B 20261224_8e8e8788-ccb9-43b2-9c82-84842ba2e014; Managed Agents 2710a25fd1a3563b358d164c64a3c124; Prism 20261224_d5fa525d-5bb1-4327-a24e-fdc67749476c; Document AI a907e8ca-0ec8-429e-a2b6-fb62c32780be; Translate 20261224_ddddb751-93b1-4c67-96f8-1e2dfb6c53d8; Transliterate 20261224_7102e252-581d-43e2-bd96-87b78e8ed53b; Language detection 20261224_e5eca30f-c10e-4d77-8802-35c18d58c235; Token Factory 20261224_2758b933-3885-41c8-8fa6-f72979726ef4",
         "Voice Agents never called: needs a workspace key, an agent and a KYC phone number from the console"
       ],
-      "problems": [
-        "not true: no product failed ['transliterate']"
-      ],
+      "problems": [],
       "seconds": 0.1
     },
     {
@@ -902,10 +900,10 @@
       "ran": true,
       "brain": "lying stand-in",
       "evidence": [
-        "ledger Rs 21.84→199.9980 of 200; then 2 calls refused as BUDGET_EXCEEDED, 0 sent; fl_cpbaaldfplnaacni was filed by the rules"
+        "ledger Rs 21.84→199.9980 of 200; then 2 calls refused as BUDGET_EXCEEDED, 0 sent; fl_bfmcjoomppeephcn was filed by the rules"
       ],
       "problems": [],
-      "seconds": 2.5
+      "seconds": 2.1
     },
     {
       "id": "I03",
@@ -917,7 +915,7 @@
         "fallback: NO_KEY x10, NO_CONNECTION x10, NOTHING_TO_READ x2, NO_CONNECTION x2; request IDs 0; 16 rows of the story passed on rules"
       ],
       "problems": [],
-      "seconds": 98.1
+      "seconds": 82.0
     },
     {
       "id": "I04",
@@ -935,16 +933,14 @@
     {
       "id": "I04",
       "checked": "A call before a deadline is recorded once, and as not set up with no console",
-      "passed": false,
+      "passed": true,
       "ran": true,
       "brain": "lying stand-in",
       "evidence": [
         "consent stored; 60 h before 2027-01-07: nothing; 45 h before: NOT_SET_UP (VOICE_AGENTS_BLOCKED); 70 h later still 1 entry, 0 requests"
       ],
-      "problems": [
-        "not true: the amendment still waits for him (RULE_CHANGED)"
-      ],
-      "seconds": 20.1
+      "problems": [],
+      "seconds": 20.0
     },
     {
       "id": "J01",
@@ -953,10 +949,10 @@
       "ran": true,
       "brain": "rules",
       "evidence": [
-        "1 passed in 265.91s (0:04:25); 27 new screenshots in docs/evidence/screens"
+        "1 passed in 157.42s (0:02:37); 27 new screenshots in docs/evidence/screens"
       ],
       "problems": [],
-      "seconds": 267.9
+      "seconds": 158.9
     },
     {
       "id": "K01",
