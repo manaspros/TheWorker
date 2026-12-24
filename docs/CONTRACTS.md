@@ -96,3 +96,63 @@ no clear answer after 3 tries → `UNCLEAR`, and the person is asked. `SKILL_REQ
   `check_from_notice(text, task)`, `sort_refusal(text)`, `names_match(a, b) -> CheckResult`, `hear(audio)`, `speak(text, lang)`,
   `translate`. `RulesBrain` is offline. `SarvamBrain` uses `theworker.sarvam` and falls back to rules per call, recording which ran.
 - `theworker.sarvam`: one module per product. Each call reserves its cost in `ops.ledger` first, then records the request ID.
+
+## Agent response shapes
+
+**Approval `preview`** is the JSON object that `payload_hash` is the hash of. For `FILE`, `REFILE` and `AMEND` it is a
+`FilingPayload`; for `ACTIVATE_SKILL` and `PUBLISH_SKILL` it is a `SkillBody`. `status` is one of `PENDING`, `GRANTED`,
+`CONSUMED`, `DENIED`, `EXPIRED`, `SUPERSEDED`. `GET /approvals` lists the pending ones first, then the newest.
+
+**Questions** are `{question_id, code, field?, declaration?, doc?, choices?}`. Only open ones are listed.
+
+| `code` | Extra | `value` to answer with |
+| --- | --- | --- |
+| `NEED_FIELD` | `field` | the typed value of the field |
+| `NEED_PAPER` | `doc` | upload it with `POST /papers`; or `false`, if the office's checklist does not ask for it |
+| `CONFIRM_DECLARATION` | `declaration` | `true` or `false` |
+| `SEND_UNCLEAR` | `choices` | `LOOK_AGAIN`, `SEND_AGAIN` (same key, so never a second filing) |
+| `SEND_REJECTED`, `DENIED` | `choices` | `PREPARE_AGAIN` |
+| `REFUSAL_UNCLEAR` | `choices` | `READY`, after the person has changed the draft |
+| `RULE_UNCLEAR` | `choices` | `AFFECTED`, `NOT_AFFECTED` |
+
+**A case** also carries `heard`, `lang`, `filing_id` and `created_at`. `GET /cases` gives `case_id`, `task`, `state`, `lang`,
+`filing_id` and `created_at` for each case. An amendment is a new filing at the office, so `filing_id` changes with it.
+
+**Timeline** entries are `{at, code, data}`, oldest first.
+
+| `code` | `data` |
+| --- | --- |
+| `OPENED` | `task, by` |
+| `BRAIN_ANSWERED` | `method, by, why`: `by` is null if no brain could answer; `why` is a code or null |
+| `READING` | `papers` (how many) |
+| `ASKED` | `question, field?, declaration?, doc?` |
+| `ANSWERED` | `question, choice?` |
+| `DECLARED` | `declaration` |
+| `PERSON_EDITED`, `FIX_APPLIED` | `move` |
+| `SKILL_RAN` | `skill_id, version, result` |
+| `APPROVAL_ASKED`, `APPROVED`, `DENIED` | `approval_id, action` |
+| `APPROVAL_VOID` | `approval_id, reason`: `EXPIRED`, `OTHER_ACTION`, `PAYLOAD_CHANGED` |
+| `SENDING`, `SEND_UNCLEAR` | `kind, send_id` |
+| `REPLY_LOST`, `LOOKUP_ABSENT`, `OFFICE_UNREACHABLE` | `send_id` |
+| `SEND_REJECTED` | `send_id, status, reason` |
+| `FILED`, `FILED_AFTER_CANCEL` | `kind, filing_id, payload_hash, how`: `REPLY` or `LOOKUP` |
+| `REMINDED` | `filing_id, how` |
+| `REFUSED` | `decision_id, letter_text, letter_lang` |
+| `ACCEPTED` | `decision_id` |
+| `RECEIPT_REFUSED` | `reason, digest`: `BAD_SIGNATURE`, `OTHER_FILING`, `OTHER_KEY`, `OTHER_PAYLOAD`, `OTHER_DESK` |
+| `REFUSAL_SORTED` | `kind, by` |
+| `LETTER_NOT_UNDERSTOOD`, `PERSON_SAID_NOT_AFFECTED` | none |
+| `CHECK_DRAFTED` | `checks, refused: "FAIL", by, skill_id?, version?` |
+| `CHECK_PROVEN` | `skill_id, version, refused: "FAIL", fixed: "PASS"` |
+| `SKILL_STATUS` | `skill_id, version, old, new` |
+| `SKILL_PROPOSED` | `skill_id, version` |
+| `RULE_CHANGED` | `notice_id, edition, result, checks, respond_by` |
+| `NOTHING_TO_DO` | `notice_id, edition, result: "PASS", reasons: [{code, check, field?, value?}]`: `DOES_NOT_APPLY`, `ALREADY_MET` |
+| `CANCELLED` | `filing_id` (null if nothing was filed) |
+
+**`GET /lab/worker`** gives `{pid, lease, restarts}`. `lease` is `{resource, fence, until}`, or null when no step is running.
+`pid` is null before the first start.
+
+**`POST /lab/inject-skill`** always answers 200. A well-formed skill gives `{accepted, code, skill_id, version}` with `code`
+`HELD_AS_CANDIDATE` (the only one with `accepted: true`), `ALREADY_HELD`, `VERSION_TAKEN`, `ID_TAKEN` or `REVOKED_HERE`.
+Anything the parser refuses gives `{accepted: false, code}` with its `SkillRejected` code.

@@ -446,7 +446,7 @@ def _ops_url(settings: SarvamSettings) -> str:
     """The shared ledger. Made here if the stack has not run yet."""
     if url := settings.ops_url():
         return url
-    password = stack._shared_ops_password()
+    password = stack.shared_ops_password()
     stack.ensure_database(stack.ADMIN_URL, stack.OPS, password)
     return f"postgresql://{stack.OPS}:{password}@127.0.0.1:5544/{stack.OPS}"
 
