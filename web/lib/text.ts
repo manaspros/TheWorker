@@ -1,7 +1,8 @@
 // Turns what the services send (codes and typed data) into words. No code reaches the screen.
 
 import type { Dict } from "./i18n/en.ts";
-import type { Check, FieldName, FieldValue, Move, ServicePeriod, TimelineEntry } from "./types.ts";
+import { gapBetweenJobs } from "./fixes.ts";
+import type { Check, Declaration, DocKind, FilingPayload, FieldName, FieldValue, Move, ServicePeriod, TimelineEntry } from "./types.ts";
 
 export type Lang = "hi" | "en";
 
@@ -96,6 +97,14 @@ export interface Told {
   letter?: { text: string; lang: string };
 }
 
+/** The words a person confirms: about their own dates, so an untrue one is easy to spot. */
+export function statementText(t: Dict, lang: Lang, declaration: Declaration, payload?: FilingPayload | null): string {
+  if (declaration === "NAME_VARIANT_SAME_PERSON") return t.onlyIf.name;
+  const periods = payload?.fields.service_periods;
+  const gap = Array.isArray(periods) ? gapBetweenJobs(periods) : null;
+  return gap ? t.onlyIf.gap(day(lang, gap.left), day(lang, gap.joined)) : t.onlyIf.gapNoDates;
+}
+
 const list = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 
 /** One timeline entry: its sentence, and what its typed data adds. */
@@ -120,6 +129,11 @@ export function eventStory(t: Dict, lang: Lang, entry: TimelineEntry): Told {
         ? t.event.DOES_NOT_APPLY(t.field[why.field])
         : t.event.ALREADY_MET(checkText(t, lang, why.check)),
     );
+  }
+  if (entry.code === "PAPER_USED" && typeof data.doc === "string") told.detail = [t.doc[data.doc as DocKind] ?? ""].filter(Boolean);
+  if (entry.code === "DEADLINE_CALL") {
+    told.text = t.event.deadlineCall[String(data.result)] ?? t.event.deadlineCall.UNKNOWN!;
+    if (typeof data.respond_by === "string") told.detail = [t.event.answerBy(day(lang, data.respond_by))];
   }
   if (entry.code === "REFUSED" && typeof data.letter_text === "string") {
     told.letter = { text: data.letter_text, lang: String(data.letter_lang ?? "hi-IN").slice(0, 2) };

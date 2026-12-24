@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
+import { AddPaper } from "@/components/AddPaper";
+import { Warnings } from "@/components/Warnings";
 import { useLang } from "@/components/Language";
 import { Confirm, Loading, Page, Problem } from "@/components/ui";
-import { api, send, useAction, useLoad } from "@/lib/client";
+import { send, useAction, useLoad } from "@/lib/client";
 import { approvalState } from "@/lib/shapes";
-import { checkText, clockTime, day, eventStory, moveText, shortDay, when } from "@/lib/text";
-import type { CaseDetail, Citizen, DocKind, Question } from "@/lib/types";
+import { clockTime, day, eventStory, shortDay, statementText, when } from "@/lib/text";
+import type { CaseDetail, Citizen, FilingPayload, Question } from "@/lib/types";
 
 export function CaseView({ citizen, id }: { citizen: Citizen; id: string }) {
   const { t, lang } = useLang();
@@ -15,6 +17,7 @@ export function CaseView({ citizen, id }: { citizen: Citizen; id: string }) {
   const { data, failure, reload } = useLoad<CaseDetail>(base);
   const action = useAction();
   const [applied, setApplied] = useState(false);
+  const [replaced, setReplaced] = useState<string | null>(null);
 
   if (!data) {
     return (
@@ -45,7 +48,7 @@ export function CaseView({ citizen, id }: { citizen: Citizen; id: string }) {
         <p>{t.next[data.state]}</p>
         {data.next_wake_at && open && <p className="soft" data-testid="next-wake">{t.case.nextLook(when(lang, data.next_wake_at))}</p>}
         {approval && (
-          <Link className="button" href={`/${citizen}/approve/${approval.approval_id}`} data-testid="open-approval">
+          <Link className="button" href={`/${citizen}/approve/${approval.approval_id}${replaced && replaced !== approval.approval_id ? `?was=${replaced}` : ""}`} data-testid="open-approval">
             {t.tell.review}
           </Link>
         )}
@@ -53,45 +56,37 @@ export function CaseView({ citizen, id }: { citizen: Citizen; id: string }) {
       </section>
 
       {action.failure && <Problem failure={action.failure} />}
-      {applied && <p className="done-note" role="status">{t.case.applied}</p>}
+      {applied && <p className="done-note" role="status">{replaced ? (approval ? t.approve.draftChanged : t.approve.preparing) : t.case.applied}</p>}
+
+      <Warnings citizen={citizen} detail={data} onRedraft={async (was, moved) => { setReplaced(was); setApplied(!!was || !!moved); await reload(); }} />
 
       {data.questions.length > 0 && (
         <section>
           <h2>{t.case.questions}</h2>
-          {data.questions.map((question) => (
-            question.code === "NEED_PAPER" || question.field === "service_periods" ? (
-              <AddPaper
-                key={question.question_id}
-                citizen={citizen}
-                doc={question.doc ?? "SERVICE_LETTER"}
-                onAdded={reload}
-                onNone={question.code === "NEED_PAPER" ? () => post("answers", { question_id: question.question_id, value: false }) : undefined}
-              />
-            ) : (
-              <Ask key={question.question_id} question={question} busy={action.busy} onAnswer={(value) => post("answers", { question_id: question.question_id, value })} />
-            )
-          ))}
-        </section>
-      )}
-
-      {data.warnings.filter((w) => w.result !== "PASS").length > 0 && (
-        <section className="advice" data-testid="warnings">
-          <h2>{t.case.warnings}</h2>
-          <p>{t.case.warningNote}</p>
-          {data.warnings.filter((w) => w.result !== "PASS").map((warning, i) => (
-            <div key={`${warning.skill_id}-${i}`} data-testid="warning" data-result={warning.result}>
-              <p>{warning.result === "FAIL" ? t.case.mayFail : t.case.cannotTell}</p>
-              <p className="value">{checkText(t, lang, warning.check)}</p>
-              {warning.moves.map((move, j) => (
-                <div key={j} className="move">
-                  <p>{moveText(t, move)}</p>
-                  <button type="button" className="secondary" disabled={action.busy} data-testid="apply-fix" onClick={() => post("moves", { move }, () => setApplied(true))}>
-                    {t.case.applyFix}
-                  </button>
-                </div>
-              ))}
-            </div>
-          ))}
+          {data.questions.map((question) => {
+            const answer = (value: unknown) => post("answers", { question_id: question.question_id, value });
+            const paper = question.doc ?? (question.field === "service_periods" ? "SERVICE_LETTER" : null);
+            return (
+              <Fragment key={question.question_id}>
+                {paper && (
+                  <AddPaper
+                    citizen={citizen}
+                    doc={paper}
+                    testid="question"
+                    label={t.question.needPaper(t.doc[paper])}
+                    onAdded={reload}
+                  >
+                    {question.code === "NEED_PAPER" && (
+                      <button type="button" className="secondary" data-testid="answer-none" onClick={() => answer(false)}>{t.question.noPaper}</button>
+                    )}
+                  </AddPaper>
+                )}
+                {question.code !== "NEED_PAPER" && question.field !== "service_periods" && (
+                  <Ask question={question} draft={data.draft} busy={action.busy} onAnswer={answer} />
+                )}
+              </Fragment>
+            );
+          })}
         </section>
       )}
 
@@ -165,8 +160,8 @@ function Listen({ src }: { src: string }) {
   );
 }
 
-function Ask({ question, busy, onAnswer }: { question: Question; busy: boolean; onAnswer: (value: unknown) => void }) {
-  const { t } = useLang();
+function Ask({ question, draft, busy, onAnswer }: { question: Question; draft?: FilingPayload | null; busy: boolean; onAnswer: (value: unknown) => void }) {
+  const { t, lang } = useLang();
   const [text, setText] = useState("");
   const id = `q-${question.question_id}`;
   const field = question.field;
@@ -191,7 +186,7 @@ function Ask({ question, busy, onAnswer }: { question: Question; busy: boolean; 
         if (typed && text.trim()) onAnswer(numeric ? Number(text) : text.trim());
       }}
     >
-      {question.declaration && <p className="value">{t.statement[question.declaration]}</p>}
+      {question.declaration && <p className="value">{statementText(t, lang, question.declaration, draft)}</p>}
       {typed ? (
         <>
           <label htmlFor={id}>{prompt}</label>
@@ -217,38 +212,6 @@ function Ask({ question, busy, onAnswer }: { question: Question; busy: boolean; 
           </div>
         </>
       )}
-    </form>
-  );
-}
-
-function AddPaper({ citizen, doc, onAdded, onNone }: { citizen: Citizen; doc: DocKind; onAdded: () => Promise<void>; onNone?: () => void }) {
-  const { t } = useLang();
-  const [file, setFile] = useState<File | null>(null);
-  const [added, setAdded] = useState(false);
-  const action = useAction();
-  return (
-    <form
-      className="question"
-      data-testid="question"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!file) return;
-        void action.run(async () => {
-          const form = new FormData();
-          form.append("file", file);
-          form.append("kind", doc);
-          await api(`/api/agent/${citizen}/papers`, { method: "POST", body: form });
-          setAdded(true);
-          await onAdded();
-        });
-      }}
-    >
-      <label htmlFor={`paper-${doc}`}>{t.question.needPaper(t.doc[doc])}</label>
-      <input id={`paper-${doc}`} type="file" accept="image/jpeg,image/png,application/pdf" data-testid="paper-file" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setAdded(false); }} />
-      {action.failure && <Problem failure={action.failure} />}
-      {added && <p className="done-note" role="status">{t.question.paperAdded}</p>}
-      <button type="submit" data-testid="paper-submit" disabled={!file || action.busy}>{action.busy ? t.common.working : t.question.sendPaper}</button>
-      {onNone && <button type="button" className="secondary" data-testid="answer-none" onClick={onNone}>{t.question.noPaper}</button>}
     </form>
   );
 }

@@ -63,3 +63,13 @@ test("time left is counted on the agent's clock when the agent says what time it
   assert.equal(timeLeft("2026-01-01T05:00:00Z", undefined, hour, device), 5 * hour);
   assert.equal(timeLeft("2026-01-01T05:00:00Z", "2026-01-01T05:00:00Z", 0, device), null);
 });
+
+test("a call near a deadline is told in plain words for every result, in both languages", () => {
+  for (const [lang, t] of [["en", en], ["hi", hi]] as const) {
+    const told = ["PLACED", "NO_CONSENT", "NOT_SET_UP", "FAILED", "UNKNOWN"].map(
+      (result) => eventStory(t, lang, { at: "2026-12-25T10:00:00Z", code: "DEADLINE_CALL", data: { result, reason: "X_Y", respond_by: "2026-12-27T10:00:00Z" } }),
+    );
+    assert.equal(new Set(told.map((s) => s.text)).size, 5);
+    for (const story of told) assert.doesNotMatch([story.text, ...story.detail].join(" "), /[A-Z]{2,}_|undefined/);
+  }
+});

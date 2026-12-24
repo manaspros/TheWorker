@@ -4,14 +4,15 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Attachments, Fields } from "@/components/Filing";
 import { useLang } from "@/components/Language";
+import { Warnings } from "@/components/Warnings";
 import { SkillText } from "@/components/SkillText";
 import { Loading, Page, Problem } from "@/components/ui";
 import { send, useAction, useLoad } from "@/lib/client";
 import { approvalState, previewPayload, previewSkill, previousFiling, timeLeft } from "@/lib/shapes";
-import { when } from "@/lib/text";
+import { statementText, when } from "@/lib/text";
 import type { Approval, CaseDetail, Citizen } from "@/lib/types";
 
-export function ApproveView({ citizen, id }: { citizen: Citizen; id: string }) {
+export function ApproveView({ citizen, id, was }: { citizen: Citizen; id: string; was?: string }) {
   const { t, lang } = useLang();
   const base = `/api/agent/${citizen}`;
   const approvals = useLoad<Approval[]>(`${base}/approvals`, 3000);
@@ -38,6 +39,11 @@ export function ApproveView({ citizen, id }: { citizen: Citizen; id: string }) {
   const caseId = current?.case_id;
   const detail = useLoad<CaseDetail>(caseId ? `${base}/cases/${encodeURIComponent(caseId)}` : null);
   const remaining = useRemaining(current?.expires_at, current?.now);
+  const reloadDetail = detail.reload;
+  // A new form has new warnings and new sources.
+  useEffect(() => {
+    if (current?.payload_hash) void reloadDetail();
+  }, [current?.payload_hash, reloadDetail]);
 
   const back = (
     <Link className="button secondary" href={caseId ? `/${citizen}/cases/${caseId}` : `/${citizen}/skills`} data-testid="approve-back">
@@ -61,6 +67,16 @@ export function ApproveView({ citizen, id }: { citizen: Citizen; id: string }) {
   }
 
   const state = approvalState(current);
+  // Voided by a change, and the new one has not arrived yet.
+  if (!answered && current.status === "SUPERSEDED") {
+    return (
+      <Page citizen={citizen}>
+        <p className="outcome" role="status" data-testid="preparing">{t.approve.preparing}</p>
+        <Loading />
+        {back}
+      </Page>
+    );
+  }
   if (answered || state !== "pending") {
     const isFiling = !!current.case_id;
     const message = answered
@@ -75,16 +91,21 @@ export function ApproveView({ citizen, id }: { citizen: Citizen; id: string }) {
   }
 
   const filing = previewPayload(current.preview);
-  const previous = filing ? previousFiling(approvals.data ?? [], current) : null;
+  // The form this one replaced: the one in the link, or the one that changed while on screen.
+  const old = approvals.data?.find((a) => a.approval_id === was) ?? (replacement ? asked : undefined);
+  const previous = !filing ? null : old ? previewPayload(old.preview) : previousFiling(approvals.data ?? [], current);
+  const warned = !!filing && !!detail.data?.warnings.some((w) => w.result !== "PASS");
+  // Which paper said what is part of what is being agreed to, so it is waited for.
+  const sourcesComing = !!filing && !detail.data && !detail.failure;
   const skill = filing ? null : previewSkill(current.preview);
   const hash = current.payload_hash;
-  const changed = !!replacement || (!!first && first.payload_hash !== hash);
+  const changed = (!!old && old.payload_hash !== hash) || (!!first && first.payload_hash !== hash);
   const unread = changed && readHash !== hash;
   const ticks = ticked.hash === hash ? ticked.on : [];
   const declarations = filing?.declarations ?? [];
   const allTicked = declarations.every((d) => ticks.includes(d));
   const yesLabel =
-    current.action === "PUBLISH_SKILL" ? t.approve.yesPublish : current.action === "ACTIVATE_SKILL" ? t.approve.yesUse : t.approve.yesSend;
+    current.action === "PUBLISH_SKILL" ? t.approve.yesPublish : current.action === "ACTIVATE_SKILL" ? t.approve.yesUse : warned ? t.approve.asIs : t.approve.yesSend;
 
   // The hash sent is the one for what is on screen, never a fresher one.
   const answer = (yes: boolean) =>
@@ -126,7 +147,7 @@ export function ApproveView({ citizen, id }: { citizen: Citizen; id: string }) {
             <p className="soft">{t.approve.edition(filing.edition)}</p>
           </header>
           <h2>{t.approve.fields}</h2>
-          <Fields payload={filing} sources={detail.data?.field_sources ?? {}} previous={previous} />
+          {sourcesComing ? <Loading /> : <Fields payload={filing} sources={detail.data?.field_sources} previous={previous} />}
           {!previous && current.action !== "FILE" && <p className="soft">{t.approve.nothingChanged}</p>}
           <h2>{t.approve.attachments}</h2>
           <Attachments payload={filing} previous={previous} />
@@ -142,7 +163,7 @@ export function ApproveView({ citizen, id }: { citizen: Citizen; id: string }) {
                     checked={ticks.includes(d)}
                     onChange={(e) => setTicked({ hash, on: e.target.checked ? [...ticks, d] : ticks.filter((x) => x !== d) })}
                   />
-                  <span>{t.statement[d]}</span>
+                  <span>{statementText(t, lang, d, filing)}</span>
                 </label>
               ))}
             </fieldset>
@@ -157,6 +178,10 @@ export function ApproveView({ citizen, id }: { citizen: Citizen; id: string }) {
       )}
       {!filing && !skill && <p className="problem" role="alert">{t.approve.unreadable}</p>}
 
+      {filing && detail.data && (
+        <Warnings citizen={citizen} detail={detail.data} onRedraft={async () => { await Promise.all([approvals.reload(), detail.reload()]); }} />
+      )}
+
       <section className="decide">
         <p data-testid="time-left">
           {remaining ? t.approve.timeLeft(duration(t, remaining)) + " " : ""}
@@ -164,7 +189,7 @@ export function ApproveView({ citizen, id }: { citizen: Citizen; id: string }) {
         </p>
         {action.failure && <Problem failure={action.failure} />}
         {!allTicked && <p className="soft">{t.approve.tickFirst}</p>}
-        <button type="button" data-testid="approve-yes" disabled={action.busy || unread || !allTicked || (!filing && !skill)} onClick={() => answer(true)}>
+        <button type="button" data-testid="approve-yes" disabled={action.busy || unread || sourcesComing || !allTicked || (!filing && !skill)} onClick={() => answer(true)}>
           {action.busy ? t.common.working : yesLabel}
         </button>
         <button type="button" className="secondary" data-testid="approve-no" disabled={action.busy} onClick={() => answer(false)}>

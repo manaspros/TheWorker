@@ -192,8 +192,7 @@ function freshWorld(): World {
   ravi.cases.push(
     caseOf(world, "case_ravi_pf", "PF_WITHDRAWAL", "AWAITING_APPROVAL", {
       draft: raviPf, field_sources: pfSources, approval: raviFile,
-      warnings: [{ skill_id: gapSkill.skill_id, version: 2, check: gapSkill.checks[0]!, result: "FAIL", moves: gapSkill.on_fail }],
-      questions: [{ question_id: "q_gap", code: "CONFIRM_DECLARATION", declaration: "SERVICE_GAP_EXPLAINED" }],
+      warnings: [{ skill_id: gapSkill.skill_id, version: 2, check: gapSkill.checks[0]!, result: "FAIL", moves: [{ move: "TAKE_FIELD_FROM_DOC", field: "service_periods", doc: "SERVICE_LETTER", needs_doc: "SERVICE_LETTER" }, { move: "ADD_DECLARATION", declaration: "SERVICE_GAP_EXPLAINED" }] }],
       timeline: events(world, [[-1, "OPENED"], [-1, "READING"], [-1, "ASKED"], [-1, "SKILL_RAN"]]),
     }),
   );
@@ -344,7 +343,15 @@ function agent(world: World, citizen: Citizen, route: string, a = "", b = "", c 
     const signature = (body as { signature?: string }).signature ?? "";
     return json({ accepted: false, code: signature.startsWith("forged") ? "BAD_SIGNATURE" : "BAD_SCHEMA" });
   }
-  if (route === "POST papers") return json({ ok: true });
+  if (route === "POST papers") {
+    // The paper that was asked for is now on file.
+    for (const item of me.cases) {
+      for (const warning of item.warnings) {
+        warning.moves = warning.moves.map((m) => ("needs_doc" in m ? { move: m.move, field: "field" in m ? m.field : undefined, doc: m.doc, available: true } : m)) as typeof warning.moves;
+      }
+    }
+    return json({ ok: true });
+  }
   if (route === "POST tell" || route === "POST tell/voice") {
     const text = route === "POST tell" ? String(body.text ?? "") : "मेरा पीएफ निकलवा दो";
     if (/\d{4}[ -]?\d{4}[ -]?\d{4}|otp|ओटीपी/i.test(text)) return fail(400, "SENSITIVE");

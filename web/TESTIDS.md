@@ -33,8 +33,13 @@ attributes, not on wording.
 | `answer-yes`, `answer-no` | yes/no questions |
 | `answer-input`, `answer-submit` | typed answers |
 | `answer-LOOK_AGAIN`, `answer-SEND_AGAIN`, `answer-PREPARE_AGAIN`, `answer-READY`, `answer-AFFECTED`, `answer-NOT_AFFECTED` | choices the agent offers |
-| `paper-file`, `paper-submit`, `answer-none` | add a missing paper, or say there is none |
-| `warnings`, `warning` (`data-result`), `apply-fix` | advice from learned checks |
+| `paper-file`, `paper-submit` | the upload, inside `question` (a paper the case waits on) or `warning-paper` |
+| `answer-none` | say there is no such paper |
+| `warnings`, `warning` (`data-result`) | advice from learned checks, on the case and approval pages |
+| `warning-paper` | the upload beside a warning |
+| `apply-fix` (`data-move`) | take a value from a paper, or (`data-move="ADD_DECLARATION"`) add a statement |
+| `warning-statement` | the box to tick before a statement can be added; never ticked for the person |
+| `preparing` | the approval no longer counts and the new form is not here yet |
 | `receipt` | the office's signed decision, once accepted |
 | `timeline` | each `li` has `data-code`, newest first |
 | `cancel-case`, `cancel-case-yes` | stop the work |

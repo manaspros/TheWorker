@@ -71,9 +71,12 @@ export type Check =
   | { op: "DOC_MAX_AGE_DAYS"; doc: DocKind; max_days: number; when_true?: FieldName | null }
   | { op: "DOC_ISSUED_ON_OR_AFTER"; doc: DocKind; on_or_after: string; when_true?: FieldName | null };
 
+/** How the agent marks a move: it can be made now, or it needs a paper first. */
+type Mark = { available?: boolean; needs_doc?: DocKind };
+
 export type Move =
-  | { move: "TAKE_FIELD_FROM_DOC"; field: FieldName; doc: DocKind }
-  | { move: "ATTACH_DOC"; doc: DocKind }
+  | ({ move: "TAKE_FIELD_FROM_DOC"; field: FieldName; doc: DocKind } & Mark)
+  | ({ move: "ATTACH_DOC"; doc: DocKind } & Mark)
   | { move: "ADD_DECLARATION"; declaration: Declaration }
   | { move: "ASK_USER"; field: FieldName };
 

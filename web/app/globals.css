@@ -202,4 +202,6 @@ button.talk-button[data-mode="held"], button.talk-button[data-mode="tapped"] {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   button:active:not(:disabled), .button:active { translate: none; }
 }
+.warning > form.question { margin-block: 0.75rem; }
+.move { margin-top: 0.75rem; }
 .move + .move { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--rule); }
