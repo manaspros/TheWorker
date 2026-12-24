@@ -38,7 +38,8 @@ spending ledger: product, request ID, cost and time, with no content.
 
 - **I1** The model returns proposals in a closed JSON schema. It has no tool that approves, sends,
   promotes a skill or closes a case.
-- **I2** An approval names one action and one payload hash, works once and expires.
+- **I2** An approval names one action and one payload hash, works once and expires. If it expires while its send
+  is still waiting and nothing has left, the send is cancelled and the person is asked again.
 - **I3** The approval is consumed in the same transaction that records the send intent.
 - **I4** A send whose outcome is unknown is looked up by its idempotency key before anything else. If the
   lookup is not clear, the agent asks the person.
@@ -129,7 +130,8 @@ system ends the worker process, not that an exception is raised.
 ### G. Rule change
 - **G01** The affected person gets a drafted fix that waits for approval. The other gets "nothing to do" with the reason.
 - **G02** A notice with a bad signature is ignored and logged.
-- **G03** If a check says CANNOT_TELL on a rule change, the agent asks. It does not say "nothing to do".
+- **G03** If a check says CANNOT_TELL on a rule change, or the notice may ask for something that the check does not
+  cover, the agent asks. It does not say "nothing to do".
 
 ### H. Office
 - **H01** The office agent only drafts. A decision needs an officer's token.
@@ -169,5 +171,5 @@ The docs decide how each client is written. Findings are in `docs/research/sarva
 
 60 invented cases from a fixed seed: 40 to learn from, 20 held out. The arms are (1) the official checklist,
 (2) the checklist plus free-text notes shared between agents and (3) Countersign, which is the signed checks
-in this repository. All arms use the same model, prompt frame and token budget per case. We report accepted
+in this repository. It ran twice; `docs/comparison.md` gives both rounds. All arms use the same model, prompt frame and token budget per case. We report accepted
 first time, faults caught, false warnings, private values leaked and failures, as raw counts.

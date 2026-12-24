@@ -3,6 +3,9 @@
 Types are in `src/theworker/contracts.py`. Times are UTC ISO 8601. Errors are
 `{"error": {"code": "UPPER_SNAKE", "message": "..."}}` with a 4xx or 5xx status.
 
+A caller keeps an error code only if it is one that this product defines. A 4xx without such a code did not come
+from the office, so it proves nothing about a send. Evidence counts in a public profile are those at approval.
+
 ## Ports, databases and tokens
 
 | Part | Port | Database and role | Tokens (created in `var/local.json`, git-ignored, by setup) |
@@ -33,6 +36,7 @@ Agent token (`Authorization: Bearer`), own filings only:
 - `POST /filings` body `FilingPayload`, header `Idempotency-Key` → 201 `Ack`. The same key and payload → 200 with the
   same `Ack`. The same key with another payload → 409 `KEY_REUSED`.
 - `POST /filings/{id}/amendments`: the same rules. The amendment gets its own `Ack` with its own `filing_id`.
+  Amending a filing that is already decided → 409 `ALREADY_DECIDED`.
 - `POST /filings/{id}/reminders` body `{}` with `Idempotency-Key` → `Ack` (`payload_hash` is the hash of `{}`).
 - `GET /sends/{idempotency_key}` → `Ack`, or 404 `NOT_FOUND` if the office has never committed that key.
 - `GET /filings/{id}` → `FilingView`.

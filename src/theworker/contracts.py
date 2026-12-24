@@ -117,7 +117,9 @@ class ServicePeriod(Strict):
         return self
 
 
-FieldValue = bool | int | str | list[ServicePeriod]
+# Canonical JSON carries integers exactly only up to 2^53 - 1, and no field here can be negative.
+Whole = Annotated[int, Field(ge=0, le=2**53 - 1)]
+FieldValue = bool | Whole | str | list[ServicePeriod]
 
 
 class Attachment(Strict):
