@@ -13,6 +13,7 @@ dependencies = [
   "cryptography>=44",
   "rfc8785>=0.1.4",
   "python-multipart>=0.0.18",
+  "pypdf>=7.4.2",
 ]
 
 [dependency-groups]
