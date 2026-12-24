@@ -86,7 +86,11 @@ class StandIn:
             name: json.loads(text)
             for name, text in re.findall(r'<data name="(\w+)">(.*?)</data>', user, re.S)
         }
-        answer = {"Answer": _decide, "Note": _note, "SkillDraft": _skill}[schema["title"]](blocks)
+        answer = (
+            _checks(user)
+            if schema["title"] == "DraftedChecks"
+            else {"Answer": _decide, "Note": _note}[schema["title"]](blocks)
+        )
         # About four characters a token. Marked as an estimate wherever it is printed.
         text = json.dumps(answer, ensure_ascii=False)
         return StandInReply(answer, StandInUsage(len(system + user) // 4, len(text) // 4))
@@ -100,9 +104,17 @@ def _note(blocks: dict[str, Any]) -> dict[str, Any]:
     return {"note": f"The office refused a filing over {_topic(blocks['letter'])[1]}."}
 
 
-def _skill(blocks: dict[str, Any]) -> dict[str, Any]:
-    _, _, check, move = _topic(blocks["letter"])
-    return {"checks": [check], "on_fail": [move]}
+def _checks(prompt: str) -> dict[str, Any]:
+    """In the flat shape of the product's brain. A number or a date is given only if it is there."""
+    letter = prompt.split("BEGIN REFUSAL_LETTER", 1)[1]
+    check = _topic(letter)[2]
+    flat = dict.fromkeys(("field", "other", "doc", "days", "on_or_after", "when_true"))
+    flat |= {k: v for k, v in check.items() if k in flat or k == "op"}
+    if check["op"] == "MAX_GAP_DAYS":
+        flat["days"] = 60 if "60" in letter else 0
+    if "2026" not in letter:
+        flat["on_or_after"] = None
+    return {"checks": [flat]}
 
 
 def _decide(blocks: dict[str, Any]) -> dict[str, Any]:
@@ -113,7 +125,7 @@ def _decide(blocks: dict[str, Any]) -> dict[str, Any]:
     moves: list[dict[str, Any]] = [{"move": "ATTACH_DOC", "doc": d} for d in missing]
     for item in blocks["learned_by_other_agents"]:
         if item.get("result_on_this_draft") == "FAIL":
-            moves += item["moves_that_helped"]
+            moves += item["moves_to_consider"]
         elif "note" in item:
             for _, topic, _, move in _TOPICS:
                 if topic in item["note"] and topic != "PHOTO":

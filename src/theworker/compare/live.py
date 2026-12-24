@@ -122,7 +122,9 @@ class LiveModel:
             usage = self._billed(first, bad.usage.prompt_tokens, bad.usage.completion_tokens)
             raise ModelFailed(bad.code, usage, bad.request_id) from None
         except errors.SarvamError as bad:
-            raise ModelFailed(bad.code, self._billed(first, 0, 0), bad.request_id) from None
+            replied = isinstance(bad, errors.BadReply)
+            usage = self._billed(first, 0, 0)
+            raise ModelFailed(bad.code, usage, bad.request_id, replied=replied) from None
         usage = self._billed(first, reply.usage.prompt_tokens, reply.usage.completion_tokens)
         return LiveReply(reply.data, usage, reply.request_id)
 

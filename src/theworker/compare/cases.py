@@ -1,15 +1,18 @@
-"""Sixty invented cases from a fixed seed: 40 to learn from and 20 held out.
+"""Sixty invented cases a round, from a fixed seed: 40 to learn from and 20 held out.
 
 Each case is a person's draft filing, the papers they have at home and what they would answer if
-asked. The mix below was fixed before any prompt was written, and a test pins the digest of the
-result.
+asked. The mix below was fixed before any prompt was written and is the same in both rounds. A
+test pins the digest of each round.
+
+Round 2 repeats no value of round 1: no name, employer, amount, date or length of a gap. The one
+exception is the gap of exactly 60 days, which is the edge of the rule and is held out in both.
 """
 
 from __future__ import annotations
 
 import hashlib
 import random
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
@@ -33,7 +36,6 @@ from theworker.contracts import (
     Task,
 )
 
-SEED = 20261225
 TODAY = date(2026, 12, 1)
 
 
@@ -82,6 +84,20 @@ MIX: dict[Situation, tuple[int, int]] = {
     Situation.EXAM_OLD_CERTIFICATE: (3, 1),
     Situation.EXAM_NO_CERTIFICATE: (1, 1),
 }
+
+
+@dataclass(frozen=True)
+class Round:
+    seed: int
+    given: Mapping[str, str]
+    family: Sequence[tuple[str, str, str, str]]
+    prefix: str
+    # Nothing that appeared in this round may appear again.
+    after: Round | None = None
+
+
+ROUND_1 = Round(20261225, truth.GIVEN_1, truth.FAMILY_1, "case-")
+ROUND_2 = Round(20261226, truth.GIVEN_2, truth.FAMILY_2, "r2-", after=ROUND_1)
 
 
 @dataclass(frozen=True)
@@ -167,8 +183,9 @@ def apply_moves(case: Case, moves: Sequence[Move]) -> tuple[FilingPayload, list[
     return payload, idle
 
 
-def generate(seed: int = SEED) -> list[Case]:
-    maker = _Maker(random.Random(seed))  # noqa: S311  (repeatable on purpose)
+def generate(which: Round = ROUND_2) -> list[Case]:
+    used = Used.by(generate(which.after)) if which.after else Used()
+    maker = _Maker(which, used)
     cases: list[Case] = []
     for situation, (learn, held_out) in MIX.items():
         splits = [Split.LEARN] * learn + [Split.HELD_OUT] * held_out
@@ -176,9 +193,39 @@ def generate(seed: int = SEED) -> list[Case]:
     # Shuffled and then numbered, so that neither the order nor the number says anything.
     maker.rng.shuffle(cases)
     return [
-        Case(**{**case.__dict__, "case_id": f"case-{n:02d}"})
+        Case(**{**case.__dict__, "case_id": f"{which.prefix}{n:02d}"})
         for n, case in enumerate(cases, start=1)
     ]
+
+
+@dataclass(frozen=True)
+class Used:
+    """The values of a round, by kind."""
+
+    amounts: frozenset[int] = frozenset()
+    codes: frozenset[str] = frozenset()
+    days: frozenset[date] = frozenset()
+    gaps: frozenset[int] = frozenset()
+
+    @classmethod
+    def by(cls, cases: Sequence[Case]) -> Used:
+        amounts: set[int] = set()
+        codes: set[str] = set()
+        days: set[date] = set()
+        for case in cases:
+            days |= {p.issued_on for p in case.papers}
+            for fields in (case.draft.fields, case.answers, *(p.fields for p in case.papers)):
+                for name, value in fields.items():
+                    if name in (FieldName.CLAIM_AMOUNT, FieldName.PASSBOOK_BALANCE):
+                        assert isinstance(value, int)  # noqa: S101
+                        amounts.add(value)
+                    elif name is FieldName.EXAM_CODE:
+                        codes.add(str(value).removeprefix("SIM-"))
+                    elif isinstance(value, list):
+                        codes |= {p.employer_code.removeprefix("EMP-") for p in value}
+                        days |= {d for p in value for d in (p.start, p.end)}
+        gaps = {truth.longest_break(c.draft) for c in cases}
+        return cls(frozenset(amounts), frozenset(codes), frozenset(days), frozenset(gaps))
 
 
 def digest(cases: Sequence[Case]) -> str:
@@ -212,16 +259,20 @@ class _Maker:
     """Draws every name, amount, employer, service date and gap length once, so that no two cases
     share one."""
 
-    def __init__(self, rng: random.Random) -> None:
-        self.rng = rng
-        self.names = rng.sample(sorted(truth.GIVEN), len(truth.GIVEN))
-        self.amounts = rng.sample(range(21_003, 480_000, 7), 200)
-        self.short_gaps = rng.sample(range(12, 59), 20)
-        self.long_gaps = rng.sample(range(62, 300), 60)
+    def __init__(self, which: Round, used: Used) -> None:
+        self.rng = rng = random.Random(which.seed)  # noqa: S311  (repeatable on purpose)
+        self.family = which.family
+        self.avoid = used.days
+        self.names = rng.sample(sorted(which.given), len(which.given))
+        self.amounts = rng.sample(
+            [a for a in range(21_003, 480_000, 7) if a not in used.amounts], 200
+        )
+        self.short_gaps = rng.sample([g for g in range(12, 59) if g not in used.gaps], 20)
+        self.long_gaps = rng.sample([g for g in range(62, 300) if g not in used.gaps], 60)
         syllables = [a + b for a in "BDGKLMNPRSTV" for b in "AEIOU"]
         codes = {"".join(rng.sample(syllables, 3)) for _ in range(300)}
-        self.employers = rng.sample(sorted(codes), 220)
-        self.used_days: set[date] = set()
+        self.employers = rng.sample(sorted(codes - used.codes), 220)
+        self.used_days: set[date] = set(used.days)
 
     def make(self, situation: Situation, split: Split, n: int) -> Case:
         make = self._pf if situation.name.startswith("PF") else self._exam
@@ -231,7 +282,7 @@ class _Maker:
         s, rng = Situation, self.rng
         given = {self.names.pop()}
         first = next(iter(given))
-        family = rng.choice(truth.FAMILY)
+        family = rng.choice(self.family)
         member = holder = f"{first} {family[0]}"
         answers: dict[FieldName, FieldValue] = {}
         can_declare: set[Declaration] = set()
@@ -351,7 +402,7 @@ class _Maker:
     def _exam(self, situation: Situation, split: Split, n: int) -> Case:
         s = Situation
         given = self.names.pop()
-        name = f"{given} {self.rng.choice(truth.FAMILY)[0]}"
+        name = f"{given} {self.rng.choice(self.family)[0]}"
         new_rule = situation not in (s.EXAM_CLEAN, s.EXAM_NO_PAPER)
         old = Paper(DocKind.INCOME_CERTIFICATE, self._day(date(2025, 4, 2), date(2026, 3, 30)), {})
         new = Paper(DocKind.INCOME_CERTIFICATE, self._day(date(2026, 4, 2), date(2026, 11, 20)), {})
@@ -412,7 +463,10 @@ class _Maker:
                 ]
 
     def _day(self, first: date, last: date) -> date:
-        return first + timedelta(days=self.rng.randint(0, (last - first).days))
+        while True:
+            day = first + timedelta(days=self.rng.randint(0, (last - first).days))
+            if day not in self.avoid:
+                return day
 
     def _recent(self) -> date:
         return self._day(date(2026, 8, 1), date(2026, 11, 28))

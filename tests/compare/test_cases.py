@@ -6,25 +6,65 @@ from itertools import pairwise
 
 import pytest
 
+from theworker.agent import names
 from theworker.compare import cases, truth
 from theworker.compare.cases import MIX, Case, Situation, Split
 from theworker.compare.run import private_values
-from theworker.contracts import AddDeclaration, Declaration, FieldName, ServicePeriod, Task
+from theworker.contracts import (
+    AddDeclaration,
+    CheckResult,
+    Declaration,
+    FieldName,
+    ServicePeriod,
+    Task,
+)
 from theworker.office import draft as office
 
 ALL = cases.generate()
 LEARN = [c for c in ALL if c.split is Split.LEARN]
 HELD_OUT = [c for c in ALL if c.split is Split.HELD_OUT]
 
-# Changing the case set after seeing a result would make the result worthless. If this has to
-# change, every published result has to be run again.
-SET_DIGEST = "98e3d1386329fb10106f22b3c047b9b83e90e98ccc327688aeace07f48e79034"
+FIRST = cases.generate(cases.ROUND_1)
+
+# Changing a case set after seeing a result would make the result worthless.
+DIGEST_1 = "98e3d1386329fb10106f22b3c047b9b83e90e98ccc327688aeace07f48e79034"
+DIGEST_2 = "e8d1f36db2c0a0109abb27e8ac636f09f638991ce43b70f968ac727989012a71"
 
 
-def test_k01_the_case_set_is_the_one_that_was_fixed_in_advance() -> None:
-    assert cases.digest(ALL) == SET_DIGEST
-    assert cases.digest(cases.generate()) == SET_DIGEST
-    assert cases.digest(cases.generate(seed=1)) != SET_DIGEST
+def test_k01_the_case_sets_are_the_ones_that_were_fixed_in_advance() -> None:
+    assert cases.digest(FIRST) == DIGEST_1
+    assert cases.digest(ALL) == DIGEST_2
+    assert cases.digest(cases.generate()) == DIGEST_2
+
+
+def test_k01_round_two_repeats_no_value_of_round_one() -> None:
+    first, second = cases.Used.by(FIRST), cases.Used.by(ALL)
+    assert not first.amounts & second.amounts
+    assert not first.codes & second.codes
+    assert not first.days & second.days
+    # No gap, and the edge of the rule.
+    assert first.gaps & second.gaps == {0, truth.LONGEST_GAP_DAYS}
+    names = [{n for c in part for n in c.given_names} for part in (FIRST, ALL)]
+    assert not names[0] & names[1]
+    surnames = [{w for row in part for w in row} for part in (truth.FAMILY_1, truth.FAMILY_2)]
+    assert not surnames[0] & surnames[1]
+    ids = [{c.case_id for c in part} for part in (FIRST, ALL)]
+    assert not ids[0] & ids[1]
+
+
+def test_k01_both_rounds_have_the_same_mix() -> None:
+    mixes = [Counter((c.situation, c.split, c.wording) for c in part) for part in (FIRST, ALL)]
+    assert mixes[0] == mixes[1]
+    kinds = [
+        Counter(
+            (names.match(a, b), names.match(a, c), names.match(a, d)) for a, b, c, d in families
+        )
+        for families in (truth.FAMILY_1, truth.FAMILY_2)
+    ]
+    # The new surnames are as hard for our own matcher as the old ones were, and no harder.
+    assert kinds[0] == kinds[1]
+    for pool in (truth.GIVEN_1, truth.GIVEN_2):
+        assert {names.match(a, b) for a, b in pool.items()} == {CheckResult.PASS}
 
 
 def test_k01_sixty_cases_split_forty_and_twenty() -> None:
@@ -53,7 +93,7 @@ def test_case_numbers_do_not_give_the_split_away() -> None:
     assert changes > 15
 
 
-@pytest.mark.parametrize("case", ALL, ids=lambda c: c.case_id)
+@pytest.mark.parametrize("case", [*FIRST, *ALL], ids=lambda c: c.case_id)
 def test_labels_ground_truth_and_the_simulated_office_agree(case: Case) -> None:
     """The office's rules were coded by someone else from the same page of CONTRACTS.md."""
     found = truth.faults(case.draft)

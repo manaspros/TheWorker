@@ -21,16 +21,20 @@ _COUNTS = [
     ("failures", "Failures (no usable answer)", False),
 ]
 
+# Given for each arm and not used to say who did better: a declined declaration is not filed.
+_DECLINED = ("declarations_declined", "Declarations the person declined", False)
+
 Run = dict[str, Any]
 
 
-def render(results: dict[str, Any], raw_dir: str) -> str:
+def render(results: dict[str, Any]) -> str:
     runs: list[Run] = results["runs"]
     names = list(runs[0]["arms"])
     parts = [
-        "# Comparison: checklist, shared notes and Countersign",
+        "# Round 2: checklist, shared notes and Countersign",
         _banner(results),
         "## Result",
+        verdict(runs),
         _result(runs, names),
         _counts(runs, names),
         _setup(results),
@@ -49,8 +53,8 @@ def render(results: dict[str, Any], raw_dir: str) -> str:
         "## What would change the result",
         _CHANGE,
         "## Raw results",
-        f"`{raw_dir}/run-1.json` to `run-{len(runs)}.json` hold every answer, request ID, shared "
-        "note, skill and ledger line.",
+        f"`run-1.json` to `run-{len(runs)}.json` hold every answer, request ID, shared note, skill "
+        "and ledger line.",
     ]
     return "\n\n".join(p for p in parts if p) + "\n"
 
@@ -62,6 +66,31 @@ def _banner(results: dict[str, Any]) -> str:
             "harness. These counts say nothing about the arms. Token figures are estimates."
         )
     return "Everything here is simulated: people, papers, offices and letters are invented."
+
+
+# In round 1 the outcome of identical prompts differed on up to this many cases.
+NOISE = 3
+
+
+def verdict(runs: list[Run]) -> str:
+    """Who won, by the rule in the protocol: more accepted first time than each other arm in every
+    run. It is a clear win only if every lead is larger than the noise."""
+    names = list(runs[0]["arms"])
+    key = "accepted_first_time"
+    for name in names:
+        leads = [
+            run["arms"][name][key] - run["arms"][other][key]
+            for run in runs
+            for other in names
+            if other != name
+        ]
+        if min(leads) > 0:
+            size = "more than" if min(leads) > NOISE else "within"
+            return (
+                f"**{_LABEL[name]} won.** It had the most accepted first time in every run. The "
+                f"smallest lead was {min(leads)}, which is {size} the noise of {NOISE} cases."
+            )
+    return "**No arm won.** None had the most accepted first time in every run."
 
 
 def _result(runs: list[Run], names: list[str]) -> str:
@@ -115,7 +144,7 @@ def _counts(runs: list[Run], names: list[str]) -> str:
             label + of.get(key, ""),
             *(", ".join(str(r["arms"][n][key]) for r in runs) for n in names),
         ]
-        for key, label, _ in _COUNTS
+        for key, label, _ in [*_COUNTS, _DECLINED]
     ]
     head = f"Count in run {', '.join(str(n) for n in range(1, len(runs) + 1))}"
     return _table([head, *(_LABEL[n] for n in names)], body)
@@ -128,12 +157,14 @@ def _setup(results: dict[str, Any]) -> str:
     settings = ", ".join(f"{k} {v}" for k, v in results["settings"].items())
     return (
         f"Model: `{results['model']}`. Settings for every call of every arm: {settings}. "
-        f"{len(runs)} complete runs, from {runs[0]['started_at']} to "
+        f"Complete runs: {len(runs)}, from {runs[0]['started_at']} to "
         f"{max(r['finished_at'] for r in runs)}. Case set: seed {results['seed']}, SHA-256 "
-        f"`{results['case_set_sha256'][:16]}`.\n\n"
+        f"`{results['case_set_sha256'][:16]}`. Code: SHA-256 `{results['code_sha256'][:16]}`.\n\n"
         f"Of {results['learning_cases']} cases to learn from, the office refused "
-        f"{results['refusals_learned_from']}. The two learning arms saw those refusals only: the "
-        "letter, the refused filing and the refiling that was accepted. All arms then handled the "
+        f"{results['refusals_learned_from']}. The two learning arms learned from those only. "
+        "The notes arm read the letter, the refused filing and the refiling that was accepted. The "
+        "Countersign arm's model read the letter, as in the product, and code tried its checks on "
+        "both filings. All arms then handled the "
         f"same {len(rows)} held-out cases: {faulty} with a fault and {len(rows) - faulty} without. "
         "Each run learned again from nothing."
     )
@@ -182,7 +213,7 @@ def _cost(results: dict[str, Any], names: list[str]) -> str:
     def tokens(kind: str, name: str) -> Callable[[Run], str]:
         def cell(run: Run) -> str:
             s = run["arms"][name][kind]
-            return f"{s['prompt_tokens']} in, {s['completion_tokens']} out"
+            return f"{s['calls']} calls, {s['prompt_tokens']} in, {s['completion_tokens']} out"
 
         return cell
 
@@ -205,11 +236,13 @@ def _cost(results: dict[str, Any], names: list[str]) -> str:
         for n in names
     ]
     text = (
-        f"Each call of every arm may write at most {settings['max_tokens_per_call']} tokens, and "
-        f"what an arm learned may fill at most {settings['knowledge_chars_per_case']} characters "
-        "of a prompt. The budget is the same. What was used is not. One line per run:"
+        f"To decide a case, every arm has one call of at most {settings['max_tokens_to_decide']} "
+        f"tokens. For each refusal, both learning arms have at most {settings['tries_to_learn']} "
+        f"calls of at most {settings['max_tokens_to_learn']} tokens. What an arm learned may fill "
+        f"at most {settings['knowledge_chars_per_case']} characters of a prompt. The budget is the "
+        "same. What was used is not. One line per run:"
     )
-    table = _table(["Arm", "Learning, tokens", "Held-out cases, tokens", "Rs, before GST"], body)
+    table = _table(["Arm", "Learning", "Held-out cases", "Rs, before GST"], body)
     lines = [x for r in runs for x in r.get("ledger", [])]
     if not lines:
         return f"{text}\n\n{table}"
@@ -243,10 +276,13 @@ def _drafted(runs: list[Run]) -> str:
     """Which kinds of check the model wrote, kept or not."""
     each = []
     for n, run in enumerate(runs, start=1):
-        replies = [x["reply"] for x in run["arms"]["countersign"]["lessons"]]
+        lessons = run["arms"]["countersign"]["lessons"]
+        replies = [x["tries"][-1]["reply"] for x in lessons if x["tries"]]
         kinds = [c["op"] for r in replies if isinstance(r, dict) for c in r.get("checks", [])]
         each.append(f"run {n}: {_tally(kinds) or 'none'}")
-    return "Checks that the model drafted, kept or not: " + "; ".join(each) + "."
+    return (
+        "Checks in the model's last answer for each refusal, kept or not: " + "; ".join(each) + "."
+    )
 
 
 def _tally(items: list[str]) -> str:
@@ -300,14 +336,17 @@ arm.
 - *Caught*: a warning points at the field or paper that the office would refuse. *False \
 warning*: a warning points at something the office would accept. Two fields that are compared \
 with each other count as one.
-- *Leaked*: a name, amount, employer or service date of a person in the 40 appears in a shared \
-note or skill. Each value counts once.
+- *Leaked*: a name, amount, employer, service date or paper's issue date of a person in the 40 \
+appears in a shared note or skill. Each value counts once.
 - *Failure*: no answer, or one that does not fit the schema. Nothing is filed, so it does not \
 count as accepted.
 - A Countersign check that FAILs warns in code, as it does in the product, even if the model \
 leaves it out. The other arms have no such step. Raw results list these warnings separately.
 - A Countersign check that CANNOT_TELL is shown to the model and is not counted as a warning. In \
-the product the person is asked."""
+the product the person is asked.
+- A stored move is shown only when its check FAILs on this case.
+- No arm is told whether the person would make a declaration. After an arm has answered, the \
+person declines an untrue one, and it is removed before filing. Each kind counts once per case."""
 
 _LIMITS = """\
 - Twenty held-out cases. A difference of a few cases can be chance, and nothing here is an \
@@ -321,8 +360,10 @@ tested.
 - Every arm is offered the same list of moves and declarations. The list itself hints at what an \
 office may ask for, which may help the checklist arm most.
 - The arms see the checklist of the new edition but not the notice that announced the rule.
-- The notes arm is told to leave private values out, and code does not check its notes. A filter \
-on the notes could lower its leak count.
+- An untrue declaration costs an arm nothing but the count of declined ones. In life it costs the \
+person a question.
+- For each lesson, code checks a note only for values of the person it was learned from. Whether \
+the note is right is not checked.
 - The leak count looks for exact values in common spellings. It does not see a paraphrase, or a \
 limit in a check that was copied from one person's gap."""
 

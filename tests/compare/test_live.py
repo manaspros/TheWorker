@@ -71,10 +71,8 @@ def test_every_call_has_the_same_settings_and_the_title_stays_home(pool: db.Pool
         return chat(NOTHING)
 
     run.probe(model(pool, handler))
-    assert len(bodies) == 3
-    assert {(b["temperature"], b["reasoning_effort"], b["max_tokens"]) for b in bodies} == {
-        (0, "none", arms.MAX_TOKENS)
-    }
+    assert {(b["temperature"], b["reasoning_effort"]) for b in bodies} == {(0, "none")}
+    assert {b["max_tokens"] for b in bodies} == {arms.MAX_TOKENS, arms.LEARN_TOKENS}
     for body in bodies:
         schema = body["response_format"]["json_schema"]["schema"]
         assert "title" not in schema

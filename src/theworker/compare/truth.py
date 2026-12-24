@@ -21,8 +21,9 @@ from theworker.contracts import (
     Task,
 )
 
-# Given names, one per invented person, as spelled in Latin and in Devanagari.
-_GIVEN = """
+# Given names, one per invented person, as spelled in Latin and in Devanagari. Each round has its
+# own, and no name is in both.
+_GIVEN_1 = """
 Sunita/सुनीता Anil/अनिल Geeta/गीता Vijay/विजय Lata/लता Mohan/मोहन Rekha/रेखा Ajay/अजय
 Kavita/कविता Suresh/सुरेश Usha/उषा Dinesh/दिनेश Nisha/निशा Mahesh/महेश Pooja/पूजा Ganesh/गणेश
 Savita/सविता Rohit/रोहित Leela/लीला Naveen/नवीन Babita/बबीता Umesh/उमेश Jaya/जया Rakesh/राकेश
@@ -33,19 +34,40 @@ Girish/गिरीश Smita/स्मिता Jagdish/जगदीश Anita/�
 Shobha/शोभा Tushar/तुषार Vanita/वनिता Kishor/किशोर Malati/मालती Rajesh/राजेश Nalini/नलिनी
 Satish/सतीश Hema/हेमा Bharat/भरत Ranjana/रंजना Dilip/दिलीप
 """
-GIVEN = dict(pair.split("/") for pair in _GIVEN.split())
+_GIVEN_2 = """
+Arun/अरुण Varun/वरुण Tarun/तरुण Kiran/किरण Pravin/प्रवीण Sachin/सचिन Nitin/नितिन Vipin/विपिन
+Rupesh/रूपेश Mithun/मिथुन Sanjay/संजय Vikas/विकास Prakash/प्रकाश Subhash/सुभाष Kailash/कैलाश
+Nagesh/नागेश Jitesh/जितेश Mitesh/मितेश Bhavesh/भावेश Chetan/चेतन Ketan/केतन Rohan/रोहन
+Sohan/सोहन Madan/मदन Pavan/पवन Shivani/शिवानी Rohini/रोहिणी Mohini/मोहिनी Yamini/यामिनी
+Damini/दामिनी Kamini/कामिनी Padmini/पद्मिनी Rita/रीता Sita/सीता Shila/शीला Vina/वीणा Rina/रीना
+Mina/मीना Renu/रेणु Manju/मंजू Raju/राजू Indu/इंदु Bindu/बिंदु Madhu/मधु Sadhana/साधना
+Aradhana/आराधना Vandana/वंदना Archana/अर्चना Sulochana/सुलोचना Kalpana/कल्पना Ramila/रमिला
+Sushila/सुशीला Urmila/उर्मिला Kokila/कोकिला Nikhil/निखिल Akhil/अखिल Kapil/कपिल Vishal/विशाल
+Gopal/गोपाल Gokul/गोकुल Rahul/राहुल Mukund/मुकुंद Govind/गोविंद Milind/मिलिंद Devika/देविका
+Radhika/राधिका
+"""
+GIVEN_1 = dict(pair.split("/") for pair in _GIVEN_1.split())
+GIVEN_2 = dict(pair.split("/") for pair in _GIVEN_2.split())
+GIVEN = GIVEN_1 | GIVEN_2
 # Family names: Latin, Devanagari, then another spelling of each that the office does not take
 # for the same name unless the person declares it.
-FAMILY = [
+FAMILY_1 = [
     ("Verma", "वेर्मा", "Varma", "वर्मा"),
     ("Joshi", "जोशी", "Jossi", "जोस्सी"),
     ("Mishra", "मिश्रा", "Misra", "मिसरा"),
     ("Patil", "पाटिल", "Patel", "पटेल"),
     ("Rathod", "राठोड", "Rathore", "राठौर"),
 ]
+FAMILY_2 = [
+    ("Thakur", "ठाकुर", "Thakor", "ठाकोर"),
+    ("Gupta", "गुप्ता", "Gupte", "गुप्ते"),
+    ("Shinde", "शिंदे", "Shende", "शेंडे"),
+    ("Solanki", "सोलंकी", "Solunki", "सोलुंकी"),
+    ("Pathak", "पाठक", "Phatak", "फाटक"),
+]
 
 _LATIN = {deva: latin for latin, deva in GIVEN.items()}
-for _latin, _deva, _other, _other_deva in FAMILY:
+for _latin, _deva, _other, _other_deva in FAMILY_1 + FAMILY_2:
     _LATIN |= {_deva: _latin, _other_deva: _other}
 
 LONGEST_GAP_DAYS = 60
