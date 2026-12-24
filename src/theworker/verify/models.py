@@ -300,10 +300,12 @@ def near_the_deadline(book: Book, w: World, requests: Callable[[], int]) -> None
             clock(hours * 3600)
             time.sleep(4)
             c.need(len(calls()) == 1, f"it is recorded once, not {len(calls())} times")
+        # The approval ran out on the way, so the agent drafts the amendment again and asks again.
+        state = ravi.wait(exam["case_id"], "AWAITING_APPROVAL")["state"]
+        c.need(state == "AWAITING_APPROVAL", f"the amendment still waits for him ({state})")
+        c.need(len(calls()) == 1, f"it is recorded once, not {len(calls())} times")
         placed = requests() - rung
         c.need(placed == 0, f"no request for a call was made ({placed})")
-        state = ravi.case(exam["case_id"])["state"]
-        c.need(state == "AWAITING_APPROVAL", f"the amendment still waits for him ({state})")
         c.saw(
             f"consent stored; 60 h before {last_day:%Y-%m-%d}: nothing; 45 h before:"
             f" {said_['result']} ({said_.get('reason')}); 70 h later still 1 entry, 0 requests"

@@ -170,6 +170,8 @@ compared again. [docs/comparison.md](docs/comparison.md) has the method, every c
 - It handles only the two tasks and three demo people. Each office rule and paper is simulated.
 - The offline reader reads only PDFs with a text layer and the exact `Label: value` lines documented
   in [demo/README.md](demo/README.md). It cannot read photos of papers.
+- Sarvam does not always spell a name the same way. When a name in Hindi and in English cannot be matched
+  with certainty, the agent asks you, even if both are yours.
 - Signed checks can express only a fixed list of rule types. A rule outside it cannot be shared.
 - Nothing notifies you. Open the web app to see questions and approvals. An approval expires after
   24 hours.
