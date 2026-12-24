@@ -160,6 +160,4 @@ def _ops_url(settings: SarvamSettings) -> str:
     """The shared ledger, found the way scripts/sarvam_live.py finds it."""
     if url := settings.ops_url():
         return url
-    password = stack.shared_ops_password()
-    stack.ensure_database(stack.ADMIN_URL, stack.OPS, password)
-    return f"postgresql://{stack.OPS}:{password}@127.0.0.1:5544/{stack.OPS}"
+    return stack.shared_ledger_url()

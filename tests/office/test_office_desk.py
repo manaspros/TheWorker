@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
+
 from office.harness import Office, payload_json
 from office.payloads import exam, pf
 from theworker.common import signing
@@ -199,3 +201,25 @@ def test_every_response_is_marked_and_the_clock_moves(office: Office) -> None:
     assert missing.json()["error"]["code"] == "NOT_FOUND"
     assert datetime.fromisoformat(moved["now"]) - datetime.now(UTC) > timedelta(days=2)
     assert back.status_code == 422
+
+
+def test_an_amendment_sent_before_the_decision_still_gets_its_ack_after_it(office: Office) -> None:
+    filing = submit(office, "asha", pf(), "1")
+    with office.client("asha") as asha:
+
+        def amend(key: str) -> httpx.Response:
+            url = f"/filings/{filing}/amendments"
+            return asha.post(url, json=pf(corrected=True), headers={"Idempotency-Key": key})
+
+        first = amend("2")
+        amended = payload_json(first)["filing_id"]
+        with office.client("officer") as officer:
+            url = f"/desk/filings/{amended}/decision"
+            payload_json(officer.post(url, json=decision("Accepted.", "ACCEPTED")))
+        again = amend("2")
+        late = asha.post(
+            f"/filings/{amended}/amendments", json=pf(), headers={"Idempotency-Key": "3"}
+        )
+        assert asha.get("/sends/3").status_code == 404
+    assert (again.status_code, again.json()) == (200, first.json())
+    assert late.json()["error"]["code"] == "ALREADY_DECIDED"

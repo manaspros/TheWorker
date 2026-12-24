@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import ctypes
+import functools
+import hashlib
+import hmac
 import importlib.util
 import json
 import os
@@ -187,21 +191,61 @@ class _Child:
 # --- setup -------------------------------------------------------------------------------
 
 
-def _write_private(path: Path, data: Any) -> None:
+def _system_tool(name: str, *args: str) -> str:
+    """A Windows tool by its full path, so that nothing on PATH can stand in for it."""
+    exe = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / f"{name}.exe"
+    done = subprocess.run(  # noqa: S603
+        [str(exe), *args], capture_output=True, text=True, errors="replace", timeout=30
+    )
+    if done.returncode != 0:
+        raise StackError(f"{name} failed: {done.stderr.strip() or done.stdout.strip()}")
+    return done.stdout
+
+
+@functools.cache
+def _own_sid() -> str:
+    [row] = csv.reader(_system_tool("whoami", "/user", "/fo", "csv", "/nh").strip().splitlines())
+    return row[1]
+
+
+def _restrict(path: Path) -> None:
+    """Only the owner may read it. A file mode does that everywhere except on Windows."""
+    if sys.platform == "win32":
+        _system_tool("icacls", str(path), "/inheritance:r", "/grant:r", f"*{_own_sid()}:F")
+    else:
+        path.chmod(0o600)
+
+
+def _private_temp(path: Path, data: Any) -> Path:
+    """Restricted while still empty, so that the secrets are never readable by anyone else."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".tmp")
+    temp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    temp.unlink(missing_ok=True)
+    os.close(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    _restrict(temp)
     temp.write_text(json.dumps(data, indent=2), "utf-8")
-    temp.chmod(0o600)
-    os.replace(temp, path)
+    return temp
+
+
+def _write_private(path: Path, data: Any) -> None:
+    os.replace(_private_temp(path, data), path)
 
 
 def shared_ops_password() -> str:
     """Kept outside any one copy, so that two copies never reset each other's password."""
     path = ROOT / "var" / "ops.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with contextlib.suppress(FileExistsError), path.open("x", encoding="utf-8") as new:
-        json.dump({"password": secrets.token_urlsafe(32)}, new)
+    if not path.exists():
+        temp = _private_temp(path, {"password": secrets.token_urlsafe(32)})
+        with contextlib.suppress(FileExistsError):
+            os.link(temp, path)  # unlike a rename, never replaces what another copy just made
+        temp.unlink()
+    _restrict(path)  # one written by an earlier version may still be open to others
     return str(json.loads(path.read_text("utf-8"))["password"])
+
+
+def _spender_password(owner_password: str) -> str:
+    """Derived, so copies agree without storing more; it does not reveal the owner's."""
+    return hmac.new(owner_password.encode(), b"spend", hashlib.sha256).hexdigest()
 
 
 def _free_port() -> int:
@@ -210,13 +254,33 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _holder(port: int) -> str:
+    """Who listens on the port, as far as the system will say."""
+    try:
+        if sys.platform != "win32":
+            return ""
+        for line in _system_tool("netstat", "-ano", "-p", "tcp").splitlines():
+            cells = line.split()
+            # A listener has no far end. The state column is translated on some systems.
+            if len(cells) == 5 and cells[1].endswith(f":{port}") and cells[2] == "0.0.0.0:0":
+                pid = cells[4]
+                found = _system_tool("tasklist", "/fi", f"PID eq {pid}", "/fo", "csv", "/nh")
+                name = next(csv.reader(found.strip().splitlines()), ["a process"])[0]
+                return f" by {name} (pid {pid})"
+    except (StackError, OSError, subprocess.TimeoutExpired):
+        pass  # naming it is a courtesy; the refusal stands without it
+    return ""
+
+
 def _require_free(name: str, port: int) -> None:
     # Otherwise the health check would be answered by somebody else's process.
     with socket.socket() as s:
         try:
             s.bind(("127.0.0.1", port))
         except OSError as error:
-            raise StackError(f"port {port} for {name} is already in use") from error
+            hint = "; stop it or pass --web-port" if name == "web" else ""
+            message = f"port {port} for {name} is already in use{_holder(port)}{hint}"
+            raise StackError(message) from error
 
 
 def _admin(admin_url: str) -> psycopg.Connection[db.Row]:
@@ -231,6 +295,47 @@ def _comment(admin: psycopg.Connection[db.Row], name: str) -> db.Row | None:
     ).fetchone()
 
 
+def _ensure_role(admin: psycopg.Connection[db.Row], name: str, password: str) -> None:
+    exists = admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (name,)).fetchone()
+    verb = sql.SQL("ALTER" if exists else "CREATE")
+    admin.execute(
+        sql.SQL(
+            "{} ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD {}"
+        ).format(verb, sql.Identifier(name), sql.Literal(password))
+    )
+
+
+def _allow_spending(admin_url: str, owner_url: str, spender_url: str) -> None:
+    """The role the parts spend with: it adds and closes lines, and cannot delete one."""
+    spender = conninfo_to_dict(spender_url)
+    name, database = str(spender["user"]), str(spender["dbname"])
+    with _admin(admin_url) as admin:
+        _ensure_role(admin, name, str(spender["password"]))
+        admin.execute(
+            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                sql.Identifier(database), sql.Identifier(name)
+            )
+        )
+    with psycopg.connect(owner_url) as conn:
+        conn.execute(
+            sql.SQL("GRANT SELECT, INSERT, UPDATE ON ledger TO {}").format(sql.Identifier(name))
+        )
+
+
+def shared_ledger_url(admin_url: str = ADMIN_URL) -> str:
+    """The shared ledger for a script that spends, made here if no stack has run yet."""
+    password = shared_ops_password()
+    ensure_database(admin_url, OPS, password)
+    server = conninfo_to_dict(admin_url)
+    address = f"{server.get('host', '127.0.0.1')}:{server.get('port', '5432')}/{OPS}"
+    owner = f"postgresql://{OPS}:{password}@{address}"
+    spender = f"postgresql://{OPS}_spend:{_spender_password(password)}@{address}"
+    with psycopg.connect(owner, row_factory=dict_row) as conn:
+        db.migrate(conn, ROOT / "src" / "theworker" / "sarvam" / "schema.sql")
+    _allow_spending(admin_url, owner, spender)
+    return spender
+
+
 def ensure_database(admin_url: str, name: str, password: str) -> None:
     """A database and a role of the same name that only that role may connect to."""
     ident = sql.Identifier(name)
@@ -238,13 +343,7 @@ def ensure_database(admin_url: str, name: str, password: str) -> None:
         found = _comment(admin, name)
         if found is not None and found["comment"] != _OWNED:
             raise StackError(f"database {name} exists and was not created by this stack")
-        exists = admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (name,)).fetchone()
-        verb = sql.SQL("ALTER" if exists else "CREATE")
-        admin.execute(
-            sql.SQL(
-                "{} ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD {}"
-            ).format(verb, ident, sql.Literal(password))
-        )
+        _ensure_role(admin, name, password)
         if found is None:
             admin.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(ident, ident))
             admin.execute(
@@ -262,6 +361,8 @@ def drop_database(admin_url: str, name: str) -> None:
             return
         admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(ident))
         admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(ident))
+        spender = sql.Identifier(f"{name}_spend")
+        admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(spender))
 
 
 def _installed(module: str) -> bool:
@@ -378,6 +479,8 @@ class Stack:
             if schema.exists():
                 with psycopg.connect(url, row_factory=dict_row) as conn:
                     db.migrate(conn, schema)
+            if base == "ops":
+                _allow_spending(self.admin_url, url, self.config["ops_database_url"])
 
     def start(self, timeout: float = 90.0) -> None:
         for part in self.parts:
@@ -478,13 +581,17 @@ class Stack:
         databases = {"office": database_url("office")}
         databases |= {f"agent_{c}": database_url(f"agent_{c}") for c in CITIZENS}
         # One ledger caps all spending, so only a copy that cannot spend gets its own.
+        # `databases` holds the owner of each, for setup; the parts are handed the spender's URL.
         ops_url = self._ops_url
         if ops_url is None:
             if self.prefix and self.brain != "sarvam":
                 databases["ops"] = database_url("ops")
+                name, password = f"{self.prefix}_ops", secret("db_ops_spend")
             else:
-                databases["ops"] = f"postgresql://{OPS}:{shared_ops_password()}@{host}:{port}/{OPS}"
-            ops_url = databases["ops"]
+                owner = shared_ops_password()
+                databases["ops"] = f"postgresql://{OPS}:{owner}@{host}:{port}/{OPS}"
+                name, password = OPS, _spender_password(owner)
+            ops_url = f"postgresql://{name}_spend:{password}@{host}:{port}/{name}"
 
         office_key = signing_key("office_key")
         agents = {
@@ -758,9 +865,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("command", choices=("up", "down", "reset"))
     parser.add_argument("--no-web", action="store_true")
     parser.add_argument("--prefix", default="", help="name a private copy")
+    parser.add_argument("--web-port", type=int, help=f"default {PORTS['web']}")
     args = parser.parse_args(argv)
+    if args.web_port is not None and not 0 < args.web_port < 65536:
+        parser.error("--web-port must be between 1 and 65535")
+    ports = {} if args.web_port is None else {"web": args.web_port}
     try:
-        stack = Stack(prefix=args.prefix, web=not args.no_web, keep=True)
+        stack = Stack(prefix=args.prefix, web=not args.no_web, keep=True, ports=ports)
         if args.command == "up":
             up(stack)
         else:

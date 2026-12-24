@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -169,3 +170,47 @@ def test_down_and_a_killed_supervisor_both_end_the_whole_tree(prefix: str, how: 
         wait_for(lambda: not answers(url), 30)
     finally:
         supervisor.kill()
+
+
+def test_i02_a_part_that_spends_cannot_rewrite_what_it_spent(prefix: str) -> None:
+    copy = Stack(prefix=prefix, parts=["office"])
+    copy.setup()
+    with psycopg.connect(copy.config["ops_database_url"], autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO ledger (product, model, purpose, status, reserved_inr)"
+            " VALUES ('chat', 'm', 'TEST', 'RESERVED', 3)"
+        )
+        with pytest.raises(psycopg.errors.IntegrityConstraintViolation):
+            conn.execute("UPDATE ledger SET reserved_inr = 0 WHERE status = 'RESERVED'")
+        # Closing an open line below what was held is how every call is settled.
+        conn.execute("UPDATE ledger SET status = 'SETTLED', cost_inr = 1 WHERE status = 'RESERVED'")
+        for attempt in (
+            "UPDATE ledger SET cost_inr = 0 WHERE status = 'SETTLED'",
+            "UPDATE ledger SET status = 'RESERVED', cost_inr = NULL WHERE status = 'SETTLED'",
+            "UPDATE ledger SET cost_inr = 0 WHERE status = 'SEED'",
+        ):
+            with pytest.raises(psycopg.errors.IntegrityConstraintViolation):
+                conn.execute(attempt.encode())
+        for attempt in ("DELETE FROM ledger", "TRUNCATE ledger", "DROP TABLE ledger"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(attempt.encode())
+
+
+def test_a_taken_web_port_names_who_holds_it() -> None:
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        with pytest.raises(stacks.StackError) as refused:
+            stacks._require_free("web", port)
+    assert f"port {port} for web is already in use" in str(refused.value)
+    assert "--web-port" in str(refused.value)
+    if sys.platform == "win32":
+        assert f"(pid {os.getpid()})" in str(refused.value)
+
+
+def test_web_port_is_a_command_line_option(monkeypatch: pytest.MonkeyPatch, prefix: str) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(stacks, "up", lambda copy: seen.append(str(copy._requested_ports)))
+    assert stacks.main(["up", "--prefix", prefix, "--web-port", "3201"]) == 0
+    assert seen == ["{'web': 3201}"]

@@ -16,6 +16,19 @@ CREATE TABLE IF NOT EXISTS ledger (
     CHECK ((status = 'RESERVED') = (cost_inr IS NULL))
 );
 
+-- A line is closed once. After that nobody who spends can lower it, and the amount held
+-- while a call is open cannot be lowered at all.
+CREATE OR REPLACE FUNCTION ledger_keep() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.status <> 'RESERVED' OR NEW.reserved_inr <> OLD.reserved_inr THEN
+        RAISE EXCEPTION 'a ledger line cannot be rewritten'
+            USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER ledger_keep BEFORE UPDATE ON ledger
+    FOR EACH ROW EXECUTE FUNCTION ledger_keep();
+
 -- Rs 2.32 went on the probes in docs/research/sarvam.md before this ledger existed.
 CREATE UNIQUE INDEX IF NOT EXISTS ledger_one_seed ON ledger (status) WHERE status = 'SEED';
 INSERT INTO ledger (product, model, purpose, status, reserved_inr, cost_inr, settled_at)

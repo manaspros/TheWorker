@@ -17,6 +17,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import rfc8785
 from fastapi import APIRouter, Depends, FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -70,7 +71,7 @@ class DecisionIn(_Body):
 
 class NoticeIn(_Body):
     task: Task
-    new_edition: Annotated[str, Field(pattern=r"^\d{4}-[A-Z]$")]
+    new_edition: Annotated[str, Field(pattern=r"^[0-9]{4}-[A-Z]$")]
     text_en: Annotated[str, Field(min_length=1, max_length=5000)]
     text_hi: Annotated[str, Field(min_length=1, max_length=5000)]
     respond_by: AwareDatetime
@@ -259,7 +260,11 @@ def create_app(
         response: Response,
     ) -> Ack | Response:
         body: Any = payload if payload is not None else {}
-        payload_hash = canonical.sha256_hex(body)
+        try:
+            payload_hash = canonical.sha256_hex(body)
+        except rfc8785.CanonicalizationError:
+            # An integer beyond 2^53 has no canonical form, so nothing could be signed over it.
+            raise ApiError(422, "INVALID_REQUEST", "a number is out of range") from None
         if payload is not None:
             _refuse_pii(*(v for v in payload.fields.values() if isinstance(v, str)))
         with pool.connection() as conn:
@@ -289,8 +294,16 @@ def create_app(
                 ):
                     raise ApiError(409, "KEY_REUSED", "this key was used for something else")
             elif payload is not None:
-                if target is not None and payload.task != filing_row(conn, target)["task"]:
-                    raise ApiError(422, "WRONG_TASK", "an amendment keeps the task of its filing")
+                if target is not None:
+                    # Locked against a decision made at the same moment. Only a new send is
+                    # checked: a repeat of an earlier amendment still gets its acknowledgement.
+                    amended = filing_row(conn, target, lock=True)
+                    if amended["status"] != FilingStatus.RECEIVED:
+                        raise ApiError(409, "ALREADY_DECIDED", "a decided filing cannot change")
+                    if payload.task != amended["task"]:
+                        raise ApiError(
+                            422, "WRONG_TASK", "an amendment keeps the task of its filing"
+                        )
                 conn.execute(
                     "INSERT INTO filings (filing_id, citizen, idempotency_key, payload_hash, task,"
                     " payload, amends, received_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",

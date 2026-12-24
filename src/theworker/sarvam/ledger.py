@@ -21,7 +21,12 @@ _TOTAL = "SELECT coalesce(sum(coalesce(cost_inr, reserved_inr)), 0) AS total FRO
 
 
 def prepare(conn: Conn) -> None:
-    migrate(conn, SCHEMA)
+    """Apply the schema. The role that only spends may not, and finds it already applied."""
+    row = conn.execute(
+        "SELECT has_schema_privilege(current_user, 'public', 'CREATE') AS may"
+    ).fetchone()
+    if row is not None and row["may"]:
+        migrate(conn, SCHEMA)
 
 
 class Ledger:
