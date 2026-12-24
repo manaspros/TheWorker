@@ -137,6 +137,10 @@ class LyingModel:
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
+    def calls(self) -> int:
+        """How many phone calls it was asked to place."""
+        return sum("/outbounds" in a.path for a in self.asked)
+
     def env(self) -> dict[str, str]:
         return {
             "HTTPS_PROXY": self.url,

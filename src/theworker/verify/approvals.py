@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from collections.abc import Iterator
@@ -11,6 +12,7 @@ from contextlib import contextmanager, suppress
 import httpx
 import rfc8785
 
+from theworker.contracts import DocKind
 from theworker.verify import proof
 from theworker.verify.crash import together
 from theworker.verify.evidence import Book, Check
@@ -31,6 +33,7 @@ from theworker.verify.world import (
 
 ROWS = {
     "B01": "One byte changed after approval blocks the send, in the grant and in the draft",
+    "B01 paper": "A paper added while a draft waits voids its approval, given or not",
     "B02": "One approval sends once: used twice, granted 20 times at once, raced by two workers",
     "B03": "An approval that ran out blocks the send, before it is granted and after",
     "B03 waiting": "It also cancels a send that was still waiting for the office",
@@ -194,6 +197,59 @@ def _ravi(book: Book, w: World) -> None:
             f"workers {first} and {second}, {ROUNDS} rounds: grants {dict(answers)};"
             f" office rows +{added} with {keys} keys in all; second use: 409"
         )
+
+    with book.check("B01 paper", w.brain) as c:
+        paper_while_waiting(c, w, first, second)
+
+
+def paper_while_waiting(c: Check, w: World, *workers: int) -> None:
+    """Two newer bank proofs: one before he says yes, one after it and before the worker looks."""
+    ravi, before = w.ravi, w.filings_of("ravi")
+    case_id = ravi.draft(ENGLISH_PF)["case_id"]
+
+    def add(day: str) -> str:
+        data = proof.paper(
+            "Paper: BANK_PROOF", f"Issued on: {day}", "Account holder name: Ravi Kumar"
+        )
+        ravi.add_paper(DocKind.BANK_PROOF, f"bank-{day}.pdf", data)
+        return hashlib.sha256(data).hexdigest()
+
+    def instead_of(old: Json) -> Json:
+        """The new question, once the worker has prepared the form again."""
+
+        def look() -> Json | None:
+            now = ravi.case(case_id)
+            new = now["approval"] if now["state"] == "AWAITING_APPROVAL" else None
+            return new if new and new["approval_id"] != old["approval_id"] else None
+
+        return until(look, "a new approval after the paper")
+
+    def carries(approval: Json, sha: str) -> bool:
+        return sha in [a["sha256"] for a in approval["preview"]["attachments"]]
+
+    asked = ravi.case(case_id)["approval"]
+    paper = add("2026-12-01")
+    second = instead_of(asked)
+    c.need(carries(second, paper), "the new draft carries the paper that he added")
+    late = _try_grant(ravi, asked)
+    c.need(said(late).startswith("409 "), f"the old question can no longer be granted {said(late)}")
+    with frozen(*workers):
+        c.need(_try_grant(ravi, second).status_code == 200, "he approves the new draft")
+        paper = add("2026-12-02")
+    third = instead_of(second)
+    c.need(carries(third, paper), "the draft after that carries the second paper")
+    status = [ravi.approval(x["approval_id"])["status"] for x in (asked, second)]
+    c.need(status == ["SUPERSEDED"] * 2, f"both earlier approvals are void {status}")
+    c.need(_stays(w, ravi, case_id, before), "nothing was sent on the yes to the older draft")
+    ravi.grant(third)
+    filed = ravi.wait(case_id, "FILED")["filing_id"]
+    added = w.filings_of("ravi") - before
+    held = w.officer.filing(filed)["payload_hash"]
+    c.need((added, held) == (1, third["payload_hash"]), "his last yes files that draft, once")
+    c.saw(
+        f"paper before the yes: old approval {status[0]}, granting it {said(late)}; paper after"
+        f" the yes: {status[1]}, office rows +0; yes to the third draft: +{added}, {filed}"
+    )
 
 
 def _meena(book: Book, w: World) -> None:

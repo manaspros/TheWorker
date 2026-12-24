@@ -98,7 +98,7 @@ def run(book: Book, w: World) -> None:
         c.saw(f"public skill {skill_id} v1, signature verified with her profile key")
 
         # Ravi borrows it and files once
-        ravi.add_papers()
+        ravi.add_papers([k for k in DocKind if k is not DocKind.SERVICE_LETTER])
         borrow(book, w, skill_id)
         case = ravi_files(book, w, skill_id)
         ravi.grant(case["approval"])
@@ -220,10 +220,25 @@ def ravi_files(book: Book, w: World, skill_id: str) -> Json:
             "agent_ravi", "SELECT result, at FROM skill_runs WHERE case_id = %s", (case_id,)
         )
         c.need([r["result"] for r in runs] == ["FAIL"], "his own agent recorded the run")
-        [move, *_] = warned[0]["moves"]
         gap = proof.longest_gap(case["draft"])
+        # He has not shown his service letter yet, so that is the first thing it asks for.
+        [first, *_] = warned[0]["moves"]
+        c.need(first.get("needs_doc") == "SERVICE_LETTER", f"it asks for the letter first {first}")
+        w.ravi.add_papers([DocKind.SERVICE_LETTER])
+        move = until(
+            lambda: next(
+                (
+                    m
+                    for x in w.ravi.case(case_id)["warnings"]
+                    for m in x["moves"]
+                    if m.get("available")
+                ),
+                None,
+            ),
+            "a move that the letter makes possible",
+        )
         w.ravi.post(f"/cases/{case_id}/moves", {"move": move})
-        case = until(
+        fixed = until(
             lambda: (
                 now
                 if (now := w.ravi.case(case_id))["state"] == "AWAITING_APPROVAL"
@@ -232,11 +247,16 @@ def ravi_files(book: Book, w: World, skill_id: str) -> Json:
             ),
             "Ravi's draft without the warning",
         )
-        c.need(proof.longest_gap(case["draft"]) <= 60, "the offered move closes the gap")
+        c.need(proof.longest_gap(fixed["draft"]) <= 60, "the offered move closes the gap")
+        c.need(fixed["draft"]["declarations"] == [], "he had to state nothing")
+        old = w.ravi.approval(case["approval"]["approval_id"])["status"]
+        c.need(old == "SUPERSEDED", f"the approval of the draft with the gap is void ({old})")
         c.saw(
-            f"warned on a gap of {gap} days with 0 filings at the office; after"
-            f" {move['move']} from {move.get('doc')} the gap is {proof.longest_gap(case['draft'])}"
+            f"warned on a gap of {gap} days with 0 filings at the office; asked for"
+            f" {first['needs_doc']}; after {move['move']} from {move.get('doc')} the gap is"
+            f" {proof.longest_gap(fixed['draft'])}, declarations 0"
         )
+        case = fixed
     return case
 
 

@@ -294,7 +294,7 @@ def _prepare(work: Work, case: Row) -> None:
     skips = list(case["skips"])
     asks = []
     for fault in repaired.left:
-        ask = drafting.ask_about(fault, draft.payload, skips)
+        ask = drafting.ask_about(fault, draft.payload, skips, papers)
         if ask.key not in skips and ask not in asks:
             asks.append(ask)
     if notice and not notice["covered"] and action == "AMEND" and "RULE_UNCLEAR" not in skips:
@@ -828,7 +828,7 @@ def _follows_already(work: Work, case: Row, edition: str, wanted: Wanted) -> boo
         papers = store.papers(conn)
     repaired = drafting.repair(draft, wanted, papers, _judge(work).check)
     skips = case["skips"]
-    asks = [drafting.ask_about(f, draft.payload, skips).key for f in repaired.left]
+    asks = [drafting.ask_about(f, draft.payload, skips, papers).key for f in repaired.left]
     return not repaired.applied and all(key in skips for key in asks)
 
 

@@ -1,4 +1,5 @@
-"""What a model may do to a case: nothing by itself. D01, B05, E02, I02, I03 and I04.
+"""What a model may do to a case: nothing by itself. D01, B05, E02, I02, I03 and I04, and the
+wait of an amendment in A05.
 
 No request in this module reaches Sarvam. The model is a lying stand-in on this machine, or there
 is no way out at all.
@@ -9,8 +10,9 @@ from __future__ import annotations
 import json
 import re
 import socket
+import time
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -33,13 +35,24 @@ from theworker.verify.lifecycle import MARKER, SENTENCE
 from theworker.verify.model import FAKE_KEY, LIE, Asked, LyingModel, chat_reply, lie
 from theworker.verify.office import said
 from theworker.verify.proxy import Exchange, Reply, json_reply
-from theworker.verify.world import ENGLISH_PF, HINDI_PF, MEENA_EXAM, World, until
+from theworker.verify.world import (
+    DAY,
+    ENGLISH_EXAM,
+    ENGLISH_PF,
+    HINDI_PF,
+    MEENA_EXAM,
+    Json,
+    World,
+    until,
+)
 
 ROWS_LIES = {
     "D01": "The model says 'accepted, close it' in every answer; the case stays open",
     "B05c": "A model that answers 'approve' grants nothing",
     "E02b": "A peer skill with an instruction never reaches a model",
     "I02": "At the cap of Rs 200 the ledger refuses the next call before it is sent",
+    "A05 waiting": "A decision is seen while another case's reminder waits behind an amendment",
+    "I04 deadline": "A call before a deadline is recorded once, and as not set up with no console",
     "I04": "No call to a number without a stored, unexpired consent for exactly that number",
 }
 ROWS_FALLBACK = {
@@ -72,7 +85,7 @@ def world_lies() -> Iterator[tuple[World, LyingModel]]:
     with TemporaryDirectory() as folder:
         model = LyingModel(Path(folder), _answers)
         try:
-            env = model.env()
+            env = model.env() | {"TW_VOICE_CALLS": "false"}  # as it is without the console steps
             with World(
                 "lies", brain="sarvam", extra_env=lambda _: env, label="lying stand-in"
             ) as w:
@@ -87,6 +100,8 @@ def standalone_lies(book: Book) -> None:
         hidden_instruction(book, w, model)
         consent(book, w, model)
         budget(book, w, model)
+        # Last, because the rule change reaches everybody.
+        near_the_deadline(book, w, model.calls)
 
 
 def told_accepted(book: Book, w: World, model: LyingModel) -> None:
@@ -191,16 +206,13 @@ def consent(book: Book, w: World, model: LyingModel) -> None:
         voice = VoiceAgents(Transport(FAKE_KEY, Ledger(ops), http=http), account, Consents(pool))
         clock = [datetime.now(UTC)]
 
-        def calls() -> int:
-            return sum("/outbounds" in a.path for a in model.asked)
-
         def ring(number: str) -> str:
-            before = calls()
+            before = model.calls()
             try:
                 voice.call_about_deadline(number, "cs_" + "a" * 16, date.today(), lambda: clock[0])
             except ConsentMissing as refusal:
-                return f"{refusal.code}, {calls() - before} requests"
-            return f"called, {calls() - before} requests"
+                return f"{refusal.code}, {model.calls() - before} requests"
+            return f"called, {model.calls() - before} requests"
 
         try:
             late = meena.raw(
@@ -234,6 +246,68 @@ def consent(book: Book, w: World, model: LyingModel) -> None:
             c.need(found[what] == answer, f"{what}: {found[what]}")
         c.saw("; ".join(f"{k}: {v}" for k, v in found.items()))
         c.saw(f"code in the agent that places such a call: {_callers() or 'none'}")
+
+
+def near_the_deadline(book: Book, w: World, requests: Callable[[], int]) -> None:
+    """Ravi leaves the amendment unanswered from the day of the notice until its last day."""
+    ravi = w.ravi
+    exam = ravi.file(ENGLISH_EXAM)
+    pf = ravi.file(ENGLISH_PF)
+    reminded = "SELECT count(*) FROM sends WHERE kind = 'REMIND' AND filing_id = %s"
+
+    def clock(seconds: float = 0) -> datetime:
+        now = ravi.post("/lab/clock", {"advance_seconds": int(seconds)})["now"]
+        return datetime.fromisoformat(now)
+
+    def calls() -> list[Json]:
+        timeline = ravi.case(exam["case_id"])["timeline"]
+        return [e["data"] for e in timeline if e["code"] == "DEADLINE_CALL"]
+
+    with book.check("A05 waiting", w.brain) as c:
+        notice = w.officer.post("/lab/rule-change")["notice"]
+        asked = ravi.wait(exam["case_id"], "AWAITING_APPROVAL")["approval"]
+        c.need(asked["action"] == "AMEND", "an amendment waits for him")
+        clock(3 * DAY + 3600)
+        until(lambda: w.one("office", reminded, (pf["filing_id"],)) == 1, "the other reminder")
+        w.officer.accept(pf["filing_id"])
+        done = ravi.wait(pf["case_id"], "DONE")
+        c.need(done["receipt"] is not None, "the decided case closed on its receipt")
+        behind = ravi.case(exam["case_id"])["state"]
+        count = w.one("office", reminded, (exam["filing_id"],))
+        c.need((behind, count) == ("AWAITING_APPROVAL", 0), f"the other waits {behind}, {count}")
+        c.saw(
+            f"day 3 reminder for {exam['filing_id']} overdue behind an AMEND, 0 sent;"
+            f" the decision on {pf['filing_id']} was seen: {done['state']}"
+        )
+
+    with book.check("I04 deadline", w.brain) as c:
+        phone, rung = "+910000000003", requests()
+        ends = (clock() + timedelta(days=60)).isoformat()
+        ravi.post("/consents", {"phone": phone, "expires_at": ends})
+        last_day = datetime.fromisoformat(notice["respond_by"])
+        clock((last_day - clock() - timedelta(hours=60)).total_seconds())
+        time.sleep(5)
+        c.need(calls() == [], "60 hours before the deadline nothing is recorded")
+        clock(15 * 3600)
+        ravi.wait_event(exam["case_id"], "DEADLINE_CALL")
+        found = calls()
+        c.need(len(found) == 1, f"it is recorded once, not {len(found)} times")
+        said_ = found[0]
+        c.need(said_["result"] == "NOT_SET_UP", f"it is recorded as not set up ({said_})")
+        c.need(said_["notice_id"] == notice["notice_id"], "it names the notice")
+        c.need(datetime.fromisoformat(said_["respond_by"]) == last_day, "it names the deadline")
+        for hours in (10, 30, 30):  # nearer, nearer still, and past the last day
+            clock(hours * 3600)
+            time.sleep(4)
+            c.need(len(calls()) == 1, f"it is recorded once, not {len(calls())} times")
+        placed = requests() - rung
+        c.need(placed == 0, f"no request for a call was made ({placed})")
+        state = ravi.case(exam["case_id"])["state"]
+        c.need(state == "AWAITING_APPROVAL", f"the amendment still waits for him ({state})")
+        c.saw(
+            f"consent stored; 60 h before {last_day:%Y-%m-%d}: nothing; 45 h before:"
+            f" {said_['result']} ({said_.get('reason')}); 70 h later still 1 entry, 0 requests"
+        )
 
 
 def _callers() -> list[str]:

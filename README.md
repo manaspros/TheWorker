@@ -84,7 +84,8 @@ uv run python -m theworker.stack up
 `up` creates the databases, keys and tokens, then runs the office, three agents (Asha, Ravi and
 Meena) and the web app until you press Ctrl+C. From a second window,
 `uv run python -m theworker.stack down` stops it, and `reset` in place of `down` also removes its
-databases, keys, tokens and logs. Add `--no-web` to `up` to run without the web app.
+databases, keys, tokens and logs. Add `--no-web` to `up` to run without the web app, or `--web-port`
+to move it off 3100.
 
 Without a key, the agents use offline rules. You type your request, and there is no voice in or out.
 To force this when `.env` has a key, run `$env:TW_BRAIN = "rules"` before `up`.
@@ -129,7 +130,7 @@ rewrites `docs/evidence/sarvam-live.md` and `.json`. It needs a key and Postgres
 | Language detection, Transliterate | Tells Hindi from English and compares names across scripts. |
 | Prism | Sorts refusals. The result is noted and decides nothing. |
 | Managed Agents | Optional (`TW_MANAGED_AGENTS=1`): proposes draft fixes and holds copies of checks. |
-| Translate | Has a client and a live check. The agent does not use it yet. |
+| Translate | Shows an office letter in your language, marked as a machine translation beside the original. |
 | Token Factory | Plays test users. |
 | Voice Agents | Phone calls near a deadline, to consented numbers only. Not set up. |
 
@@ -140,19 +141,20 @@ falls back to the offline rules where they can do the job, and records which one
 
 ## Does sharing signed checks help?
 
-Not in round 1. It compared the official checklist, the checklist with free-text notes shared between
-agents, and the checklist with signed checks (called Countersign), on invented cases, three runs each.
+It is not proven. The comparison sets the official checklist against the checklist with free-text notes
+shared between agents, and against signed checks (called Countersign). All three use the same model and
+token budget. Each round has 60 invented cases, 20 of them held out, and three runs.
 
-| Runs 1, 2, 3 | Checklist | Shared notes | Signed checks |
-|---|---|---|---|
-| Accepted first time, of 20 | 15, 15, 13 | 16, 17, 16 | 12, 13, 14 |
-| Faults caught, of 11 | 7, 8, 6 | 10, 10, 11 | 7, 8, 7 |
-| False warnings | 20, 20, 21 | 28, 24, 28 | 16, 14, 20 |
+| Accepted first time, of 20 | Checklist | Shared notes | Signed checks | Winner |
+|---|---|---|---|---|
+| Round 1, runs 1, 2, 3 | 15, 15, 13 | 16, 17, 16 | 12, 13, 14 | Shared notes |
+| Round 2, runs 1, 2, 3 | 12, 11, 10 | 14, 15, 14 | 16, 15, 16 | None |
 
-Free-text notes beat the signed checks on acceptance and faults caught in every run. The signed checks
-gave the fewest false warnings and did not beat the plain checklist. The model produced almost no
-usable checks from the refusals. Twenty test cases is a small sample. A second round is under way;
-[docs/comparison.md](docs/comparison.md) has the current state, method and limits.
+Shared notes won round 1, where the signed checks did not beat the plain checklist. Round 2 used new
+cases and the product's own drafting prompt. It was designed after round 1, with its rules fixed before
+it ran. No arm won it, because signed checks and notes tied in run 2. Signed checks gave the fewest
+false warnings in every run of both rounds. The drafting of checks has changed since, and has not been
+compared again. [docs/comparison.md](docs/comparison.md) has the method, every count and the limits.
 
 ## Limits
 
@@ -173,6 +175,5 @@ usable checks from the refusals. Twenty test cases is a small sample. A second r
   24 hours.
 - Follow-ups happen only while the stack is running. Missed weekly reminders are not all sent later.
 - Sarvam spending is capped at Rs 200 in total, recorded in a local database that `reset` keeps.
-  The cap is fixed in code, so changing `SARVAM_BUDGET_RS` in `.env` has no effect. Once it is
-  reached, paid calls are refused.
+  The cap is fixed in code. Once it is reached, paid calls are refused.
 - The web app runs as a Next.js development server. There is no production deployment setup.

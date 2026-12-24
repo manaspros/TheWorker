@@ -322,7 +322,9 @@ def proposed(book: Book, w: World) -> None:
         seen = ran(meena, fourth["case_id"], ask["skill_id"])
         c.need(seen == [(1, "FAIL")], f"it runs on the 4th case {seen}")
         offered = [m for x in fourth["warnings"] for m in x["moves"]]
-        c.need(move in offered, f"it offers the change she always made {offered}")
+        c.need(
+            move | {"available": True} in offered, f"it offers the change she always made {offered}"
+        )
         c.saw(
             f"accepted {', '.join(accepted)}; proposed {ask['skill_id']} {checks[0]['op']}"
             f" {checks[0]['doc']}; on 4th case {fourth['case_id']}: {seen[0][1]}, offers the paper"

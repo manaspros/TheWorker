@@ -3,23 +3,27 @@
 from __future__ import annotations
 
 import io
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from pypdf import PdfWriter
 
 from theworker.agent import drafting, names, reading, registry, speech, steps
-from theworker.agent.drafting import Draft
+from theworker.agent.drafting import Draft, Fault, Paper
 from theworker.agent.settings import Settings
 from theworker.common.signing import Keypair
 from theworker.contracts import (
     DESK_FOR_TASK,
     AddDeclaration,
+    CheckResult,
     Declaration,
     DocKind,
     FieldName,
     FieldValue,
     FilingPayload,
+    MaxGapDays,
+    NamesMatch,
+    ServicePeriod,
     Task,
 )
 from theworker.demo.people import PEOPLE
@@ -183,3 +187,54 @@ def test_a_rebuilt_draft_keeps_a_declaration_only_for_the_same_names(name: str, 
     edit = AddDeclaration(move="ADD_DECLARATION", declaration=said[0])
     carried = drafting.carry_over(Draft(old), Draft(new), [edit], [])
     assert carried.payload.declarations == (said if kept else [])
+
+
+_JOB = ServicePeriod(employer_code="EMP-A", start=date(2020, 1, 1), end=date(2021, 1, 1))
+_GAP = MaxGapDays(
+    op="MAX_GAP_DAYS",
+    field=FieldName.SERVICE_PERIODS,
+    max_days=60,
+    waived_by=Declaration.SERVICE_GAP_EXPLAINED,
+)
+_NAMES = NamesMatch(
+    op="NAMES_MATCH",
+    field=FieldName.MEMBER_NAME,
+    other=FieldName.ACCOUNT_HOLDER_NAME,
+    waived_by=Declaration.NAME_VARIANT_SAME_PERSON,
+)
+
+
+@pytest.mark.parametrize(
+    ("check", "doc", "on_paper"),
+    [
+        (_GAP, DocKind.SERVICE_LETTER, {FieldName.SERVICE_PERIODS: [_JOB]}),
+        (_NAMES, DocKind.BANK_PROOF, {FieldName.ACCOUNT_HOLDER_NAME: "A Kumari"}),
+    ],
+)
+def test_a_statement_is_asked_for_only_after_the_paper_that_could_settle_it(
+    check: MaxGapDays | NamesMatch, doc: DocKind, on_paper: dict[FieldName, FieldValue]
+) -> None:
+    fields: dict[FieldName, FieldValue] = {
+        FieldName.MEMBER_NAME: "Asha Kumari",
+        FieldName.ACCOUNT_HOLDER_NAME: "A Kumari",
+        FieldName.SERVICE_PERIODS: [_JOB],
+    }
+    payload = FilingPayload(
+        task=Task.PF_WITHDRAWAL,
+        desk=DESK_FOR_TASK[Task.PF_WITHDRAWAL],
+        edition="2026-A",
+        fields=fields,
+        attachments=[],
+    )
+
+    def asked(declined: list[str], *papers: Paper) -> str:
+        return drafting.ask_about(Fault(check, (), CheckResult.FAIL), payload, declined, papers).key
+
+    paper, statement = f"NEED_PAPER:{doc}", f"CONFIRM_DECLARATION:{check.waived_by}"
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    assert asked([]) == paper
+    assert asked([paper]) == statement
+    assert asked([], Paper(doc, "0" * 64, None, now, {})) == paper  # nothing could be read on it
+    shown = Paper(doc, "0" * 64, None, now, on_paper)
+    assert asked([], shown) == statement  # the paper is there and says the same
+    assert asked([statement], shown) == paper

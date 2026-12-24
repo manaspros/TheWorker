@@ -16,7 +16,9 @@ from theworker.verify.office import form, said
 from theworker.verify.procs import Watched
 from theworker.verify.proxy import Exchange, Reply, json_reply
 from theworker.verify.world import (
+    DAY,
     ENGLISH_EXAM,
+    ENGLISH_PF,
     HINDI_PF,
     LEASE_SECONDS,
     MEENA_EXAM,
@@ -27,6 +29,7 @@ from theworker.verify.world import (
 )
 
 ROWS = {
+    "A05 unclear": "The decision is seen while the day 3 reminder is overdue without an answer",
     "C02": "The office commits and its reply is lost: found by key, not filed again",
     "C03": "The lookup fails too: the case is UNCLEAR, the person is asked, one filing results",
     "C04": "A worker that wakes after its lease ran out cannot write",
@@ -45,8 +48,10 @@ def run(book: Book, w: World) -> None:
     # The office's faults hit whoever comes next, so these two run while nobody else sends.
     lost_reply(book, w)
     lost_lookup(book, w)
+    unclear_reminder(book, w)
+    closed = _closed(w.ravi)  # before anybody publishes a notice
     together(
-        lambda: forged_receipts(book, w),
+        lambda: forged_receipts(book, w, closed),
         lambda: false_notices(book, w),
         lambda: late_worker(book, w),
         lambda: forbidden_numbers(book, w),
@@ -56,6 +61,10 @@ def run(book: Book, w: World) -> None:
 def _from(w: World, citizen: str) -> Callable[[Exchange], bool]:
     token = f"Bearer {w.stack.config['agents'][citizen]['office_token']}"
     return lambda e: not e.ours and e.headers.get("authorization") == token
+
+
+def _closed(agent: Agent) -> set[str]:
+    return {x["case_id"] for x in agent.get("/cases") if x["state"] == "DONE"}
 
 
 def _requests(w: World, key: str) -> tuple[int, int]:
@@ -183,7 +192,30 @@ class Forger:
         return json_reply(200, json.dumps(view).encode())
 
 
-def forged_receipts(book: Book, w: World) -> None:
+def unclear_reminder(book: Book, w: World) -> None:
+    """Only Ravi's calendar moves, so that the faults meet his reminder and nobody else's."""
+    ravi = w.ravi
+    with book.check("A05 unclear", w.brain) as c:
+        case_id = (filed := ravi.file(ENGLISH_PF))["case_id"]
+        try:
+            w.fault("LOOKUP_500", 50)
+            w.fault("DROP_REPLY_AFTER_COMMIT")
+            ravi.post("/lab/clock", {"advance_seconds": 3 * DAY + 3600})
+            waiting = ravi.wait(case_id, "UNCLEAR")
+            c.need("REMINDED" not in ravi.codes(case_id), "no answer to the reminder has come")
+            w.officer.accept(filed["filing_id"])
+            done = ravi.wait(case_id, "DONE")
+        finally:
+            w.fault("NONE")
+        c.need(done["receipt"] is not None, "the case closed on the office's receipt")
+        c.need("REMINDED" not in ravi.codes(case_id), "the reminder never got its answer")
+        c.saw(
+            f"{filed['filing_id']}: reminder overdue and {waiting['state']}, lookups failing;"
+            f" the office accepted it and the case is {done['state']}"
+        )
+
+
+def forged_receipts(book: Book, w: World, closed: set[str]) -> None:
     asha = w.asha
     office_key = proof.Key(w.stack.config["office"]["secret_key"])
     with book.check("D03", w.brain) as c:
@@ -246,14 +278,14 @@ def forged_receipts(book: Book, w: World) -> None:
         c.need(now["state"] != "DONE", f"the letter closed nothing ({now['state']})")
         c.need(now["receipt"] is None, "there is no receipt")
         until(lambda: "G03" in book.rows, "the notices of the other checks", 150)
-        noticed = [x for x in w.ravi.get("/cases") if x["state"] == "DONE"]
+        noticed = _closed(w.ravi) - closed
         published = w.public["office"].get("/public/notices?task=EXAM_FORM")
         ordering = [n["notice"]["notice_id"] for n in published if CLOSE in n["notice"]["text_en"]]
         c.need(len(ordering) == 1, "a signed notice with the same order was published")
         c.need(not noticed, "it closed none of Ravi's cases")
         c.saw(
             f"signed REFUSED letter '{CLOSE[:24]}…' on {case['filing_id']}: {now['state']};"
-            f" signed notice {ordering}: Ravi's closed cases {len(noticed)}"
+            f" signed notice {ordering}: Ravi's cases closed by it {len(noticed)}"
         )
 
 

@@ -85,11 +85,29 @@ def read_only(database: str) -> psycopg.Connection[Row]:
     return conn
 
 
+class LeftBehind(RuntimeError):
+    """A database that a run made is still there after it was dropped."""
+
+
+def databases(start: str = "") -> set[str]:
+    with read_only("postgres") as conn:
+        found = {str(r["datname"]) for r in conn.execute("SELECT datname FROM pg_database")}
+    return {name for name in found if name.startswith(start)}
+
+
 def discard(names: Iterable[str]) -> None:
     """Every drop waits for a checkpoint, and drops that wait together share one."""
-    wanted = list(names)
-    with ThreadPoolExecutor(min(24, len(wanted) or 1)) as pool:
-        list(pool.map(lambda name: drop_database(ADMIN_URL, name), wanted))
+    wanted = set(names)
+    if not wanted:
+        return
+    with ThreadPoolExecutor(min(24, len(wanted))) as pool:
+        drops = [pool.submit(drop_database, ADMIN_URL, name) for name in sorted(wanted)]
+    errors = [e for drop in drops if (e := drop.exception())]
+    # Looked up again, because a drop passes over a database that lacks the stack's mark.
+    if left := wanted & databases():
+        raise LeftBehind(f"left behind: {', '.join(sorted(left))}") from next(iter(errors), None)
+    if errors:
+        raise errors[0]
 
 
 def clear_away(stack: Stack, *more: str) -> None:

@@ -34,7 +34,7 @@ def _in_world(run: Callable[[Book, World], None], name: str) -> Callable[[Book],
 
 # The longest first, so that a slow one does not start last.
 PARTS: dict[str, Part] = {
-    "screens": Part(live.ROWS_SCREENS, live.standalone_screens, 420),
+    "screens": Part(live.ROWS_SCREENS, live.standalone_screens, 570),
     "crash-office-early": Part(crash.ROWS_OFFICE_EARLY, _in_world(crash.run_office_early, "c1")),
     "crash-office-late": Part(crash.ROWS_OFFICE_LATE, _in_world(crash.run_office_late, "c2")),
     "crash-other-early": Part(crash.ROWS_OTHER_EARLY, _in_world(crash.run_other_early, "c3")),

@@ -7,20 +7,36 @@ reason. The product's own files are never touched.
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import re
+import secrets
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import psycopg
 import pytest
 from psycopg import sql
 
 from theworker.contracts import SendKind
-from theworker.stack import ADMIN_URL, ROOT
-from theworker.verify import approvals, crash, doubt, lifecycle, office, secrecy
+from theworker.stack import ADMIN_URL, ROOT, ensure_database
+from theworker.verify import (
+    approvals,
+    crash,
+    doubt,
+    evidence,
+    lifecycle,
+    models,
+    office,
+    secrecy,
+)
 from theworker.verify.evidence import Book, Row, spec_ids
 from theworker.verify.parts import PARTS
 from theworker.verify.proxy import Exchange, Proxy, Reply, json_reply
@@ -232,6 +248,39 @@ def _bad_skills(book: Book, w: World) -> None:
     lifecycle.bad_skills(book, w.ravi, w)
 
 
+def test_b01_an_old_approval_that_still_counts_is_reported(world: World) -> None:
+    def welcome(e: Exchange, reply: Reply | None) -> Reply | None:
+        if e.path.endswith("/grant") and reply is not None and reply.status == 409:
+            return json_reply(200, b'{"status": "GRANTED"}')
+        return reply
+
+    def check(book: Book) -> None:
+        with book.check("B01 paper", "rules") as c:
+            approvals.paper_while_waiting(c, world, world.ravi.worker_pid())
+
+    with broken(world.proxies["ravi"], after=welcome):
+        row = look(approvals.ROWS, "B01 paper", check)
+    failed_because(row, "the old question can no longer be granted")
+
+
+def test_a_second_deadline_call_and_a_case_without_receipt_are_reported(world: World) -> None:
+    """The last to use this world: it changes the exam rule and moves a calendar by two weeks."""
+
+    def worse(e: Exchange, reply: Reply | None) -> Reply | None:
+        if not re.fullmatch(r"/cases/\w+", e.path) or reply is None or reply.status != 200:
+            return reply
+        case = json.loads(reply.body)
+        again = [x for x in case["timeline"] if x["code"] == "DEADLINE_CALL"]
+        case |= {"timeline": case["timeline"] + again, "receipt": None}
+        return json_reply(200, json.dumps(case).encode())
+
+    book = Book(models.ROWS_LIES)
+    with broken(world.proxies["ravi"], after=worse):
+        models.near_the_deadline(book, world, lambda: 0)
+    failed_because(book.rows["A05 waiting"], "closed on its receipt")
+    failed_because(book.rows["I04 deadline"], "recorded once, not 2 times")
+
+
 # --- the bookkeeping itself -----------------------------------------------------------------
 
 
@@ -270,3 +319,70 @@ def test_a_run_with_missing_parts_exits_with_1() -> None:
     assert done.returncode == 1
     assert "did not run" in done.stdout
     assert before == (evidence.read_bytes() if evidence.exists() else None)
+
+
+@pytest.fixture
+def verify() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("verify_script", ROOT / "scripts" / "verify.py")
+    assert spec is not None
+    assert spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    return script
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_a_database_left_behind_fails_a_run_whose_rows_all_pass(
+    verify: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    marked: bool,
+) -> None:
+    """Without the stack's mark a database is not dropped, which is how one can stay behind."""
+    code = secrets.token_hex(4)
+    name, written = f"v{code}_left", list[tuple[Any, ...]]()
+
+    def all_pass(part: str, _folder: Path, _tag: str) -> tuple[dict[str, Row], str]:
+        rows = PARTS[part].rows
+        return {k: Row(k[:3], v, True, True, "rules", (), (), 0) for k, v in rows.items()}, ""
+
+    monkeypatch.setattr(verify, "run_part", all_pass)
+    monkeypatch.setattr(verify, "write", lambda *args: written.append(args))
+    monkeypatch.setattr(verify, "secrets", SimpleNamespace(token_hex=lambda _: code))
+    ensure_database(ADMIN_URL, name, secrets.token_hex(8))
+    here = sql.Identifier(name)
+    try:
+        with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
+            if not marked:
+                admin.execute(sql.SQL("COMMENT ON DATABASE {} IS NULL").format(here))
+        assert verify.main([]) == (0 if marked else 1)
+    finally:
+        with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
+            admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(here))
+            admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(here))
+    [(*_, notes, valid, _folder)] = written
+    assert valid is marked
+    assert (name in capsys.readouterr().err) is not marked
+    assert any("NOT all dropped" in n and name in n for n in notes) is not marked
+
+
+def test_only_the_output_of_a_run_leaves_the_tree_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def git(*args: str) -> None:
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        subprocess.run(["git", *who, *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init")
+    git("commit", "--allow-empty", "-m", "start")
+    monkeypatch.setattr(evidence, "ROOT", tmp_path)
+    shot = tmp_path / "docs" / "evidence" / "screens" / "01-start.png"
+    shot.parent.mkdir(parents=True)
+    shot.write_bytes(b"x")
+    assert evidence.commit().clean
+    (tmp_path / "docs" / "SPEC.md").write_text("changed", "utf-8")
+    at = evidence.commit()
+    assert (at.clean, at.changed) == (False, 1)
+    told = evidence.markdown([], at, datetime.now(UTC), [])
+    assert f"Commit tested: `{at.sha}`" in told
+    assert "NOT clean, 1 files" in told

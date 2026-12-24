@@ -35,14 +35,23 @@ def test_a_missing_paper_is_asked_for_and_the_case_goes_on_when_it_comes(agent: 
     assert agent.case(case_id)["state"] == "AWAITING_APPROVAL"
 
 
-def test_a_gap_that_no_paper_explains_is_a_question_and_a_declaration_needs_the_person(
+def test_a_gap_is_asked_about_letter_first_and_a_declaration_needs_the_person(
     agent: Agent,
 ) -> None:
+    """The order changed on purpose: the declaration used to be the first question. Now it comes
+    only after the person says that they have no letter, so nobody is led to an untrue one."""
     agent.add_papers_of("asha", "PASSBOOK", "BANK_PROOF")
     case_id = agent.tell("Withdraw my PF")
     agent.drain()
     approve(agent, case_id)
     refuse(agent, case_id)
+    case = agent.case(case_id)
+    assert case["state"] == "NEEDS_INPUT"
+    assert case["draft"]["declarations"] == []
+    (question,) = case["questions"]
+    assert (question["code"], question["doc"]) == ("NEED_PAPER", "SERVICE_LETTER")
+    agent.answer(case_id, False)
+    agent.drain()
     case = agent.case(case_id)
     assert case["state"] == "NEEDS_INPUT"
     assert case["draft"]["declarations"] == []
@@ -57,19 +66,29 @@ def test_a_gap_that_no_paper_explains_is_a_question_and_a_declaration_needs_the_
 
 
 def test_saying_no_to_the_declaration_never_adds_it(agent: Agent) -> None:
+    """The order changed on purpose: the letter is asked for before the declaration, not after."""
     agent.add_papers_of("asha", "PASSBOOK", "BANK_PROOF")
     case_id = agent.tell("Withdraw my PF")
     agent.drain()
     approve(agent, case_id)
     refuse(agent, case_id)
+    questions = agent.case(case_id)["questions"]
+    assert [(q["code"], q["doc"]) for q in questions] == [("NEED_PAPER", "SERVICE_LETTER")]
+    agent.answer(case_id, False)
+    agent.drain()
+    questions = agent.case(case_id)["questions"]
+    assert [q["code"] for q in questions] == ["CONFIRM_DECLARATION"]
     agent.answer(case_id, False)
     agent.drain()
     case = agent.case(case_id)
     assert case["draft"]["declarations"] == []
-    assert [(q["code"], q["doc"]) for q in case["questions"]] == [("NEED_PAPER", "SERVICE_LETTER")]
+    before = case["draft"]["fields"]["service_periods"]
     agent.add_papers_of("asha", "SERVICE_LETTER")
     agent.drain()
-    assert agent.case(case_id)["approval"]["action"] == "REFILE"
+    case = agent.case(case_id)
+    assert case["approval"]["action"] == "REFILE"
+    assert case["draft"]["declarations"] == []
+    assert case["draft"]["fields"]["service_periods"] != before  # the letter still counts
 
 
 def test_cancel_stops_everything(agent: Agent) -> None:

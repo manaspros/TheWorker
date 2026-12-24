@@ -338,18 +338,20 @@ def repair(
     return Repair(draft, applied, left)
 
 
-def ask_about(fault: Fault, payload: FilingPayload, declined: Iterable[str]) -> Ask:
+def ask_about(
+    fault: Fault, payload: FilingPayload, declined: Iterable[str], papers: Sequence[Paper]
+) -> Ask:
     """The one question that could settle a fault the papers do not. Never a guess."""
-    check, refused = fault.check, set(declined)
+    check = fault.check
     match check:
-        case MaxGapDays() | NamesMatch():
-            if check.waived_by is not None and not _missing(check, payload):
-                ask = Ask("CONFIRM_DECLARATION", declaration=check.waived_by)
-                if ask.key not in refused:
-                    return ask
-            if isinstance(check, MaxGapDays):
-                return Ask("NEED_PAPER", doc=DocKind.SERVICE_LETTER)
-            return Ask("NEED_PAPER", doc=_HOME[check.other])
+        case MaxGapDays():
+            return _paper_or_statement(
+                check, check.field, DocKind.SERVICE_LETTER, payload, declined, papers
+            )
+        case NamesMatch():
+            return _paper_or_statement(
+                check, check.other, _HOME[check.other], payload, declined, papers
+            )
         case AtMostField() | FieldPresent():
             return Ask("NEED_FIELD", field=check.field)
         case DocAttached() | DocMaxAgeDays() | DocIssuedOnOrAfter():
@@ -359,6 +361,26 @@ def ask_about(fault: Fault, payload: FilingPayload, declined: Iterable[str]) -> 
             return Ask("NEED_PAPER", doc=check.doc)
         case _:
             return Ask("NEED_PAPER", doc=DocKind.SERVICE_LETTER)
+
+
+def _paper_or_statement(
+    check: MaxGapDays | NamesMatch,
+    name: FieldName,
+    doc: DocKind,
+    payload: FilingPayload,
+    declined: Iterable[str],
+    papers: Sequence[Paper],
+) -> Ask:
+    """Nobody should state something that a paper they have not shown yet could correct. A paper
+    that is there and settles nothing is asked for again only after a no to the statement."""
+    paper = Ask("NEED_PAPER", doc=doc)
+    if check.waived_by is None or _missing(check, payload):
+        return paper
+    statement = Ask("CONFIRM_DECLARATION", declaration=check.waived_by)
+    shown = _field_on(choose_paper(papers, doc, payload.fields.get(FieldName.EXAM_CODE)), name)
+    order = (paper, statement) if shown is None else (statement, paper)
+    refused = set(declined)
+    return next((ask for ask in order if ask.key not in refused), paper)
 
 
 def _missing(check: MaxGapDays | NamesMatch, payload: FilingPayload) -> bool:

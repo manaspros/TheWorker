@@ -172,13 +172,14 @@ def markdown(rows: Sequence[Row], at: Commit, began: datetime, notes: Sequence[s
     failed = [r for r in rows if not r.passed]
     missing = [r for r in rows if not r.ran]
     tree = "clean" if at.clean else f"NOT clean, {at.changed} files differ from the commit"
+    tree += "; docs/evidence/ is the output of runs and is not counted"
     lines = [
         "# Verification evidence",
         "",
         "Everything here ran against simulated offices, invented people and invented papers.",
         "",
         f"- Run started: {began.isoformat(timespec='seconds')}",
-        f"- Commit: `{at.sha}` (tree {tree})",
+        f"- Commit tested: `{at.sha}` (tree {tree})",
         f"- Result: {len(rows) - len(failed)} rows passed, {len(failed) - len(missing)} failed,"
         f" {len(missing)} did not run (counted as FAIL)",
         *(f"- {n}" for n in notes),

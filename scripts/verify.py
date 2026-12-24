@@ -3,7 +3,8 @@
     uv run python scripts/verify.py [--only story,doubt] [--jobs 5]
 
 Every part starts its own private copy of the services and drives it over HTTP. A row that failed
-or did not run is a FAIL. A full run writes docs/evidence/verify.md and verify.json.
+or did not run is a FAIL, and a database that is left behind fails the run. A full run writes
+docs/evidence/verify.md and verify.json.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from theworker.verify.evidence import (
     write,
 )
 from theworker.verify.parts import PARTS
-from theworker.verify.world import TAG, discard, read_only
+from theworker.verify.world import TAG, LeftBehind, databases, discard, read_only
 
 _DOOR = threading.Lock()
 
@@ -85,16 +86,20 @@ def run_part(name: str, folder: Path, tag: str) -> tuple[dict[str, Row], str]:
     return rows, found["why"]
 
 
-def clear_databases(tag: str) -> int:
-    """Parts leave their databases to be dropped together. Only names of this run are touched."""
-    with read_only("postgres") as conn:
-        names = [
-            r["datname"]
-            for r in conn.execute("SELECT datname FROM pg_database").fetchall()
-            if r["datname"].startswith(tag)
-        ]
-    discard(names)
-    return len(names)
+def clear_databases(tag: str) -> tuple[int, str]:
+    """Parts leave their databases to be dropped together. Only names of this run are touched.
+
+    Returns how many there were, and what went wrong if any may still be there."""
+    names: set[str] = set()
+    try:
+        names = databases(tag)
+        discard(names)
+        if late := databases(tag):  # made by a process that outlived its part
+            raise LeftBehind(f"left behind: {', '.join(sorted(late))}")
+    except (psycopg.Error, LeftBehind) as error:
+        why = f": {error.__cause__}" if error.__cause__ else ""
+        return len(names), f"{type(error).__name__}: {error}{why}".strip()
+    return len(names), ""
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -112,18 +117,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     at, before = commit(), product_fingerprint()
     book = Book({k: v for p in PARTS.values() for k, v in p.rows.items()}, quiet=True)
     why: dict[str, str] = {}
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        with ThreadPoolExecutor(args.jobs) as pool:
-            jobs = {n: pool.submit(run_part, n, Path(folder), tag) for n in chosen}
-        for name, job in jobs.items():
-            found, ended = job.result()
-            book.rows |= found
-            why |= {k: ended for k in PARTS[name].rows if ended}
     try:
-        left = clear_databases(tag)
-    except psycopg.Error as error:
-        left = 0
-        print(f"databases {tag}* were not cleared: {type(error).__name__}")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            with ThreadPoolExecutor(args.jobs) as pool:
+                jobs = {n: pool.submit(run_part, n, Path(folder), tag) for n in chosen}
+            for name, job in jobs.items():
+                found, ended = job.result()
+                book.rows |= found
+                why |= {k: ended for k in PARTS[name].rows if ended}
+    finally:
+        made, untidy = clear_databases(tag)
+        if untidy:
+            print(f"DATABASES {tag}* WERE NOT ALL DROPPED. {untidy}", file=sys.stderr, flush=True)
     for name in set(PARTS) - set(chosen):
         why |= dict.fromkeys(PARTS[name].rows, "left out with --only")
 
@@ -136,8 +141,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if steady
         else "**The product's files CHANGED during the run, so it is not about one version**",
     ]
-    if left:
-        notes.append(f"{left} databases that this run made were dropped again")
+    if untidy:
+        notes.append(f"**The databases {tag}\\* of this run were NOT all dropped. {untidy}**")
+    elif made:
+        notes.append(f"{made} databases that this run made were dropped again")
     print(f"\n{table(rows)}\n")
     for note in notes:
         print(note)
@@ -146,9 +153,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.only:
         print("a partial run writes no evidence")
     else:
-        write(rows, at, began, notes, steady, ROOT / "docs" / "evidence")
+        write(rows, at, began, notes, steady and not untidy, ROOT / "docs" / "evidence")
         print("wrote docs/evidence/verify.md and verify.json")
-    return 0 if steady and passed == len(rows) else 1
+    return 0 if steady and not untidy and passed == len(rows) else 1
 
 
 if __name__ == "__main__":

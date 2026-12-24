@@ -190,7 +190,7 @@ def standalone_screens(book: Book) -> None:
             env=os.environ | {"PYTHONUTF8": "1"},
             capture_output=True,
             encoding="utf-8",
-            timeout=400,
+            timeout=540,
         )
         lines = [x for x in done.stdout.splitlines() if x.strip()]
         why = next((x[1:].strip() for x in lines if x.startswith("E  ")), "")

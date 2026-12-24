@@ -340,7 +340,7 @@ def test_j01_story_in_the_browser(stack: Stack, browser: Browser) -> None:
     expect(ravi.at("warning", '[data-result="FAIL"]').first).to_be_visible(timeout=STEP)
     ravi.shot("ravi-warned-before-filing")
     expect(ravi.at("warning", '[data-result="FAIL"]')).to_have_count(1)
-    ravi_case, problems = fix_the_gap(ravi, ravi_case)
+    fix_the_gap(ravi, ravi_case)
     ravi.shot("ravi-corrected-from-letter")
     approve(ravi, "ravi", "FILE", "ravi-approve-filing")
     ravi.go(ravi_case)
@@ -397,48 +397,30 @@ def test_j01_story_in_the_browser(stack: Stack, browser: Browser) -> None:
         ("ravi", "EXAM_FORM"): 2,  # filed, then amended for the new rule
     }
     assert not [payload["declarations"] for _, payload in held if payload["declarations"]]
-    assert not problems, problems
     assert not [e for p in (asha, ravi, desk, lab) for e in p.errors]
     assert len(shots) >= 20
 
 
-def fix_the_gap(phone: Phone, case: str) -> tuple[str, list[str]]:
+def fix_the_gap(phone: Phone, case: str) -> None:
     """Correct the dates from the service letter, which shows that Ravi had no gap.
 
-    To say "there was a break" would silence the warning too, and would be false. If the screen
-    offers no other way, that is the problem returned here. The letter then goes in by the API and
-    Ravi asks again, so that the rest of the story can still be seen.
+    Everything goes through the warning on the screen. To say "there was a break" would silence it
+    too, and would be false, so that box stays empty.
     """
-    problems = []
+    before = case_of(phone, "ravi", case)["approval"]["approval_id"]
     letter = next(p for p in PEOPLE["ravi"].papers if p.kind is DocKind.SERVICE_LETTER)
-    if phone.at("paper-file").count():
-        phone.at("paper-file").first.set_input_files(PEOPLE["ravi"].path(letter))
-        phone.click("paper-submit")
-    else:
-        problems.append("the warning gives Ravi no way to add the service letter that corrects it")
-        agent = phone.stack.config["agents"]["ravi"]
-        httpx.post(
-            f"{agent['url']}/papers",
-            headers={"Authorization": f"Bearer {agent['owner_token']}"},
-            files={"file": (letter.filename, PEOPLE["ravi"].path(letter).read_bytes())},
-            data={"kind": letter.kind.value},
-        ).raise_for_status()
-        phone.click("cancel-case")
-        phone.click("cancel-case-yes")
-        state(phone, "CANCELLED")
-        case = tell(phone, "ravi", "Please withdraw my provident fund")
-        phone.go(case)
-        answer_all(phone, "ravi")
-    from_letter = {"move": "TAKE_FIELD_FROM_DOC", "field": "service_periods"}
-    for _ in range(100):  # the agent has to read the letter and check the draft again
-        moves = [m for w in case_of(phone, "ravi", case)["warnings"] for m in w["moves"]]
-        at = [i for i, move in enumerate(moves) if from_letter.items() <= move.items()]
-        if at:
-            break
-        phone.page.wait_for_timeout(200)
-    assert at, f"the letter is on file and is not offered as a correction: {moves}"
-    expect(phone.at("apply-fix")).to_have_count(len(moves), timeout=STEP)
-    phone.at("apply-fix").nth(at[0]).click()
+    form = phone.at("warning-paper")
+    expect(form).to_have_count(1, timeout=STEP)
+    form.get_by_test_id("paper-file").set_input_files(PEOPLE["ravi"].path(letter))
+    form.get_by_test_id("paper-submit").click()
+    from_letter = phone.at("apply-fix", '[data-move="TAKE_FIELD_FROM_DOC"]')
+    expect(from_letter).to_have_count(1, timeout=STEP)  # the agent has read the letter
+    for box in phone.at("warning-statement").all():
+        expect(box).not_to_be_checked()
+    phone.shot("ravi-letter-added")
+    from_letter.click()
     expect(phone.at("warning", '[data-result="FAIL"]')).to_have_count(0, timeout=STEP)
     state(phone, "AWAITING_APPROVAL")
-    return case, problems
+    after = case_of(phone, "ravi", case)
+    assert after["approval"]["approval_id"] != before, "he is asked about the corrected form"
+    assert after["draft"]["declarations"] == []

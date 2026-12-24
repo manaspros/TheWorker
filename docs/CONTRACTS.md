@@ -62,7 +62,9 @@ Owner token:
 - `POST /tell` `{text}` or `POST /tell/voice` multipart `audio` → `{case_id, heard, lang, task, brain}`
 - `GET /cases` · `GET /cases/{id}` → `{case_id, task, state, draft: FilingPayload?, warnings: [{skill_id, version, check, result, moves}],
   field_sources: {field: doc_kind}, questions: [{question_id, code, field?, declaration?}], approval: Approval?, timeline: [{at, code, data}],
-  next_wake_at?, receipt?: SignedDecision}`. Timeline entries are codes and typed data. The web app turns them into sentences.
+  next_wake_at?, receipt?: SignedDecision,
+  letter?: {text, lang, translation?: {text, lang, by: "sarvam"}}}`. `letter` is the newest office letter; `translation` is there only when
+  the person's language differs and a model translated it, and it decides nothing. Timeline entries are codes and typed data. The web app turns them into sentences.
 - `POST /cases/{id}/answers` `{question_id, value}` · `POST /cases/{id}/moves` `{move: Move}` (the person edits the draft) ·
   `POST /cases/{id}/cancel`
 - `GET /papers` · `POST /papers` multipart `file`, `kind`
@@ -113,7 +115,7 @@ no clear answer after 3 tries → `UNCLEAR`, and the person is asked. `SKILL_REQ
 | --- | --- | --- |
 | `NEED_FIELD` | `field` | the typed value of the field. The same value again means that the person stands by it, and it is not asked again |
 | `NEED_PAPER` | `doc` | upload it with `POST /papers`; or `false`, if the office's checklist does not ask for it |
-| `CONFIRM_DECLARATION` | `declaration` | `true` or `false` |
+| `CONFIRM_DECLARATION` | `declaration` | `true` or `false`. Asked only after the paper that could settle it was given, or the person said that they do not have it |
 | `SEND_UNCLEAR` | `choices` | `LOOK_AGAIN`, `SEND_AGAIN` (same key, so never a second filing) |
 | `SEND_REJECTED`, `DENIED` | `choices` | `PREPARE_AGAIN` |
 | `REFUSAL_UNCLEAR` | `choices` | `READY`, after the person has changed the draft |
