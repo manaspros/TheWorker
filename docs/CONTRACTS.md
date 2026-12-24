@@ -19,7 +19,10 @@ psycopg does not work on Windows' default event loop.
 `uv run python -m theworker.stack up|down|reset [--no-web]` creates roles, databases, keys and tokens, applies
 migrations (`<part>/schema.sql`), then runs and supervises all processes. It restarts a worker that dies.
 Settings come from the environment: `TW_ROLE`, `TW_DATABASE_URL`, `TW_PORT`, `TW_CITIZEN`, `TW_LAB=1`,
-`TW_BRAIN=sarvam|rules`, `SARVAM_API_KEY`.
+`TW_BRAIN=sarvam|rules`, `TW_MANAGED_AGENTS=1` (off by default), `SARVAM_API_KEY`. For agents also `TW_OWNER_TOKEN`,
+`TW_SIGNING_SECRET`, `TW_OFFICE_URL`, `TW_OFFICE_TOKEN`, `TW_OFFICE_PUBLIC_KEY` (pinned), `TW_PEERS`
+(`{"asha": {"url", "public_key"}}`) and `TW_OPS_DATABASE_URL`. `TW_LOCAL` points at `local.json`, which holds
+`office.{url,tokens}` and `agents.<citizen>.{url,owner_token}`. `--prefix` starts a second, private stack.
 
 ## Office API (8100)
 
@@ -46,6 +49,7 @@ Unwritten rules the office applies and the checklist omits: a gap over 60 days b
 is refused unless `SERVICE_GAP_EXPLAINED` is declared; account and member names must match unless
 `NAME_VARIANT_SAME_PERSON` is declared; the claim may not exceed the passbook balance. Prepared exam rule change
 (`2026-A` → `2026-B`): anyone with `fee_concession` true needs an income certificate issued on or after 2026-04-01.
+The public exam checklist asks only for a photo.
 The refusal letter is prose. It carries no machine-readable reason.
 
 ## Agent API (8101 to 8103)
@@ -59,7 +63,7 @@ Owner token:
   `POST /cases/{id}/cancel`
 - `GET /papers` · `POST /papers` multipart `file`, `kind`
 - `GET /approvals` · `POST /approvals/{id}/grant` `{payload_hash}` · `POST /approvals/{id}/deny`.
-  `Approval` = `{approval_id, action, payload_hash, preview, status, expires_at, case_id?, skill_id?}` with action
+  `Approval` = `{approval_id, action, payload_hash, preview, status, expires_at, now, case_id?, skill_id?}` (`now` is the agent's own time, which the lab can move) with action
   `FILE | REFILE | AMEND | ACTIVATE_SKILL | PUBLISH_SKILL`.
 - `GET /skills` → `[{skill, status, origin: "learned"|"self_proposed"|"borrowed", evidence, claimed_evidence?, active, published, versions}]` ·
   `POST /skills/{id}/publish` → `Approval` · `/unpublish` · `/revoke` · `/rollback`

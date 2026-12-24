@@ -224,9 +224,17 @@ Stop polling on `completed`, `partially_completed`, `failed`, `rejected` or `can
 
 **Extract** form fields: `file`; `schema`, a JSON **string** with an object at the root; `mode` `basic` or `advanced`; `language` such as `hi-IN`; `output_format` `json`, `csv` or `xlsx`; `instructions` up to 8,000 characters. `config_id` can replace `schema`.
 ```python
-httpx.post(BASE + "/doc-ai/v1/job/extract", headers={"api-subscription-key": key},
-           files={"file": ("passbook.png", data, "image/png")},
-           data={"schema": json.dumps(schema), "mode": "basic", "language": "en-IN", "output_format": "json"})
+httpx.post(
+    BASE + "/doc-ai/v1/job/extract",
+    headers={"api-subscription-key": key},
+    files={"file": ("passbook.png", data, "image/png")},
+    data={
+        "schema": json.dumps(schema),
+        "mode": "basic",
+        "language": "en-IN",
+        "output_format": "json",
+    },
+)
 ```
 Seen on an invented passbook, trimmed:
 ```json
