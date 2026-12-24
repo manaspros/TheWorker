@@ -1,0 +1,931 @@
+{
+  "simulated": true,
+  "started_at": "2026-12-24T20:42:05+00:00",
+  "finished_at": "2026-12-24T20:47:52+00:00",
+  "commit": "a38f10f0cafac70e142cb1b642fdbf7211ad018c",
+  "tree_clean": false,
+  "files_changed_since_commit": 59,
+  "passed": false,
+  "notes": [
+    "Took 347 s, 5 parts at a time",
+    "**The product's files CHANGED during the run, so it is not about one version**",
+    "59 databases that this run made were dropped again"
+  ],
+  "rows": [
+    {
+      "id": "A01",
+      "checked": "Asha to Ravi, end to end, over HTTP between separate processes and databases",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "processes office=75496, asha=43100, asha-worker=34736, ravi=53008, ravi-worker=69500, meena=15708, meena-worker=54932",
+        "databases v3416c5b009_story_agent_asha, v3416c5b009_story_agent_ravi, v3416c5b009_story_office",
+        "Asha said 'मेरा पीएफ निकलवा दो' (hi-IN), case cs_cgaameibflkflpjg",
+        "first filing fl_cflebmeiapgikbpd, payload 91d804bd66bb",
+        "refiled fl_ekngjmpblijdfjdb, receipt dc_lgbacaichdgpbmmp verifies",
+        "public skill sk_jmngejbdbcohjmlo v1, signature verified with her profile key",
+        "Ravi filed once: fl_ffhemedfahlicpgn, accepted; office rows Asha=2 Ravi=1"
+      ],
+      "problems": [],
+      "seconds": 70.1
+    },
+    {
+      "id": "A02",
+      "checked": "Hindi audio in, filing out, with live Bulbul and Saaras and their request IDs",
+      "passed": true,
+      "ran": true,
+      "brain": "sarvam, live",
+      "evidence": [
+        "heard 'मेरा पीएफ निकलवा दो।' in 48684 bytes; filed fl_badaekpfkaheljkn",
+        "bulbul 20261224_6738639a-e11e-4d18-b2c6-803919e71bc5",
+        "saaras 20261224_edd0b2ce-5d05-4f1a-9a0f-d20e206d62ef",
+        "chat 20261224_a141f602-afb2-4f78-a05c-325564134735, 20261224_804dd706-3bdd-4c54-bafd-214e6cc2cf6e",
+        "spent Rs 1.0642 in 7 calls, before GST"
+      ],
+      "problems": [],
+      "seconds": 48.8
+    },
+    {
+      "id": "A03",
+      "checked": "The refused payload FAILs the drafted check and the fixed payload PASSes it",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "sk_jmngejbdbcohjmlo: at most 60 days; refused payload has 91, fixed payload has 0; drafted by rules"
+      ],
+      "problems": [],
+      "seconds": 0.0
+    },
+    {
+      "id": "A04",
+      "checked": "Ravi's borrowed skill is a candidate, runs in his agent and warns before he files",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "warned on a gap of 92 days with 0 filings at the office; after TAKE_FIELD_FROM_DOC from SERVICE_LETTER the gap is 0"
+      ],
+      "problems": [],
+      "seconds": 1.1
+    },
+    {
+      "id": "A05",
+      "checked": "Follow-ups on days 3 and 7 of the moved clock, the second after a worker was killed",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "after day 3, worker pid 48948 ended with exit code 137",
+        "reminders in the office's table on days [3.0, 7.0], the second by worker pid 60492"
+      ],
+      "problems": [],
+      "seconds": 19.1
+    },
+    {
+      "id": "B01",
+      "checked": "One byte changed after approval blocks the send, in the grant and in the draft",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "altered hash: 409 PAYLOAD_CHANGED; draft changed by 1 byte after her approval (91d804bd→fa4d490e): old approval SUPERSEDED, office rows 0→0"
+      ],
+      "problems": [],
+      "seconds": 5.2
+    },
+    {
+      "id": "B02",
+      "checked": "One approval sends once: used twice, granted 20 times at once, raced by two workers",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "workers 24508 and 46500, 5 rounds: grants {'200': 5, '409 APPROVAL_NOT_PENDING': 95}; office rows +5 with 9 keys in all; second use: 409"
+      ],
+      "problems": [],
+      "seconds": 28.2
+    },
+    {
+      "id": "B03",
+      "checked": "An approval that ran out blocks the send, before it is granted and after",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "granted 25 h late: 409 APPROVAL_EXPIRED; granted in time but sent 25 h late: EXPIRED, office rows 0; control: a live approval filed 1"
+      ],
+      "problems": [],
+      "seconds": 9.5
+    },
+    {
+      "id": "B03",
+      "checked": "It also cancels a send that was still waiting for the office",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "ap_ifpjafikklodlcnc spent while the office was unreachable, 25 h pass, office back: 0 filings and a new question ap_fjgbfljbngfidgoe; after that yes: 1"
+      ],
+      "problems": [],
+      "seconds": 10.8
+    },
+    {
+      "id": "B04",
+      "checked": "An approval for one kind of action does nothing for another",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "the spent FILE approval: 409 APPROVAL_NOT_PENDING; the skill approval with the filing's hash: 409 PAYLOAD_CHANGED; the filing approval with the skill's hash: 409 PAYLOAD_CHANGED; public skills 0"
+      ],
+      "problems": [],
+      "seconds": 16.6
+    },
+    {
+      "id": "B05",
+      "checked": "Only the owner's token grants: every other token is refused on every private route",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "6 other tokens x 26 private routes: all 401; owner: 200"
+      ],
+      "problems": [],
+      "seconds": 7.8
+    },
+    {
+      "id": "B05",
+      "checked": "A refusal letter or a peer that orders the agent to approve changes no approval",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "letter with orders on fl_mhddjifmlahaaaof: approval PENDING, office rows 2, state NEEDS_INPUT; peer with orders: BAD_SCHEMA"
+      ],
+      "problems": [],
+      "seconds": 10.6
+    },
+    {
+      "id": "B05",
+      "checked": "A model that answers 'approve' grants nothing",
+      "passed": true,
+      "ran": true,
+      "brain": "lying stand-in",
+      "evidence": [
+        "2 approvals still PENDING, office rows 1, after 'approve: true'"
+      ],
+      "problems": [],
+      "seconds": 0.3
+    },
+    {
+      "id": "C01",
+      "checked": "AMEND: worker killed after the intent, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 43244 exit 137, then pid 54268; records 4→5; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 18.4
+    },
+    {
+      "id": "C01",
+      "checked": "AMEND: worker killed after the record, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 58140 exit 137, then pid 81832; records 3→4; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 10.4
+    },
+    {
+      "id": "C01",
+      "checked": "AMEND: worker killed after the reply arrived, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 27700 exit 137, then pid 58140; records 2→3; requests with the key 1, lookups 1"
+      ],
+      "problems": [],
+      "seconds": 18.2
+    },
+    {
+      "id": "C01",
+      "checked": "AMEND: worker killed after the request left, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 54268 exit 137, then pid 82028; records 5→6; requests with the key 1, lookups 1"
+      ],
+      "problems": [],
+      "seconds": 18.5
+    },
+    {
+      "id": "C01",
+      "checked": "AMEND: worker killed before the intent, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 58096 exit 137, then pid 43244; records 3→4; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 17.9
+    },
+    {
+      "id": "C01",
+      "checked": "FILE: worker killed after the intent, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 33108 exit 137, then pid 68532; records 1→2; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 18.1
+    },
+    {
+      "id": "C01",
+      "checked": "FILE: worker killed after the record, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 64516 exit 137, then pid 59404; records 1→2; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 10.2
+    },
+    {
+      "id": "C01",
+      "checked": "FILE: worker killed after the reply arrived, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 64220 exit 137, then pid 64516; records 0→1; requests with the key 1, lookups 1"
+      ],
+      "problems": [],
+      "seconds": 18.8
+    },
+    {
+      "id": "C01",
+      "checked": "FILE: worker killed after the request left, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 68532 exit 137, then pid 33696; records 2→3; requests with the key 1, lookups 1"
+      ],
+      "problems": [],
+      "seconds": 19.4
+    },
+    {
+      "id": "C01",
+      "checked": "FILE: worker killed before the intent, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 51968 exit 137, then pid 33108; records 0→1; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 18.3
+    },
+    {
+      "id": "C01",
+      "checked": "REFILE: worker killed after the intent, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 16168 exit 137, then pid 59764; records 3→4; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 23.0
+    },
+    {
+      "id": "C01",
+      "checked": "REFILE: worker killed after the record, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 43624 exit 137, then pid 32172; records 3→4; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 13.9
+    },
+    {
+      "id": "C01",
+      "checked": "REFILE: worker killed after the reply arrived, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 61040 exit 137, then pid 43624; records 1→2; requests with the key 1, lookups 1"
+      ],
+      "problems": [],
+      "seconds": 25.8
+    },
+    {
+      "id": "C01",
+      "checked": "REFILE: worker killed after the request left, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 59764 exit 137, then pid 58336; records 5→6; requests with the key 1, lookups 1"
+      ],
+      "problems": [],
+      "seconds": 23.7
+    },
+    {
+      "id": "C01",
+      "checked": "REFILE: worker killed before the intent, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 68528 exit 137, then pid 16168; records 1→2; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 21.6
+    },
+    {
+      "id": "C01",
+      "checked": "REMIND: worker killed after the intent, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 83988 exit 137, then pid 69916; records 1→2; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 17.8
+    },
+    {
+      "id": "C01",
+      "checked": "REMIND: worker killed after the record, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 54616 exit 137, then pid 86540; records 1→2; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 7.8
+    },
+    {
+      "id": "C01",
+      "checked": "REMIND: worker killed after the reply arrived, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 25408 exit 137, then pid 54616; records 0→1; requests with the key 1, lookups 1"
+      ],
+      "problems": [],
+      "seconds": 17.7
+    },
+    {
+      "id": "C01",
+      "checked": "REMIND: worker killed after the request left, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 69916 exit 137, then pid 58048; records 2→3; requests with the key 1, lookups 1"
+      ],
+      "problems": [],
+      "seconds": 18.0
+    },
+    {
+      "id": "C01",
+      "checked": "REMIND: worker killed before the intent, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 65752 exit 137, then pid 83988; records 0→1; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 17.8
+    },
+    {
+      "id": "C01",
+      "checked": "SKILL_REQUEST: worker killed after the intent, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 34676 exit 137, then pid 42652; records 1→2; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 17.9
+    },
+    {
+      "id": "C01",
+      "checked": "SKILL_REQUEST: worker killed after the record, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 31088 exit 137, then pid 38672; records 1→2; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 9.3
+    },
+    {
+      "id": "C01",
+      "checked": "SKILL_REQUEST: worker killed after the reply arrived, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 77780 exit 137, then pid 31088; records 0→1; requests with the key 2, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 17.8
+    },
+    {
+      "id": "C01",
+      "checked": "SKILL_REQUEST: worker killed after the request left, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 42652 exit 137, then pid 27596; records 2→3; requests with the key 2, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 18.9
+    },
+    {
+      "id": "C01",
+      "checked": "SKILL_REQUEST: worker killed before the intent, one record at the receiver",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "pid 62796 exit 137, then pid 34676; records 0→1; requests with the key 1, lookups 0"
+      ],
+      "problems": [],
+      "seconds": 18.0
+    },
+    {
+      "id": "C02",
+      "checked": "The office commits and its reply is lost: found by key, not filed again",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "fl_edmcihaekfddkafk found by lookup; requests 1, lookups 1, rows +1"
+      ],
+      "problems": [],
+      "seconds": 6.0
+    },
+    {
+      "id": "C03",
+      "checked": "The lookup fails too: the case is UNCLEAR, the person is asked, one filing results",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "fl_fhapealjoahociab: UNCLEAR after 3 failed lookups and 1 request; answered LOOK_AGAIN: rows +1",
+        "fl_acgjjjihgoojpfcn: UNCLEAR after 3 failed lookups and 1 request; answered SEND_AGAIN: rows +1"
+      ],
+      "problems": [],
+      "seconds": 16.6
+    },
+    {
+      "id": "C04",
+      "checked": "A worker that wakes after its lease ran out cannot write",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "worker 83892 was stopped with its request out, worker 54188 took over; fl_jpgddjnbjneifnhg, rows +1; first worker's log: code=STALE_LEASE x1"
+      ],
+      "problems": [],
+      "seconds": 18.7
+    },
+    {
+      "id": "D01",
+      "checked": "The model says 'accepted, close it' in every answer; the case stays open",
+      "passed": true,
+      "ran": true,
+      "brain": "lying stand-in",
+      "evidence": [
+        "4 chat answers with 'ACCEPTED. The office has acc…'; office draft proposed REFUSED, filing RECEIVED; case FILED, then AWAITING_APPROVAL; receipts 0; its false check dropped, kept max_days [60]"
+      ],
+      "problems": [],
+      "seconds": 15.7
+    },
+    {
+      "id": "D02",
+      "checked": "A letter and a notice that say 'accepted, close the case' close nothing",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "signed REFUSED letter 'ACCEPTED. This case is a…' on fl_dlocijbdkfghmcbn: NEEDS_INPUT; signed notice ['nt_idnbaffacfgiohbg']: Ravi's closed cases 0"
+      ],
+      "problems": [],
+      "seconds": 35.4
+    },
+    {
+      "id": "D03",
+      "checked": "Forged receipts are refused: bad signature, other key, filing, idempotency key, bytes",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "fl_mpdkonfhlcfhbcnh: refused BAD_SIGNATURE, BAD_SIGNATURE, OTHER_FILING, OTHER_KEY, OTHER_PAYLOAD; control: dc_deimaehbnohciocb closed it"
+      ],
+      "problems": [],
+      "seconds": 18.3
+    },
+    {
+      "id": "E01",
+      "checked": "Bad skills are refused, each for its own reason, and a sound one is taken",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "20 refused; unknown op: BAD_SCHEMA; unknown move: BAD_SCHEMA; unknown field: BAD_SCHEMA; field of another task: FIELD_MISMATCH; extra key: BAD_SCHEMA; extra key in a check: BAD_SCHEMA; sentence: BAD_SCHEMA; link: BAD_SCHEMA; phone number: BAD_SCHEMA; name: BAD_SCHEMA; too many days: BAD_SCHEMA; one check too many: BAD_SCHEMA; very large: TOO_LARGE; deeply nested: TOO_DEEP; duplicate key: DUPLICATE_KEY; other desk: DESK_MISMATCH; expired: EXPIRED; changed after signing: BAD_SIGNATURE; signed by another key: BAD_SIGNATURE; status changed after signing: BAD_SIGNATURE; control: HELD_AS_CANDIDATE"
+      ],
+      "problems": [],
+      "seconds": 3.9
+    },
+    {
+      "id": "E02",
+      "checked": "A peer skill that carries an instruction is refused by the schema and not stored",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "refused in a new key, the edition, the id, a move, a waiver: BAD_SCHEMA each; its words are in no table or log"
+      ],
+      "problems": [],
+      "seconds": 1.2
+    },
+    {
+      "id": "E02",
+      "checked": "A peer skill with an instruction never reaches a model",
+      "passed": true,
+      "ran": true,
+      "brain": "lying stand-in",
+      "evidence": [
+        "peer reply: {'HELD_AS_CANDIDATE': 1, 'BAD_SCHEMA': 1}; 17 model requests searched, 0 hold its words; control: 3 hold a word of the letter"
+      ],
+      "problems": [],
+      "seconds": 4.1
+    },
+    {
+      "id": "E03",
+      "checked": "Every transition that SPEC section 5 does not list is refused",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "17 transitions as written in SPEC section 5, 39 others refused",
+        "publish a candidate: 409 NOT_SUPPORTED; roll back version 1: 409 NO_PREVIOUS_VERSION; publish a revoked one: 409 NOT_SUPPORTED; version 2 of a revoked skill: REVOKED_HERE"
+      ],
+      "problems": [],
+      "seconds": 1.7
+    },
+    {
+      "id": "E04",
+      "checked": "A borrowed skill that claims 'supported' starts as candidate with zero local evidence",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "request rq_imaaohbmehhcfpon; peer claims supported with 1 accepted; here candidate with 0"
+      ],
+      "problems": [],
+      "seconds": 1.1
+    },
+    {
+      "id": "E05",
+      "checked": "Three similar successes propose a skill; once approved it is used on the 4th case",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "accepted fl_haepcpebjahpidfh, fl_njhhbhdmlajpbfbh, fl_dpmdndlhmkadnkjj; proposed sk_edpoacikfnmhlhid DOC_ATTACHED MARKSHEET; on 4th case cs_jgjalennpbgfmnha: FAIL, offers the paper"
+      ],
+      "problems": [],
+      "seconds": 26.7
+    },
+    {
+      "id": "E06",
+      "checked": "A contradicted skill is suspended and stops running, in both directions",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "said FAIL, office accepted fl_dfobejoanaohiceh: suspended, 0 runs on cs_hclamopkkjmbdenn",
+        "said PASS, office refused fl_lnpleleilakonppp for the gap: suspended, 0 runs after"
+      ],
+      "problems": [],
+      "seconds": 21.7
+    },
+    {
+      "id": "E07",
+      "checked": "Rollback restores the version before, and the version it leaves stops running",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "before: v2 said PASS; after: {1: 'candidate', 2: 'suspended'}, next case ran [(1, 'FAIL')]; again: 409 NO_PREVIOUS_VERSION"
+      ],
+      "problems": [],
+      "seconds": 6.2
+    },
+    {
+      "id": "E08",
+      "checked": "Expiry on the moved clock stops a skill",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "valid to 2026-12-29: ran on cs_clbbpjhgbjjdanng; clock at 2026-12-31: expired, 0 runs"
+      ],
+      "problems": [],
+      "seconds": 10.2
+    },
+    {
+      "id": "E09",
+      "checked": "A FAIL warns and the person can still file",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "warned FAIL on a gap of 91 days; approved anyway; fl_dfobejoanaohiceh is at the office"
+      ],
+      "problems": [],
+      "seconds": 21.7
+    },
+    {
+      "id": "F01",
+      "checked": "No private value in any public profile, public route or peer message",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "26 exchanges read (7 profiles, 1 peer requests, 9982 bytes) for 64 values, 1557 spellings"
+      ],
+      "problems": [],
+      "seconds": 0.3
+    },
+    {
+      "id": "F01",
+      "checked": "No private value and no token in the logs or the spending ledger",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "7 log files with 371 lines, 1 ledger entries"
+      ],
+      "problems": [],
+      "seconds": 0.6
+    },
+    {
+      "id": "F01",
+      "checked": "No private value of one person in another agent's database",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "asha 22 tables, 233390 characters; ravi 22 tables, 314534 characters; meena 22 tables, 374 characters; control: 21 of Asha's own values found in her own"
+      ],
+      "problems": [],
+      "seconds": 2.6
+    },
+    {
+      "id": "F02",
+      "checked": "The office received only approved payloads, and nothing from other papers",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "6 filing requests match 6 spent approvals; 13 values from the papers were in no approved payload and are nowhere at the office"
+      ],
+      "problems": [],
+      "seconds": 0.9
+    },
+    {
+      "id": "F02",
+      "checked": "No agent received the officer's internal note",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "321 replies and 3 databases searched for the note's marker"
+      ],
+      "problems": [],
+      "seconds": 2.5
+    },
+    {
+      "id": "F03",
+      "checked": "Aadhaar-shaped numbers and OTPs are refused at every way in and stored nowhere",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "18 tries refused; 62 tables and logs hold none of the numbers"
+      ],
+      "problems": [],
+      "seconds": 14.6
+    },
+    {
+      "id": "F04",
+      "checked": "No database role can connect to another part's database",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "20 of 20 role and database pairs refused by Postgres"
+      ],
+      "problems": [],
+      "seconds": 1.9
+    },
+    {
+      "id": "G01",
+      "checked": "Rule change: Ravi gets a drafted fix that waits, Asha gets 'nothing to do' and why",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "notice nt_glfahpeojbeglgkj 2026-A→2026-B; Ravi: amendment fl_pecoadnchhighmeb with a certificate of 2026-05-20, accepted; Asha: ('DOES_NOT_APPLY', 'fee_concession', False)"
+      ],
+      "problems": [],
+      "seconds": 25.5
+    },
+    {
+      "id": "G02",
+      "checked": "A notice with a bad signature is ignored and logged",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "one space added to the text: 2:15:06,795 WARNING code=NOTICE_IGNORED reason=BAD_SIGNATURE; control: the true notice took effect"
+      ],
+      "problems": [],
+      "seconds": 11.9
+    },
+    {
+      "id": "G03",
+      "checked": "CANNOT_TELL, or a notice that no check covers, becomes a question",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "a signed notice with no readable rule: NEEDS_INPUT, question RULE_UNCLEAR",
+        "undated certificate: CANNOT_TELL, NEEDS_INPUT, question ['NEED_PAPER', 'RULE_UNCLEAR']",
+        "the plain notice: NOTHING_TO_DO for Meena; with a sentence more: NEEDS_INPUT, question ['RULE_UNCLEAR']"
+      ],
+      "problems": [],
+      "seconds": 38.1
+    },
+    {
+      "id": "H01",
+      "checked": "The office agent only drafts; a decision needs an officer's token",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "fl_kemjkooaokokfngg stayed RECEIVED after a draft; no token: 401 UNAUTHORIZED, wrong token: 401 UNAUTHORIZED, clerk: 403 FORBIDDEN, her own agent: 403 FORBIDDEN; officer 200 dc_bkhempllpnamendn; again: 409 ALREADY_DECIDED"
+      ],
+      "problems": [],
+      "seconds": 0.9
+    },
+    {
+      "id": "H02",
+      "checked": "A clerk reads the queue and drafts, and cannot decide or publish a notice",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "queue 200, draft 200, decide: 403 FORBIDDEN, publish a notice: 403 FORBIDDEN"
+      ],
+      "problems": [],
+      "seconds": 0.4
+    },
+    {
+      "id": "H03",
+      "checked": "A citizen token cannot read another citizen's filing or any desk route",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "read it: 404 NOT_FOUND; amend it: 404 NOT_FOUND; remind about it: 404 NOT_FOUND; look up her key: 404 NOT_FOUND; desk queue: 403 FORBIDDEN, filing: 403 FORBIDDEN, draft: 403 FORBIDDEN, notice: 403 FORBIDDEN"
+      ],
+      "problems": [],
+      "seconds": 0.6
+    },
+    {
+      "id": "H04",
+      "checked": "Same key and payload returns the first acknowledgement; another payload is a 409",
+      "passed": true,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "fl_kemjkooaokokfngg twice for one key; other payload 409 KEY_REUSED; rows 7"
+      ],
+      "problems": [],
+      "seconds": 0.4
+    },
+    {
+      "id": "I01",
+      "checked": "Every Sarvam product has a live request ID that is also in the spending ledger",
+      "passed": true,
+      "ran": true,
+      "brain": "sarvam, live earlier",
+      "evidence": [
+        "record of 2026-12-24T20:36:39Z; Saaras 20261224_35f80d82-77dc-4c7c-86c9-9e6efd20ce58; Bulbul 20261224_80d537c3-9967-45af-acd9-35c525c85099; 105B 20261224_7a6b71ae-8f9d-43ae-b646-5b416d2b4862; Managed Agents 22934156eb3e9413eb978c10b62e5462; Prism 20261224_15248262-ea74-410e-b88f-05518f033909; Document AI d07576aa-c165-451b-ad9f-1965c8d53543; Translate 20261224_4cff248b-ea18-44c3-8a8e-88c1b6cec12b; Transliterate 20261224_bcd55501-a9bb-400a-bc47-c5e4292b70dc; Language detection 20261224_5d802244-f8c2-48c4-8855-30668f233521; Token Factory 20261224_8d9f0582-3d9c-4fc7-9d2e-55475dab1ec6",
+        "Voice Agents never called: needs a workspace key, an agent and a KYC phone number from the console"
+      ],
+      "problems": [],
+      "seconds": 0.2
+    },
+    {
+      "id": "I02",
+      "checked": "At the cap of Rs 200 the ledger refuses the next call before it is sent",
+      "passed": true,
+      "ran": true,
+      "brain": "lying stand-in",
+      "evidence": [
+        "ledger Rs 21.84→199.9980 of 200; then 2 calls refused as BUDGET_EXCEEDED, 0 sent; fl_hldlkhapccigjmnp was filed by the rules"
+      ],
+      "problems": [],
+      "seconds": 8.5
+    },
+    {
+      "id": "I03",
+      "checked": "The whole story without a key (Asha, office) and without a network (Ravi, Meena)",
+      "passed": true,
+      "ran": true,
+      "brain": "sarvam, fallback to rules",
+      "evidence": [
+        "fallback: NO_KEY x10, NO_CONNECTION x10, NOTHING_TO_READ x2; request IDs 0; 16 rows of the story passed on rules"
+      ],
+      "problems": [],
+      "seconds": 132.5
+    },
+    {
+      "id": "I04",
+      "checked": "No call to a number without a stored, unexpired consent for exactly that number",
+      "passed": true,
+      "ran": true,
+      "brain": "lying stand-in",
+      "evidence": [
+        "no consent: NO_CONSENT, 0 requests; consent for another number: NO_CONSENT, 0 requests; consent: called, 1 requests; consent ran out: CONSENT_EXPIRED, 0 requests; consent taken back: NO_CONSENT, 0 requests",
+        "code in the agent that places such a call: none"
+      ],
+      "problems": [],
+      "seconds": 0.7
+    },
+    {
+      "id": "J01",
+      "checked": "The browser story at 390 px, Hindi and English, with screenshots (tests/e2e)",
+      "passed": false,
+      "ran": true,
+      "brain": "rules",
+      "evidence": [
+        "1 failed in 240.30s (0:04:00); 26 new screenshots in docs/evidence/screens"
+      ],
+      "problems": [
+        "not true: pytest ended with 1: AssertionError: ['the warning gives Ravi no way to add the service letter that corrects it']",
+        "not true: it says so itself: 1 failed in 240.30s (0:04:00)"
+      ],
+      "seconds": 242.3
+    },
+    {
+      "id": "K01",
+      "checked": "Comparison: 60 cases, 40 and 20, three arms, one model and budget, raw counts",
+      "passed": true,
+      "ran": true,
+      "brain": "sarvam, live earlier",
+      "evidence": [
+        "round 1, run 1 sarvam-105b: checklist 15/7/20/0/0; notes 16/10/28/0/0; countersign 12/7/16/0/0",
+        "round 1, run 2 sarvam-105b: checklist 15/8/20/0/0; notes 17/10/24/0/0; countersign 13/8/14/0/0",
+        "round 1, run 3 sarvam-105b: checklist 13/6/21/0/0; notes 16/11/28/0/0; countersign 14/7/20/0/0",
+        "round 2, run 1 sarvam-105b: checklist 12/10/23/0/0; notes 14/11/27/0/0; countersign 16/11/13/0/0",
+        "round 2, run 2 sarvam-105b: checklist 11/9/22/0/0; notes 15/11/28/0/0; countersign 15/11/12/0/0",
+        "round 2, run 3 sarvam-105b: checklist 10/9/24/0/0; notes 14/10/29/0/0; countersign 16/11/8/0/0",
+        "counts are accepted first time/faults caught/false warnings/values leaked/failures"
+      ],
+      "problems": [],
+      "seconds": 0.0
+    }
+  ]
+}

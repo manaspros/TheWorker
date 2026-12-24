@@ -16,7 +16,7 @@ from datetime import UTC, date, datetime
 from functools import lru_cache
 from typing import Any
 
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError, field_validator
 
 from theworker.agent import names, reading
 from theworker.agent.brain import (
@@ -39,7 +39,10 @@ from theworker.contracts import (
     Check,
     CheckResult,
     Declaration,
+    DocAttached,
+    DocIssuedOnOrAfter,
     DocKind,
+    DocMaxAgeDays,
     FieldName,
     FieldValue,
     FilingPayload,
@@ -49,7 +52,7 @@ from theworker.contracts import (
     Strict,
     Task,
 )
-from theworker.sarvam import datablock
+from theworker.sarvam import datablock, stated
 from theworker.sarvam.client import Sarvam, connect
 from theworker.sarvam.errors import BadInput, BadReply, SarvamError
 from theworker.sarvam.managed_agents import ManagedAgents, Mirror
@@ -58,7 +61,7 @@ from theworker.sarvam.schemas import schema_for
 from theworker.sarvam.settings import SarvamSettings
 from theworker.sarvam.tools import CaseDesk
 from theworker.skills import checks, induce
-from theworker.skills.parse import unfit_part
+from theworker.skills.parse import TASK_DOCS, unfit_part
 
 log = logging.getLogger(__name__)
 
@@ -160,14 +163,18 @@ class SarvamBrain:
         return self._answer(
             "draft_check",
             lambda s: self._draft(s, "REFUSAL_LETTER", letter, payload.task, payload),
-            lambda: self._rules.draft_check(letter, payload),
+            lambda: self._draft_by_rules(
+                lambda: self._rules.draft_check(letter, payload), letter, payload.task, payload
+            ),
         )
 
     def check_from_notice(self, text: str, task: Task) -> CheckDraft | None:
         return self._answer(
             "check_from_notice",
             lambda s: self._draft(s, "RULE_NOTICE", text, task, None),
-            lambda: self._rules.check_from_notice(text, task),
+            lambda: self._draft_by_rules(
+                lambda: self._rules.check_from_notice(text, task), text, task, None
+            ),
         )
 
     def sort_refusal(self, text: str) -> RefusalSort:
@@ -179,7 +186,7 @@ class SarvamBrain:
         if _is_devanagari(a) == _is_devanagari(b):
             # One script needs no transliteration, so the names stay at home.
             self._note("names_match", "rules", "ONE_SCRIPT")
-            return self._rules.names_match(a, b)
+            return _at_most_unsure(a, b, self._rules.names_match(a, b))
         return self._answer(
             "names_match", lambda _: self._same_name(a, b), lambda: self._rules.names_match(a, b)
         )
@@ -308,39 +315,46 @@ class SarvamBrain:
         text = reading.tidy(_outgoing(text))
 
         def accept(data: Any) -> list[Check]:
-            draft = _DraftedChecks.model_validate(data)
-            if refused is None:
-                return [_to_check(c, task, text) for c in draft.checks]
-            return _explains(draft.checks, refused, text)
+            drafted = _DraftedChecks.model_validate(data).checks
+            if refused is not None:
+                return _explains(drafted, refused, text)
+            if any(c.op == _OTHER_RULE for c in drafted):
+                return []
+            return _whole([_to_check(c, task) for c in drafted], text, task)
 
-        fields = ", ".join(sorted(TASK_FIELDS[task]))
         found = self._json(
             sarvam,
             "CHECK_FROM_LETTER" if refused is not None else "CHECK_FROM_NOTICE",
-            "Turn the rule that an office states into checks that can be run on the next filing. "
-            f"The filing is for {task.value} and has the fields {fields}. "
-            "MAX_GAP_DAYS: the longest gap the office allows between two jobs; `days` is the "
-            "limit in the rule, not the gap that this person has, and 0 if no limit is stated. "
-            "NO_OVERLAP: jobs may not overlap. "
-            "NAMES_MATCH: `field` and `other` must be the same person. "
-            "AT_MOST_FIELD: `field` may not be larger than `other`. "
-            "DOC_ATTACHED: the paper `doc` must be there. "
-            "DOC_MAX_AGE_DAYS: `doc` may be at most `days` old. "
-            "DOC_ISSUED_ON_OR_AFTER: `doc` must be issued on or after `on_or_after`. "
-            "FIELD_PRESENT: `field` must be filled in. "
-            "If a rule about a paper only holds for people with a yes in some field, put that "
-            "field in `when_true`. Use null for everything a check does not need. Give only rules "
-            "that the text states, and not what it asks this person to send as a remedy. "
-            "Give an empty list if the text states no such rule.",
+            _drafting_rules(task, letter=refused is not None),
             datablock.mark(kind, text),
-            schema_for(_DraftedChecks, all_required=True),
+            _drafting_schema(task),
             500,
             accept,
         )
-        if not found:
+        return _with_moves(found, "sarvam") if found else None
+
+    def _draft_by_rules(
+        self,
+        ask: Callable[[], CheckDraft | None],
+        text: str,
+        task: Task,
+        refused: FilingPayload | None,
+    ) -> CheckDraft | None:
+        """The written rules can miss a date or a second duty too, so they are held to the same."""
+        draft = ask()
+        if draft is None:
             return None
-        moves = {m.model_dump_json(): m for c in found for m in induce.default_moves(c)}
-        return CheckDraft(checks=found, on_fail=list(moves.values())[:5], by="sarvam")
+        text = reading.tidy(text)
+        try:
+            if refused is None:
+                found = _whole(draft.checks, text, task)
+            else:
+                dates, days = _own(refused)
+                found = stated.fitted(draft.checks, text, task, dates, days)
+                found = stated.with_every_date(found, text, dates)
+        except ValueError:
+            return None
+        return _with_moves(found, draft.by) if found else None
 
     def _read_paper(self, sarvam: Sarvam, kind: DocKind, data: bytes, mime: str) -> PaperReading:
         printed = (reading.pdf_text(data) or "") if mime == "application/pdf" else ""
@@ -452,7 +466,18 @@ def _is_devanagari(text: str) -> bool:
 
 
 def _words(name: str) -> list[str]:
-    return unicodedata.normalize("NFC", name).split()
+    return re.split(r"[\s.,]+", unicodedata.normalize("NFC", name).casefold().strip(" .,"))
+
+
+def _at_most_unsure(a: str, b: str, result: CheckResult) -> CheckResult:
+    """In one script a different spelling may be a different person: कमाल and कमल (M6)."""
+    same = sorted(_words(a)) == sorted(_words(b))
+    return result if same or result is not CheckResult.PASS else CheckResult.CANNOT_TELL
+
+
+def _match_offline(a: str, b: str) -> CheckResult:
+    result = names.match(a, b)
+    return _at_most_unsure(a, b, result) if _is_devanagari(a) == _is_devanagari(b) else result
 
 
 # --- requests ----------------------------------------------------------------------------------
@@ -510,23 +535,110 @@ def _hear(sarvam: Sarvam, audio: bytes) -> Heard:
 # --- letters and notices -----------------------------------------------------------------------
 
 
-class _DraftedCheck(Strict):
-    """One flat shape, because models fill it more reliably than a choice between eight."""
+_OTHER_RULE = "OTHER_RULE"
 
-    op: str = Field(
-        json_schema_extra={
-            "enum": [
-                *("MAX_GAP_DAYS", "NO_OVERLAP", "NAMES_MATCH", "FIELD_PRESENT", "AT_MOST_FIELD"),
-                *("DOC_ATTACHED", "DOC_MAX_AGE_DAYS", "DOC_ISSUED_ON_OR_AFTER"),
-            ]
+_PAPERS = {
+    DocKind.PASSBOOK: "PF passbook, पासबुक",
+    DocKind.SERVICE_LETTER: "letter from an employer with the dates of a job, सेवा पत्र",
+    DocKind.BANK_PROOF: "proof that the bank account is the person's, बैंक खाते का प्रमाण",
+    DocKind.PHOTO: "photograph, फ़ोटो",
+    DocKind.MARKSHEET: "mark sheet, अंक पत्र",
+    DocKind.INCOME_CERTIFICATE: "income certificate, आय प्रमाण पत्र",
+}
+
+
+def _drafting_schema(task: Task) -> dict[str, Any]:
+    """One shape for each op, with only the keys that it has. In one flat shape for all of them the
+    model wrote a cut-off date next to an op that has none, and the date was lost."""
+    docs = {"doc": {"type": "string", "enum": sorted(TASK_DOCS[task])}}
+    fields = {"field": {"type": "string", "enum": sorted(TASK_FIELDS[task])}}
+    keys: dict[str, dict[str, Any]] = {
+        "NAMES_MATCH": {},
+        "DOC_ISSUED_ON_OR_AFTER": {
+            **docs,
+            "on_or_after": {"type": "string", "description": "YYYY-MM-DD"},
+        },
+        "DOC_MAX_AGE_DAYS": {**docs, "days": {"type": "integer"}},
+        "DOC_ATTACHED": docs,
+        "FIELD_PRESENT": fields,
+        _OTHER_RULE: {},
+    }
+    if task is Task.PF_WITHDRAWAL:
+        days = {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+        keys = {"MAX_GAP_DAYS": {"days": days}, "NO_OVERLAP": {}, "AT_MOST_FIELD": {}, **keys}
+    shapes = [
+        {
+            "type": "object",
+            "properties": {"op": {"type": "string", "enum": [op]}, **own},
+            "required": ["op", *own],
+            "additionalProperties": False,
         }
+        for op, own in keys.items()
+    ]
+    checks_ = {"type": "array", "maxItems": 5, "items": {"anyOf": shapes}}
+    return {
+        "type": "object",
+        "properties": {"checks": checks_},
+        "required": ["checks"],
+        "additionalProperties": False,
+    }
+
+
+def _drafting_rules(task: Task, *, letter: bool) -> str:
+    papers = "; ".join(f"{d.value} ({_PAPERS[d]})" for d in sorted(TASK_DOCS[task]))
+    jobs = (
+        "MAX_GAP_DAYS: the longest gap without a job between two employers that the office lets "
+        "pass, in `days`. A letter often says how long this person's own gap is: that is not "
+        "the limit. Use null if no limit is stated. "
+        "NO_OVERLAP: two jobs at the same time. "
+        "AT_MOST_FIELD: more money is claimed than there is in the account. "
     )
-    field: FieldName | None
-    other: FieldName | None
-    doc: DocKind | None
-    days: int | None
-    on_or_after: date | None
-    when_true: FieldName | None
+    names_ = (
+        "the member and the holder of the bank account"
+        if task is Task.PF_WITHDRAWAL
+        else "the candidate and the mark sheet"
+    )
+    found = (
+        "An office refused a filing, and this is its letter. Say what was wrong with the filing, "
+        "as checks that can be run on other filings before they are sent. Give the reason for the "
+        "refusal and not what the letter asks for as a repair. Most letters have one reason. "
+        if letter
+        else "An office tells everyone about a rule. Turn all that it asks for into checks. "
+        "Give one check for each thing that somebody has to do. Leave out sentences that say for "
+        "whom nothing changes. "
+    )
+    return (
+        f"{found}The kinds of check are: "
+        f"{jobs if task is Task.PF_WITHDRAWAL else ''}"
+        f"NAMES_MATCH: the names of {names_} are different. "
+        "DOC_ISSUED_ON_OR_AFTER: a paper must be issued on or after a date that the text states. "
+        "Use it whenever there is such a date, also if the paper was not there at all. "
+        "DOC_MAX_AGE_DAYS: a paper may be at most so many days old. "
+        "DOC_ATTACHED: a paper was missing or must be there, and no date or age is stated for it. "
+        "FIELD_PRESENT: a detail on the form was left empty. "
+        f"{_OTHER_RULE}: anything else that is asked for, such as a signature, a payment, a "
+        "copy, or how a paper must look. "
+        f"The papers are: {papers}. "
+        "Give an empty list if the text asks for nothing and refuses nothing."
+    )
+
+
+class _DraftedCheck(Strict):
+    """Any op, with the keys that some other op has left empty."""
+
+    op: str
+    field: FieldName | None = None
+    other: FieldName | None = None
+    doc: DocKind | None = None
+    days: int | None = None
+    on_or_after: date | None = None
+    when_true: FieldName | None = None
+
+    @field_validator("on_or_after", mode="before")
+    @classmethod
+    def _any_spelling(cls, value: Any) -> Any:
+        """The model sometimes copies "15 July 2026" as the letter has it."""
+        return (stated.one_date(value) or value) if isinstance(value, str) else value
 
 
 class _DraftedChecks(Strict):
@@ -535,51 +647,82 @@ class _DraftedChecks(Strict):
 
 _CHECK: TypeAdapter[Check] = TypeAdapter(Check)
 
+# In one order, so that the default move asks about the paper's name and never about the person's
+# own, whichever way round the letter puts them.
+_NAME_PAIR = {
+    Task.PF_WITHDRAWAL: (FieldName.MEMBER_NAME, FieldName.ACCOUNT_HOLDER_NAME),
+    Task.EXAM_FORM: (FieldName.CANDIDATE_NAME, FieldName.MARKSHEET_NAME),
+}
 
-def _to_check(drafted: _DraftedCheck, task: Task, text: str) -> Check:
-    """The contract's type, with only the parts that the op has."""
+
+def _to_check(drafted: _DraftedCheck, task: Task) -> Check:
+    """The contract's type, with only the parts that the op has. Where a task has one possible
+    pair of fields, code names it. `when_true` is read from the text later, in `stated`."""
     parts: dict[str, Any] = {"op": drafted.op}
     match drafted.op:
         case "MAX_GAP_DAYS":
             parts |= {
                 "field": FieldName.SERVICE_PERIODS,
-                "max_days": drafted.days,
+                "max_days": drafted.days or 0,
                 "waived_by": Declaration.SERVICE_GAP_EXPLAINED,
             }
         case "NO_OVERLAP":
             parts |= {"field": FieldName.SERVICE_PERIODS}
         case "NAMES_MATCH":
+            field, other = _NAME_PAIR[task]
             parts |= {
-                "field": drafted.field,
-                "other": drafted.other,
+                "field": field,
+                "other": other,
                 "waived_by": Declaration.NAME_VARIANT_SAME_PERSON,
             }
         case "FIELD_PRESENT":
             parts |= {"field": drafted.field}
         case "AT_MOST_FIELD":
-            parts |= {"field": drafted.field, "other": drafted.other}
+            parts |= {"field": FieldName.CLAIM_AMOUNT, "other": FieldName.PASSBOOK_BALANCE}
         case "DOC_ATTACHED":
-            parts |= {"doc": drafted.doc, "when_true": drafted.when_true}
+            parts |= {"doc": drafted.doc}
         case "DOC_MAX_AGE_DAYS":
-            parts |= {
-                "doc": drafted.doc,
-                "max_days": drafted.days,
-                "when_true": drafted.when_true,
-            }
+            parts |= {"doc": drafted.doc, "max_days": drafted.days}
         case "DOC_ISSUED_ON_OR_AFTER":
-            parts |= {
-                "doc": drafted.doc,
-                "on_or_after": drafted.on_or_after,
-                "when_true": drafted.when_true,
-            }
+            parts |= {"doc": drafted.doc, "on_or_after": drafted.on_or_after}
     check = _CHECK.validate_python(parts)
     if misfit := unfit_part(check, task):
         raise ValueError(f"{check.op} does not fit this task: {misfit.value}")
-    if drafted.days and "max_days" in parts and not _has_number(drafted.days, text):
-        raise ValueError(f"the number of days in {check.op} is not in the text")
-    if "on_or_after" in parts and drafted.on_or_after and not _has_date(drafted.on_or_after, text):
-        raise ValueError(f"the date in {check.op} is not in the text")
     return check
+
+
+def _with_moves(found: list[Check], by: BrainName) -> CheckDraft:
+    moves = {m.model_dump_json(): m for c in found for m in induce.default_moves(c)}
+    return CheckDraft(checks=found, on_fail=list(moves.values())[:5], by=by)
+
+
+def _whole(found: list[Check], text: str, task: Task) -> list[Check]:
+    """The checks of a notice, or ValueError if they leave out something that it asks for."""
+    if not found:
+        return []
+    fitted = stated.with_every_date(stated.fitted(found, text, task), text)
+    stated.require_whole_notice(fitted, text)
+    return fitted
+
+
+def _own(refused: FilingPayload) -> tuple[set[date], set[int]]:
+    """The dates and the days without a job that are this person's. A letter repeats them."""
+    periods = refused.fields.get(FieldName.SERVICE_PERIODS)
+    jobs = [p for p in periods if isinstance(p, ServicePeriod)] if isinstance(periods, list) else []
+    dates = {d for p in jobs for d in (p.start, p.end)}
+    dates |= {a.issued_on for a in refused.attachments if a.issued_on is not None}
+    # Offices count the days of a gap with or without its last day.
+    return dates, {n + more for n in checks.gaps(jobs) for more in (0, 1) if n > 0}
+
+
+def _on_refused(check: Check, refused: FilingPayload, today: date) -> CheckResult:
+    result = checks.evaluate(check, refused, today, _match_offline)
+    if result is CheckResult.CANNOT_TELL and isinstance(check, DocIssuedOnOrAfter | DocMaxAgeDays):
+        # An absent paper has no date to test, but its absence is a reason to refuse.
+        bare = DocAttached(op="DOC_ATTACHED", doc=check.doc, when_true=check.when_true)
+        if checks.evaluate(bare, refused, today, _match_offline) is CheckResult.FAIL:
+            return CheckResult.FAIL
+    return result
 
 
 def _explains(drafted: list[_DraftedCheck], refused: FilingPayload, text: str) -> list[Check]:
@@ -588,29 +731,33 @@ def _explains(drafted: list[_DraftedCheck], refused: FilingPayload, text: str) -
     Unlike a notice, a letter comes with a filing to test against. So a bad extra check is dropped
     here and does not cost the good one beside it.
     """
+    dates, days = _own(refused)
     found: list[Check] = []
     problem: ValueError | None = None
     for one in drafted:
+        if one.op == _OTHER_RULE:
+            continue
         try:
-            found.append(_to_check(one, refused.task, text))
+            found += stated.fitted([_to_check(one, refused.task)], text, refused.task, dates, days)
         except ValueError as wrong:
             problem = wrong
     if not found:
         if problem is not None:
             raise problem
         return []
-    if any(c.op != "DOC_ATTACHED" for c in found):
-        # "Send a paper that shows the right dates" is how to repair the filing, not a rule for
-        # everyone. If the paper is a rule too, the next refusal says so.
-        found = [c for c in found if c.op != "DOC_ATTACHED"]
     today = datetime.now(UTC).date()
-    results = [(c, checks.evaluate(c, refused, today, names.match)) for c in found]
+    results = [(c, _on_refused(c, refused, today)) for c in stated.without_bare_doubles(found)]
     for wanted in (CheckResult.FAIL, CheckResult.CANNOT_TELL):
-        if kept := [c for c, result in results if result is wanted]:
-            return kept
+        kept = [c for c, result in results if result is wanted]
+        if any(c.op != "DOC_ATTACHED" for c in kept):
+            # "Send a paper that shows the right dates" is how to repair the filing, not a rule
+            # for everyone. If the paper is a rule too, the next refusal says so.
+            kept = [c for c in kept if c.op != "DOC_ATTACHED"]
+        if kept:
+            return stated.with_every_date(kept, text, dates)
     raise ValueError(
         "every check passes on the filing that was refused, so none of them is the reason. "
-        "Look for the limit that the office applies"
+        "Look for what the office found wrong"
     )
 
 

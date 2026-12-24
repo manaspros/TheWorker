@@ -6,7 +6,7 @@ from itertools import pairwise
 from typing import Any
 
 import pytest
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from theworker.contracts import (
     DESK_FOR_TASK,
@@ -212,7 +212,20 @@ def test_field_present() -> None:
     [(100, 100, PASS), (101, 100, FAIL), (0, 0, PASS), (-1, 100, CANNOT_TELL)],
 )
 def test_at_most_field(claim: int, balance: int, expected: CheckResult) -> None:
-    assert run(filing(claim_amount=claim, passbook_balance=balance), **CLAIM) is expected
+    # Built without validation: the check must not rely on the contract to stop a negative amount.
+    whole = filing(claim_amount=0, passbook_balance=0)
+    amounts = {FieldName.CLAIM_AMOUNT: claim, FieldName.PASSBOOK_BALANCE: balance}
+    payload = FilingPayload.model_construct(**{**dict(whole), "fields": amounts})
+    assert run(payload, **CLAIM) is expected
+
+
+@pytest.mark.parametrize("field", ["claim_amount", "passbook_balance"])
+def test_the_contract_refuses_a_negative_amount(field: str) -> None:
+    zero: dict[str, Any] = {field: 0}
+    negative: dict[str, Any] = {field: -1}
+    assert filing(**zero).fields == {FieldName(field): 0}
+    with pytest.raises(ValidationError):
+        filing(**negative)
 
 
 def test_at_most_field_with_a_side_missing() -> None:

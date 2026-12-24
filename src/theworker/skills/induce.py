@@ -43,7 +43,7 @@ MIN_SUCCESSES = 3
 DEFAULT_LIFE_DAYS = 180
 _MAX_CHECKS = 5
 _MAX_MOVES = 5
-# Offices set limits in round numbers. Used only to guess a limit between two observed gaps.
+# Offices set limits in round numbers of days. See `_customary`.
 _ROUND_LIMITS = (365, 180, 120, 90, 60, 45, 30, 15, 7, 0)
 
 
@@ -116,7 +116,8 @@ def from_refusal(
     """A draft skill from checks that someone (a model, or `checks_from_change`) proposed.
 
     Checks that do not FAIL on the refused payload are dropped, and so are those that do not PASS
-    on `fixed` when it is known, or do not belong to the task. None means that nothing was left.
+    on `fixed` when it is known, do not belong to the task, or set a limit that may be a value of
+    this person's. None means that nothing was left.
     """
     kept = [
         c
@@ -261,7 +262,7 @@ def _body(
     version: int,
     expires_on: date,
 ) -> SkillBody | None:
-    fit = [c for c in checks if unfit_part(c, form.task) is None][:_MAX_CHECKS]
+    fit = [c for c in checks if unfit_part(c, form.task) is None and _customary(c)][:_MAX_CHECKS]
     if not fit:
         return None
     moves = _distinct(m for m in on_fail if unfit_part(m, form.task) is None)
@@ -278,23 +279,35 @@ def _body(
     )
 
 
+def _customary(check: Check) -> bool:
+    """A skill can be published. A limit that no office would choose may be the person's own gap,
+    or the age or date of their paper, worked out from the filing or named in the letter."""
+    match check:
+        case MaxGapDays() | DocMaxAgeDays():
+            return check.max_days in _ROUND_LIMITS
+        case DocIssuedOnOrAfter():
+            return check.on_or_after.day == 1
+        case _:
+            return True
+
+
 def _gap_checks(before: FilingPayload, after: FilingPayload) -> list[Check]:
     """The limit is somewhere from the widest gap accepted without a word to one day under the
-    gap that needed fixing. Take the highest round number in that range, or else its top: the
-    fewest warnings that the evidence allows."""
+    gap that needed fixing. Take the highest round number in that range: the fewest warnings that
+    the evidence allows. With no round number there, nothing is proposed."""
     wide = max(_periods_gaps(before), default=0)
     if wide <= 0:
         return []
     explained = Declaration.SERVICE_GAP_EXPLAINED in after.declarations
     accepted = 0 if explained else max([0, *_periods_gaps(after)])
-    limit = next((n for n in _ROUND_LIMITS if accepted <= n < wide), wide - 1)
-    if limit < accepted:
+    limit = next((n for n in _ROUND_LIMITS if accepted <= n < wide), None)
+    if limit is None:
         return []
     return [
         MaxGapDays(
             op="MAX_GAP_DAYS",
             field=FieldName.SERVICE_PERIODS,
-            max_days=min(limit, 3650),
+            max_days=limit,
             waived_by=Declaration.SERVICE_GAP_EXPLAINED,
         )
     ]

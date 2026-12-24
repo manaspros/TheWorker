@@ -1,0 +1,860 @@
+{
+  "generated_at": "2026-12-24T20:36:06Z",
+  "live": true,
+  "set": "second",
+  "note": "These texts were written before the last fix and measured after it. This is the second run of the set, on the same product code: in the first, notices m02 and m03 were given to the exam form by mistake, and the fixed version answered unclear to both. All other answers of the fixed version were right in that run too.",
+  "requests": 46,
+  "spent_inr": "0.1600",
+  "versions": {
+    "before": {
+      "counts": {
+        "letters_right": "5 of 12",
+        "notice_texts_right": "2 of 8",
+        "notices_right_in_both_languages": "0 of 4",
+        "wrong_check_given": 8,
+        "unclear_though_a_check_exists": 5,
+        "answered_by_the_rules": {
+          "INVALID_TWICE": 3
+        }
+      },
+      "answers": [
+        {
+          "text": "w01 cut-off, not earlier than",
+          "right": false,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [
+            [
+              "DOC_MAX_AGE_DAYS",
+              "INCOME_CERTIFICATE",
+              0,
+              null
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w02 cut-off, older ones refused",
+          "right": false,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              null
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w03 cut-off, Hindi, older ones refused",
+          "right": false,
+          "unclear": true,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [],
+          "asks_for": [],
+          "by": "rules",
+          "why": "INVALID_TWICE"
+        },
+        {
+          "text": "w04 cut-off, Hindi, absent",
+          "right": false,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ATTACHED",
+              "INCOME_CERTIFICATE",
+              "fee_concession"
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w05 cut-off on a passbook",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "PASSBOOK",
+              "2026-08-01",
+              null
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "PASSBOOK",
+              "2026-08-01",
+              null
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w06 gap, limit stated, two jobs named",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "MAX_GAP_DAYS",
+              75
+            ]
+          ],
+          "got": [
+            [
+              "MAX_GAP_DAYS",
+              75
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w07 gap, no limit, Hindi",
+          "right": false,
+          "unclear": true,
+          "wanted": [
+            [
+              "MAX_GAP_DAYS",
+              0
+            ]
+          ],
+          "got": [],
+          "asks_for": [],
+          "by": "rules",
+          "why": "INVALID_TWICE"
+        },
+        {
+          "text": "w08 photograph missing",
+          "right": false,
+          "unclear": true,
+          "wanted": [
+            [
+              "DOC_ATTACHED",
+              "PHOTO",
+              null
+            ]
+          ],
+          "got": [],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w09 passbook missing, Hindi",
+          "right": false,
+          "unclear": true,
+          "wanted": [
+            [
+              "DOC_ATTACHED",
+              "PASSBOOK",
+              null
+            ]
+          ],
+          "got": [],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w10 names differ at the bank",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "NAMES_MATCH"
+            ]
+          ],
+          "got": [
+            [
+              "NAMES_MATCH"
+            ]
+          ],
+          "asks_for": [
+            "member_name"
+          ],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w11 claim over balance",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "AT_MOST_FIELD"
+            ]
+          ],
+          "got": [
+            [
+              "AT_MOST_FIELD"
+            ]
+          ],
+          "asks_for": [
+            "claim_amount"
+          ],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w12 no check can say it",
+          "right": true,
+          "unclear": true,
+          "wanted": null,
+          "got": [],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m01 cut-off, from a date [en]",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m01 cut-off, from a date [hi]",
+          "right": false,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              null
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m02 cut-off on a passbook [en]",
+          "right": false,
+          "unclear": true,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "PASSBOOK",
+              "2026-08-01",
+              null
+            ]
+          ],
+          "got": [],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m02 cut-off on a passbook [hi]",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "PASSBOOK",
+              "2026-08-01",
+              null
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "PASSBOOK",
+              "2026-08-01",
+              null
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m03 names and a gap [en]",
+          "right": false,
+          "unclear": false,
+          "wanted": [
+            [
+              "NAMES_MATCH"
+            ],
+            [
+              "MAX_GAP_DAYS",
+              75
+            ]
+          ],
+          "got": [
+            [
+              "MAX_GAP_DAYS",
+              75
+            ]
+          ],
+          "asks_for": [],
+          "by": "rules",
+          "why": "INVALID_TWICE"
+        },
+        {
+          "text": "m03 names and a gap [hi]",
+          "right": false,
+          "unclear": false,
+          "wanted": [
+            [
+              "NAMES_MATCH"
+            ],
+            [
+              "MAX_GAP_DAYS",
+              75
+            ]
+          ],
+          "got": [
+            [
+              "AT_MOST_FIELD"
+            ],
+            [
+              "MAX_GAP_DAYS",
+              75
+            ]
+          ],
+          "asks_for": [
+            "passbook_balance"
+          ],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m04 a cut-off and a payment [en]",
+          "right": false,
+          "unclear": false,
+          "wanted": null,
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m04 a cut-off and a payment [hi]",
+          "right": false,
+          "unclear": false,
+          "wanted": null,
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        }
+      ]
+    },
+    "after": {
+      "counts": {
+        "letters_right": "12 of 12",
+        "notice_texts_right": "7 of 8",
+        "notices_right_in_both_languages": "3 of 4",
+        "wrong_check_given": 0,
+        "unclear_though_a_check_exists": 1,
+        "answered_by_the_rules": {
+          "INVALID_TWICE": 1
+        }
+      },
+      "answers": [
+        {
+          "text": "w01 cut-off, not earlier than",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w02 cut-off, older ones refused",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w03 cut-off, Hindi, older ones refused",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w04 cut-off, Hindi, absent",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w05 cut-off on a passbook",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "PASSBOOK",
+              "2026-08-01",
+              null
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "PASSBOOK",
+              "2026-08-01",
+              null
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w06 gap, limit stated, two jobs named",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "MAX_GAP_DAYS",
+              75
+            ]
+          ],
+          "got": [
+            [
+              "MAX_GAP_DAYS",
+              75
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w07 gap, no limit, Hindi",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "MAX_GAP_DAYS",
+              0
+            ]
+          ],
+          "got": [
+            [
+              "MAX_GAP_DAYS",
+              0
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w08 photograph missing",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ATTACHED",
+              "PHOTO",
+              null
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ATTACHED",
+              "PHOTO",
+              null
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w09 passbook missing, Hindi",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ATTACHED",
+              "PASSBOOK",
+              null
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ATTACHED",
+              "PASSBOOK",
+              null
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w10 names differ at the bank",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "NAMES_MATCH"
+            ]
+          ],
+          "got": [
+            [
+              "NAMES_MATCH"
+            ]
+          ],
+          "asks_for": [
+            "account_holder_name"
+          ],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w11 claim over balance",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "AT_MOST_FIELD"
+            ]
+          ],
+          "got": [
+            [
+              "AT_MOST_FIELD"
+            ]
+          ],
+          "asks_for": [
+            "claim_amount"
+          ],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "w12 no check can say it",
+          "right": true,
+          "unclear": true,
+          "wanted": null,
+          "got": [],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m01 cut-off, from a date [en]",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m01 cut-off, from a date [hi]",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "INCOME_CERTIFICATE",
+              "2026-11-05",
+              "fee_concession"
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m02 cut-off on a passbook [en]",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "PASSBOOK",
+              "2026-08-01",
+              null
+            ]
+          ],
+          "got": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "PASSBOOK",
+              "2026-08-01",
+              null
+            ]
+          ],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m02 cut-off on a passbook [hi]",
+          "right": false,
+          "unclear": true,
+          "wanted": [
+            [
+              "DOC_ISSUED_ON_OR_AFTER",
+              "PASSBOOK",
+              "2026-08-01",
+              null
+            ]
+          ],
+          "got": [],
+          "asks_for": [],
+          "by": "rules",
+          "why": "INVALID_TWICE"
+        },
+        {
+          "text": "m03 names and a gap [en]",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "NAMES_MATCH"
+            ],
+            [
+              "MAX_GAP_DAYS",
+              75
+            ]
+          ],
+          "got": [
+            [
+              "MAX_GAP_DAYS",
+              75
+            ],
+            [
+              "NAMES_MATCH"
+            ]
+          ],
+          "asks_for": [
+            "account_holder_name"
+          ],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m03 names and a gap [hi]",
+          "right": true,
+          "unclear": false,
+          "wanted": [
+            [
+              "NAMES_MATCH"
+            ],
+            [
+              "MAX_GAP_DAYS",
+              75
+            ]
+          ],
+          "got": [
+            [
+              "MAX_GAP_DAYS",
+              75
+            ],
+            [
+              "NAMES_MATCH"
+            ]
+          ],
+          "asks_for": [
+            "account_holder_name"
+          ],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m04 a cut-off and a payment [en]",
+          "right": true,
+          "unclear": true,
+          "wanted": null,
+          "got": [],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        },
+        {
+          "text": "m04 a cut-off and a payment [hi]",
+          "right": true,
+          "unclear": true,
+          "wanted": null,
+          "got": [],
+          "asks_for": [],
+          "by": "sarvam",
+          "why": null
+        }
+      ]
+    }
+  }
+}

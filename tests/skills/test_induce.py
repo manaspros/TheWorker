@@ -3,16 +3,21 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+import pytest
+
 from theworker.contracts import (
     DESK_FOR_TASK,
     AddDeclaration,
     AskUser,
     AttachDoc,
     Attachment,
+    Check,
     CheckResult,
     Declaration,
     DocAttached,
+    DocIssuedOnOrAfter,
     DocKind,
+    DocMaxAgeDays,
     FieldName,
     FieldPresent,
     FilingPayload,
@@ -104,6 +109,97 @@ def test_a_check_that_does_not_fail_on_the_refused_payload_is_dropped() -> None:
     body = induce.from_refusal(REFUSED, [lenient, GAP, present], on=ON)
     assert body is not None
     assert body.checks == [GAP]
+
+
+@pytest.mark.parametrize("days", [90, 60, 30, 0])
+def test_a_customary_limit_from_a_letter_is_learned(days: int) -> None:
+    check = GAP.model_copy(update={"max_days": days})
+    body = induce.from_refusal(REFUSED, [check], on=ON)
+    assert body is not None
+    assert body.checks == [check]
+
+
+@pytest.mark.parametrize("days", [89, 88, 87, 40, 39])
+def test_i7_a_letter_that_names_the_persons_own_gap_teaches_no_limit(days: int) -> None:
+    # Gaps of 91 and 40 days. An office may count a day or two differently, and may name either.
+    two_gaps = pf(
+        "2023-03-31",
+        service_periods=[
+            ServicePeriod(employer_code="EMP-A", start=date(2019, 1, 1), end=date(2020, 2, 20)),
+            ServicePeriod(employer_code="EMP-B", start=date(2020, 4, 1), end=date(2023, 3, 31)),
+            ServicePeriod(employer_code="EMP-C", start=date(2023, 7, 1), end=date(2026, 8, 31)),
+        ],
+    )
+    assert induce._periods_gaps(two_gaps) == [40, 91]
+    own = GAP.model_copy(update={"max_days": days})
+    assert induce.from_refusal(two_gaps, [own], on=ON) is None
+    # What else the letter taught is kept.
+    body = induce.from_refusal(two_gaps, [own, PHOTO, GAP], on=ON)
+    assert body is not None
+    assert own not in body.checks
+    assert GAP in body.checks
+
+
+def certificate(issued: str) -> FilingPayload:
+    paper = Attachment(
+        kind=DocKind.INCOME_CERTIFICATE, sha256="0" * 64, issued_on=date.fromisoformat(issued)
+    )
+    form = exam("A", edition="2026-B", fee_concession=True)
+    return form.model_copy(update={"attachments": [paper]})
+
+
+OLD, NEW = certificate("2025-05-12"), certificate("2026-10-20")  # 568 and 42 days old on ON
+RENEWED = [induce.SuccessTrace(OLD, NEW, ON)] * 3
+
+
+def max_age(days: int) -> Check:
+    return DocMaxAgeDays(op="DOC_MAX_AGE_DAYS", doc=DocKind.INCOME_CERTIFICATE, max_days=days)
+
+
+def issued_from(day: str) -> Check:
+    return DocIssuedOnOrAfter(
+        op="DOC_ISSUED_ON_OR_AFTER",
+        doc=DocKind.INCOME_CERTIFICATE,
+        on_or_after=date.fromisoformat(day),
+        when_true=FieldName.FEE_CONCESSION,
+    )
+
+
+CUSTOMARY = [issued_from("2026-04-01"), issued_from("2025-06-01"), max_age(365), max_age(180)]
+# The first two are this certificate's own date and age, moved by one day.
+PERSONAL = [issued_from("2025-05-13"), max_age(567), issued_from("2026-03-31"), max_age(400)]
+
+
+@pytest.mark.parametrize("check", CUSTOMARY)
+def test_a_customary_certificate_rule_is_learned(
+    check: Check, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = induce.from_refusal(OLD, [check], on=ON, fixed=NEW)
+    assert body is not None
+    assert body.checks == [check]
+    propose(monkeypatch, check)
+    body = induce.from_successes(RENEWED)
+    assert body is not None
+    assert body.checks == [check]
+
+
+@pytest.mark.parametrize("check", PERSONAL)
+def test_i7_a_certificate_rule_that_may_be_the_persons_own_is_not_learned(
+    check: Check, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert induce.replay([check], OLD, NEW, ON, names).proves
+    assert induce.from_refusal(OLD, [check], on=ON) is None
+    # What else the letter taught is kept.
+    body = induce.from_refusal(OLD, [check, CUSTOMARY[0]], on=ON)
+    assert body is not None
+    assert body.checks == [CUSTOMARY[0]]
+    propose(monkeypatch, check)
+    assert induce.from_successes(RENEWED) is None
+
+
+def propose(monkeypatch: pytest.MonkeyPatch, check: Check) -> None:
+    """No change of filing suggests a certificate rule today. The limit must hold if one does."""
+    monkeypatch.setattr(induce, "checks_from_change", lambda before, after: [check])
 
 
 def test_a_check_that_still_fails_on_the_fix_is_dropped() -> None:
@@ -215,6 +311,13 @@ def test_gap_limit_is_guessed_as_the_loosest_round_number_the_evidence_allows() 
     # An accepted, undeclared gap of 121 days rules every tighter limit out.
     long_gap = pf("2023-03-01")
     assert induce.from_successes([*fixes, trace(long_gap, long_gap, 9)]) is None
+
+
+def test_i7_no_gap_limit_is_guessed_when_no_round_number_fits() -> None:
+    # 80 days, accepted at 65. The top of that range is the person's own gap less one day.
+    before, after = pf("2023-04-11"), pf("2023-04-26")
+    traces = [trace(before, after, d) for d in (1, 2, 3)]
+    assert induce.from_successes(traces, match_names=names) is None
 
 
 def test_declared_gaps_teach_a_check_that_the_declaration_waives() -> None:

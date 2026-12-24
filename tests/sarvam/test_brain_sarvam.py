@@ -399,3 +399,9 @@ def test_the_agent_finds_this_brain(fake: Fake) -> None:
 
     assert found_by_agent.SarvamBrain is SarvamBrain
     assert isinstance(fake.transport, Transport)
+
+
+@pytest.mark.parametrize(("a", "b"), [("कमाल", "कमल"), ("कला", "काला"), ("Kamal", "Kamaal")])
+def test_two_different_names_in_one_script_never_pass(brain: SarvamBrain, a: str, b: str) -> None:
+    assert brain.names_match(a, b) is not CheckResult.PASS
+    assert brain.names_match(a, a) is CheckResult.PASS
