@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
@@ -28,6 +28,8 @@ from theworker.common import canonical
 from theworker.common.signing import Keypair
 from theworker.contracts import (
     TASK_FIELDS,
+    AddDeclaration,
+    AskUser,
     AtMostField,
     Check,
     Checklist,
@@ -463,6 +465,18 @@ class _NoRules:
         raise BrainUnavailable("NO_RULES_IN_THE_COMPARISON")
 
 
+def _offers(
+    moves: Iterable[Move], draft: drafting.Draft, papers: Sequence[drafting.Paper]
+) -> list[Move]:
+    """The product's rule as it was when round 2 ran. The product has since changed its own."""
+    return [
+        m
+        for m in moves
+        if isinstance(m, AddDeclaration | AskUser)
+        or ((after := drafting.apply_move(draft, m, papers)) is not None and after != draft)
+    ]
+
+
 @dataclass
 class CountersignArm(Arm):
     """Arm 3: the product. Its brain drafts checks from the letter, code replays them, signs them,
@@ -545,7 +559,7 @@ class CountersignArm(Arm):
             if run.result is CheckResult.FAIL:
                 # Only those that fit this person's papers. A declaration always does: the person
                 # is asked about it after the arm has answered, whichever arm it is.
-                offered = drafting.offers(moves, drafting.Draft(desk.draft), desk.on_file)
+                offered = _offers(moves, drafting.Draft(desk.draft), desk.on_file)
                 item["moves_to_consider"] = [m.model_dump(mode="json") for m in offered]
             shown.append(item)
         return shown

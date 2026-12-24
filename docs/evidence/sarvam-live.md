@@ -1,6 +1,6 @@
 # Sarvam, live
 
-Written by `scripts/sarvam_live.py` at 2026-12-24T20:36:39Z from the spending ledger. This run cost Rs 1.7836; the ledger stands at Rs 15.7723 of 200. People and papers are invented. Costs are worked out from the price list and the reported usage, before GST.
+Written by `scripts/sarvam_live.py` at 2026-12-24T22:42:03Z from the spending ledger. This run cost Rs 1.7822; the ledger stands at Rs 18.6187 of 200. People and papers are invented. Costs are worked out from the price list and the reported usage, before GST.
 
 | Product | What was checked | Status |
 |---|---|---|
@@ -23,33 +23,33 @@ Written by `scripts/sarvam_live.py` at 2026-12-24T20:36:39Z from the spending le
 
 | Product | Model | Request ID | UTC time | Rs | Status |
 |---|---|---|---|---|---|
-| bulbul | `bulbul:v4-flash` | `20261224_80d537c3-9967-45af-acd9-35c525c85099` | 2026-12-24T20:36:27Z | 0.038 | SETTLED 200 |
-| token_factory | `deepseekv4.1-flash-1214` | `20261224_8d9f0582-3d9c-4fc7-9d2e-55475dab1ec6` | 2026-12-24T20:36:27Z | 0.002163 | SETTLED 200 |
-| document_ai_extract | `sarvam-vision-v1` | `d371b3b9-12fe-44e9-8137-807505ea18d1` | 2026-12-24T20:36:27Z | 1 | SETTLED 201 |
-| document_ai_parse | `sarvam-vision-v1` | `d07576aa-c165-451b-ad9f-1965c8d53543` | 2026-12-24T20:36:28Z | 0.5 | SETTLED 201 |
-| chat | `sarvam-105b` | `20261224_7a6b71ae-8f9d-43ae-b646-5b416d2b4862` | 2026-12-24T20:36:28Z | 0.001919 | SETTLED 200 |
-| saaras | `saaras:v4` | `20261224_35f80d82-77dc-4c7c-86c9-9e6efd20ce58` | 2026-12-24T20:36:28Z | 0.016333 | SETTLED 200 |
-| token_factory | `deepseekv4.1-flash-1214` | `20261224_a6abb79c-1192-49b0-b04e-82b089717b31` | 2026-12-24T20:36:29Z | 0.001598 | SETTLED 200 |
-| chat | `sarvam-105b` | `20261224_6cd96606-4f89-40a7-b4ba-d816bc504b08` | 2026-12-24T20:36:29Z | 0.001879 | SETTLED 200 |
-| chat | `sarvam-105b` | `20261224_8ab60e56-7b39-463b-940d-3965372098d5` | 2026-12-24T20:36:29Z | 0.001899 | SETTLED 200 |
-| chat | `sarvam-105b` | `20261224_1dc49a48-c444-4bcd-a8c6-a568abb04cf0` | 2026-12-24T20:36:29Z | 0.002959 | SETTLED 200 |
-| language_detection | `text-lid` | `20261224_5d802244-f8c2-48c4-8855-30668f233521` | 2026-12-24T20:36:29Z | 0.0168 | SETTLED 200 |
-| chat | `sarvam-105b` | `20261224_4bb2dba4-f40c-476b-85f0-422f4027b1ed` | 2026-12-24T20:36:29Z | 0.000409 | SETTLED 200 |
-| chat | `sarvam-105b` | `20261224_2a93dbc5-db39-4b80-b2f9-31c6306db930` | 2026-12-24T20:36:29Z | 0.000435 | SETTLED 200 |
-| chat | `sarvam-105b` | `20261224_93eeefc4-4039-4205-b989-b90a85562373` | 2026-12-24T20:36:29Z | 0.005934 | SETTLED 200 |
-| chat | `sarvam-105b` | `20261224_6a21aa24-6ac3-4377-b85a-7a04a209e234` | 2026-12-24T20:36:30Z | 0.001563 | SETTLED 200 |
-| managed_agents | `sarvam-105b` | `22934156eb3e9413eb978c10b62e5462` | 2026-12-24T20:36:30Z | 0.038719 | SETTLED 202 |
-| token_factory | `deepseekv4.1-flash-1214` | `20261224_3ea07d8c-ea32-43b2-90ad-5fc6e7f1bae2` | 2026-12-24T20:36:30Z | 0.001959 | SETTLED 200 |
-| prism | `sarvam-prism` | `20261224_15248262-ea74-410e-b88f-05518f033909` | 2026-12-24T20:36:30Z | 0.001076 | SETTLED 200 |
-| chat | `sarvam-105b` | `20261224_195701e0-d3bb-4a3a-aa5f-fcf199c45756` | 2026-12-24T20:36:30Z | 0.000495 | SETTLED 200 |
-| chat | `sarvam-105b` | `20261224_f46dabc3-d648-4bf2-8a24-c5b2f96abaec` | 2026-12-24T20:36:30Z | 0.001939 | SETTLED 200 |
-| translate | `sarvam-translate:v1` | `20261224_4cff248b-ea18-44c3-8a8e-88c1b6cec12b` | 2026-12-24T20:36:30Z | 0.042 | SETTLED 200 |
-| language_detection | `text-lid` | `20261224_e90838d5-eef1-4af2-b8df-818d5cec0cc5` | 2026-12-24T20:36:31Z | 0.01365 | SETTLED 200 |
-| chat | `sarvam-105b` | `20261224_4bee629a-e9df-486d-b1f6-f97d5308c999` | 2026-12-24T20:36:31Z | 0.000496 | SETTLED 200 |
-| transliterate | `transliterate` | `20261224_bcd55501-a9bb-400a-bc47-c5e4292b70dc` | 2026-12-24T20:36:31Z | 0.02 | SETTLED 200 |
-| language_detection | `text-lid` | `20261224_1c68f2be-427e-45bf-8d0f-5b04584f3d52` | 2026-12-24T20:36:31Z | 0.0168 | SETTLED 200 |
-| transliterate | `transliterate` | `20261224_7453cdfc-377f-4850-878f-50aaefbe02a0` | 2026-12-24T20:36:32Z | 0.022 | SETTLED 200 |
-| language_detection | `text-lid` | `20261224_ce427428-c3ca-4f73-a20a-533ca0e27c09` | 2026-12-24T20:36:32Z | 0.0063 | SETTLED 200 |
-| transliterate | `transliterate` | `20261224_f0daed2e-bc6d-4a4c-8d65-9f42e8c58280` | 2026-12-24T20:36:33Z | 0.018 | SETTLED 200 |
-| chat | `sarvam-105b` | `20261224_043e1202-d71c-415c-9957-ec27e2d512ef` | 2026-12-24T20:36:33Z | 0.001934 | SETTLED 200 |
-| language_detection | `text-lid` | `20261224_cf0d556a-c69c-4e02-ac80-bee6e3e4ca04` | 2026-12-24T20:36:33Z | 0.0063 | SETTLED 200 |
+| bulbul | `bulbul:v4-flash` | `20261224_f840608a-35a8-4834-80a2-d5beee678d7e` | 2026-12-24T22:41:51Z | 0.038 | SETTLED 200 |
+| token_factory | `deepseekv4.1-flash-1214` | `20261224_2b2900a6-5052-4968-860d-f635c5c3df19` | 2026-12-24T22:41:51Z | 0.002163 | SETTLED 200 |
+| document_ai_extract | `sarvam-vision-v1` | `479e72e6-40e9-4ba4-9b0d-fe00dfee0736` | 2026-12-24T22:41:51Z | 1 | SETTLED 201 |
+| document_ai_parse | `sarvam-vision-v1` | `b7353dcb-ebb1-4407-9a1f-737029c29d6d` | 2026-12-24T22:41:51Z | 0.5 | SETTLED 201 |
+| chat | `sarvam-105b` | `20261224_2a57fec5-704e-41b4-a6e6-39448afb2445` | 2026-12-24T22:41:52Z | 0.001919 | SETTLED 200 |
+| saaras | `saaras:v4` | `20261224_a347ddfa-fb63-4efc-a3aa-7b60f2c73144` | 2026-12-24T22:41:52Z | 0.016333 | SETTLED 200 |
+| token_factory | `deepseekv4.1-flash-1214` | `20261224_87b684ca-7b6b-4f41-a680-7ce03517affb` | 2026-12-24T22:41:52Z | 0.001433 | SETTLED 200 |
+| chat | `sarvam-105b` | `20261224_11219bcf-4ec4-4033-9dcd-75d0014d7906` | 2026-12-24T22:41:52Z | 0.001839 | SETTLED 200 |
+| chat | `sarvam-105b` | `20261224_51ed37db-cc95-4438-a938-ce82a3300825` | 2026-12-24T22:41:52Z | 0.001849 | SETTLED 200 |
+| chat | `sarvam-105b` | `20261224_c90e5e68-63e1-483e-98e8-3b067d06f6ba` | 2026-12-24T22:41:52Z | 0.002919 | SETTLED 200 |
+| language_detection | `text-lid` | `20261224_9c67c829-0076-4fbb-9546-fc00dd858eb8` | 2026-12-24T22:41:52Z | 0.01085 | SETTLED 200 |
+| chat | `sarvam-105b` | `20261224_fddd221d-ab98-4494-93c9-2013af745372` | 2026-12-24T22:41:53Z | 0.000409 | SETTLED 200 |
+| chat | `sarvam-105b` | `20261224_9ee6e62d-9e83-4ea1-85b3-0ec8151f6dd4` | 2026-12-24T22:41:53Z | 0.000435 | SETTLED 200 |
+| chat | `sarvam-105b` | `20261224_eb432781-4487-4060-bd54-34320fd0504c` | 2026-12-24T22:41:53Z | 0.001563 | SETTLED 200 |
+| chat | `sarvam-105b` | `20261224_da2900bd-ab56-40b7-b205-138dd94bd819` | 2026-12-24T22:41:53Z | 0.006246 | SETTLED 200 |
+| token_factory | `deepseekv4.1-flash-1214` | `20261224_531e5857-cb6b-49fd-b4cc-43d1b7a13e7e` | 2026-12-24T22:41:53Z | 0.002069 | SETTLED 200 |
+| chat | `sarvam-105b` | `20261224_ecdf2a57-32d4-4efa-87b7-6891173cd04c` | 2026-12-24T22:41:53Z | 0.000495 | SETTLED 200 |
+| chat | `sarvam-105b` | `20261224_66e0dccc-bc81-4b97-a66b-f915b03ba616` | 2026-12-24T22:41:53Z | 0.000646 | SETTLED 200 |
+| prism | `sarvam-prism` | `20261224_20fb5d77-9b7a-46bb-b738-707d4f9a8c50` | 2026-12-24T22:41:53Z | 0.001076 | SETTLED 200 |
+| chat | `sarvam-105b` | `20261224_80200c18-0a16-4e23-97ff-40bb6beee607` | 2026-12-24T22:41:53Z | 0.001939 | SETTLED 200 |
+| managed_agents | `sarvam-105b` | `2323263c6057e414fbe00f5029be6d67` | 2026-12-24T22:41:53Z | 0.042399 | SETTLED 202 |
+| translate | `sarvam-translate:v1` | `20261224_d0da2604-67b1-48ee-8f46-bfcec9913ca1` | 2026-12-24T22:41:54Z | 0.042 | SETTLED 200 |
+| transliterate | `transliterate` | `20261224_6ad8549a-3a31-43d5-aa15-cacde772a223` | 2026-12-24T22:41:54Z | 0.02 | SETTLED 200 |
+| language_detection | `text-lid` | `20261224_7744df2d-574e-46a9-9a38-5c6a1a5fcab4` | 2026-12-24T22:41:54Z | 0.01435 | SETTLED 200 |
+| language_detection | `text-lid` | `20261224_82e14aee-be5b-4dac-ae7c-4207facbf706` | 2026-12-24T22:41:54Z | 0.0168 | SETTLED 200 |
+| transliterate | `transliterate` | `20261224_d869c9d3-4706-4237-9632-064a095f9e7d` | 2026-12-24T22:41:55Z | 0.022 | SETTLED 200 |
+| language_detection | `text-lid` | `20261224_6cc1b469-bfb5-46ab-97eb-2b22d9847c01` | 2026-12-24T22:41:55Z | 0.0063 | SETTLED 200 |
+| transliterate | `transliterate` | `20261224_5fffee35-ed3d-4a7b-88e8-268cd89a98fb` | 2026-12-24T22:41:56Z | 0.018 | SETTLED 200 |
+| chat | `sarvam-105b` | `20261224_01c9056e-b858-4583-a750-75604690517d` | 2026-12-24T22:41:56Z | 0.001849 | SETTLED 200 |
+| language_detection | `text-lid` | `20261224_e5bcfc23-57b0-4637-86de-3e40c72add5f` | 2026-12-24T22:41:57Z | 0.0063 | SETTLED 200 |

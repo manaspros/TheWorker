@@ -25,6 +25,7 @@ GATES: dict[str, tuple[list[str], Path]] = {
 
 
 def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
     wanted = sys.argv[1:] or list(GATES)
     logs = ROOT / "var" / "check"
     logs.mkdir(parents=True, exist_ok=True)
