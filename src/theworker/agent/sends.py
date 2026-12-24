@@ -153,12 +153,10 @@ def remind(work: Work, case: Row) -> None:
 
 
 def _next_follow_up(conn: Conn, case_id: str, filed_at: datetime, last_day: int) -> None:
-    """Days 3 and 7, then weekly. Weeks that passed while nobody ran are not made up for."""
-    day = next((d for d in FOLLOW_UP_DAYS if d > last_day), None)
-    if day is None:
-        day = last_day + 7
-        while filed_at + timedelta(days=day) <= clock.now(conn):
-            day += 7
+    """Days 3 and 7, then weekly. Days that passed while nobody ran are not made up for."""
+    now, day = clock.now(conn), last_day
+    while day == last_day or filed_at + timedelta(days=day) <= now:
+        day = next((d for d in FOLLOW_UP_DAYS if d > day), day + 7)
     store.wake(
         conn,
         store.case_resource(case_id),
@@ -196,7 +194,8 @@ def request_skill(work: Work, request: Row) -> None:
 def drive(work: Work, send_id: str) -> None:
     with work.pool.connection() as conn:
         send = _load(conn, send_id)
-    if send["state"] == "IN_FLIGHT" and not _may_send_again(work, send):
+    looks_first = send["state"] == "IN_FLIGHT" and not send["skip_lookup"]
+    if looks_first and not _may_send_again(work, send):
         return
     _transmit(work, send)
 
@@ -224,7 +223,9 @@ def _count_unclear(work: Work, send: Row) -> None:
     case_id = send["case_id"]
     with work.tx() as conn:
         if case_id is not None:
-            store.lock_case(conn, case_id)
+            case = store.only(store.lock_case(conn, case_id))
+            # Nobody can be asked about a closed case, so the agent keeps looking by itself.
+            unclear = unclear and case["state"] not in store.CLOSED
         conn.execute(
             "UPDATE sends SET lookup_tries = %s, state = %s WHERE send_id = %s",
             (tries, "UNCLEAR" if unclear else "IN_FLIGHT", send["send_id"]),
@@ -234,7 +235,8 @@ def _count_unclear(work: Work, send: Row) -> None:
         elif case_id is None:
             work.again(conn, work.settings.retry_seconds * 2**tries)
         else:
-            settle(conn, case_id, work.settings.retry_seconds * 2 ** (tries - 1))
+            wait = work.settings.retry_seconds * 2 ** min(tries - 1, 20)
+            settle(conn, case_id, min(wait, _LONGEST_WAIT))
 
 
 def _mark_unclear(work: Work, conn: Conn, send: Row) -> None:
@@ -247,10 +249,8 @@ def _mark_unclear(work: Work, conn: Conn, send: Row) -> None:
         work.finish(conn)
         return
     store.event(conn, case_id, "SEND_UNCLEAR", send_id=send["send_id"], kind=send["kind"])
-    case = store.only(store.lock_case(conn, case_id))
-    if case["state"] not in store.CLOSED:
-        store.set_state(conn, case_id, "UNCLEAR")
-        store.set_questions(conn, case_id, [Ask("SEND_UNCLEAR")])
+    store.set_state(conn, case_id, "UNCLEAR")
+    store.set_questions(conn, case_id, [Ask("SEND_UNCLEAR")])
     settle(conn, case_id)
 
 
@@ -258,14 +258,16 @@ def _transmit(work: Work, send: Row) -> None:
     kind, send_id, case_id = SendKind(send["kind"]), send["send_id"], send["case_id"]
     peer_url = None
     with work.tx() as conn:
-        if case_id is not None:
-            store.lock_case(conn, case_id)
-        # The person may have cancelled since the intent was written.
-        going = conn.execute(
-            "UPDATE sends SET state = 'IN_FLIGHT' WHERE send_id = %s"
-            " AND state IN ('INTENT', 'IN_FLIGHT') RETURNING 1",
+        case = store.lock_case(conn, case_id) if case_id else None
+        before = _load(conn, send_id, lock=True)["state"]
+        if before not in ("INTENT", "IN_FLIGHT"):
+            return
+        if case is not None and _called_off(conn, case, send, before):
+            return
+        conn.execute(
+            "UPDATE sends SET state = 'IN_FLIGHT', skip_lookup = false WHERE send_id = %s",
             (send_id,),
-        ).fetchone()
+        )
         if kind is SendKind.SKILL_REQUEST:
             peer_url = store.only(
                 conn.execute(
@@ -274,8 +276,6 @@ def _transmit(work: Work, send: Row) -> None:
                     (send["request_id"],),
                 ).fetchone()
             )["url"]
-    if going is None:
-        return
     result = work.wire.send(
         kind,
         send["idempotency_key"],
@@ -294,7 +294,7 @@ def _transmit(work: Work, send: Row) -> None:
             _record_skills(work, send, raw)
             work.kill_here(KillPoint.AFTER_RECORD, kind)
         case NotSent():
-            _wait_for_connection(work, send)
+            _wait_for_connection(work, send, before)
         case Refused(status, code):
             _rejected(work, send, status, code)
         case Acked() | Unknown():
@@ -308,8 +308,30 @@ def _transmit(work: Work, send: Row) -> None:
                     settle(conn, case_id)
 
 
-def _wait_for_connection(work: Work, send: Row) -> None:
-    """Nothing left, so there is nothing to look up. Wait and try the same send again."""
+def _called_off(conn: Conn, case: Row, send: Row, state: str) -> bool:
+    """The office does not have it, and it should not get it any more. Cancels the send if so."""
+    case_id, closed = case["case_id"], case["state"] in store.CLOSED
+    # An approval has a last day only until something may have left (I2).
+    late = None
+    if state == "INTENT" and not closed:
+        late = conn.execute(
+            "SELECT 1 FROM approvals WHERE approval_id = %s AND expires_at <= %s",
+            (send["approval_id"], clock.now(conn)),
+        ).fetchone()
+    if not closed and late is None:
+        return False
+    conn.execute("UPDATE sends SET state = 'CANCELLED' WHERE send_id = %s", (send["send_id"],))
+    if late is not None:
+        store.event(
+            conn, case_id, "APPROVAL_VOID", approval_id=send["approval_id"], reason="EXPIRED"
+        )
+        store.set_state(conn, case_id, store.WORKING[case["next_action"]])
+    settle(conn, case_id)
+    return True
+
+
+def _wait_for_connection(work: Work, send: Row, before: str) -> None:
+    """Nothing left this time. An earlier request may have, and then the send stays IN_FLIGHT."""
     tries = send["connect_tries"] + 1
     wait = min(work.settings.retry_seconds * 2 ** min(tries, 20), _LONGEST_WAIT)
     case_id = send["case_id"]
@@ -317,8 +339,8 @@ def _wait_for_connection(work: Work, send: Row) -> None:
         if case_id is not None:
             store.lock_case(conn, case_id)
         conn.execute(
-            "UPDATE sends SET state = 'INTENT', connect_tries = %s WHERE send_id = %s",
-            (tries, send["send_id"]),
+            "UPDATE sends SET state = %s, connect_tries = %s WHERE send_id = %s",
+            (before, tries, send["send_id"]),
         )
         if case_id is None:
             work.again(conn, wait)
@@ -347,7 +369,11 @@ def _rejected(work: Work, send: Row, status: int, code: str) -> None:
         store.event(
             conn, case_id, "SEND_REJECTED", send_id=send["send_id"], status=status, reason=code
         )
-        if case["state"] == "SENDING":
+        if case["state"] == "SENDING" and code == "ALREADY_DECIDED":
+            # The answer to the first filing crossed this change to it. Go and read it.
+            store.set_state(conn, case_id, "FILED")
+            store.wake_case(conn, case_id, "POLL")
+        elif case["state"] == "SENDING":
             store.set_state(conn, case_id, "NEEDS_INPUT")
             store.set_questions(conn, case_id, [Ask("SEND_REJECTED")])
         elif case["state"] == "UNCLEAR":

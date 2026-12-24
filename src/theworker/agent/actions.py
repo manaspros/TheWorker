@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -96,10 +97,10 @@ def add_paper(conn: Conn, kind: DocKind, mime: str, data: bytes, read: PaperRead
         if name in _ON_PAPER[kind] and any(reading.valid_field(task, name, value) for task in Task)
     }
     digest = hashlib.sha256(data).hexdigest()
-    conn.execute(
+    added = conn.execute(
         "INSERT INTO papers (paper_id, kind, mime, sha256, data, fields, issued_on, read_by,"
         " added_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (kind, sha256)"
-        " DO NOTHING",
+        " DO NOTHING RETURNING 1",
         (
             ids.new("pp"),
             kind,
@@ -111,21 +112,61 @@ def add_paper(conn: Conn, kind: DocKind, mime: str, data: bytes, read: PaperRead
             read.by,
             clock.now(conn),
         ),
-    )
-    waiting = conn.execute(
-        "SELECT DISTINCT c.case_id FROM cases c JOIN questions q USING (case_id)"
-        " WHERE c.state = 'NEEDS_INPUT' AND q.status = 'OPEN'"
-        " AND q.code IN ('NEED_PAPER', 'NEED_FIELD', 'CONFIRM_DECLARATION') ORDER BY c.case_id"
-    ).fetchall()
-    for row in waiting:
-        case = store.only(store.lock_case(conn, row["case_id"]))
-        if case["state"] == "NEEDS_INPUT":
-            _look_again(conn, case)
+    ).fetchone()
+    if added is not None:
+        _use_paper(conn, kind)
     return store.only(
         conn.execute(
             "SELECT * FROM papers WHERE kind = %s AND sha256 = %s", (kind, digest)
         ).fetchone()
     )
+
+
+_DRAFTING = ("READING", "FIXING", "RULE_CHANGED", "NEEDS_INPUT", "AWAITING_APPROVAL")
+
+
+def _use_paper(conn: Conn, kind: DocKind) -> None:
+    """Every draft that has not gone out yet gets to see a new paper."""
+    papers = store.papers(conn)
+    rows = conn.execute(
+        "SELECT case_id FROM cases WHERE state = ANY(%s) ORDER BY case_id", (list(_DRAFTING),)
+    ).fetchall()
+    for row in rows:
+        case = store.only(store.lock_case(conn, row["case_id"]))
+        state, draft = case["state"], store.draft_of(case)
+        if state not in _DRAFTING:
+            continue  # it was sent in the meantime
+        changed = False
+        if draft is not None and case["draft_complete"]:
+            fresh = drafting.refresh(draft, kind, papers)
+            changed = fresh != draft
+            if changed:
+                store.save_draft(conn, case["case_id"], fresh, complete=True)
+                store.event(conn, case["case_id"], "PAPER_USED", doc=kind)
+        if state == "NEEDS_INPUT":
+            redraft = _paper_may_answer(conn, case, changed)
+        elif state == "AWAITING_APPROVAL":
+            redraft = changed or _was_missing(case, kind)
+        else:
+            # A step may be busy with the papers as they were. This write makes it start over.
+            redraft = True
+        if redraft:
+            _look_again(conn, case)
+
+
+def _was_missing(case: Row, kind: DocKind) -> bool:
+    """A warning asks for this paper, or the person said earlier that they did not have it."""
+    offered = [m.get("needs_doc") for w in case["warnings"] for m in w["moves"]]
+    return kind in offered or Ask("NEED_PAPER", doc=kind).key in case["skips"]
+
+
+def _paper_may_answer(conn: Conn, case: Row, changed: bool) -> bool:
+    codes = ["NEED_PAPER", "NEED_FIELD", "CONFIRM_DECLARATION"] + ["DENIED"] * changed
+    found = conn.execute(
+        "SELECT 1 FROM questions WHERE case_id = %s AND status = 'OPEN' AND code = ANY(%s)",
+        (case["case_id"], codes),
+    ).fetchone()
+    return found is not None
 
 
 # --- one case ----------------------------------------------------------------------------
@@ -183,9 +224,14 @@ def cancel(conn: Conn, case_id: str) -> None:
     case = _case(conn, case_id)
     if case["state"] in store.CLOSED:
         raise ApiError(409, "CASE_CLOSED", "this case is closed")
-    # A send that may have left stays, so that its outcome is still found out and recorded.
     conn.execute(
         "UPDATE sends SET state = 'CANCELLED' WHERE case_id = %s AND state = 'INTENT'", (case_id,)
+    )
+    # One that may have left is looked up all the same, so that its outcome is recorded.
+    conn.execute(
+        "UPDATE sends SET state = 'IN_FLIGHT', skip_lookup = false, lookup_tries = 0"
+        " WHERE case_id = %s AND state IN ('IN_FLIGHT', 'UNCLEAR')",
+        (case_id,),
     )
     store.supersede_approval(conn, case_id)
     store.set_questions(conn, case_id, [])
@@ -238,8 +284,7 @@ def answer(conn: Conn, case_id: str, question_id: str, value: Any) -> None:
 
 
 def _answer_field(conn: Conn, case: Row, name: FieldName, value: Any) -> None:
-    if isinstance(value, str):
-        refuse_pii(value)
+    refuse_pii(value if isinstance(value, str) else json.dumps(value))
     if not reading.valid_field(Task(case["task"]), name, value):
         raise ApiError(422, "BAD_ANSWER", f"not a valid {name.value}")
     typed = store.FIELDS.validate_python({name: value})
@@ -247,7 +292,10 @@ def _answer_field(conn: Conn, case: Row, name: FieldName, value: Any) -> None:
     conn.execute("UPDATE cases SET said = %s WHERE case_id = %s", (Jsonb(said), case["case_id"]))
     draft = store.draft_of(case)
     if draft is not None:
-        payload = drafting.change(draft.payload, fields={**draft.payload.fields, **typed})
+        if draft.payload.fields.get(name) == typed[name]:
+            # The person stands by it. Asking for ever would stop them from filing (I6).
+            _skip(conn, case, Ask("NEED_FIELD", field=name))
+        payload = drafting.with_fields(draft.payload, typed)
         sources = {k: v for k, v in draft.sources.items() if k is not name}
         store.save_draft(conn, case["case_id"], Draft(payload, sources), case["draft_complete"])
 
@@ -278,10 +326,11 @@ def _skip(conn: Conn, case: Row, ask: Ask) -> None:
 def _answer_unclear(conn: Conn, case: Row, choice: str) -> None:
     case_id = case["case_id"]
     # Sending again uses the same key, so an office that has it answers with the first receipt.
+    # It is not a new INTENT: the first request may have arrived.
     send = conn.execute(
-        "UPDATE sends SET state = %s, lookup_tries = 0 WHERE case_id = %s AND state = 'UNCLEAR'"
-        " RETURNING kind",
-        ("IN_FLIGHT" if choice == "LOOK_AGAIN" else "INTENT", case_id),
+        "UPDATE sends SET state = 'IN_FLIGHT', skip_lookup = %s, lookup_tries = 0"
+        " WHERE case_id = %s AND state = 'UNCLEAR' RETURNING kind",
+        (choice == "SEND_AGAIN", case_id),
     ).fetchone()
     if send is None:
         raise ApiError(409, "NOT_OPEN", "nothing is unclear now")

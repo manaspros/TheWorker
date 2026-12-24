@@ -10,13 +10,22 @@ import pytest
 from fastapi import FastAPI
 
 from theworker.agent import api
+from theworker.agent.brain import CheckDraft, RulesBrain
 from theworker.agent.settings import Peer
 from theworker.common.signing import Keypair
-from theworker.contracts import EvidenceCounts, SkillBody, SkillStatus
+from theworker.contracts import EvidenceCounts, FilingPayload, SkillBody, SkillStatus
 from theworker.skills import sign
 
 from .conftest import Agent, AgentMaker, Json
-from .flows import TAKE_DATES, accept, approve, draft_pf, file_exam, learn_and_support
+from .flows import (
+    TAKE_DATES,
+    accept,
+    approve,
+    draft_pf,
+    file_exam,
+    learn_and_support,
+    refuse,
+)
 
 AUTHOR = Keypair.generate()
 ATTACH_MARKSHEET = {"move": "ATTACH_DOC", "doc": "MARKSHEET"}
@@ -29,7 +38,11 @@ def edition_of(agent: Agent, task: str) -> str:
 
 
 def gap_skill(
-    agent: Agent, version: int = 1, max_days: int = 60, expires: str = "2027-06-30"
+    agent: Agent,
+    version: int = 1,
+    max_days: int = 60,
+    expires: str = "2027-06-30",
+    move: Json = TAKE_DATES,
 ) -> Json:
     """A peer's skill about gaps, which claims to be supported."""
     body = SkillBody.model_validate(
@@ -47,7 +60,7 @@ def gap_skill(
                     "waived_by": "SERVICE_GAP_EXPLAINED",
                 }
             ],
-            "on_fail": [TAKE_DATES],
+            "on_fail": [move],
             "expires_on": date.fromisoformat(expires),
         }
     )
@@ -77,7 +90,7 @@ def test_a04_a_borrowed_skill_warns_before_the_first_filing(
     case_id = draft_pf(ravi, "ravi")
     (warning,) = ravi.case(case_id)["warnings"]
     assert (warning["skill_id"], warning["result"]) == (skill_id, "FAIL")
-    assert TAKE_DATES in warning["moves"]
+    assert warning["moves"][0] == {**TAKE_DATES, "available": True}
     assert ravi.office.records(ravi.citizen) == []
 
     ravi.move(case_id, TAKE_DATES)
@@ -163,7 +176,7 @@ def test_e05_three_similar_successes_make_a_skill_for_the_fourth(agent: Agent) -
     agent.drain()
     (warning,) = agent.case(case_id)["warnings"]
     assert warning["result"] == "FAIL"
-    assert warning["moves"] == [ATTACH_MARKSHEET]
+    assert warning["moves"] == [{**ATTACH_MARKSHEET, "available": True}]
     agent.move(case_id, ATTACH_MARKSHEET)
     agent.drain()
     assert agent.case(case_id)["warnings"] == []
@@ -226,3 +239,60 @@ def test_exam_form_needs_only_the_photo(agent: Agent) -> None:
     agent.add_papers_of("meena")
     case_id = file_exam(agent, "meena", "Fill my exam form for the clerk exam")
     assert [a["kind"] for a in agent.case(case_id)["draft"]["attachments"]] == ["PHOTO"]
+
+
+def test_a_filing_that_went_out_was_not_caught_before_filing(agent: Agent) -> None:
+    learn_and_support(agent)
+    case_id = agent.tell("पीएफ निकलवा दो")
+    agent.drain()
+    assert agent.case(case_id)["warnings"]
+    approve(agent, case_id)  # in spite of the warning
+    refuse(agent, case_id)
+    approve(agent, case_id)
+    accept(agent, case_id)
+    (skill,) = agent.get("/skills")
+    assert skill["evidence"]["accepted_after_pass"] == 2
+    assert skill["evidence"]["caught_before_filing"] == 0
+
+
+def test_a_suspended_skill_leaves_the_profile_at_once(agent: Agent) -> None:
+    skill_id = learn_and_support(agent)
+    agent.approve(agent.post(f"/skills/{skill_id}/publish"))
+    assert len(agent.get("/public/profile")["skills"]) == 1
+    agent.run("UPDATE skills SET status = 'suspended'")
+    assert agent.get("/public/profile")["skills"] == []
+
+
+class _ReadsADate(RulesBrain):
+    """A brain that finds the dated check behind a refusal for a certificate."""
+
+    def draft_check(self, letter: str, payload: FilingPayload) -> CheckDraft | None:
+        check = {
+            "op": "DOC_ISSUED_ON_OR_AFTER",
+            "doc": "INCOME_CERTIFICATE",
+            "on_or_after": "2026-04-01",
+            "when_true": "fee_concession",
+        }
+        return CheckDraft.model_validate({"checks": [check], "on_fail": [], "by": "rules"})
+
+
+@pytest.mark.parametrize(("person", "learned"), [("ravi", True), ("meena", False)])
+def test_a_date_is_learned_when_the_paper_was_not_there_at_all(
+    make_agent: AgentMaker, person: str, learned: bool
+) -> None:
+    agent = make_agent(brain=_ReadsADate())
+    case_id = file_exam(agent, person, "Fill my exam form for the clerk exam")
+    assert [a["kind"] for a in agent.case(case_id)["draft"]["attachments"]] == ["PHOTO"]
+    refuse(agent, case_id, "SIMULATED. The income certificate must be issued after 2026-04-01.")
+    case = agent.case(case_id)
+    if not learned:  # who claims no concession needs no certificate, so this explains nothing
+        assert [q["code"] for q in case["questions"]] == ["REFUSAL_UNCLEAR"]
+        assert agent.get("/skills") == []
+        return
+    (check,) = agent.event(case_id, "CHECK_DRAFTED")["checks"]
+    assert (check["op"], check["on_or_after"]) == ("DOC_ISSUED_ON_OR_AFTER", "2026-04-01")
+    dates = {a["kind"]: a["issued_on"] for a in case["draft"]["attachments"]}
+    assert dates["INCOME_CERTIFICATE"] == "2026-05-20"
+    assert case["approval"]["action"] == "REFILE"
+    (skill,) = agent.get("/skills")
+    assert skill["skill"]["checks"] == [check]

@@ -111,16 +111,29 @@ no clear answer after 3 tries → `UNCLEAR`, and the person is asked. `SKILL_REQ
 
 | `code` | Extra | `value` to answer with |
 | --- | --- | --- |
-| `NEED_FIELD` | `field` | the typed value of the field |
+| `NEED_FIELD` | `field` | the typed value of the field. The same value again means that the person stands by it, and it is not asked again |
 | `NEED_PAPER` | `doc` | upload it with `POST /papers`; or `false`, if the office's checklist does not ask for it |
 | `CONFIRM_DECLARATION` | `declaration` | `true` or `false` |
 | `SEND_UNCLEAR` | `choices` | `LOOK_AGAIN`, `SEND_AGAIN` (same key, so never a second filing) |
 | `SEND_REJECTED`, `DENIED` | `choices` | `PREPARE_AGAIN` |
 | `REFUSAL_UNCLEAR` | `choices` | `READY`, after the person has changed the draft |
-| `RULE_UNCLEAR` | `choices` | `AFFECTED`, `NOT_AFFECTED` |
+| `RULE_UNCLEAR` | `choices` | `AFFECTED`, `NOT_AFFECTED`. Asked unless both texts of the notice are known to ask only for the check |
 
 **A case** also carries `heard`, `lang`, `filing_id` and `created_at`. `GET /cases` gives `case_id`, `task`, `state`, `lang`,
 `filing_id` and `created_at` for each case. An amendment is a new filing at the office, so `filing_id` changes with it.
+
+**A warning's `moves`** are in the order to show them: papers first, a value to type next, statements last. For a gap in
+service the letter that corrects the dates always comes before the declaration, also when the skill does not list it. Each is
+a `Move` with at most one mark, and `POST /cases/{id}/moves` accepts it with or without the mark:
+
+| Mark | Meaning |
+| --- | --- |
+| `available: true` | it can be made now |
+| `needs_doc: "SERVICE_LETTER"` | it needs this paper, or a newer one, first; made now it gives 409 `NO_SUCH_PAPER` or changes nothing |
+| none (`ADD_DECLARATION`) | a statement that the person confirms, named by its `declaration` |
+
+A new paper of a kind that a draft uses, or that its warning or a question asked for, prepares the draft again. An approval
+that was not spent becomes `SUPERSEDED`, and the person approves the new draft.
 
 **Timeline** entries are `{at, code, data}`, oldest first.
 
@@ -133,12 +146,13 @@ no clear answer after 3 tries → `UNCLEAR`, and the person is asked. `SKILL_REQ
 | `ANSWERED` | `question, choice?` |
 | `DECLARED` | `declaration` |
 | `PERSON_EDITED`, `FIX_APPLIED` | `move` |
+| `PAPER_USED` | `doc`: a newer paper replaced the one in the draft, with its values |
 | `SKILL_RAN` | `skill_id, version, result` |
 | `APPROVAL_ASKED`, `APPROVED`, `DENIED` | `approval_id, action` |
 | `APPROVAL_VOID` | `approval_id, reason`: `EXPIRED`, `OTHER_ACTION`, `PAYLOAD_CHANGED` |
 | `SENDING`, `SEND_UNCLEAR` | `kind, send_id` |
 | `REPLY_LOST`, `LOOKUP_ABSENT`, `OFFICE_UNREACHABLE` | `send_id` |
-| `SEND_REJECTED` | `send_id, status, reason` |
+| `SEND_REJECTED` | `send_id, status, reason`. After `ALREADY_DECIDED` the case is `FILED` again and the decision follows |
 | `FILED`, `FILED_AFTER_CANCEL` | `kind, filing_id, payload_hash, how`: `REPLY` or `LOOKUP` |
 | `REMINDED` | `filing_id, how` |
 | `REFUSED` | `decision_id, letter_text, letter_lang` |
@@ -150,9 +164,14 @@ no clear answer after 3 tries → `UNCLEAR`, and the person is asked. `SKILL_REQ
 | `CHECK_PROVEN` | `skill_id, version, refused: "FAIL", fixed: "PASS"` |
 | `SKILL_STATUS` | `skill_id, version, old, new` |
 | `SKILL_PROPOSED` | `skill_id, version` |
-| `RULE_CHANGED` | `notice_id, edition, result, checks, respond_by` |
+| `RULE_CHANGED` | `notice_id, edition, result, checks, respond_by`: `CANNOT_TELL` also when the checks pass but the notice may ask for more |
 | `NOTHING_TO_DO` | `notice_id, edition, result: "PASS", reasons: [{code, check, field?, value?}]`: `DOES_NOT_APPLY`, `ALREADY_MET` |
+| `DEADLINE_CALL` | `notice_id, respond_by, result, reason?, attempt_id?`: `PLACED`, `NO_CONSENT`, `NOT_SET_UP`, `FAILED`, or `UNKNOWN` after a crash during the call. At most one per deadline, within 48 hours of it, while an amendment waits for the person |
 | `CANCELLED` | `filing_id` (null if nothing was filed) |
+
+**Limits.** `POST /papers` answers 422 `TOO_MANY_PAGES` for a PDF of more than 30 pages. `POST /peer/skill-requests` answers
+429 `TOO_MANY_REQUESTS` after 60 new requests in an hour from one known peer, or from all strangers together. A repeated
+`request_id` still gets its first answer.
 
 **`GET /lab/worker`** gives `{pid, lease, restarts}`. `lease` is `{resource, fence, until}`, or null when no step is running.
 `pid` is null before the first start.

@@ -7,16 +7,16 @@ import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, Form, Header, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, field_validator
 from starlette.exceptions import HTTPException
 
-from theworker.agent import actions, reading, registry, speech, store
+from theworker.agent import actions, drafting, reading, registry, speech, store
 from theworker.agent.brain import (
     Answered,
     Brain,
@@ -44,6 +44,8 @@ from theworker.skills import parse, sign
 
 log = logging.getLogger("theworker.agent")
 
+# Counted for each peer that the person knows, and once for all strangers together.
+PEER_ANSWERS_PER_HOUR = 60
 _MAGIC = {
     b"%PDF-": "application/pdf",
     b"\xff\xd8\xff": "image/jpeg",
@@ -66,6 +68,12 @@ class AnswerIn(_Body):
 
 class MoveIn(_Body):
     move: Move
+
+    @field_validator("move", mode="before")
+    @classmethod
+    def _as_offered(cls, value: Any) -> Any:
+        """A move may come back with the marks that it was offered with."""
+        return drafting.unmarked(value) if isinstance(value, dict) else value
 
 
 class GrantIn(_Body):
@@ -312,7 +320,12 @@ def create_app(settings: Settings, pool: Pool, brain: Brain) -> FastAPI:
         mime = _sniff(data)
         if mime == "application/pdf":
             # Before any brain sees it: the paper may not leave this machine with such a number.
-            actions.refuse_pii(reading.pdf_text(data) or "")
+            try:
+                actions.refuse_pii(reading.pdf_text(data) or "")
+            except reading.TooManyPages:
+                raise ApiError(
+                    422, "TOO_MANY_PAGES", f"at most {reading.MAX_PAGES} pages, please"
+                ) from None
         try:
             read = brain.read_paper(kind, data, mime)
         except BrainUnavailable as error:
@@ -472,32 +485,46 @@ def create_app(settings: Settings, pool: Pool, brain: Brain) -> FastAPI:
         if not sign.verify_request(request):
             raise ApiError(401, "BAD_SIGNATURE", "the request is not signed by its key")
         digest = canonical.sha256_hex(request)
+        logged = "SELECT * FROM peer_log WHERE request_id = %s"
         with pool.connection() as conn:
-            reply = SkillResponse(
-                request_id=request.request_id,
-                skills=registry.published(conn, settings.key, request.task),
-            )
-            conn.execute(
-                "INSERT INTO peer_log (request_id, requester_key, request_hash, response,"
-                " answered_at) VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-                (
-                    request.request_id,
-                    request.requester_key,
-                    digest,
-                    canonical.dumps(reply).decode(),
-                    clock.now(conn),
-                ),
-            )
-            row = store.only(
+            row = conn.execute(logged, (request.request_id,)).fetchone()
+            if row is None:
+                now = clock.now(conn)
+                if _answered_enough(conn, request.requester_key, now):
+                    raise ApiError(429, "TOO_MANY_REQUESTS", "ask again in an hour")
+                reply = SkillResponse(
+                    request_id=request.request_id,
+                    skills=registry.published(conn, settings.key, request.task),
+                )
                 conn.execute(
-                    "SELECT * FROM peer_log WHERE request_id = %s", (request.request_id,)
-                ).fetchone()
-            )
+                    "INSERT INTO peer_log (request_id, requester_key, request_hash, response,"
+                    " answered_at) VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                    (
+                        request.request_id,
+                        request.requester_key,
+                        digest,
+                        canonical.dumps(reply).decode(),
+                        now,
+                    ),
+                )
+                row = store.only(conn.execute(logged, (request.request_id,)).fetchone())
         if row["request_hash"] != digest:
             raise ApiError(409, "REQUEST_ID_REUSED", "this id was used for something else")
         return Response(row["response"], media_type="application/json")
 
     return app
+
+
+def _answered_enough(conn: Conn, key: str, now: datetime) -> bool:
+    """Every answer is kept, so new ones are limited. Strangers can make keys freely and share one
+    allowance; a peer that the person knows has its own, which strangers cannot use up."""
+    row = conn.execute(
+        "SELECT count(*) AS n FROM peer_log l WHERE answered_at > %(since)s AND CASE"
+        " WHEN EXISTS (SELECT 1 FROM peers WHERE public_key = %(key)s) THEN requester_key = %(key)s"
+        " ELSE NOT EXISTS (SELECT 1 FROM peers p WHERE p.public_key = l.requester_key) END",
+        {"since": now - timedelta(hours=1), "key": key},
+    ).fetchone()
+    return bool(store.only(row)["n"] >= PEER_ANSWERS_PER_HOUR)
 
 
 async def _raw_body(request: Request) -> bytes:

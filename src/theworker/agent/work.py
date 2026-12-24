@@ -94,17 +94,17 @@ class Work:
 
     def before_slow_call(self) -> None:
         """A model may take longer than a normal lease. The offline rules never do."""
-        settings = self.settings
         slow = self.brain.name != "rules"
+        self.renew(self.settings.slow_lease_seconds if slow else None)
+
+    def renew(self, seconds: float | None = None) -> None:
+        """Before each request of a step that makes several and writes nothing in between."""
         with self.pool.connection() as conn:
             row = conn.execute(
-                "UPDATE leases SET until = clock_timestamp() + make_interval(secs => %s)"
+                "UPDATE leases SET until ="
+                " greatest(until, clock_timestamp() + make_interval(secs => %s))"
                 " WHERE resource = %s AND fence = %s AND until > clock_timestamp() RETURNING 1",
-                (
-                    settings.slow_lease_seconds if slow else settings.lease_seconds,
-                    self.resource,
-                    self.fence,
-                ),
+                (seconds or self.settings.lease_seconds, self.resource, self.fence),
             ).fetchone()
         if row is None:
             raise StaleLease

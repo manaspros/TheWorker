@@ -134,8 +134,12 @@ def _loose(word: str) -> str:
     return word.rstrip("a") or word
 
 
+def _script(text: str) -> str:
+    return "DEVANAGARI" if any("\u0900" <= c <= "\u097f" for c in text) else "OTHER"
+
+
 def _forms(word: str) -> set[str]:
-    if any("\u0900" <= c <= "\u097f" for c in word):
+    if _script(word) == "DEVANAGARI":
         return _latin_forms(word)
     plain = "".join(c for c in unicodedata.normalize("NFKD", word) if not unicodedata.combining(c))
     return {_fold(plain)} if plain.isascii() and plain.isalpha() else set()
@@ -184,7 +188,10 @@ def match(a: str, b: str) -> CheckResult:
             spare.remove(found)
             exact += 1
     if not pending and not spare:
-        return CheckResult.PASS
+        # Across scripts, long and short vowels cannot be told apart. Within one script they can,
+        # and कमल is not कमाल.
+        same = _script(a) != _script(b) or sorted(_words(a)) == sorted(_words(b))
+        return CheckResult.PASS if same else CheckResult.CANNOT_TELL
     joined = {"".join(p) for p in product(*map(_few, left))}
     if joined & {"".join(p) for p in product(*map(_few, right))}:
         return CheckResult.CANNOT_TELL

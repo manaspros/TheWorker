@@ -99,12 +99,15 @@ def _place(error: BaseException) -> str:
 
 def _back_off(job: Work) -> None:
     wait = min(2.0 ** job.timer["failures"], _LONGEST_BACKOFF)
-    with job.pool.connection() as conn:
-        conn.execute(
-            "UPDATE timers SET failures = failures + 1, due_at = %s"
-            " WHERE timer_id = %s AND status = 'PENDING'",
-            (clock.now(conn) + timedelta(seconds=wait), job.timer["timer_id"]),
-        )
+    try:
+        with job.tx() as conn:
+            conn.execute(
+                "UPDATE timers SET failures = failures + 1, due_at = %s"
+                " WHERE timer_id = %s AND status = 'PENDING'",
+                (clock.now(conn) + timedelta(seconds=wait), job.timer["timer_id"]),
+            )
+    except StaleLease:
+        log.warning("code=STALE_LEASE resource=%s fence=%s", job.resource, job.fence)
 
 
 def main() -> None:

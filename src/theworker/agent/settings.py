@@ -43,10 +43,15 @@ class Settings:
     retry_seconds: float = 1.0
 
     def __post_init__(self) -> None:
-        # Connecting, writing and reading can each take a full timeout. A lease that ends during
-        # one request would hand a healthy worker's case to another.
+        # A lease that ends during a request would hand a healthy worker's case to another. The
+        # third part is for the database work around it.
         if self.http_timeout * 3 >= self.lease_seconds:
             raise ValueError("the lease must outlast a whole request")
+
+    @property
+    def request_seconds(self) -> float:
+        """The longest that one request may take, from connecting to the last byte of the reply."""
+        return self.http_timeout * 2
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> Settings:

@@ -155,6 +155,9 @@ CREATE TABLE IF NOT EXISTS skill_pointers (
     FOREIGN KEY (skill_id, active_version) REFERENCES skills (skill_id, version),
     FOREIGN KEY (skill_id, published_version) REFERENCES skills (skill_id, version)
 );
+-- The counts that the person saw when they agreed to share. Newer ones would show strangers the
+-- day on which the office accepted something.
+ALTER TABLE skill_pointers ADD COLUMN IF NOT EXISTS published_evidence jsonb NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS approvals (
     approval_id text PRIMARY KEY,
@@ -255,6 +258,8 @@ CREATE TABLE IF NOT EXISTS sends (
     CHECK ((kind IN ('AMEND', 'REMIND')) = (target_filing_id IS NOT NULL)),
     CHECK ((state = 'RECORDED') = (ack IS NOT NULL))
 );
+-- The person chose to send again without a clear lookup. Spent by the next request.
+ALTER TABLE sends ADD COLUMN IF NOT EXISTS skip_lookup boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_send ON sends (case_id)
     WHERE state IN ('INTENT', 'IN_FLIGHT', 'UNCLEAR');
 
@@ -376,6 +381,8 @@ CREATE TABLE IF NOT EXISTS notices (
     fence bigint,
     CHECK ((status = 'VERIFIED') = (notice_id IS NOT NULL AND signed IS NOT NULL))
 );
+-- True only if `checks` is known to be all that the notice asks for (G03)
+ALTER TABLE notices ADD COLUMN IF NOT EXISTS covered boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS consents (
     consent_id text PRIMARY KEY,

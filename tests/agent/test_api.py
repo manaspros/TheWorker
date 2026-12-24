@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -13,9 +14,11 @@ from theworker.agent import api, brain, store, work
 from theworker.agent.brain import RulesBrain
 from theworker.agent.settings import Peer
 from theworker.common import db
-from theworker.contracts import AttachDoc, DocKind, SkillBody, SkillStatus
+from theworker.common.signing import Keypair
+from theworker.contracts import AttachDoc, DocKind, SkillBody, SkillStatus, Task
+from theworker.skills import sign
 
-from .conftest import ROOT, Agent, AgentMaker
+from .conftest import ROOT, Agent, AgentMaker, pdf
 from .flows import TAKE_DATES, approve, draft_pf, file_pf, learn_and_support, refuse
 from .test_skills import gap_skill
 
@@ -144,6 +147,22 @@ def test_a_repeated_peer_request_gets_the_same_bytes(
     assert len(asha.rows("SELECT 1 FROM peer_log")) == 1
 
 
+def test_strangers_cannot_use_up_the_answers_for_a_known_peer(make_agent: AgentMaker) -> None:
+    friend = Keypair.generate()
+    asha = make_agent(peers={"ravi": Peer("http://127.0.0.1:9", friend.public_key)})
+
+    def ask(key: Keypair) -> int:
+        request = sign.sign_request(key, Task.PF_WITHDRAWAL, datetime.now(UTC))
+        body = request.model_dump(mode="json")
+        return int(asha.http.post("/peer/skill-requests", json=body).status_code)
+
+    codes = [ask(Keypair.generate()) for _ in range(api.PEER_ANSWERS_PER_HOUR + 1)]
+    assert (set(codes[:-1]), codes[-1]) == ({200}, 429)
+    assert ask(friend) == 200
+    asha.advance(hours=1, minutes=1)
+    assert ask(Keypair.generate()) == 200
+
+
 # --- the calls to Sarvam -------------------------------------------------------------------
 
 
@@ -212,7 +231,9 @@ def test_a_hosted_agent_only_adds_moves_to_a_warning(make_agent: AgentMaker, on:
     agent.post("/lab/inject-skill", gap_skill(agent))
     case_id = draft_pf(agent)
     case = agent.case(case_id)
-    assert [w["moves"] for w in case["warnings"]] == [[TAKE_DATES]]  # the photo answers no gap
+    assert [w["moves"] for w in case["warnings"]] == [
+        [{**TAKE_DATES, "available": True}]
+    ]  # the photo answers no gap
     assert case["draft"]["fields"]["service_periods"][0]["end"] == "2023-03-31"
 
 
@@ -235,3 +256,76 @@ def test_the_schema_can_be_applied_again_over_a_live_database(agent: Agent) -> N
     with agent.pool.connection() as conn:
         db.migrate(conn, ROOT / "src/theworker/agent/schema.sql")
     approve(agent, case_id)
+
+
+def _change_bank_letter(agent: Agent) -> str:
+    """A newer bank proof than the one in the draft. Returns the hash of the new paper."""
+    lines = ["Paper: BANK_PROOF", "Issued on: 2026-12-01", "Account holder name: Asha K Devi"]
+    data = pdf(lines)
+    agent.add_paper("BANK_PROOF", data)
+    return hashlib.sha256(data).hexdigest()
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_a_newer_paper_voids_the_approval_and_shows_a_new_draft(
+    agent: Agent, granted: bool
+) -> None:
+    case_id = draft_pf(agent)
+    before = agent.case(case_id)["approval"]
+    if granted:
+        agent.grant(case_id)  # and the worker has not come to it yet
+    sha = _change_bank_letter(agent)
+    agent.drain()
+    case = agent.case(case_id)
+    assert agent.office.records(agent.citizen) == []
+    assert case["state"] == "AWAITING_APPROVAL"
+    assert case["approval"]["payload_hash"] != before["payload_hash"]
+    assert sha in [a["sha256"] for a in case["draft"]["attachments"]]
+    assert case["draft"]["fields"]["account_holder_name"] == "Asha K Devi"
+    assert agent.event(case_id, "PAPER_USED") == {"doc": "BANK_PROOF"}
+    assert agent.approve(before, 409)["error"]["code"] == "APPROVAL_NOT_PENDING"
+    approve(agent, case_id)
+
+
+def test_a_paper_that_changes_nothing_leaves_the_approval_alone(agent: Agent) -> None:
+    case_id = draft_pf(agent)
+    before = agent.case(case_id)["approval"]
+    agent.add_papers_of("asha")  # the same papers again
+    agent.add_paper("MARKSHEET", pdf(["Paper: MARKSHEET", "Exam code: SIM-STORES-D"]))
+    agent.drain()
+    assert agent.case(case_id)["approval"]["approval_id"] == before["approval_id"]
+
+
+def test_a_newer_paper_keeps_what_the_person_changed(agent: Agent) -> None:
+    case_id = draft_pf(agent)
+    agent.move(case_id, TAKE_DATES)
+    agent.drain()
+    dates = agent.case(case_id)["draft"]["fields"]["service_periods"]
+    _change_bank_letter(agent)
+    agent.drain()
+    draft = agent.case(case_id)["draft"]
+    assert draft["fields"]["service_periods"] == dates
+    assert "SERVICE_LETTER" in [a["kind"] for a in draft["attachments"]]
+
+
+def test_a_gap_warning_puts_the_letter_before_the_statement(agent: Agent) -> None:
+    """Also when the skill lists only the statement and the person has not given the letter."""
+    declare = {"move": "ADD_DECLARATION", "declaration": "SERVICE_GAP_EXPLAINED"}
+    assert agent.post("/lab/inject-skill", gap_skill(agent, move=declare))["accepted"]
+    agent.add_papers_of("asha", "PASSBOOK", "BANK_PROOF")
+    case_id = agent.tell("Withdraw my PF")
+    agent.drain()
+    (warning,) = agent.case(case_id)["warnings"]
+    assert warning["moves"] == [{**TAKE_DATES, "needs_doc": "SERVICE_LETTER"}, declare]
+    assert agent.code(f"/cases/{case_id}/moves", {"move": warning["moves"][0]}, 409) == (
+        "NO_SUCH_PAPER"
+    )
+    before = agent.case(case_id)["approval"]
+    agent.add_papers_of("asha", "SERVICE_LETTER")
+    agent.drain()
+    case = agent.case(case_id)
+    assert case["approval"]["approval_id"] != before["approval_id"]
+    assert case["warnings"][0]["moves"] == [{**TAKE_DATES, "available": True}, declare]
+    agent.move(case_id, case["warnings"][0]["moves"][0])  # as it was offered, mark and all
+    agent.drain()
+    assert agent.case(case_id)["warnings"] == []

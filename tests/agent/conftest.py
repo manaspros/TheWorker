@@ -134,7 +134,13 @@ class Office:
             "text_en": text
             or "SIMULATED NOTICE. Every candidate who claims the fee concession must attach an"
             " income certificate issued on or after 2026-04-01.",
-            "text_hi": "सिमुलेटेड सूचना (नमूना)।",
+            "text_hi": "सिमुलेटेड सूचना (नमूना)।"
+            + (
+                ""
+                if text
+                else " शुल्क में छूट माँगने वाले हर परीक्षार्थी को 2026-04-01 को या उसके बाद जारी"
+                " आय प्रमाण पत्र लगाना होगा।"
+            ),
             "respond_by": "2027-06-30T00:00:00Z",
         }
         return dict(self.post("/desk/notices", body))
@@ -294,29 +300,42 @@ class Agent:
 
     def drain(self) -> None:
         """Run the worker's own loop body here until only future work is left."""
-        end = time.monotonic() + 20
+        end = time.monotonic() + 60  # only a guard against a hang; a busy machine is slow
         while time.monotonic() < end:
             self.run(
                 "UPDATE timers SET due_at = '2000-01-01Z' WHERE status = 'PENDING'"
                 " AND kind IN ('POLL', 'NOTICES')"
             )
-            while self.once():
+            while self.once() and time.monotonic() < end:
                 pass
             assert not self.rows("SELECT * FROM timers WHERE failures > 0"), "a step crashed"
             if not self.busy():
                 return
             time.sleep(0.02)
-        raise AssertionError("the agent never settled")
+        raise AssertionError("the agent never settled\n" + self.what_is_left())
+
+    def what_is_left(self) -> str:
+        shown = {
+            "clock": "SELECT now() + make_interval(secs => offset_seconds) AS now FROM lab_clock",
+            "cases": "SELECT case_id, state, next_action FROM cases",
+            "sends": "SELECT case_id, kind, state FROM sends",
+            "timers": "SELECT kind, resource, due_at, failures, data FROM timers"
+            " WHERE status = 'PENDING' ORDER BY due_at",
+            "leases": "SELECT resource, fence, until, clock_timestamp() AS now FROM leases",
+            "events": "SELECT at, code FROM events ORDER BY seq DESC LIMIT 15",
+        }
+        return "\n".join(f"{k}: {row}" for k, query in shown.items() for row in self.rows(query))
 
     def busy(self) -> bool:
         with self.pool.connection() as conn:
             row = conn.execute(
                 "SELECT count(*) AS n FROM timers WHERE status = 'PENDING'"
-                " AND kind NOT IN ('POLL', 'NOTICES', 'FOLLOW_UP', 'EXPIRY', 'MIRROR')"
+                " AND split_part(kind, ':', 1)"
+                " NOT IN ('POLL', 'NOTICES', 'FOLLOW_UP', 'EXPIRY', 'MIRROR', 'CALL')"
             ).fetchone()
             due = conn.execute(
                 "SELECT count(*) AS n FROM timers, lab_clock WHERE status = 'PENDING'"
-                " AND kind IN ('FOLLOW_UP', 'EXPIRY', 'MIRROR')"
+                " AND split_part(kind, ':', 1) IN ('FOLLOW_UP', 'EXPIRY', 'MIRROR', 'CALL')"
                 " AND due_at <= now() + make_interval(secs => offset_seconds)"
             ).fetchone()
         assert row is not None
@@ -451,6 +470,13 @@ def make_agent(tmp_path: Path, office: Office, agents_database: str) -> Iterator
 @pytest.fixture
 def agent(make_agent: AgentMaker) -> Agent:
     return make_agent()
+
+
+@pytest.fixture
+def exam_agent(make_agent: AgentMaker, rules_office: Office) -> Agent:
+    # Another test's rule would already apply to a first filing here. Start from one without any.
+    rules_office.change_rule("SIMULATED NOTICE. The board has a new edition of the form.")
+    return make_agent(rules_office)
 
 
 @pytest.fixture

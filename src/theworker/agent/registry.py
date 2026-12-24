@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -27,7 +27,7 @@ from theworker.contracts import (
     SkillStatus,
     Task,
 )
-from theworker.skills import life, sign
+from theworker.skills import induce, life, sign
 from theworker.skills.life import SkillEvent
 
 
@@ -54,6 +54,12 @@ def _held(row: Row) -> Held:
 
 def today(conn: Conn) -> date:
     return clock.now(conn).date()
+
+
+def last_day(learned_on: date) -> date:
+    """The end of a month, so that a shared skill does not give away the day it was learned."""
+    end = learned_on + timedelta(days=induce.DEFAULT_LIFE_DAYS)
+    return (end.replace(day=1) + timedelta(days=31)).replace(day=1) - timedelta(days=1)
 
 
 def get(conn: Conn, skill_id: str, version: int, lock: bool = False) -> Held | None:
@@ -276,7 +282,9 @@ def publish(conn: Conn, skill_id: str, version: int) -> None:
         raise ApiError(409, "NOT_SUPPORTED", "only a supported skill can be shared")
     _pointer(conn, skill_id)
     conn.execute(
-        "UPDATE skill_pointers SET published_version = %s WHERE skill_id = %s", (version, skill_id)
+        "UPDATE skill_pointers SET published_version = %s, published_evidence = %s"
+        " WHERE skill_id = %s",
+        (version, Jsonb(counts(conn, skill_id, version).model_dump()), skill_id),
     )
     store.event(conn, None, "SKILL_PUBLISHED", skill_id=skill_id, version=version)
 
@@ -381,17 +389,22 @@ def counts(conn: Conn, skill_id: str, version: int) -> EvidenceCounts:
 
 
 def published(conn: Conn, key: Keypair, task: Task | None = None) -> list[SignedSkill]:
-    """Signed now, with today's status and counts. A skill that stopped being supported is gone."""
+    """With the counts that the person approved. A skill that stopped being supported is gone."""
     rows = conn.execute(
-        "SELECT s.* FROM skills s JOIN skill_pointers p"
+        "SELECT s.*, p.published_evidence FROM skills s JOIN skill_pointers p"
         " ON p.skill_id = s.skill_id AND p.published_version = s.version"
         " WHERE s.status = 'supported' AND (s.body ->> 'expires_on')::date >= %(today)s"
         " AND (%(task)s::text IS NULL OR s.body ->> 'task' = %(task)s)"
         " ORDER BY s.created_at, s.skill_id",
         {"today": today(conn), "task": task},
     ).fetchall()
-    held = [_held(r) for r in rows]
-    return [sign.sign_skill(key, h.body, h.status, counts(conn, *h.key)) for h in held]
+    return [
+        sign.sign_skill(
+            key, h.body, h.status, EvidenceCounts.model_validate(r["published_evidence"])
+        )
+        for r in rows
+        for h in [_held(r)]
+    ]
 
 
 def views(conn: Conn) -> list[dict[str, Any]]:

@@ -53,6 +53,20 @@ _HOME: dict[FieldName, DocKind] = {
 }
 
 
+# What the person said when they made a declaration was about these values, and no others.
+_ABOUT: dict[Declaration, frozenset[FieldName]] = {
+    Declaration.NAME_VARIANT_SAME_PERSON: frozenset(
+        {
+            FieldName.MEMBER_NAME,
+            FieldName.ACCOUNT_HOLDER_NAME,
+            FieldName.CANDIDATE_NAME,
+            FieldName.MARKSHEET_NAME,
+        }
+    ),
+    Declaration.SERVICE_GAP_EXPLAINED: frozenset({FieldName.SERVICE_PERIODS}),
+}
+
+
 @dataclass(frozen=True)
 class Paper:
     kind: DocKind
@@ -105,6 +119,32 @@ class Repair:
 def change(payload: FilingPayload, **values: Any) -> FilingPayload:
     """A changed copy that has been through validation again, which `model_copy` skips."""
     return FilingPayload.model_validate({**payload.model_dump(), **values})
+
+
+def _still_true(declaration: Declaration, before: FilingPayload, after: FilingPayload) -> bool:
+    return all(before.fields.get(f) == after.fields.get(f) for f in _ABOUT[declaration])
+
+
+def with_fields(payload: FilingPayload, new: Mapping[FieldName, FieldValue]) -> FilingPayload:
+    """The payload with new values, and without the declarations that were about the old ones."""
+    changed = change(payload, fields={**payload.fields, **new})
+    kept = [d for d in payload.declarations if _still_true(d, payload, changed)]
+    return change(changed, declarations=kept)
+
+
+def carry_over(
+    before: Draft | None, rebuilt: Draft, edits: Iterable[Move], papers: Sequence[Paper]
+) -> Draft:
+    """A rebuilt draft with what the person had changed. A declaration comes along only if the
+    values that it is about are still the same."""
+    for move in edits:
+        if not isinstance(move, AddDeclaration):
+            rebuilt = apply_move(rebuilt, move, papers) or rebuilt
+    if before is None:
+        return rebuilt
+    said = before.payload.declarations
+    kept = [d for d in said if _still_true(d, before.payload, rebuilt.payload)]
+    return replace(rebuilt, payload=change(rebuilt.payload, declarations=kept))
 
 
 def _newest(papers: Iterable[Paper]) -> Paper | None:
@@ -204,11 +244,9 @@ def apply_move(draft: Draft, move: Move, papers: Sequence[Paper]) -> Draft | Non
                 return None
             if isinstance(value, list):
                 value = _with_dates_from(payload.fields.get(move.field), value)
+            # The office is shown the paper that the new value came from.
             changed = change(
-                payload,
-                fields={**payload.fields, move.field: value},
-                # The office is shown the paper that the new value came from.
-                attachments=_attach(payload, paper),
+                with_fields(payload, {move.field: value}), attachments=_attach(payload, paper)
             )
             return Draft(changed, {**draft.sources, move.field: move.doc})
         case AttachDoc():
@@ -328,11 +366,56 @@ def _missing(check: MaxGapDays | NamesMatch, payload: FilingPayload) -> bool:
     return not names <= set(payload.fields)
 
 
-def offers(moves: Iterable[Move], draft: Draft, papers: Sequence[Paper]) -> list[Move]:
-    """The moves of a warning that this person could actually make."""
-    return [
-        m
-        for m in moves
-        if isinstance(m, AddDeclaration | AskUser)
-        or ((after := apply_move(draft, m, papers)) is not None and after != draft)
-    ]
+_MARKS = ("available", "needs_doc")
+_LETTER_DATES = TakeFieldFromDoc(
+    move="TAKE_FIELD_FROM_DOC", field=FieldName.SERVICE_PERIODS, doc=DocKind.SERVICE_LETTER
+)
+
+
+def offers(
+    check: Check, moves: Iterable[Move], draft: Draft, papers: Sequence[Paper]
+) -> list[dict[str, Any]]:
+    """The moves of a warning, papers first and statements last, each marked with what it takes:
+    `available` now, or `needs_doc`. A statement has no mark, only its `declaration`."""
+    wanted = [*moves]
+    if isinstance(check, MaxGapDays):
+        wanted.insert(0, _LETTER_DATES)
+    wanted.sort(key=lambda m: 2 if isinstance(m, AddDeclaration) else isinstance(m, AskUser))
+    found: list[dict[str, Any]] = []
+    for move in wanted:
+        marked: dict[str, Any] = move.model_dump(mode="json")
+        if isinstance(move, TakeFieldFromDoc | AttachDoc):
+            after = apply_move(draft, move, papers)
+            too_old = isinstance(check, DocMaxAgeDays | DocIssuedOnOrAfter)
+            if after == draft and not too_old:
+                continue  # the paper is there and changes nothing
+            # A paper that is too old and already attached helps only as a newer one.
+            missing = after is None or after == draft
+            marked |= {"needs_doc": move.doc.value} if missing else {"available": True}
+        elif isinstance(move, AskUser):
+            marked |= {"available": True}
+        if marked not in found:
+            found.append(marked)
+    return found
+
+
+def unmarked(move: Mapping[str, Any]) -> dict[str, Any]:
+    """An offered move as the person sends it back."""
+    return {k: v for k, v in move.items() if k not in _MARKS}
+
+
+def refresh(draft: Draft, kind: DocKind, papers: Sequence[Paper]) -> Draft:
+    """The draft with the newest paper of a kind that it already uses, and that paper's values."""
+    payload = draft.payload
+    paper = choose_paper(papers, kind, payload.fields.get(FieldName.EXAM_CODE))
+    if paper is None:
+        return draft
+    new: dict[FieldName, FieldValue] = {}
+    for name, source in draft.sources.items():
+        value = _field_on(paper, name) if source is kind else None
+        if isinstance(value, list) and kind is DocKind.SERVICE_LETTER:
+            value = _with_dates_from(payload.fields.get(name), value)
+        if value is not None:
+            new[name] = value
+    attachments = [paper.attachment() if a.kind is kind else a for a in payload.attachments]
+    return replace(draft, payload=change(with_fields(payload, new), attachments=attachments))

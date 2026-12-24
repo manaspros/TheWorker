@@ -6,13 +6,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from psycopg.types.json import Jsonb
 from pydantic import TypeAdapter, ValidationError
 
-from theworker.agent import drafting, receipts, registry, sends, store
+from theworker.agent import calls, drafting, reading, receipts, registry, sends, store
 from theworker.agent.brain import BrainUnavailable, CheckDraft, listening
 from theworker.agent.drafting import Ask, Draft, Paper
 from theworker.agent.registry import Held
@@ -21,14 +21,19 @@ from theworker.common import canonical, clock, signing
 from theworker.common.db import Conn, Row
 from theworker.contracts import (
     DESK_FOR_TASK,
+    AddDeclaration,
     AskUser,
+    Attachment,
     Check,
     CheckResult,
+    DocIssuedOnOrAfter,
+    DocMaxAgeDays,
     FilingPayload,
     Move,
     Outcome,
     SignedDecision,
     SignedNotice,
+    SkillBody,
     SkillStatus,
     Task,
 )
@@ -41,6 +46,8 @@ log = logging.getLogger("theworker.agent")
 CHECK: TypeAdapter[Check] = TypeAdapter(Check)
 NOTICE_SECONDS = 5.0
 MIRROR_RETRY_SECONDS = 60.0
+REMINDER_WAIT_SECONDS = 60.0
+CALL_BEFORE = timedelta(hours=48)
 Wanted = list[tuple[Check, list[Move]]]
 
 
@@ -159,16 +166,15 @@ def _ask_skills(
             result = judge.check(check, draft.payload)
             if result is CheckResult.PASS:
                 continue
-            moves = skill.body.on_fail or induce.default_moves(check)
+            fitting = [m for m in skill.body.on_fail if drafting.concerns(m, check)]
+            moves = fitting or induce.default_moves(check)
             warnings.append(
                 {
                     "skill_id": skill.body.skill_id,
                     "version": skill.body.version,
                     "check": check.model_dump(mode="json"),
                     "result": result.value,
-                    "moves": [
-                        m.model_dump(mode="json") for m in drafting.offers(moves, draft, papers)
-                    ],
+                    "moves": drafting.offers(check, moves, draft, papers),
                 }
             )
     return _SkillLook(said, warnings)
@@ -219,8 +225,8 @@ def _with_proposals(
     warnings = []
     for warning, check in zip(look.warnings, checks, strict=True):
         fitting = [m for m in done.moves if drafting.concerns(m, check)]
-        offered = [m.model_dump(mode="json") for m in drafting.offers(fitting, draft, papers)]
-        moves = warning["moves"] + [m for m in offered if m not in warning["moves"]]
+        had = [store.MOVE.validate_python(drafting.unmarked(m)) for m in warning["moves"]]
+        moves = drafting.offers(check, [*had, *fitting], draft, papers)
         warnings.append({**warning, "moves": moves})
     return _SkillLook(look.said, warnings)
 
@@ -267,9 +273,8 @@ def _prepare(work: Work, case: Row) -> None:
                 settle(conn, case_id, work.settings.retry_seconds * 5)
             return
         said = store.FIELDS.validate_python(case["said"])
-        draft, asks = drafting.build(checklist, papers, said, case["heard"])
-        for move in edits:
-            draft = drafting.apply_move(draft, move, papers) or draft
+        rebuilt, asks = drafting.build(checklist, papers, said, case["heard"])
+        draft = drafting.carry_over(draft, rebuilt, edits, papers)
         asks = [a for a in asks if a.doc is None or not _attached(draft, a)]
     if asks:
         with work.case_tx(case) as (conn, _):
@@ -292,11 +297,11 @@ def _prepare(work: Work, case: Row) -> None:
         ask = drafting.ask_about(fault, draft.payload, skips)
         if ask.key not in skips and ask not in asks:
             asks.append(ask)
-    if notice and not notice["checks"] and action == "AMEND" and "RULE_UNCLEAR" not in skips:
+    if notice and not notice["covered"] and action == "AMEND" and "RULE_UNCLEAR" not in skips:
         asks.append(Ask("RULE_UNCLEAR"))
     if action == "AMEND" and filed is not None and notice and not asks and not repaired.left:
         original = FilingPayload.model_validate_json(filed["body"])
-        if notice["checks"] and _only_more_known(original, draft.payload):
+        if notice["covered"] and _only_more_known(original, draft.payload):
             _nothing_to_do(work, case, notice, original)
             return
     look = _ask_skills(judge, skills, draft, papers)
@@ -379,11 +384,7 @@ def _study_refusal(work: Work, case: Row) -> None:
     work.before_slow_call()
     sort = _try(lambda: work.brain.sort_refusal(letter))
     proposal = _try(lambda: work.brain.draft_check(letter, refused))
-    wanted = [
-        (c, moves)
-        for c, moves in _storable(proposal, task)
-        if judge.check(c, refused) is CheckResult.FAIL
-    ]
+    wanted = [(c, moves) for c, moves in _storable(proposal, task) if _explains(judge, c, refused)]
     checks = [c for c, _ in wanted]
     said = {s.key: r for s in skills if (r := judge.skill(s, refused)) is not None}
     with work.case_tx(case) as (conn, _):
@@ -414,6 +415,21 @@ def _study_refusal(work: Work, case: Row) -> None:
         settle(conn, case_id)
 
 
+def _with_old_paper(check: Check, refused: FilingPayload) -> FilingPayload:
+    """An absent paper has no date to judge, and helps no more than one that is far too old."""
+    if not isinstance(check, DocIssuedOnOrAfter | DocMaxAgeDays):
+        return refused
+    if any(a.kind is check.doc for a in refused.attachments):
+        return refused
+    old = Attachment(kind=check.doc, sha256="0" * 64, issued_on=date.min)
+    return drafting.change(refused, attachments=[*refused.attachments, old])
+
+
+def _explains(judge: _Judge, check: Check, refused: FilingPayload) -> bool:
+    """Whether the check would have warned about the filing that was refused."""
+    return judge.check(check, _with_old_paper(check, refused)) is CheckResult.FAIL
+
+
 def _place_learned(
     work: Work,
     conn: Conn,
@@ -427,17 +443,26 @@ def _place_learned(
     place = registry.place_for(conn, own_key, refused.task, refused.edition, checks, "learned")
     if place is None:
         return None
-    body = induce.from_refusal(
-        refused,
-        checks,
-        on_fail,
-        on=judge.on,
-        match_names=judge.names,
-        skill_id=place[0],
-        version=place[1],
-    )
-    if body is None:
+    proven: list[SkillBody] = []
+    for check in checks:
+        body = induce.from_refusal(
+            _with_old_paper(check, refused),
+            [check],
+            [m for m in on_fail if drafting.concerns(m, check)],
+            on=judge.on,
+            match_names=judge.names,
+            skill_id=place[0],
+            version=place[1],
+            expires_on=registry.last_day(judge.on),
+        )
+        if body is not None:
+            proven.append(body)
+    if not proven:
         return None
+    moves = {m.model_dump_json(): m for b in proven for m in b.on_fail}
+    body = proven[0].model_copy(
+        update={"checks": [c for b in proven for c in b.checks], "on_fail": [*moves.values()][:5]}
+    )
     registry.add_draft(conn, body, "learned", own_key, case_id)
     return body.skill_id, body.version
 
@@ -472,10 +497,15 @@ def poll(work: Work) -> None:
         with work.tx() as conn:
             work.finish(conn)
         return
-    if open_send is None and _take_decision(work, case, filed):
+    if _nothing_changes_it(open_send) and _take_decision(work, case, filed):
         return
     with work.tx() as conn:
         work.again(conn, work.settings.poll_seconds)
+
+
+def _nothing_changes_it(open_send: Row | None) -> bool:
+    """An unclear reminder leaves the filing as it is, so its decision need not wait for it."""
+    return open_send is None or (open_send["kind"], open_send["state"]) == ("REMIND", "UNCLEAR")
 
 
 def follow_up(work: Work) -> None:
@@ -484,12 +514,13 @@ def follow_up(work: Work) -> None:
         with work.tx() as conn:
             work.finish(conn)
         return
-    if open_send is None and _take_decision(work, case, filed):
+    if _nothing_changes_it(open_send) and _take_decision(work, case, filed):
         return
     if open_send is not None or case["state"] != "FILED":
-        # The person has something to answer first. The reminder can wait a moment.
+        # The person has something to answer first, which may take days. Looking again at once
+        # would keep a slow worker from the polls, which come after everything else that is due.
         with work.tx() as conn:
-            work.again(conn, work.settings.poll_seconds)
+            work.again(conn, REMINDER_WAIT_SECONDS)
         return
     sends.remind(work, case)
 
@@ -523,6 +554,13 @@ def _take_decision(work: Work, case: Row, filed: Row) -> bool:
     with work.pool.connection() as conn:
         skills = registry.live(conn, payload.task)
         before = _runs(conn, case["case_id"])
+        sent = {
+            r["payload_hash"]
+            for r in conn.execute(
+                "SELECT payload_hash FROM sends WHERE case_id = %s AND state <> 'CANCELLED'",
+                (case["case_id"],),
+            ).fetchall()
+        }
     said: dict[tuple[str, int], CheckResult] = {}
     for skill in skills:
         result = before.get((*skill.key, filed["payload_hash"])) or judge.skill(skill, payload)
@@ -531,7 +569,7 @@ def _take_decision(work: Work, case: Row, filed: Row) -> bool:
     caught = frozenset(
         (i, v)
         for (i, v, payload_hash), result in before.items()
-        if result is CheckResult.FAIL and payload_hash != filed["payload_hash"]
+        if result is CheckResult.FAIL and payload_hash not in sent
     )
     with work.case_tx(case) as (conn, _):
         _close_or_reopen(conn, case, signed, payload, said, caught)
@@ -580,6 +618,12 @@ def _close_or_reopen(
         ),
     )
     store.drop_timers(conn, case_id, "POLL", "FOLLOW_UP")
+    # Whether an unclear reminder arrived no longer matters, and it would block the next send.
+    conn.execute(
+        "UPDATE sends SET state = 'CANCELLED' WHERE case_id = %s AND kind = 'REMIND'"
+        " AND state = 'UNCLEAR'",
+        (case_id,),
+    )
     store.supersede_approval(conn, case_id)
     store.set_questions(conn, case_id, [])
     if decision.outcome is Outcome.ACCEPTED:
@@ -623,6 +667,7 @@ def notices(work: Work) -> None:
         seen = {r["doc_hash"] for r in conn.execute("SELECT doc_hash FROM notices").fetchall()}
     for row in tasks:
         task = Task(row["task"])
+        work.renew()
         for item in work.wire.notices(task):
             try:
                 digest = canonical.sha256_hex(item)
@@ -647,16 +692,21 @@ def _take_notice(work: Work, task: Task, item: Any, digest: str) -> None:
             store.event(conn, None, "NOTICE_IGNORED", reason=problem)
         return
     notice = signed.notice
-    work.before_slow_call()
-    wanted: Wanted = []
-    for text in (notice.text_en, notice.text_hi):
-        wanted = _storable(_try(lambda t=text: work.brain.check_from_notice(t, task)), task)  # type: ignore[misc]
-        if wanted:
-            break
+    texts = (notice.text_en, notice.text_hi)
+    readings: list[Wanted] = []
+    for text in texts:
+        work.before_slow_call()
+        proposal = _try(lambda t=text: work.brain.check_from_notice(t, task))  # type: ignore[misc]
+        readings.append(_storable(proposal, task))
+    wanted = next((r for r in readings if r), [])
+    checks = [c for c, _ in wanted]
+    covered = _same_checks(*readings) and all(
+        reading.covers(t, task, checks, notice.new_edition) for t in texts
+    )
     with work.tx() as conn:
         new = conn.execute(
             "INSERT INTO notices (doc_hash, notice_id, status, task, new_edition, signed, checks,"
-            " seen_at) VALUES (%s, %s, 'VERIFIED', %s, %s, %s, %s, %s)"
+            " covered, seen_at) VALUES (%s, %s, 'VERIFIED', %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT DO NOTHING RETURNING 1",
             (
                 digest,
@@ -665,6 +715,7 @@ def _take_notice(work: Work, task: Task, item: Any, digest: str) -> None:
                 notice.new_edition,
                 Jsonb(signed.model_dump(mode="json")),
                 _as_json(wanted),
+                covered,
                 clock.now(conn),
             ),
         ).fetchone()
@@ -677,6 +728,10 @@ def _take_notice(work: Work, task: Task, item: Any, digest: str) -> None:
             store.wake_case(
                 conn, row["case_id"], f"RULE:{notice.notice_id}", notice_id=notice.notice_id
             )
+
+
+def _same_checks(one: Wanted, other: Wanted) -> bool:
+    return {c.model_dump_json() for c, _ in one} == {c.model_dump_json() for c, _ in other}
 
 
 def _verified(item: Any, task: Task, office_key: str) -> tuple[SignedNotice | None, str]:
@@ -714,8 +769,14 @@ def rule(work: Work) -> None:
         )
     edition, wanted = notice["new_edition"], _stored(notice["checks"])
     if case["state"] != "FILED" or filed is None:
+        if _follows_already(work, case, edition, wanted):
+            with work.tx() as conn:
+                work.finish(conn)
+            return
         with work.case_tx(case) as (conn, _):
             _redraft_for(conn, case, edition)
+            if case["next_action"] == "AMEND":
+                _plan_call(conn, case_id, notice)
             work.finish(conn)
             settle(conn, case_id)
         return
@@ -726,9 +787,11 @@ def rule(work: Work) -> None:
             work.finish(conn)
         return
     result = checking.overall(judge.check(c, payload) for c, _ in wanted)
-    if result is CheckResult.PASS:
+    if result is CheckResult.PASS and notice["covered"]:
         _nothing_to_do(work, case, notice, payload)
         return
+    if result is CheckResult.PASS:
+        result = CheckResult.CANNOT_TELL  # the notice may ask for more than these checks (G03)
     with work.case_tx(case) as (conn, _):
         amended = drafting.change(payload, edition=edition)
         sources = (store.draft_of(case) or Draft(payload)).sources
@@ -748,8 +811,25 @@ def rule(work: Work) -> None:
             checks=[c.model_dump(mode="json") for c, _ in wanted],
             respond_by=notice["signed"]["notice"]["respond_by"],
         )
+        _plan_call(conn, case_id, notice)
         work.finish(conn)
         settle(conn, case_id)
+
+
+def _follows_already(work: Work, case: Row, edition: str, wanted: Wanted) -> bool:
+    """A draft made on the new edition is left alone, and so is its approval, unless the notice
+    asks for something that the draft does not have and the person has not been asked about."""
+    draft = store.draft_of(case)
+    if draft is None or draft.payload.edition < edition:
+        return False
+    if draft.payload.edition > edition or case["state"] != "AWAITING_APPROVAL":
+        return True  # a newer notice counts, or the next look at the draft reads this one
+    with work.pool.connection() as conn:
+        papers = store.papers(conn)
+    repaired = drafting.repair(draft, wanted, papers, _judge(work).check)
+    skips = case["skips"]
+    asks = [drafting.ask_about(f, draft.payload, skips).key for f in repaired.left]
+    return not repaired.applied and all(key in skips for key in asks)
 
 
 def _redraft_for(conn: Conn, case: Row, edition: str) -> None:
@@ -798,6 +878,76 @@ def _why_it_passes(check: Check, filed: FilingPayload) -> dict[str, Any]:
     return {"code": "ALREADY_MET", **met}
 
 
+# --- a call before the deadline ------------------------------------------------------------
+
+
+def _respond_by(notice: Row) -> datetime:
+    return SignedNotice.model_validate(notice["signed"]).notice.respond_by
+
+
+def _plan_call(conn: Conn, case_id: str, notice: Row) -> None:
+    due = _respond_by(notice) - CALL_BEFORE
+    notice_id = notice["notice_id"]
+    store.wake(
+        conn,
+        store.case_resource(case_id),
+        f"CALL:{notice_id}",
+        max(due, clock.now(conn)),
+        case_id=case_id,
+        data={"notice_id": notice_id},
+    )
+
+
+def call(work: Work) -> None:
+    """One call for one deadline, if the person still has something to answer by then."""
+    case_id, notice_id = work.timer["case_id"], work.timer["data"]["notice_id"]
+    with work.tx() as conn:
+        case = store.only(store.lock_case(conn, case_id))
+        notice = store.only(
+            conn.execute("SELECT * FROM notices WHERE notice_id = %s", (notice_id,)).fetchone()
+        )
+        respond_by, now = _respond_by(notice), clock.now(conn)
+        begun = "begun" in work.timer["data"]
+        if not begun:
+            settled = case["next_action"] != "AMEND" or case["state"] in ("FILED", *store.CLOSED)
+            if settled or now >= respond_by:
+                work.finish(conn)
+                return
+            if not _person_is_asked(conn, case):
+                work.again(conn, work.settings.poll_seconds)  # the agent has something to do first
+                return
+            # Written down first: after a crash nobody knows if the phone rang, so it is not
+            # tried again.
+            conn.execute(
+                "UPDATE timers SET data = data || '{\"begun\": true}' WHERE timer_id = %s",
+                (work.timer["timer_id"],),
+            )
+    if begun:
+        said = calls.Said("UNKNOWN")
+    else:
+        work.renew(work.settings.slow_lease_seconds)
+        said = calls.about_deadline(work.settings, work.pool, case_id, respond_by)
+    with work.tx() as conn:
+        store.event(
+            conn,
+            case_id,
+            "DEADLINE_CALL",
+            notice_id=notice_id,
+            respond_by=respond_by,
+            result=said.result,
+            **({"reason": said.reason} if said.reason else {}),
+            **({"attempt_id": said.attempt_id} if said.attempt_id else {}),
+        )
+        work.finish(conn)
+
+
+def _person_is_asked(conn: Conn, case: Row) -> bool:
+    if case["state"] == "AWAITING_APPROVAL":
+        approval = store.live_approval(conn, case["case_id"])
+        return approval is not None and approval["status"] == "PENDING"
+    return case["state"] in ("NEEDS_INPUT", "UNCLEAR")
+
+
 # --- learning from successes, and small timers ---------------------------------------------
 
 
@@ -831,11 +981,17 @@ def learn(work: Work) -> None:
         accepted = FilingPayload.model_validate(r["draft"])
         # Only the person's own edits teach here. A case without one can still prove a rule wrong.
         first = FilingPayload.model_validate(r["first_draft"]) if moves[r["case_id"]] else accepted
-        traces.append(
-            induce.SuccessTrace(first, accepted, r["received_at"].date(), moves[r["case_id"]])
+        # A declaration that was dropped again is not part of what worked.
+        kept = tuple(
+            m
+            for m in moves[r["case_id"]]
+            if not isinstance(m, AddDeclaration) or m.declaration in accepted.declarations
         )
+        traces.append(induce.SuccessTrace(first, accepted, r["received_at"].date(), kept))
     judge = _judge(work)
-    body = induce.from_successes(traces, match_names=judge.names)
+    body = induce.from_successes(
+        traces, match_names=judge.names, expires_on=registry.last_day(judge.on)
+    )
     with work.tx() as conn:
         work.finish(conn)
         if body is None:
@@ -976,6 +1132,7 @@ HANDLERS: Mapping[str, Callable[[Work], None]] = {
     "FOLLOW_UP": follow_up,
     "NOTICES": notices,
     "RULE": rule,
+    "CALL": call,
     "LEARN": learn,
     "RECHECK": recheck,
     "CREDIT": credit,

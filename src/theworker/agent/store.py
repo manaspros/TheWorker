@@ -282,6 +282,12 @@ class Consents:
     def __init__(self, pool: Pool) -> None:
         self._pool = pool
 
+    def phone(self) -> str | None:
+        """The number that the person last agreed to, even if that consent has run out."""
+        with self._pool.connection() as conn:
+            row = conn.execute("SELECT phone FROM consents WHERE withdrawn_at IS NULL").fetchone()
+        return row["phone"] if row else None
+
     def consent_expiry(self, phone: str) -> datetime | None:
         """None if the person never agreed to calls on this number, or took it back."""
         with self._pool.connection() as conn:

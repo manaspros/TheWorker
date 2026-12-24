@@ -12,13 +12,6 @@ from .conftest import Agent, AgentMaker, Office
 from .flows import accept, file_exam
 
 
-@pytest.fixture
-def exam_agent(make_agent: AgentMaker, rules_office: Office) -> Agent:
-    # Another test's rule would already apply to a first filing here. Start from one without any.
-    rules_office.change_rule("SIMULATED NOTICE. The board has a new edition of the form.")
-    return make_agent(rules_office)
-
-
 def test_g01_the_affected_person_gets_a_fix_and_the_other_gets_a_reason(
     make_agent: AgentMaker, rules_office: Office
 ) -> None:
@@ -129,3 +122,22 @@ def test_g02_a_notice_with_a_bad_signature_is_ignored_and_logged(
     assert (after["state"], after["draft"]) == ("FILED", before["draft"])
     assert after["timeline"] == before["timeline"]
     assert caplog.text.count("code=NOTICE_IGNORED reason=BAD_SIGNATURE") == 1
+
+
+@pytest.mark.parametrize("choice", ["AFFECTED", "NOT_AFFECTED"])
+def test_g03_a_rule_told_in_one_language_only_is_a_question(exam_agent: Agent, choice: str) -> None:
+    case_id = file_exam(exam_agent, "meena", "Fill my exam form for the clerk exam")
+    exam_agent.office.change_rule(
+        "SIMULATED NOTICE. Every candidate who claims the fee concession must attach an income"
+        " certificate issued on or after 2026-04-01."
+    )  # the Hindi text is only a heading
+    exam_agent.drain()
+    case = exam_agent.case(case_id)
+    assert [q["code"] for q in case["questions"]] == ["RULE_UNCLEAR"]
+    assert exam_agent.event(case_id, "RULE_CHANGED")["result"] == "CANNOT_TELL"
+    exam_agent.answer(case_id, choice)
+    exam_agent.drain()
+    case = exam_agent.case(case_id)
+    # The person's own answer decides. The agent never says "nothing to do" here.
+    expected = "AWAITING_APPROVAL" if choice == "AFFECTED" else "FILED"
+    assert (case["state"], "NOTHING_TO_DO" in exam_agent.codes(case_id)) == (expected, False)

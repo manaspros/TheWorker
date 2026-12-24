@@ -47,11 +47,17 @@ def tidy(text: str) -> str:
 # --- papers ------------------------------------------------------------------------------
 
 
+class TooManyPages(Exception):
+    """The rest would be stored without anyone having looked at it."""
+
+
 def pdf_text(data: bytes) -> str | None:
     """None when the file cannot be read as a PDF."""
     try:
         reader = PdfReader(io.BytesIO(data))
-        return "\n".join(page.extract_text() for page in reader.pages[:MAX_PAGES])
+        if len(reader.pages) > MAX_PAGES:
+            raise TooManyPages
+        return "\n".join(page.extract_text() for page in reader.pages)
     except (PyPdfError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OSError):
         # pypdf raises many plain exceptions on damaged files.
         return None
@@ -297,6 +303,39 @@ def checks_in(text: str, task: Task) -> list[Check]:
         found.append(cutoff)
     unique = {c.model_dump_json(): c for c in found}
     return list(unique.values())[:5]
+
+
+# The words of a plain certificate rule. A notice with any other word may ask for something else.
+_KNOWN_WORDS = frozenset(
+    re.findall(
+        r"\S+",
+        "from edition every each all any candidate candidates applicant applicants who claim claims"
+        " claiming the a an fee concession must shall attach enclose submit income certificate"
+        " issued संस्करण से शुल्क में छूट रियायत माँगने मांगने वाले वाली हर प्रत्येक सभी परीक्षार्थी"
+        " परीक्षार्थियों अभ्यर्थी को जारी आय का प्रमाण पत्र लगाना होगा",
+    )
+)
+_LABEL = re.compile(r"simulated(?: notice)?|सिमुलेटेड सूचना(?: \(नमूना\))?", re.I)
+
+
+def covers(text: str, task: Task, checks: list[Check], edition: str) -> bool:
+    """True only if every sentence of a notice asks for one of `checks` and for nothing more.
+
+    A model may have proposed the checks, so they have to be what the rules here read as well. It
+    errs towards False, which costs the person one question.
+    """
+    agreed = {c.model_dump_json() for c in checks}
+    asks = False
+    for sentence in _sentences(tidy(text)):
+        if _LABEL.fullmatch(sentence.strip(" .।")):
+            continue
+        read = {c.model_dump_json() for c in checks_in(sentence, task)}
+        rest = _CUTOFF.sub(" ", sentence.replace(tidy(edition), " "))
+        words = {w.strip(".,;।") for w in rest.casefold().split()} - {""}
+        if not read or not read <= agreed or not words <= _KNOWN_WORDS:
+            return False
+        asks = True
+    return asks
 
 
 def _sentences(text: str) -> list[str]:

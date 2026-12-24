@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Callable
+from dataclasses import replace
 
 import psycopg
 import pytest
@@ -265,3 +266,77 @@ def test_a05_follow_up_survives_a_worker_restart(agent: Agent) -> None:
     wait_for(lambda: reminders() == 2)
     assert agent.get("/lab/worker")["restarts"] == 1
     assert agent.case(case_id)["state"] == "FILED"
+
+
+def _unclear(agent: Agent, office: Office) -> str:
+    case_id = draft_pf(agent)
+    agent.grant(case_id)
+    office.fault("DROP_REPLY_AFTER_COMMIT")
+    office.fault("LOOKUP_500", 3)
+    agent.drain()
+    assert agent.case(case_id)["state"] == "UNCLEAR"
+    return case_id
+
+
+def test_i4_an_unclear_send_is_not_forgotten_while_the_office_is_down(
+    faultless: Office, agent: Agent
+) -> None:
+    case_id = _unclear(agent, faultless)
+    reachable = agent.wire._settings
+    agent.wire._settings = replace(reachable, office_url="http://127.0.0.1:9")
+    agent.answer(case_id, "SEND_AGAIN")
+    assert agent.once()
+    # No connection this time, but the first request did arrive.
+    assert [s["state"] for s in agent.rows("SELECT state FROM sends")] == ["IN_FLIGHT"]
+    agent.post(f"/cases/{case_id}/cancel", {})
+    agent.wire._settings = reachable
+    agent.drain()
+    (record,) = agent.office.records(agent.citizen)
+    assert agent.case(case_id)["filing_id"] == record["filing_id"]
+
+
+def test_i4_a_cancelled_send_is_looked_up_for_longer_than_three_tries(
+    faultless: Office, agent: Agent
+) -> None:
+    case_id = _unclear(agent, faultless)
+    faultless.fault("LOOKUP_500", 4)
+    agent.post(f"/cases/{case_id}/cancel", {})
+    agent.drain()
+    assert "FILED_AFTER_CANCEL" in agent.codes(case_id)
+
+
+@pytest.mark.parametrize("outcome", ["ACCEPTED", "REFUSED"])
+def test_an_unclear_reminder_does_not_delay_the_decision(
+    faultless: Office, agent: Agent, outcome: str
+) -> None:
+    case_id = file_pf(agent)
+    faultless.fault("DROP_REPLY_AFTER_COMMIT")
+    faultless.fault("LOOKUP_500", 3)
+    agent.advance(days=3, hours=1)
+    agent.drain()
+    assert agent.case(case_id)["state"] == "UNCLEAR"
+    agent.office.decide(agent.case(case_id)["filing_id"], outcome)
+    agent.drain()
+    if outcome == "ACCEPTED":
+        assert agent.case(case_id)["state"] == "DONE"
+        return
+    agent.grant(case_id)  # and the reminder does not stand in the way of the next filing
+    agent.drain()
+    assert agent.case(case_id)["state"] == "FILED"
+
+
+def test_i2_an_expired_send_is_asked_about_again_and_then_filed_once(agent: Agent) -> None:
+    case_id = draft_pf(agent)
+    reachable = agent.wire._settings
+    agent.wire._settings = replace(reachable, office_url="http://127.0.0.1:9")
+    old = agent.grant(case_id)["approval_id"]
+    assert agent.once()
+    agent.advance(days=30)
+    agent.wire._settings = reachable
+    agent.drain()
+    assert agent.event(case_id, "APPROVAL_VOID") == {"approval_id": old, "reason": "EXPIRED"}
+    case = agent.case(case_id)
+    assert (case["state"], case["approval"]["status"]) == ("AWAITING_APPROVAL", "PENDING")
+    agent.grant(case_id)
+    agent.drain()
+    assert len(agent.office.records(agent.citizen)) == 1
