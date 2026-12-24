@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from decimal import Decimal
 from itertools import combinations
 from typing import Any
 
@@ -10,45 +12,50 @@ _LABEL = {
     "notes": "Checklist and shared notes",
     "countersign": "Countersign",
 }
-_ROWS = [
-    ("accepted_first_time", "Accepted first time", "cases", True),
-    ("faults_caught", "Faults caught", "faults", True),
-    ("false_warnings", "False warnings", None, False),
-    ("private_values_leaked", "Private values leaked while sharing", None, False),
-    ("failures", "Failures (no usable answer)", "cases", False),
+# (key, label, more is better)
+_COUNTS = [
+    ("accepted_first_time", "Accepted first time", True),
+    ("faults_caught", "Faults caught", True),
+    ("false_warnings", "False warnings", False),
+    ("private_values_leaked", "Private values leaked while sharing", False),
+    ("failures", "Failures (no usable answer)", False),
 ]
 
+Run = dict[str, Any]
 
-def render(results: Any, raw_name: str) -> str:
-    names = list(results["arms"])
-    rows = results["cases"]
+
+def render(results: dict[str, Any], raw_dir: str) -> str:
+    runs: list[Run] = results["runs"]
+    names = list(runs[0]["arms"])
     parts = [
         "# Comparison: checklist, shared notes and Countersign",
         _banner(results),
+        "## Result",
+        _result(runs, names),
+        _counts(runs, names),
         _setup(results),
-        "## Counts",
-        _counts(results, names),
-        _reading(results, names),
-        "## Case by case, where the arms differ",
-        _flips(rows, names),
-        "## Tokens",
-        _tokens(results, names),
+        "## Cases that flipped between arms",
+        _flips(runs, names),
+        "## Tokens and rupees",
+        _cost(results, names),
         "## What each arm learned",
-        _learned(results, names),
+        _learned(runs, names),
         "## All held-out cases",
-        _cases(rows, names),
+        _cases(runs, names),
         "## How it is scored",
         _SCORING,
         "## Limits",
         _LIMITS,
         "## What would change the result",
         _CHANGE,
-        f"Raw results for every case, with the shared notes and skills: `{raw_name}`.",
+        "## Raw results",
+        f"`{raw_dir}/run-1.json` to `run-{len(runs)}.json` hold every answer, request ID, shared "
+        "note, skill and ledger line.",
     ]
     return "\n\n".join(p for p in parts if p) + "\n"
 
 
-def _banner(results: Any) -> str:
+def _banner(results: dict[str, Any]) -> str:
     if results["dry_run"]:
         return (
             "> **DRY RUN.** No model was called. A stand-in with fixed rules answered, to test the "
@@ -57,133 +64,220 @@ def _banner(results: Any) -> str:
     return "Everything here is simulated: people, papers, offices and letters are invented."
 
 
-def _setup(results: Any) -> str:
-    faulty = sum(bool(r["faults"]) for r in results["cases"])
-    held_out = len(results["cases"])
-    return (
-        f"Model: `{results['model']}`. Run at {results['ran_at']}, once. "
-        f"Case set: seed {results['seed']}, SHA-256 `{results['case_set_sha256'][:16]}`.\n\n"
-        f"Of {results['learning_cases']} cases to learn from, the office refused "
-        f"{results['refusals_learned_from']}. The two learning arms saw those refusals only: the "
-        f"letter, the refused filing and the refiling that was accepted. All arms then handled the "
-        f"same {held_out} held-out cases: {faulty} with a fault and {held_out - faulty} without."
-    )
-
-
-def _counts(results: Any, names: list[str]) -> str:
-    held_out = len(results["cases"])
-    faults = sum(len(r["faults"]) for r in results["cases"])
-    of = {"cases": f" of {held_out}", "faults": f" of {faults}", None: ""}
-    body = [
-        [label, *(f"{results['arms'][n][key]}{of[unit]}" for n in names)]
-        for key, label, unit, _ in _ROWS
-    ]
-    return _table(["", *(_LABEL[n] for n in names)], body)
-
-
-def _reading(results: Any, names: list[str]) -> str:
-    lines = []
-    for key, label, _, more_is_better in _ROWS:
-        scores = {n: results["arms"][n][key] for n in names}
-        best = (max if more_is_better else min)(scores.values())
-        winners = [n for n in names if scores[n] == best]
-        if len(winners) == len(names):
-            lines.append(f"- {label}: all arms the same.")
-        else:
-            verb = "did" if len(winners) == 1 else "tied for"
-            lines.append(f"- {label}: {_and(winners)} {verb} best.")
+def _result(runs: list[Run], names: list[str]) -> str:
+    lines = [f"- {_standing(runs, names, key, label, more)}" for key, label, more in _COUNTS]
     behind = [
         label
-        for key, label, _, more in _ROWS
-        if any(
-            (results["arms"][n][key] - results["arms"]["countersign"][key]) * (1 if more else -1)
-            > 0
-            for n in names
-        )
+        for key, label, more in _COUNTS
+        if any(_beats(r, n, "countersign", key, more) for r in runs for n in names)
     ]
     if behind:
-        lines.append(f"- Countersign was behind at least one other arm on: {', '.join(behind)}.")
+        listed = ", ".join(behind)
+        lines.append(
+            f"- In at least one run, another arm did better than Countersign on: {listed}."
+        )
     else:
-        lines.append("- Countersign was not behind another arm on any count.")
+        lines.append("- No arm did better than Countersign on any count in any run.")
     return "\n".join(lines)
 
 
-def _flips(rows: Any, names: list[str]) -> str:
+def _standing(runs: list[Run], names: list[str], key: str, label: str, more: bool) -> str:
+    best = [_best(r, names, key, more) for r in runs]
+    if all(len(b) == len(names) for b in best):
+        return f"**{label}:** all arms the same in every run."
+    if all(b == best[0] for b in best):
+        verb = "did best" if len(best[0]) == 1 else "tied for best"
+        return f"**{label}:** {_and(best[0])} {verb} in {_every(len(runs))}."
+    each = "; ".join(f"run {n}, {_and(b)}" for n, b in enumerate(best, start=1))
+    return f"**{label}:** the runs disagree on who did best ({each})."
+
+
+def _best(run: Run, names: list[str], key: str, more: bool) -> list[str]:
+    scores = {n: run["arms"][n][key] for n in names}
+    top = (max if more else min)(scores.values())
+    return [n for n in names if scores[n] == top]
+
+
+def _beats(run: Run, a: str, b: str, key: str, more: bool) -> bool:
+    ahead: int = run["arms"][a][key] - run["arms"][b][key]
+    return ahead > 0 if more else ahead < 0
+
+
+def _counts(runs: list[Run], names: list[str]) -> str:
+    rows = runs[0]["cases"]
+    of = {
+        "accepted_first_time": f", of {len(rows)} cases",
+        "faults_caught": f", of {sum(len(r['faults']) for r in rows)}",
+        "failures": f", of {len(rows)} cases",
+    }
+    body = [
+        [
+            label + of.get(key, ""),
+            *(", ".join(str(r["arms"][n][key]) for r in runs) for n in names),
+        ]
+        for key, label, _ in _COUNTS
+    ]
+    head = f"Count in run {', '.join(str(n) for n in range(1, len(runs) + 1))}"
+    return _table([head, *(_LABEL[n] for n in names)], body)
+
+
+def _setup(results: dict[str, Any]) -> str:
+    runs = results["runs"]
+    rows = runs[0]["cases"]
+    faulty = sum(bool(r["faults"]) for r in rows)
+    settings = ", ".join(f"{k} {v}" for k, v in results["settings"].items())
+    return (
+        f"Model: `{results['model']}`. Settings for every call of every arm: {settings}. "
+        f"{len(runs)} complete runs, from {runs[0]['started_at']} to "
+        f"{max(r['finished_at'] for r in runs)}. Case set: seed {results['seed']}, SHA-256 "
+        f"`{results['case_set_sha256'][:16]}`.\n\n"
+        f"Of {results['learning_cases']} cases to learn from, the office refused "
+        f"{results['refusals_learned_from']}. The two learning arms saw those refusals only: the "
+        "letter, the refused filing and the refiling that was accepted. All arms then handled the "
+        f"same {len(rows)} held-out cases: {faulty} with a fault and {len(rows) - faulty} without. "
+        "Each run learned again from nothing."
+    )
+
+
+def _flips(runs: list[Run], names: list[str]) -> str:
     """The arms saw the same cases, so only the cases on which two of them differ say anything."""
     body = []
     for a, b in combinations(names, 2):
-        pairs = [
-            (r["arms"][a]["accepted_first_time"], r["arms"][b]["accepted_first_time"], r["case_id"])
-            for r in rows
-        ]
-        only_a = [c for x, y, c in pairs if x and not y]
-        only_b = [c for x, y, c in pairs if y and not x]
-        body.append([f"{_LABEL[a]} / {_LABEL[b]}", _ids(only_a), _ids(only_b)])
-    head = ["Pair", "Accepted for the first only", "Accepted for the second only"]
-    return _table(head, body)
-
-
-def _tokens(results: Any, names: list[str]) -> str:
-    body = []
-    for name in names:
-        learning, deciding = (
-            results["arms"][name][k] for k in ("learning_spent", "deciding_spent")
-        )
-        total = sum(s["prompt_tokens"] + s["completion_tokens"] for s in (learning, deciding))
-        body.append(
-            [
-                _LABEL[name],
-                *(
-                    f"{s['prompt_tokens']} in, {s['completion_tokens']} out ({s['calls']} calls)"
-                    for s in (learning, deciding)
-                ),
-                str(total),
+        cells = []
+        for winner, loser in ((a, b), (b, a)):
+            per_run = [
+                [
+                    r["case_id"]
+                    for r in run["cases"]
+                    if r["arms"][winner]["accepted_first_time"]
+                    and not r["arms"][loser]["accepted_first_time"]
+                ]
+                for run in runs
             ]
-        )
-    limit = (
-        f"Each call of every arm may write at most {results['max_tokens_per_call']} tokens, and "
-        f"what an arm learned may fill at most {results['knowledge_chars_per_case']} characters of "
-        "a prompt. The budget is the same. What was used is not:"
+            cells.append("<br>".join(f"run {n}: {_ids(c)}" for n, c in enumerate(per_run, 1)))
+        body.append([f"{_LABEL[a]} / {_LABEL[b]}", *cells])
+    head = ["First / second", "Accepted for the first only", "Accepted for the second only"]
+    text = "Accepted first time for one arm and not for the other:"
+    unstable = [
+        f"{_LABEL[n]} {len(changed)}"
+        for n in names
+        if (changed := [i for i in range(len(runs[0]["cases"])) if _changed(runs, n, i)])
+    ]
+    again = (
+        "Cases whose outcome changed between runs of the same arm: " + ", ".join(unstable) + "."
+        if unstable
+        else "No arm had a different outcome on any case from one run to the next."
     )
-    return limit + "\n\n" + _table(["Arm", "Learning", "Held-out cases", "Total"], body)
+    return "\n\n".join([text, _table(head, body), again])
 
 
-def _learned(results: Any, names: list[str]) -> str:
+def _changed(runs: list[Run], name: str, i: int) -> bool:
+    return len({r["cases"][i]["arms"][name]["accepted_first_time"] for r in runs}) > 1
+
+
+def _cost(results: dict[str, Any], names: list[str]) -> str:
+    runs = results["runs"]
+    settings = results["settings"]
+
+    def tokens(kind: str, name: str) -> Callable[[Run], str]:
+        def cell(run: Run) -> str:
+            s = run["arms"][name][kind]
+            return f"{s['prompt_tokens']} in, {s['completion_tokens']} out"
+
+        return cell
+
+    def rupees(name: str) -> Callable[[Run], str]:
+        def cell(run: Run) -> str:
+            arm = run["arms"][name]
+            total = sum(Decimal(arm[k]["rupees"]) for k in ("learning_spent", "deciding_spent"))
+            return f"{total:.3f}"
+
+        return cell
+
+    body = [
+        [
+            _LABEL[n],
+            *(
+                "<br>".join(cell(r) for r in runs)
+                for cell in (tokens("learning_spent", n), tokens("deciding_spent", n), rupees(n))
+            ),
+        ]
+        for n in names
+    ]
+    text = (
+        f"Each call of every arm may write at most {settings['max_tokens_per_call']} tokens, and "
+        f"what an arm learned may fill at most {settings['knowledge_chars_per_case']} characters "
+        "of a prompt. The budget is the same. What was used is not. One line per run:"
+    )
+    table = _table(["Arm", "Learning, tokens", "Held-out cases, tokens", "Rs, before GST"], body)
+    lines = [x for r in runs for x in r.get("ledger", [])]
+    if not lines:
+        return f"{text}\n\n{table}"
+    total = sum((Decimal(x["rupees"]) for x in lines), Decimal(0))
+    odd = sum(x["status"] != "SETTLED" for x in lines)
+    how = (
+        f"{odd} were retried, refused or got no reply." if odd else "All were answered and settled."
+    )
+    spent = f"In all, {len(lines)} requests and Rs {total:.3f} on the spending ledger. {how}"
+    return f"{text}\n\n{table}\n\n{spent}"
+
+
+def _learned(runs: list[Run], names: list[str]) -> str:
     lines = []
     for name in names:
-        arm = results["arms"][name]
-        if not arm["learning_log"]:
+        if not runs[0]["arms"][name]["lessons"]:
             lines.append(f"- {_LABEL[name]}: does not learn.")
             continue
-        tally = {
-            entry: arm["learning_log"].count(entry) for entry in sorted(set(arm["learning_log"]))
-        }
-        text = "; ".join(f"{count} {entry}" for entry, count in tally.items())
-        lines.append(f"- {_LABEL[name]}, one entry per refusal: {text}.")
-        if "skill_status" in arm:
-            status = list(arm["skill_status"].values())
-            parts = "; ".join(f"{status.count(s)} {s}" for s in sorted(set(status))) or "none"
-            lines.append(f"  - Skills after replay on every accepted refiling: {parts}.")
-    return "\n".join(lines)
+        lines.append(f"- {_LABEL[name]}, one entry per refusal:")
+        for n, run in enumerate(runs, start=1):
+            arm = run["arms"][name]
+            text = _tally([lesson["result"] for lesson in arm["lessons"]])
+            if "skill_status" in arm:
+                status = _tally(list(arm["skill_status"].values())) or "none"
+                text += f". Skills after replay on every accepted refiling: {status}"
+            lines.append(f"  - run {n}: {text}.")
+    return "\n".join(lines) + "\n\n" + _drafted(runs)
 
 
-def _cases(rows: Any, names: list[str]) -> str:
-    body = [
-        [r["case_id"], r["situation"], *(_cell(r["arms"][n], bool(r["faults"])) for n in names)]
-        for r in rows
-    ]
-    return _table(["Case", "Situation", *(_LABEL[n] for n in names)], body)
+def _drafted(runs: list[Run]) -> str:
+    """Which kinds of check the model wrote, kept or not."""
+    each = []
+    for n, run in enumerate(runs, start=1):
+        replies = [x["reply"] for x in run["arms"]["countersign"]["lessons"]]
+        kinds = [c["op"] for r in replies if isinstance(r, dict) for c in r.get("checks", [])]
+        each.append(f"run {n}: {_tally(kinds) or 'none'}")
+    return "Checks that the model drafted, kept or not: " + "; ".join(each) + "."
 
 
-def _cell(result: Any, faulty: bool) -> str:
+def _tally(items: list[str]) -> str:
+    return "; ".join(f"{items.count(x)} {x}" for x in sorted(set(items)))
+
+
+def _cases(runs: list[Run], names: list[str]) -> str:
+    body = []
+    for i, row in enumerate(runs[0]["cases"]):
+        cells = ["<br>".join(_cell(r["cases"][i], n) for r in runs) for n in names]
+        # One line is enough when every run came out the same.
+        cells = [c.split("<br>")[0] if len(set(c.split("<br>"))) == 1 else c for c in cells]
+        body.append([row["case_id"], row["situation"], *cells])
+    text = "One entry where all runs came out the same, otherwise one line per run:"
+    return text + "\n\n" + _table(["Case", "Situation", *(_LABEL[n] for n in names)], body)
+
+
+def _cell(row: dict[str, Any], name: str) -> str:
+    result = row["arms"][name]
     if result["failed"]:
         return f"no answer ({result['failed']})"
     parts = ["accepted" if result["accepted_first_time"] else "refused"]
-    if faulty:
+    if row["faults"]:
         parts.append("caught" if result["faults_caught"] else "missed")
     if result["false_warnings"]:
         parts.append(f"{len(result['false_warnings'])} false")
     return ", ".join(parts)
+
+
+def _every(n: int) -> str:
+    return "the only run" if n == 1 else f"all {n} runs"
 
 
 def _table(head: list[str], body: list[list[str]]) -> str:
@@ -192,7 +286,7 @@ def _table(head: list[str], body: list[list[str]]) -> str:
 
 
 def _ids(ids: list[str]) -> str:
-    return f"{len(ids)}: {', '.join(ids)}" if ids else "0"
+    return f"{len(ids)} ({', '.join(ids)})" if ids else "0"
 
 
 def _and(names: list[str]) -> str:
@@ -216,8 +310,8 @@ leaves it out. The other arms have no such step. Raw results list these warnings
 the product the person is asked."""
 
 _LIMITS = """\
-- Twenty held-out cases and one run. A difference of a few cases can be chance, and nothing here \
-is an estimate of a rate.
+- Twenty held-out cases. A difference of a few cases can be chance, and nothing here is an \
+estimate of a rate. Repeated runs show how steady the model is. They add no new cases.
 - We wrote the cases, the office's rules, the letters and Countersign. The check vocabulary was \
 designed with these rules in mind, so a real office with other rules would suit it less.
 - The held-out cases have new people, amounts and dates, but the same kinds of fault as the 40. \

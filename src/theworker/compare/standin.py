@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 
@@ -15,6 +16,7 @@ from typing import Any
 class StandInUsage:
     prompt_tokens: int
     completion_tokens: int
+    rupees: Decimal = Decimal(0)
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,8 @@ _TOPICS: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = [
 
 
 class StandIn:
+    live = False
+
     def complete_json(
         self, system: str, user: str, schema: dict[str, Any], max_tokens: int
     ) -> StandInReply:

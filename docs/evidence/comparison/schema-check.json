@@ -1,0 +1,182 @@
+{
+  "what": "Run after the three comparison runs, on invented values and no case. Can the model produce every kind of check through the schema that was sent, and does the schema count towards the prompt?",
+  "live": true,
+  "model": "sarvam-105b",
+  "calls": [
+    {
+      "test": "copy MAX_GAP_DAYS",
+      "schema_characters": 6393,
+      "copied_exactly": true,
+      "request_id": "20261224_70dddb84-cb0e-4219-8e19-5309aee24e3d",
+      "prompt_tokens": 78,
+      "rupees": "0.001306",
+      "reply": {
+        "checks": [
+          {
+            "op": "MAX_GAP_DAYS",
+            "field": "service_periods",
+            "max_days": 45,
+            "waived_by": null
+          }
+        ],
+        "on_fail": []
+      }
+    },
+    {
+      "test": "copy NO_OVERLAP",
+      "schema_characters": 6393,
+      "copied_exactly": true,
+      "request_id": "20261224_0d70a61b-e74e-4d67-8f2f-3c464971635e",
+      "prompt_tokens": 61,
+      "rupees": "0.001023",
+      "reply": {
+        "checks": [
+          {
+            "op": "NO_OVERLAP",
+            "field": "service_periods"
+          }
+        ],
+        "on_fail": []
+      }
+    },
+    {
+      "test": "copy NAMES_MATCH",
+      "schema_characters": 6393,
+      "copied_exactly": true,
+      "request_id": "20261224_f5c5b602-6a01-4538-8056-92282165d8e5",
+      "prompt_tokens": 76,
+      "rupees": "0.001236",
+      "reply": {
+        "checks": [
+          {
+            "op": "NAMES_MATCH",
+            "field": "candidate_name",
+            "other": "marksheet_name",
+            "waived_by": null
+          }
+        ],
+        "on_fail": []
+      }
+    },
+    {
+      "test": "copy FIELD_PRESENT",
+      "schema_characters": 6393,
+      "copied_exactly": true,
+      "request_id": "20261224_8f5ca398-aaab-4a8b-99aa-b23a29031c8d",
+      "prompt_tokens": 60,
+      "rupees": "0.000988",
+      "reply": {
+        "checks": [
+          {
+            "op": "FIELD_PRESENT",
+            "field": "exam_code"
+          }
+        ],
+        "on_fail": []
+      }
+    },
+    {
+      "test": "copy AT_MOST_FIELD",
+      "schema_characters": 6393,
+      "copied_exactly": true,
+      "request_id": "20261224_a615725e-8ba2-4edf-8d4e-d15d87a9c5d9",
+      "prompt_tokens": 71,
+      "rupees": "0.001061",
+      "reply": {
+        "checks": [
+          {
+            "op": "AT_MOST_FIELD",
+            "field": "claim_amount",
+            "other": "passbook_balance"
+          }
+        ],
+        "on_fail": []
+      }
+    },
+    {
+      "test": "copy DOC_ATTACHED",
+      "schema_characters": 6393,
+      "copied_exactly": true,
+      "request_id": "20261224_743a3231-bff0-494a-9cae-5dee7d60abc3",
+      "prompt_tokens": 65,
+      "rupees": "0.000851",
+      "reply": {
+        "checks": [
+          {
+            "op": "DOC_ATTACHED",
+            "doc": "PHOTO",
+            "when_true": null
+          }
+        ],
+        "on_fail": []
+      }
+    },
+    {
+      "test": "copy DOC_MAX_AGE_DAYS",
+      "schema_characters": 6393,
+      "copied_exactly": true,
+      "request_id": "20261224_74c87cba-9eee-44ae-8baa-73c7a875f856",
+      "prompt_tokens": 77,
+      "rupees": "0.001271",
+      "reply": {
+        "checks": [
+          {
+            "op": "DOC_MAX_AGE_DAYS",
+            "doc": "PHOTO",
+            "max_days": 90,
+            "when_true": null
+          }
+        ],
+        "on_fail": []
+      }
+    },
+    {
+      "test": "copy DOC_ISSUED_ON_OR_AFTER",
+      "schema_characters": 6393,
+      "copied_exactly": true,
+      "request_id": "20261224_585f93c0-e9f9-42ae-878d-813768471f5b",
+      "prompt_tokens": 90,
+      "rupees": "0.001726",
+      "reply": {
+        "checks": [
+          {
+            "op": "DOC_ISSUED_ON_OR_AFTER",
+            "doc": "PHOTO",
+            "on_or_after": "2025-01-01",
+            "when_true": null
+          }
+        ],
+        "on_fail": []
+      }
+    },
+    {
+      "test": "same prompt, schema Note",
+      "schema_characters": 166,
+      "copied_exactly": null,
+      "request_id": "20261224_7f630f54-f78e-404f-aa97-099609adb1c3",
+      "prompt_tokens": 33,
+      "rupees": "0.000480",
+      "reply": {
+        "note": "test"
+      }
+    },
+    {
+      "test": "same prompt, schema Answer",
+      "schema_characters": 2376,
+      "copied_exactly": null,
+      "request_id": "20261224_bfa0f992-0b99-4beb-8485-159f9e7749bc",
+      "prompt_tokens": 33,
+      "rupees": "0.017518",
+      "failed": "CUT_OFF"
+    },
+    {
+      "test": "same prompt, schema SkillDraft",
+      "schema_characters": 6393,
+      "copied_exactly": null,
+      "request_id": "20261224_5963ae2d-5abe-4bdb-af02-0c70ac117531",
+      "prompt_tokens": 33,
+      "rupees": "0.017518",
+      "failed": "CUT_OFF"
+    }
+  ]
+}

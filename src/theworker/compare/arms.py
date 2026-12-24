@@ -12,6 +12,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from functools import cache
 from typing import Any, Protocol
 
@@ -39,6 +40,7 @@ from theworker.contracts import (
     Strict,
     Task,
 )
+from theworker.sarvam.schemas import schema_for
 from theworker.skills import checks, induce, life, sign
 from theworker.skills.parse import SkillRejected, parse_signed_skill
 
@@ -55,6 +57,8 @@ class Usage(Protocol):
     def prompt_tokens(self) -> int: ...
     @property
     def completion_tokens(self) -> int: ...
+    @property
+    def rupees(self) -> Decimal: ...
 
 
 class Reply(Protocol):
@@ -67,7 +71,10 @@ class Reply(Protocol):
 
 
 class Model(Protocol):
-    """`sarvam.chat.Chat` has this shape. An adapter must turn its errors into ModelFailed."""
+    """`live.LiveModel` is the real one. Its errors arrive here as ModelFailed."""
+
+    @property
+    def live(self) -> bool: ...
 
     def complete_json(
         self, system: str, user: str, schema: dict[str, Any], max_tokens: int
@@ -77,11 +84,19 @@ class Model(Protocol):
 class ModelFailed(Exception):
     """No usable reply. `usage` is there when the call was billed all the same."""
 
-    def __init__(self, code: str, usage: Usage | None = None, request_id: str | None = None):
+    def __init__(
+        self,
+        code: str,
+        usage: Usage | None = None,
+        request_id: str | None = None,
+        data: Any = None,
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.usage = usage
         self.request_id = request_id
+        # What the model did say, for the record.
+        self.data = data
 
 
 @dataclass
@@ -89,12 +104,14 @@ class Spent:
     calls: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    rupees: Decimal = Decimal(0)
 
     def add(self, usage: Usage | None) -> None:
         self.calls += 1
         if usage is not None:
             self.prompt_tokens += usage.prompt_tokens
             self.completion_tokens += usage.completion_tokens
+            self.rupees += usage.rupees
 
 
 # --- what an arm is shown ----------------------------------------------------------------
@@ -149,7 +166,9 @@ class SkillDraft(Strict):
 
 @cache
 def _schema(shape: type[Strict]) -> dict[str, Any]:
-    return shape.model_json_schema()
+    """In the plain form that the other Sarvam calls in this repository use. The title says which
+    of the three shapes it is and does not reach the model."""
+    return {"title": shape.__name__, **schema_for(shape, all_required=True)}
 
 
 # --- the shared prompt frame -------------------------------------------------------------
@@ -252,6 +271,17 @@ class Decision:
     cannot_tell: tuple[FieldName | DocKind, ...] = ()
     failed: str | None = None
     request_id: str | None = None
+    # Only when it failed: what came back instead of an answer.
+    unusable_reply: Any = None
+
+
+@dataclass(frozen=True)
+class Lesson:
+    """What became of one refusal."""
+
+    result: str
+    request_id: str | None
+    reply: Any
 
 
 @dataclass
@@ -262,8 +292,8 @@ class Arm:
     name: str = "checklist"
     learning: Spent = field(default_factory=Spent)
     deciding: Spent = field(default_factory=Spent)
-    # What became of each refusal, for the record.
-    log: list[str] = field(default_factory=list)
+    # One for each refusal, in order.
+    log: list[Lesson] = field(default_factory=list)
 
     def learn(self, refusal: Refusal) -> None:
         """The official checklist does not learn."""
@@ -281,7 +311,9 @@ class Arm:
     def decide(self, desk: Desk) -> Decision:
         reply = self._ask(self.deciding, decide_prompt(desk, self.knowledge(desk)), Answer)
         if isinstance(reply, ModelFailed):
-            return Decision(failed=reply.code, request_id=reply.request_id)
+            return Decision(
+                failed=reply.code, request_id=reply.request_id, unusable_reply=reply.data
+            )
         answer, request_id = reply
         return Decision(tuple(answer.warnings), tuple(answer.moves), request_id=request_id)
 
@@ -297,7 +329,13 @@ class Arm:
         try:
             return shape.model_validate(reply.data), reply.request_id
         except ValidationError:
-            return ModelFailed("DOES_NOT_FIT_SCHEMA", request_id=reply.request_id)
+            return ModelFailed("DOES_NOT_FIT_SCHEMA", request_id=reply.request_id, data=reply.data)
+
+    def _record(self, result: str, reply: tuple[Strict, str | None] | ModelFailed) -> None:
+        if isinstance(reply, ModelFailed):
+            self.log.append(Lesson(result, reply.request_id, reply.data))
+        else:
+            self.log.append(Lesson(result, reply[1], reply[0].model_dump(mode="json")))
 
 
 @dataclass
@@ -310,14 +348,14 @@ class NotesArm(Arm):
     def learn(self, refusal: Refusal) -> None:
         reply = self._ask(self.learning, learn_prompt(refusal, _AS_NOTE), Note)
         if isinstance(reply, ModelFailed):
-            self.log.append(f"failed: {reply.code}")
+            self._record(f"failed: {reply.code}", reply)
             return
         payload = refusal.refused
         note = {"task": payload.task.value, "edition": payload.edition, "note": reply[0].note}
         repeated = note in self.notes
         if not repeated:
             self.notes.append(note)
-        self.log.append("repeat" if repeated else "kept")
+        self._record("repeat" if repeated else "kept", reply)
 
     def shared(self) -> list[str]:
         return [n["note"] for n in self.notes]
@@ -344,7 +382,7 @@ class CountersignArm(Arm):
     def learn(self, refusal: Refusal) -> None:
         reply = self._ask(self.learning, learn_prompt(refusal, _AS_CHECKS), SkillDraft)
         if isinstance(reply, ModelFailed):
-            self.log.append(f"failed: {reply.code}")
+            self._record(f"failed: {reply.code}", reply)
             return
         draft = reply[0]
         body = induce.from_refusal(
@@ -357,15 +395,15 @@ class CountersignArm(Arm):
             skill_id=_id_for(refusal.refused.task, refusal.refused.edition, draft.checks),
         )
         if body is None:
-            self.log.append("rejected: the checks prove nothing on this refusal")
+            self._record("rejected: the checks prove nothing on this refusal", reply)
             return
         if body.skill_id in self.status:
-            self.log.append("repeat")
+            self._record("repeat", reply)
             return
         signed = sign.sign_skill(self.key, body, SkillStatus.CANDIDATE, EvidenceCounts())
         self.skills.append(signed)
         self.status[body.skill_id] = SkillStatus.CANDIDATE
-        self.log.append("kept")
+        self._record("kept", reply)
 
     def finish_learning(self, refusals: Sequence[Refusal]) -> None:
         """A skill that says FAIL about a refiling the office accepted is contradicted."""

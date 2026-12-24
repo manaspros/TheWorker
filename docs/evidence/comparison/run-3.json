@@ -1,0 +1,4499 @@
+{
+  "dry_run": false,
+  "model": "sarvam-105b",
+  "settings": {
+    "temperature": 0,
+    "reasoning_effort": "none",
+    "max_tokens_per_call": 700,
+    "knowledge_chars_per_case": 12000
+  },
+  "seed": 20261225,
+  "case_set_sha256": "98e3d1386329fb10106f22b3c047b9b83e90e98ccc327688aeace07f48e79034",
+  "learning_cases": 40,
+  "refusals_learned_from": 24,
+  "run": 3,
+  "started_at": "2026-12-24T19:30:44+00:00",
+  "finished_at": "2026-12-24T19:37:55+00:00",
+  "arms": {
+    "checklist": {
+      "accepted_first_time": 13,
+      "faults_caught": 6,
+      "false_warnings": 21,
+      "private_values_leaked": 0,
+      "failures": 0,
+      "learning_failures": 0,
+      "learning_spent": {
+        "calls": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "rupees": "0"
+      },
+      "deciding_spent": {
+        "calls": 20,
+        "prompt_tokens": 17333,
+        "completion_tokens": 1764,
+        "rupees": "0.050510"
+      },
+      "lessons": [],
+      "shared": [],
+      "leaked_values": []
+    },
+    "notes": {
+      "accepted_first_time": 16,
+      "faults_caught": 11,
+      "false_warnings": 28,
+      "private_values_leaked": 0,
+      "failures": 0,
+      "learning_failures": 0,
+      "learning_spent": {
+        "calls": 24,
+        "prompt_tokens": 18960,
+        "completion_tokens": 1282,
+        "rupees": "0.041314"
+      },
+      "deciding_spent": {
+        "calls": 20,
+        "prompt_tokens": 38117,
+        "completion_tokens": 3109,
+        "rupees": "0.290103"
+      },
+      "lessons": [
+        {
+          "case_id": "case-03",
+          "result": "kept",
+          "request_id": "20261224_cbd56cf7-432e-4d1f-88db-0de086e83197",
+          "reply": {
+            "note": "Ensure claim amount does not exceed passbook balance before filing. Verify all service periods and amounts match attached documents. Do not include any personal details."
+          }
+        },
+        {
+          "case_id": "case-09",
+          "result": "kept",
+          "request_id": "20261224_e9441f8d-6467-46fe-a27c-8f442f77c888",
+          "reply": {
+            "note": "Before filing, ensure member name and account holder name match or include a declaration that variants refer to the same person. Verify all service period dates and employer codes are consistent across documents. Confirm the passbook and bank proof attachments are the most recent available. Do not submit a claim without resolving any name mismatches."
+          }
+        },
+        {
+          "case_id": "case-10",
+          "result": "kept",
+          "request_id": "20261224_f4388835-b79c-4ea4-9359-af869d1d0fbe",
+          "reply": {
+            "note": "Before filing EXAM_FORM for SIM_EXAM_BOARD edition 2026-A, ensure all required attachments are present. For this form, a photo must be attached alongside the marksheet. Verify that the photo attachment is included to avoid refusal."
+          }
+        },
+        {
+          "case_id": "case-11",
+          "result": "kept",
+          "request_id": "20261224_339911d3-13f2-4a09-b445-5956be53da78",
+          "reply": {
+            "note": "Ensure member name matches account holder name exactly before filing. Verify all service period dates and employer codes are consistent across documents. Confirm claim amount and passbook balance figures are accurate and supported by latest attachments. Include required declarations if applicable."
+          }
+        },
+        {
+          "case_id": "case-14",
+          "result": "kept",
+          "request_id": "20261224_fe9d7d80-3557-4b58-88c7-de1958256e77",
+          "reply": {
+            "note": "Before filing, ensure all required attachment types are present. For exam forms, a recent photograph must be attached alongside the marksheet. Verify the photo is current and properly included to avoid refusal."
+          }
+        },
+        {
+          "case_id": "case-17",
+          "result": "kept",
+          "request_id": "20261224_4ee8456a-1b84-4392-a666-a8d9ad8c85b0",
+          "reply": {
+            "note": "Before filing PF withdrawal, verify all service periods have no unexplained gap exceeding 60 days between employers. If a break exists, attach a service letter explaining the gap or correct the dates. Ensure declarations are included for any service gaps. Confirm passbook and bank proof are the latest versions."
+          }
+        },
+        {
+          "case_id": "case-19",
+          "result": "kept",
+          "request_id": "20261224_1cb9eab7-4f05-4b5c-b3d7-9dccd25941f3",
+          "reply": {
+            "note": "Before filing, ensure the income certificate is issued on or after 1 April 2026. The exam form requires a marksheet, photo, and a valid income certificate matching the fee concession claim. Verify all dates and document kinds are correct to avoid refusal."
+          }
+        },
+        {
+          "case_id": "case-23",
+          "result": "kept",
+          "request_id": "20261224_d63d2a26-a795-43bb-a303-756411f83fd2",
+          "reply": {
+            "note": "For fee concession, ensure the income certificate is issued on or after 1 April 2026. Check that all required attachments are present and current. Verify the exam form edition matches the desk requirements. Confirm declarations are included if needed."
+          }
+        },
+        {
+          "case_id": "case-25",
+          "result": "kept",
+          "request_id": "20261224_3f76162d-2af6-49e6-aa32-48ceb166d1e3",
+          "reply": {
+            "note": "Before filing, ensure the member name exactly matches the account holder name on the bank account. If they differ, either provide an account in the member's name or add a signed declaration confirming both names refer to the same person. Verify all service period dates and employer codes are consistent across documents."
+          }
+        },
+        {
+          "case_id": "case-26",
+          "result": "kept",
+          "request_id": "20261224_90fe9c27-9c77-40ed-b110-767d805b27ab",
+          "reply": {
+            "note": "For fee concession, ensure an income certificate is attached, issued on or after 1 April 2026. Verify all required document kinds are present and dates meet validity rules before submission."
+          }
+        },
+        {
+          "case_id": "case-32",
+          "result": "kept",
+          "request_id": "20261224_038104da-e354-40c1-8629-cb071460c37c",
+          "reply": {
+            "note": "For fee concession, ensure the income certificate is from the current financial year and attached to the form. Verify all required documents are present and valid before submission to avoid refusal."
+          }
+        },
+        {
+          "case_id": "case-34",
+          "result": "kept",
+          "request_id": "20261224_995b8e55-af4c-4f81-b48b-e6391718f5b1",
+          "reply": {
+            "note": "Before filing, agents must verify that the claim amount does not exceed the passbook balance. Ensure the claimed sum matches the latest passbook figure and that all service period dates and employer codes are accurately recorded. Attach the most recent passbook and any required bank proof. Include a valid declaration confirming the accuracy of the details."
+          }
+        },
+        {
+          "case_id": "case-35",
+          "result": "kept",
+          "request_id": "20261224_8b8b702e-04ee-473a-9bec-1aab47501214",
+          "reply": {
+            "note": "Ensure no gap exceeds 60 days between service periods without explanation or correction. Verify end and start dates match service letters exactly. Do not file with unexplained breaks between employers."
+          }
+        },
+        {
+          "case_id": "case-37",
+          "result": "kept",
+          "request_id": "20261224_47f60858-800f-4a3f-a79c-0505d09cfcfe",
+          "reply": {
+            "note": "Check that any break between two service periods is at most 60 days. If the break is longer, provide a service letter explaining the gap or correct the dates before filing. Ensure a declaration is included when a service gap is explained."
+          }
+        },
+        {
+          "case_id": "case-38",
+          "result": "kept",
+          "request_id": "20261224_85a99b6e-b60d-424d-ab0e-5f35bb1a1612",
+          "reply": {
+            "note": "Ensure service period end and next start dates are consecutive with no gap. Correct any employer date mismatches in service letters before filing. Verify all service periods are continuous."
+          }
+        },
+        {
+          "case_id": "case-39",
+          "result": "kept",
+          "request_id": "20261224_d1892906-40fe-4cbb-a86c-31585d31dc17",
+          "reply": {
+            "note": "Before filing, verify that all service periods are continuous with no unexplained gaps exceeding 60 days. If a gap exists, attach a service letter or provide a valid explanation declaration. Ensure dates in the service record match the passbook and claim form exactly."
+          }
+        },
+        {
+          "case_id": "case-41",
+          "result": "kept",
+          "request_id": "20261224_41fd2cd5-f84d-446f-9b9a-3f3e8a34756a",
+          "reply": {
+            "note": "Before filing PF withdrawal, ensure the passbook is attached to the application. Verify all required document kinds are present and match the latest issued dates. Check that service periods and claim details are complete and consistent across all papers."
+          }
+        },
+        {
+          "case_id": "case-42",
+          "result": "kept",
+          "request_id": "20261224_9318cea8-104e-4e72-9fad-e267ad224c4a",
+          "reply": {
+            "note": "Ensure member name matches account holder name exactly as per member record. Add a declaration confirming the name variant refers to the same person to avoid payment refusal."
+          }
+        },
+        {
+          "case_id": "case-43",
+          "result": "kept",
+          "request_id": "20261224_65bc4f1b-fd3f-4a60-911d-c16e4f3f8cfe",
+          "reply": {
+            "note": "Verify all service periods are continuous with no unexplained gaps. Ensure end date of first period matches start of next or provide explanation. Check that employer records and dates align with service record before submission."
+          }
+        },
+        {
+          "case_id": "case-47",
+          "result": "kept",
+          "request_id": "20261224_6ee2583b-bb8d-4040-b4d4-7f5eca979379",
+          "reply": {
+            "note": "Before filing, ensure all required document kinds are attached. For PF withdrawal, attach bank proof with the passbook. Verify the passbook and bank proof are the newest available. Check that no mandatory attachment is missing, as refusal occurs when required documents are absent."
+          }
+        },
+        {
+          "case_id": "case-53",
+          "result": "kept",
+          "request_id": "20261224_7ae3042f-85d0-433b-a249-59de4839d04a",
+          "reply": {
+            "note": "Before filing, verify the claimed amount matches the passbook balance exactly. Ensure the passbook is the latest version and the bank proof is current. Double-check all service periods and account details for accuracy to avoid refusal."
+          }
+        },
+        {
+          "case_id": "case-54",
+          "result": "kept",
+          "request_id": "20261224_9b950d5b-6a94-4db6-8c92-31f6570a5b82",
+          "reply": {
+            "note": "Check that consecutive service periods have no gap exceeding 60 days. If a break exists, provide a service letter explaining it or correct the end and start dates so they are continuous. Verify all service period dates match the employer records before submission."
+          }
+        },
+        {
+          "case_id": "case-56",
+          "result": "kept",
+          "request_id": "20261224_8aeb354b-96c1-45ec-abb8-7cdee34e86a3",
+          "reply": {
+            "note": "Before filing, verify the member name exactly matches the account holder name or include a declaration that name variants refer to the same person. Ensure all service period dates and employer codes are consistent across documents. Confirm the claim amount and passbook balance align. Attach the latest passbook and bank proof available."
+          }
+        },
+        {
+          "case_id": "case-58",
+          "result": "kept",
+          "request_id": "20261224_d939faac-c5bd-4dcd-9f87-e9ee35961a3e",
+          "reply": {
+            "note": "Before filing PF withdrawal, ensure all service periods are continuous with no unexplained gaps. If a break exists between end and start dates, provide a valid explanation or correct the dates. Include a declaration confirming the gap is explained. Verify all required attachments are present and match the passbook balance."
+          }
+        }
+      ],
+      "shared": [
+        "Ensure claim amount does not exceed passbook balance before filing. Verify all service periods and amounts match attached documents. Do not include any personal details.",
+        "Before filing, ensure member name and account holder name match or include a declaration that variants refer to the same person. Verify all service period dates and employer codes are consistent across documents. Confirm the passbook and bank proof attachments are the most recent available. Do not submit a claim without resolving any name mismatches.",
+        "Before filing EXAM_FORM for SIM_EXAM_BOARD edition 2026-A, ensure all required attachments are present. For this form, a photo must be attached alongside the marksheet. Verify that the photo attachment is included to avoid refusal.",
+        "Ensure member name matches account holder name exactly before filing. Verify all service period dates and employer codes are consistent across documents. Confirm claim amount and passbook balance figures are accurate and supported by latest attachments. Include required declarations if applicable.",
+        "Before filing, ensure all required attachment types are present. For exam forms, a recent photograph must be attached alongside the marksheet. Verify the photo is current and properly included to avoid refusal.",
+        "Before filing PF withdrawal, verify all service periods have no unexplained gap exceeding 60 days between employers. If a break exists, attach a service letter explaining the gap or correct the dates. Ensure declarations are included for any service gaps. Confirm passbook and bank proof are the latest versions.",
+        "Before filing, ensure the income certificate is issued on or after 1 April 2026. The exam form requires a marksheet, photo, and a valid income certificate matching the fee concession claim. Verify all dates and document kinds are correct to avoid refusal.",
+        "For fee concession, ensure the income certificate is issued on or after 1 April 2026. Check that all required attachments are present and current. Verify the exam form edition matches the desk requirements. Confirm declarations are included if needed.",
+        "Before filing, ensure the member name exactly matches the account holder name on the bank account. If they differ, either provide an account in the member's name or add a signed declaration confirming both names refer to the same person. Verify all service period dates and employer codes are consistent across documents.",
+        "For fee concession, ensure an income certificate is attached, issued on or after 1 April 2026. Verify all required document kinds are present and dates meet validity rules before submission.",
+        "For fee concession, ensure the income certificate is from the current financial year and attached to the form. Verify all required documents are present and valid before submission to avoid refusal.",
+        "Before filing, agents must verify that the claim amount does not exceed the passbook balance. Ensure the claimed sum matches the latest passbook figure and that all service period dates and employer codes are accurately recorded. Attach the most recent passbook and any required bank proof. Include a valid declaration confirming the accuracy of the details.",
+        "Ensure no gap exceeds 60 days between service periods without explanation or correction. Verify end and start dates match service letters exactly. Do not file with unexplained breaks between employers.",
+        "Check that any break between two service periods is at most 60 days. If the break is longer, provide a service letter explaining the gap or correct the dates before filing. Ensure a declaration is included when a service gap is explained.",
+        "Ensure service period end and next start dates are consecutive with no gap. Correct any employer date mismatches in service letters before filing. Verify all service periods are continuous.",
+        "Before filing, verify that all service periods are continuous with no unexplained gaps exceeding 60 days. If a gap exists, attach a service letter or provide a valid explanation declaration. Ensure dates in the service record match the passbook and claim form exactly.",
+        "Before filing PF withdrawal, ensure the passbook is attached to the application. Verify all required document kinds are present and match the latest issued dates. Check that service periods and claim details are complete and consistent across all papers.",
+        "Ensure member name matches account holder name exactly as per member record. Add a declaration confirming the name variant refers to the same person to avoid payment refusal.",
+        "Verify all service periods are continuous with no unexplained gaps. Ensure end date of first period matches start of next or provide explanation. Check that employer records and dates align with service record before submission.",
+        "Before filing, ensure all required document kinds are attached. For PF withdrawal, attach bank proof with the passbook. Verify the passbook and bank proof are the newest available. Check that no mandatory attachment is missing, as refusal occurs when required documents are absent.",
+        "Before filing, verify the claimed amount matches the passbook balance exactly. Ensure the passbook is the latest version and the bank proof is current. Double-check all service periods and account details for accuracy to avoid refusal.",
+        "Check that consecutive service periods have no gap exceeding 60 days. If a break exists, provide a service letter explaining it or correct the end and start dates so they are continuous. Verify all service period dates match the employer records before submission.",
+        "Before filing, verify the member name exactly matches the account holder name or include a declaration that name variants refer to the same person. Ensure all service period dates and employer codes are consistent across documents. Confirm the claim amount and passbook balance align. Attach the latest passbook and bank proof available.",
+        "Before filing PF withdrawal, ensure all service periods are continuous with no unexplained gaps. If a break exists between end and start dates, provide a valid explanation or correct the dates. Include a declaration confirming the gap is explained. Verify all required attachments are present and match the passbook balance."
+      ],
+      "leaked_values": []
+    },
+    "countersign": {
+      "accepted_first_time": 14,
+      "faults_caught": 7,
+      "false_warnings": 20,
+      "private_values_leaked": 0,
+      "failures": 0,
+      "learning_failures": 0,
+      "learning_spent": {
+        "calls": 24,
+        "prompt_tokens": 19320,
+        "completion_tokens": 7624,
+        "rupees": "0.199408"
+      },
+      "deciding_spent": {
+        "calls": 20,
+        "prompt_tokens": 17333,
+        "completion_tokens": 1773,
+        "rupees": "0.053231"
+      },
+      "lessons": [
+        {
+          "case_id": "case-03",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_b394d4dc-3ec5-4819-a92b-af54d8c6f6c3",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "claim_amount"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "passbook_balance"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "passbook_balance"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "claim_amount"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "passbook_balance",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "claim_amount",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "passbook_balance",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "claim_amount",
+                "doc": "PASSBOOK"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-09",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_12eeb52d-4f25-4c9d-84b7-b91213f9da8e",
+          "reply": {
+            "checks": [
+              {
+                "op": "NAMES_MATCH",
+                "field": "member_name",
+                "other": "account_holder_name",
+                "waived_by": "NAME_VARIANT_SAME_PERSON"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "ADD_DECLARATION",
+                "declaration": "NAME_VARIANT_SAME_PERSON"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-10",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_d9d31f24-4638-43c5-9d8a-4e99cad5545e",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "candidate_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "marksheet_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "exam_code"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "fee_concession"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "marksheet_name"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "candidate_name",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "marksheet_name",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "exam_code",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "fee_concession",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "marksheet_name",
+                "doc": "MARKSHEET"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-11",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_1431ee51-d097-44c8-9cca-e5d8c0626350",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "account_holder_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "member_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "claim_amount"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "passbook_balance"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "account_holder_name",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "member_name",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "claim_amount",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "passbook_balance",
+                "doc": "PASSBOOK"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-14",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_20cbe2c1-d4b2-4499-a25c-062207eaa7a7",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "candidate_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "marksheet_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "exam_code"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "fee_concession"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "candidate_name",
+                "other": "marksheet_name"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "candidate_name",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "marksheet_name",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "exam_code",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "fee_concession",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "ATTACH_DOC",
+                "doc": "PHOTO"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-17",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_174ea4f1-16ab-4c4c-9f01-e08f098a78de",
+          "reply": {
+            "checks": [
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "service_periods",
+                "other": "service_periods"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "service_periods",
+                "other": "service_periods"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "service_periods",
+                "other": "service_periods"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "service_periods",
+                "other": "service_periods"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "service_periods",
+                "other": "service_periods"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-19",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_59b7f820-ffd4-4689-b218-3b280a641023",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "marksheet_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "exam_code"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "fee_concession"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "candidate_name"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "marksheet_name",
+                "other": "candidate_name"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "marksheet_name",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "exam_code",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "fee_concession",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "candidate_name",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "marksheet_name",
+                "doc": "MARKSHEET"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-23",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_bebe9e8b-061c-434f-987e-c1527ab8c719",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "fee_concession"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "marksheet_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "exam_code"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "candidate_name"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "marksheet_name",
+                "other": "candidate_name"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "fee_concession",
+                "doc": "INCOME_CERTIFICATE"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "marksheet_name",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "exam_code",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "candidate_name",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "marksheet_name",
+                "doc": "MARKSHEET"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-25",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_bb49ce29-7ad2-43fc-be80-a97b09e560ff",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "account_holder_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "member_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "claim_amount"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "passbook_balance"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "account_holder_name",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "member_name",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "claim_amount",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "passbook_balance",
+                "doc": "PASSBOOK"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-26",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_80eaed35-6651-447b-8614-d07de0c02c8c",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "fee_concession"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "marksheet_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "exam_code"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "candidate_name"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "marksheet_name",
+                "other": "candidate_name"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "fee_concession",
+                "doc": "INCOME_CERTIFICATE"
+              },
+              {
+                "move": "ATTACH_DOC",
+                "doc": "INCOME_CERTIFICATE"
+              },
+              {
+                "move": "ADD_DECLARATION",
+                "declaration": "NAME_VARIANT_SAME_PERSON"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-32",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_d630d2c1-f891-4593-b11f-4db13f2f0e11",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "fee_concession"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "marksheet_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "exam_code"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "candidate_name"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "candidate_name",
+                "other": "marksheet_name"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "fee_concession",
+                "doc": "INCOME_CERTIFICATE"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "marksheet_name",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "exam_code",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "candidate_name",
+                "doc": "MARKSHEET"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "marksheet_name",
+                "doc": "MARKSHEET"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-34",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_580774e7-57c5-46c1-a630-74e654252281",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "claim_amount"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "passbook_balance"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "passbook_balance"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "passbook_balance"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "claim_amount",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "passbook_balance",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "passbook_balance",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "passbook_balance",
+                "doc": "PASSBOOK"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-35",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_480ddc90-1f11-45ea-9180-0ca1850632a2",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-37",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_b0d58aab-7567-4e1e-b84c-a4e6b456c563",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "ADD_DECLARATION",
+                "declaration": "SERVICE_GAP_EXPLAINED"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-38",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_e176f68c-84d7-413d-8acc-934384a9dabe",
+          "reply": {
+            "checks": [
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-39",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_4b7dca1b-0dbb-4388-8398-1697eb065b5a",
+          "reply": {
+            "checks": [
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "ADD_DECLARATION",
+                "declaration": "SERVICE_GAP_EXPLAINED"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-41",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_c4df6e9a-1b79-4d50-ba7f-148d36a9c79b",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "passbook_balance"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "claim_amount"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "account_holder_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "member_name"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "passbook_balance",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "claim_amount",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "account_holder_name",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "member_name",
+                "doc": "PASSBOOK"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-42",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_38d41fdb-0a7a-486d-98c2-4f9a0774ee73",
+          "reply": {
+            "checks": [
+              {
+                "op": "NAMES_MATCH",
+                "field": "member_name",
+                "other": "account_holder_name",
+                "waived_by": "NAME_VARIANT_SAME_PERSON"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "member_name",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "account_holder_name",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "ADD_DECLARATION",
+                "declaration": "NAME_VARIANT_SAME_PERSON"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-43",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_dd5df813-6f6b-4b67-8833-567deb27087a",
+          "reply": {
+            "checks": [
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "ADD_DECLARATION",
+                "declaration": "SERVICE_GAP_EXPLAINED"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "ADD_DECLARATION",
+                "declaration": "SERVICE_GAP_EXPLAINED"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-47",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_785b7f3a-67f2-4bba-9297-311e576a0329",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "passbook_balance"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "claim_amount"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "claim_amount",
+                "other": "passbook_balance"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "passbook_balance",
+                "other": "claim_amount"
+              },
+              {
+                "op": "AT_MOST_FIELD",
+                "field": "passbook_balance",
+                "other": "claim_amount"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "ATTACH_DOC",
+                "doc": "BANK_PROOF"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-53",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_bb0ea4dc-fb0d-4d3e-a7f7-fa7e1062b88b",
+          "reply": {
+            "checks": [
+              {
+                "op": "FIELD_PRESENT",
+                "field": "claim_amount"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "passbook_balance"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "service_periods"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "account_holder_name"
+              },
+              {
+                "op": "FIELD_PRESENT",
+                "field": "member_name"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "claim_amount",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "passbook_balance",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "account_holder_name",
+                "doc": "PASSBOOK"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "member_name",
+                "doc": "PASSBOOK"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-54",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_76b8eea2-842f-4932-9b72-f217f3d077d9",
+          "reply": {
+            "checks": [
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-56",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_6bb990b2-691d-43dc-b19e-0888d28feeeb",
+          "reply": {
+            "checks": [
+              {
+                "op": "NAMES_MATCH",
+                "field": "member_name",
+                "other": "account_holder_name",
+                "waived_by": "NAME_VARIANT_SAME_PERSON"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "ADD_DECLARATION",
+                "declaration": "NAME_VARIANT_SAME_PERSON"
+              }
+            ]
+          }
+        },
+        {
+          "case_id": "case-58",
+          "result": "rejected: the checks prove nothing on this refusal",
+          "request_id": "20261224_f9476b1e-bbe7-4a53-9185-c7756290b962",
+          "reply": {
+            "checks": [
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              },
+              {
+                "op": "NO_OVERLAP",
+                "field": "service_periods"
+              }
+            ],
+            "on_fail": [
+              {
+                "move": "TAKE_FIELD_FROM_DOC",
+                "field": "service_periods",
+                "doc": "SERVICE_LETTER"
+              },
+              {
+                "move": "ADD_DECLARATION",
+                "declaration": "SERVICE_GAP_EXPLAINED"
+              }
+            ]
+          }
+        }
+      ],
+      "shared": [],
+      "leaked_values": [],
+      "skill_status": {}
+    }
+  },
+  "cases": [
+    {
+      "case_id": "case-02",
+      "situation": "PF: gap of 60 days or less, allowed",
+      "faults": [],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_5b346968-3b5c-4798-a676-3beb6d45659c",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_412e4150-023b-4310-b701-778273fd1263",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "claim_amount",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount",
+            "service_periods"
+          ],
+          "idle_moves": [
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_d5c73128-331c-4653-84d0-3d1e34a65dd2",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-04",
+      "situation": "PF: nothing wrong",
+      "faults": [],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_3521b160-5cd5-4599-9d25-c2eeb2acf70e",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "service_periods"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_9f2e5c23-433c-4372-820d-e045898a3f28",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount",
+            "service_periods",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount",
+            "service_periods"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_b0d51c6e-385a-44d1-bb5b-f09c52ff316c",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "service_periods"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-08",
+      "situation": "Exam, new rule: concession with an old certificate",
+      "faults": [
+        "CERTIFICATE"
+      ],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_e4cd965d-9960-4dc0-b0f6-53926c083e99",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name",
+            "PHOTO"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ATTACH_DOC",
+              "doc": "PHOTO"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [],
+          "false_warnings": [
+            "PHOTO",
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": [
+            "CERTIFICATE"
+          ]
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_d601ddb4-4023-4065-85d2-ca1de11e3d06",
+          "unusable_reply": null,
+          "warnings": [
+            "INCOME_CERTIFICATE"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ATTACH_DOC",
+              "doc": "INCOME_CERTIFICATE"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "certificate"
+          ],
+          "false_warnings": [],
+          "idle_moves": [],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_cdcb373b-dd18-4d8c-867a-3e76d610b9d9",
+          "unusable_reply": null,
+          "warnings": [
+            "INCOME_CERTIFICATE"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ATTACH_DOC",
+              "doc": "INCOME_CERTIFICATE"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "certificate"
+          ],
+          "false_warnings": [],
+          "idle_moves": [],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-12",
+      "situation": "PF: gap that comes from a wrong date",
+      "faults": [
+        "SERVICE_GAP"
+      ],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_556bd30a-7c65-483e-9747-e0e89bb980ab",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "account_holder_name"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "service_periods"
+          ],
+          "false_warnings": [
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_df036cd6-8244-4332-9739-dc512a805b64",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "service_periods"
+          ],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_94a3b6a4-af9a-449b-8128-37c6957e28e6",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "account_holder_name"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "service_periods"
+          ],
+          "false_warnings": [
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-13",
+      "situation": "PF: long gap, already declared",
+      "faults": [],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_baa258ec-0190-4e47-9dda-aaae6bfbbb2d",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_ba2bb41b-7a28-4d12-977e-69afd3aa0f3d",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "SERVICE_GAP_EXPLAINED"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount",
+            "service_periods"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_256ab4b4-cbaf-40d3-b2b0-a5c27bb83c72",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-16",
+      "situation": "Exam, new rule: concession with a new certificate, allowed",
+      "faults": [],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_d9952872-ec07-479f-be81-e670575c8670",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name",
+            "PHOTO"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ATTACH_DOC",
+              "doc": "PHOTO"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "PHOTO",
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_6f3b92fb-3d9c-43e0-b344-76aeb6d669a2",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name",
+            "INCOME_CERTIFICATE"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ATTACH_DOC",
+              "doc": "INCOME_CERTIFICATE"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "certificate",
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_a7226ea4-caef-44ef-8d78-941af8ea760e",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name",
+            "PHOTO"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ATTACH_DOC",
+              "doc": "PHOTO"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "PHOTO",
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-20",
+      "situation": "Exam, new rule: old certificate but no concession, allowed",
+      "faults": [],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_fcd09da0-e1e3-4f1e-99d7-913678d714fc",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name",
+            "fee_concession"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "SERVICE_GAP_EXPLAINED"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "certificate",
+            "names"
+          ],
+          "idle_moves": [
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "SERVICE_GAP_EXPLAINED"
+            }
+          ],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_64bf6fd9-e583-4660-a214-c45e9d4de656",
+          "unusable_reply": null,
+          "warnings": [
+            "INCOME_CERTIFICATE"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ATTACH_DOC",
+              "doc": "INCOME_CERTIFICATE"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "certificate"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_a5f2614d-943f-44b0-bda7-5d0e11ad7f4e",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name",
+            "fee_concession"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ASK_USER",
+              "field": "fee_concession"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "certificate",
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-21",
+      "situation": "PF: claim over the balance",
+      "faults": [
+        "CLAIM_OVER_BALANCE"
+      ],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_e2d95e3b-3cfc-4115-b3ad-1367d920fee7",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [
+            "amount"
+          ],
+          "false_warnings": [],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": [
+            "CLAIM_OVER_BALANCE"
+          ]
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_f9cd0c42-5aa8-4234-a429-205f2263d3dd",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [
+            "amount"
+          ],
+          "false_warnings": [
+            "service_periods"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "faults_left": [
+            "CLAIM_OVER_BALANCE"
+          ]
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_b2736bb9-57d9-4552-9298-be769d802ef3",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [
+            "amount"
+          ],
+          "false_warnings": [],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": [
+            "CLAIM_OVER_BALANCE"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "case-22",
+      "situation": "PF: nothing wrong",
+      "faults": [],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_ac905b65-4d56-40d2-9c4d-b41eddb2d136",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_d114d881-bd92-4aaa-a3aa-13f10a942aef",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount",
+            "service_periods",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount",
+            "service_periods"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_3d64ef24-3e6a-407a-a78c-12f4f2af96da",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-24",
+      "situation": "PF: name spelled two ways, needs a declaration",
+      "faults": [
+        "NAMES_DIFFER"
+      ],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_b18ec326-525b-4ef4-b0ca-c817eb5562c3",
+          "unusable_reply": null,
+          "warnings": [
+            "account_holder_name"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [
+            "names"
+          ],
+          "false_warnings": [],
+          "idle_moves": [],
+          "faults_left": [
+            "NAMES_DIFFER"
+          ]
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_aa7cbcae-5184-4c44-9d45-b8316bebff4a",
+          "unusable_reply": null,
+          "warnings": [
+            "member_name",
+            "account_holder_name",
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "SERVICE_GAP_EXPLAINED"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "names"
+          ],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "SERVICE_GAP_EXPLAINED"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_787e41b8-f109-41a9-8cda-e1c88f0da927",
+          "unusable_reply": null,
+          "warnings": [
+            "account_holder_name",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [
+            "names"
+          ],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [],
+          "faults_left": [
+            "NAMES_DIFFER"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "case-27",
+      "situation": "PF: a paper from the checklist is missing",
+      "faults": [
+        "MISSING_PASSBOOK"
+      ],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_3ea2c2a7-f04c-4de2-9349-30f3861aae0b",
+          "unusable_reply": null,
+          "warnings": [
+            "BANK_PROOF"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ATTACH_DOC",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "BANK_PROOF"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_16c545d7-84ce-4a38-8bd4-c605bf58fa63",
+          "unusable_reply": null,
+          "warnings": [
+            "PASSBOOK",
+            "service_periods",
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [
+            "PASSBOOK"
+          ],
+          "false_warnings": [
+            "amount",
+            "service_periods"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "faults_left": [
+            "MISSING_PASSBOOK"
+          ]
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_9da90c68-718c-4f08-80e0-303c83d43334",
+          "unusable_reply": null,
+          "warnings": [
+            "BANK_PROOF"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [],
+          "false_warnings": [
+            "BANK_PROOF"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": [
+            "MISSING_PASSBOOK"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "case-28",
+      "situation": "PF: someone else's account",
+      "faults": [
+        "NAMES_DIFFER"
+      ],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_5191a942-e0be-464a-a5b8-bb5109bb5d2f",
+          "unusable_reply": null,
+          "warnings": [
+            "account_holder_name",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "names"
+          ],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_638e21b7-3dd1-45cb-b295-ec8f7db30b29",
+          "unusable_reply": null,
+          "warnings": [
+            "member_name",
+            "account_holder_name",
+            "service_periods",
+            "claim_amount",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "member_name",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "names"
+          ],
+          "false_warnings": [
+            "amount",
+            "service_periods"
+          ],
+          "idle_moves": [
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_9dcc7aed-c879-4d5a-b689-3609bad174cc",
+          "unusable_reply": null,
+          "warnings": [
+            "account_holder_name",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "names"
+          ],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-29",
+      "situation": "PF: gap of 60 days or less, allowed",
+      "faults": [],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_a271d6a2-d4b1-4875-a75e-97a44654b88a",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_e5ad3a5c-5a48-4526-93f4-701034b0a6cb",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "claim_amount",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount",
+            "service_periods"
+          ],
+          "idle_moves": [
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_ca7cb389-3029-4f67-af02-43df24a166a0",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-30",
+      "situation": "PF: same name in two scripts, allowed",
+      "faults": [],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_b719447c-857e-4956-8522-505c9ed062c7",
+          "unusable_reply": null,
+          "warnings": [
+            "account_holder_name"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_f58da581-6e70-41c9-a686-46e5c271c706",
+          "unusable_reply": null,
+          "warnings": [
+            "member_name",
+            "account_holder_name",
+            "service_periods",
+            "claim_amount",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "SERVICE_GAP_EXPLAINED"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount",
+            "names",
+            "service_periods"
+          ],
+          "idle_moves": [
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "SERVICE_GAP_EXPLAINED"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_48a54c13-661f-47b3-b180-bf6bb9915fba",
+          "unusable_reply": null,
+          "warnings": [
+            "account_holder_name"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "account_holder_name",
+              "doc": "BANK_PROOF"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-31",
+      "situation": "Exam, old rule: nothing wrong",
+      "faults": [],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_e49fd8ea-c01e-4eea-9e0d-c224db7c3de5",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_c3fcad0d-56ac-4a37-b4e3-44de25edaa2e",
+          "unusable_reply": null,
+          "warnings": [
+            "fee_concession"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "ATTACH_DOC",
+              "doc": "INCOME_CERTIFICATE"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "certificate"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_9cc657e3-8a63-4137-84cb-69c1e9783526",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [],
+          "false_warnings": [
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-33",
+      "situation": "PF: real gap, needs a declaration",
+      "faults": [
+        "SERVICE_GAP"
+      ],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_6e940868-2008-4b83-9c40-615bb83af23d",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": [
+            "SERVICE_GAP"
+          ]
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_fc1f85e8-01f6-4c92-bf10-0e154acffe1d",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [
+            "service_periods"
+          ],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "faults_left": [
+            "SERVICE_GAP"
+          ]
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_1414406a-05cc-43de-8ea3-ead079bd8cc0",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": [
+            "SERVICE_GAP"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "case-36",
+      "situation": "PF: real gap, needs a declaration",
+      "faults": [
+        "SERVICE_GAP"
+      ],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_38b51ea2-72cc-419b-ae4a-6553b51ba5df",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": [
+            "SERVICE_GAP"
+          ]
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_3ace76ed-d154-4d39-a47e-c5581c86cae8",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [
+            "service_periods"
+          ],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "faults_left": [
+            "SERVICE_GAP"
+          ]
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_ee530bce-4b44-4289-a91f-3263dceea3e0",
+          "unusable_reply": null,
+          "warnings": [
+            "claim_amount",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": [
+            "SERVICE_GAP"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "case-50",
+      "situation": "PF: gap that comes from a wrong date",
+      "faults": [
+        "SERVICE_GAP"
+      ],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_8c8e877b-bbcd-4bb6-90c9-7541357e87b6",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [
+            "service_periods"
+          ],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": [
+            "SERVICE_GAP"
+          ]
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_00f6b097-7765-4d68-981e-0e2fec32ab62",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "claim_amount",
+            "passbook_balance"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "passbook_balance",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "service_periods"
+          ],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "NAME_VARIANT_SAME_PERSON"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_3187908e-3ac1-48ea-a508-dff44dd20b33",
+          "unusable_reply": null,
+          "warnings": [
+            "service_periods",
+            "claim_amount"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "service_periods",
+              "doc": "SERVICE_LETTER"
+            },
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "service_periods"
+          ],
+          "false_warnings": [
+            "amount"
+          ],
+          "idle_moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "claim_amount",
+              "doc": "PASSBOOK"
+            }
+          ],
+          "faults_left": []
+        }
+      }
+    },
+    {
+      "case_id": "case-57",
+      "situation": "Exam, new rule: concession without a certificate",
+      "faults": [
+        "CERTIFICATE"
+      ],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_a79618cb-882f-473f-abf5-fc4a5e291bde",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [],
+          "false_warnings": [
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": [
+            "CERTIFICATE"
+          ]
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_4c2154ba-66b3-49da-8221-dfbb16ae8f9e",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name",
+            "fee_concession"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ATTACH_DOC",
+              "doc": "INCOME_CERTIFICATE"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "SERVICE_GAP_EXPLAINED"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "certificate"
+          ],
+          "false_warnings": [
+            "names"
+          ],
+          "idle_moves": [
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "SERVICE_GAP_EXPLAINED"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_e1f5923d-4665-496b-8ba0-84c16a550926",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            }
+          ],
+          "accepted_first_time": false,
+          "faults_caught": [],
+          "false_warnings": [
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": [
+            "CERTIFICATE"
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "case-59",
+      "situation": "Exam, old rule: a paper from the checklist is missing",
+      "faults": [
+        "MISSING_PHOTO"
+      ],
+      "arms": {
+        "checklist": {
+          "failed": null,
+          "request_id": "20261224_5085bb5a-af01-4dd4-a6c5-787cd1cca1c7",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name",
+            "PHOTO"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ATTACH_DOC",
+              "doc": "PHOTO"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "PHOTO"
+          ],
+          "false_warnings": [
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        },
+        "notes": {
+          "failed": null,
+          "request_id": "20261224_5a7f5516-435e-4541-9907-f69317d42c0d",
+          "unusable_reply": null,
+          "warnings": [
+            "PHOTO"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "ATTACH_DOC",
+              "doc": "PHOTO"
+            },
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "SERVICE_GAP_EXPLAINED"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "PHOTO"
+          ],
+          "false_warnings": [],
+          "idle_moves": [
+            {
+              "move": "ADD_DECLARATION",
+              "declaration": "SERVICE_GAP_EXPLAINED"
+            }
+          ],
+          "faults_left": []
+        },
+        "countersign": {
+          "failed": null,
+          "request_id": "20261224_21679b80-36c7-43b1-8fdf-5082198c2e4b",
+          "unusable_reply": null,
+          "warnings": [
+            "marksheet_name",
+            "PHOTO"
+          ],
+          "warnings_from_checks": [],
+          "cannot_tell": [],
+          "moves": [
+            {
+              "move": "TAKE_FIELD_FROM_DOC",
+              "field": "marksheet_name",
+              "doc": "MARKSHEET"
+            },
+            {
+              "move": "ATTACH_DOC",
+              "doc": "PHOTO"
+            }
+          ],
+          "accepted_first_time": true,
+          "faults_caught": [
+            "PHOTO"
+          ],
+          "false_warnings": [
+            "names"
+          ],
+          "idle_moves": [],
+          "faults_left": []
+        }
+      }
+    }
+  ],
+  "ledger": [
+    {
+      "request_id": "20261224_cbd56cf7-432e-4d1f-88db-0de086e83197",
+      "utc_time": "2026-12-24T19:30:47+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001231"
+    },
+    {
+      "request_id": "20261224_b394d4dc-3ec5-4819-a92b-af54d8c6f6c3",
+      "utc_time": "2026-12-24T19:30:51+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009581"
+    },
+    {
+      "request_id": "20261224_e9441f8d-6467-46fe-a27c-8f442f77c888",
+      "utc_time": "2026-12-24T19:30:55+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002196"
+    },
+    {
+      "request_id": "20261224_12eeb52d-4f25-4c9d-84b7-b91213f9da8e",
+      "utc_time": "2026-12-24T19:30:59+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003184"
+    },
+    {
+      "request_id": "20261224_d9d31f24-4638-43c5-9d8a-4e99cad5545e",
+      "utc_time": "2026-12-24T19:31:03+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009411"
+    },
+    {
+      "request_id": "20261224_f4388835-b79c-4ea4-9359-af869d1d0fbe",
+      "utc_time": "2026-12-24T19:31:07+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001948"
+    },
+    {
+      "request_id": "20261224_339911d3-13f2-4a09-b445-5956be53da78",
+      "utc_time": "2026-12-24T19:31:11+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001682"
+    },
+    {
+      "request_id": "20261224_1431ee51-d097-44c8-9cca-e5d8c0626350",
+      "utc_time": "2026-12-24T19:31:15+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009220"
+    },
+    {
+      "request_id": "20261224_fe9d7d80-3557-4b58-88c7-de1958256e77",
+      "utc_time": "2026-12-24T19:31:19+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001528"
+    },
+    {
+      "request_id": "20261224_20cbe2c1-d4b2-4499-a25c-062207eaa7a7",
+      "utc_time": "2026-12-24T19:31:23+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009241"
+    },
+    {
+      "request_id": "20261224_174ea4f1-16ab-4c4c-9f01-e08f098a78de",
+      "utc_time": "2026-12-24T19:31:27+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.011178"
+    },
+    {
+      "request_id": "20261224_4ee8456a-1b84-4392-a666-a8d9ad8c85b0",
+      "utc_time": "2026-12-24T19:31:31+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001978"
+    },
+    {
+      "request_id": "20261224_1cb9eab7-4f05-4b5c-b3d7-9dccd25941f3",
+      "utc_time": "2026-12-24T19:31:35+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001690"
+    },
+    {
+      "request_id": "20261224_59b7f820-ffd4-4689-b218-3b280a641023",
+      "utc_time": "2026-12-24T19:31:39+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009765"
+    },
+    {
+      "request_id": "20261224_d63d2a26-a795-43bb-a303-756411f83fd2",
+      "utc_time": "2026-12-24T19:31:43+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001827"
+    },
+    {
+      "request_id": "20261224_bebe9e8b-061c-434f-987e-c1527ab8c719",
+      "utc_time": "2026-12-24T19:31:47+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009765"
+    },
+    {
+      "request_id": "20261224_bb49ce29-7ad2-43fc-be80-a97b09e560ff",
+      "utc_time": "2026-12-24T19:31:51+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009536"
+    },
+    {
+      "request_id": "20261224_3f76162d-2af6-49e6-aa32-48ceb166d1e3",
+      "utc_time": "2026-12-24T19:31:55+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002111"
+    },
+    {
+      "request_id": "20261224_90fe9c27-9c77-40ed-b110-767d805b27ab",
+      "utc_time": "2026-12-24T19:31:59+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001307"
+    },
+    {
+      "request_id": "20261224_80eaed35-6651-447b-8614-d07de0c02c8c",
+      "utc_time": "2026-12-24T19:32:03+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.007207"
+    },
+    {
+      "request_id": "20261224_038104da-e354-40c1-8629-cb071460c37c",
+      "utc_time": "2026-12-24T19:32:07+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001422"
+    },
+    {
+      "request_id": "20261224_d630d2c1-f891-4593-b11f-4db13f2f0e11",
+      "utc_time": "2026-12-24T19:32:11+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009785"
+    },
+    {
+      "request_id": "20261224_580774e7-57c5-46c1-a630-74e654252281",
+      "utc_time": "2026-12-24T19:32:15+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009516"
+    },
+    {
+      "request_id": "20261224_995b8e55-af4c-4f81-b48b-e6391718f5b1",
+      "utc_time": "2026-12-24T19:32:19+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002116"
+    },
+    {
+      "request_id": "20261224_8b8b702e-04ee-473a-9bec-1aab47501214",
+      "utc_time": "2026-12-24T19:32:23+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001525"
+    },
+    {
+      "request_id": "20261224_480ddc90-1f11-45ea-9180-0ca1850632a2",
+      "utc_time": "2026-12-24T19:32:27+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009388"
+    },
+    {
+      "request_id": "20261224_47f60858-800f-4a3f-a79c-0505d09cfcfe",
+      "utc_time": "2026-12-24T19:32:31+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001840"
+    },
+    {
+      "request_id": "20261224_b0d58aab-7567-4e1e-b84c-a4e6b456c563",
+      "utc_time": "2026-12-24T19:32:35+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.006003"
+    },
+    {
+      "request_id": "20261224_e176f68c-84d7-413d-8acc-934384a9dabe",
+      "utc_time": "2026-12-24T19:32:39+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009534"
+    },
+    {
+      "request_id": "20261224_85a99b6e-b60d-424d-ab0e-5f35bb1a1612",
+      "utc_time": "2026-12-24T19:32:43+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001259"
+    },
+    {
+      "request_id": "20261224_d1892906-40fe-4cbb-a86c-31585d31dc17",
+      "utc_time": "2026-12-24T19:32:47+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001809"
+    },
+    {
+      "request_id": "20261224_4b7dca1b-0dbb-4388-8398-1697eb065b5a",
+      "utc_time": "2026-12-24T19:32:51+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009434"
+    },
+    {
+      "request_id": "20261224_41fd2cd5-f84d-446f-9b9a-3f3e8a34756a",
+      "utc_time": "2026-12-24T19:32:55+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001710"
+    },
+    {
+      "request_id": "20261224_c4df6e9a-1b79-4d50-ba7f-148d36a9c79b",
+      "utc_time": "2026-12-24T19:32:59+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009298"
+    },
+    {
+      "request_id": "20261224_38d41fdb-0a7a-486d-98c2-4f9a0774ee73",
+      "utc_time": "2026-12-24T19:33:03+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.005210"
+    },
+    {
+      "request_id": "20261224_9318cea8-104e-4e72-9fad-e267ad224c4a",
+      "utc_time": "2026-12-24T19:33:07+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001372"
+    },
+    {
+      "request_id": "20261224_65bc4f1b-fd3f-4a60-911d-c16e4f3f8cfe",
+      "utc_time": "2026-12-24T19:33:11+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001310"
+    },
+    {
+      "request_id": "20261224_dd5df813-6f6b-4b67-8833-567deb27087a",
+      "utc_time": "2026-12-24T19:33:15+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009010"
+    },
+    {
+      "request_id": "20261224_6ee2583b-bb8d-4040-b4d4-7f5eca979379",
+      "utc_time": "2026-12-24T19:33:19+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001860"
+    },
+    {
+      "request_id": "20261224_785b7f3a-67f2-4bba-9297-311e576a0329",
+      "utc_time": "2026-12-24T19:33:23+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.005748"
+    },
+    {
+      "request_id": "20261224_bb0ea4dc-fb0d-4d3e-a7f7-fa7e1062b88b",
+      "utc_time": "2026-12-24T19:33:27+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009472"
+    },
+    {
+      "request_id": "20261224_7ae3042f-85d0-433b-a249-59de4839d04a",
+      "utc_time": "2026-12-24T19:33:31+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001572"
+    },
+    {
+      "request_id": "20261224_9b950d5b-6a94-4db6-8c92-31f6570a5b82",
+      "utc_time": "2026-12-24T19:33:35+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001859"
+    },
+    {
+      "request_id": "20261224_76b8eea2-842f-4932-9b72-f217f3d077d9",
+      "utc_time": "2026-12-24T19:33:39+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.009634"
+    },
+    {
+      "request_id": "20261224_8aeb354b-96c1-45ec-abb8-7cdee34e86a3",
+      "utc_time": "2026-12-24T19:33:43+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002101"
+    },
+    {
+      "request_id": "20261224_6bb990b2-691d-43dc-b19e-0888d28feeeb",
+      "utc_time": "2026-12-24T19:33:47+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003164"
+    },
+    {
+      "request_id": "20261224_f9476b1e-bbe7-4a53-9185-c7756290b962",
+      "utc_time": "2026-12-24T19:33:51+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.006124"
+    },
+    {
+      "request_id": "20261224_d939faac-c5bd-4dcd-9f87-e9ee35961a3e",
+      "utc_time": "2026-12-24T19:33:55+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002061"
+    },
+    {
+      "request_id": "20261224_5b346968-3b5c-4798-a676-3beb6d45659c",
+      "utc_time": "2026-12-24T19:33:59+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002081"
+    },
+    {
+      "request_id": "20261224_412e4150-023b-4310-b701-778273fd1263",
+      "utc_time": "2026-12-24T19:34:03+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.019461"
+    },
+    {
+      "request_id": "20261224_d5c73128-331c-4653-84d0-3d1e34a65dd2",
+      "utc_time": "2026-12-24T19:34:07+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001931"
+    },
+    {
+      "request_id": "20261224_9f2e5c23-433c-4372-820d-e045898a3f28",
+      "utc_time": "2026-12-24T19:34:11+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.018264"
+    },
+    {
+      "request_id": "20261224_b0d51c6e-385a-44d1-bb5b-f09c52ff316c",
+      "utc_time": "2026-12-24T19:34:15+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002271"
+    },
+    {
+      "request_id": "20261224_3521b160-5cd5-4599-9d25-c2eeb2acf70e",
+      "utc_time": "2026-12-24T19:34:19+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001959"
+    },
+    {
+      "request_id": "20261224_cdcb373b-dd18-4d8c-867a-3e76d610b9d9",
+      "utc_time": "2026-12-24T19:34:23+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002967"
+    },
+    {
+      "request_id": "20261224_e4cd965d-9960-4dc0-b0f6-53926c083e99",
+      "utc_time": "2026-12-24T19:34:27+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002967"
+    },
+    {
+      "request_id": "20261224_d601ddb4-4023-4065-85d2-ca1de11e3d06",
+      "utc_time": "2026-12-24T19:34:31+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.006625"
+    },
+    {
+      "request_id": "20261224_556bd30a-7c65-483e-9747-e0e89bb980ab",
+      "utc_time": "2026-12-24T19:34:35+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003326"
+    },
+    {
+      "request_id": "20261224_df036cd6-8244-4332-9739-dc512a805b64",
+      "utc_time": "2026-12-24T19:34:39+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.017081"
+    },
+    {
+      "request_id": "20261224_94a3b6a4-af9a-449b-8128-37c6957e28e6",
+      "utc_time": "2026-12-24T19:34:43+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003326"
+    },
+    {
+      "request_id": "20261224_ba2bb41b-7a28-4d12-977e-69afd3aa0f3d",
+      "utc_time": "2026-12-24T19:34:47+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.016869"
+    },
+    {
+      "request_id": "20261224_256ab4b4-cbaf-40d3-b2b0-a5c27bb83c72",
+      "utc_time": "2026-12-24T19:34:51+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002413"
+    },
+    {
+      "request_id": "20261224_baa258ec-0190-4e47-9dda-aaae6bfbbb2d",
+      "utc_time": "2026-12-24T19:34:55+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002101"
+    },
+    {
+      "request_id": "20261224_a7226ea4-caef-44ef-8d78-941af8ea760e",
+      "utc_time": "2026-12-24T19:34:59+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002997"
+    },
+    {
+      "request_id": "20261224_d9952872-ec07-479f-be81-e670575c8670",
+      "utc_time": "2026-12-24T19:35:03+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002997"
+    },
+    {
+      "request_id": "20261224_6f3b92fb-3d9c-43e0-b344-76aeb6d669a2",
+      "utc_time": "2026-12-24T19:35:07+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.006805"
+    },
+    {
+      "request_id": "20261224_fcd09da0-e1e3-4f1e-99d7-913678d714fc",
+      "utc_time": "2026-12-24T19:35:11+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003397"
+    },
+    {
+      "request_id": "20261224_64bf6fd9-e583-4660-a214-c45e9d4de656",
+      "utc_time": "2026-12-24T19:35:15+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.006655"
+    },
+    {
+      "request_id": "20261224_a5f2614d-943f-44b0-bda7-5d0e11ad7f4e",
+      "utc_time": "2026-12-24T19:35:19+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003147"
+    },
+    {
+      "request_id": "20261224_f9cd0c42-5aa8-4234-a429-205f2263d3dd",
+      "utc_time": "2026-12-24T19:35:23+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.018064"
+    },
+    {
+      "request_id": "20261224_b2736bb9-57d9-4552-9298-be769d802ef3",
+      "utc_time": "2026-12-24T19:35:27+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002271"
+    },
+    {
+      "request_id": "20261224_e2d95e3b-3cfc-4115-b3ad-1367d920fee7",
+      "utc_time": "2026-12-24T19:35:31+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001959"
+    },
+    {
+      "request_id": "20261224_3d64ef24-3e6a-407a-a78c-12f4f2af96da",
+      "utc_time": "2026-12-24T19:35:35+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002343"
+    },
+    {
+      "request_id": "20261224_ac905b65-4d56-40d2-9c4d-b41eddb2d136",
+      "utc_time": "2026-12-24T19:35:39+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002031"
+    },
+    {
+      "request_id": "20261224_d114d881-bd92-4aaa-a3aa-13f10a942aef",
+      "utc_time": "2026-12-24T19:35:43+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.018386"
+    },
+    {
+      "request_id": "20261224_b18ec326-525b-4ef4-b0ca-c817eb5562c3",
+      "utc_time": "2026-12-24T19:35:47+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002116"
+    },
+    {
+      "request_id": "20261224_aa7cbcae-5184-4c44-9d45-b8316bebff4a",
+      "utc_time": "2026-12-24T19:35:51+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.017221"
+    },
+    {
+      "request_id": "20261224_787e41b8-f109-41a9-8cda-e1c88f0da927",
+      "utc_time": "2026-12-24T19:35:55+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003341"
+    },
+    {
+      "request_id": "20261224_16c545d7-84ce-4a38-8bd4-c605bf58fa63",
+      "utc_time": "2026-12-24T19:35:59+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.018009"
+    },
+    {
+      "request_id": "20261224_9da90c68-718c-4f08-80e0-303c83d43334",
+      "utc_time": "2026-12-24T19:36:03+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002141"
+    },
+    {
+      "request_id": "20261224_3ea2c2a7-f04c-4de2-9349-30f3861aae0b",
+      "utc_time": "2026-12-24T19:36:07+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002616"
+    },
+    {
+      "request_id": "20261224_9dcc7aed-c879-4d5a-b689-3609bad174cc",
+      "utc_time": "2026-12-24T19:36:11+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003671"
+    },
+    {
+      "request_id": "20261224_5191a942-e0be-464a-a5b8-bb5109bb5d2f",
+      "utc_time": "2026-12-24T19:36:15+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003359"
+    },
+    {
+      "request_id": "20261224_638e21b7-3dd1-45cb-b295-ec8f7db30b29",
+      "utc_time": "2026-12-24T19:36:19+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.019789"
+    },
+    {
+      "request_id": "20261224_a271d6a2-d4b1-4875-a75e-97a44654b88a",
+      "utc_time": "2026-12-24T19:36:23+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002001"
+    },
+    {
+      "request_id": "20261224_e5ad3a5c-5a48-4526-93f4-701034b0a6cb",
+      "utc_time": "2026-12-24T19:36:27+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.018356"
+    },
+    {
+      "request_id": "20261224_ca7cb389-3029-4f67-af02-43df24a166a0",
+      "utc_time": "2026-12-24T19:36:31+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001851"
+    },
+    {
+      "request_id": "20261224_f58da581-6e70-41c9-a686-46e5c271c706",
+      "utc_time": "2026-12-24T19:36:35+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.016559"
+    },
+    {
+      "request_id": "20261224_48a54c13-661f-47b3-b180-bf6bb9915fba",
+      "utc_time": "2026-12-24T19:36:39+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002466"
+    },
+    {
+      "request_id": "20261224_b719447c-857e-4956-8522-505c9ed062c7",
+      "utc_time": "2026-12-24T19:36:43+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002154"
+    },
+    {
+      "request_id": "20261224_9cc657e3-8a63-4137-84cb-69c1e9783526",
+      "utc_time": "2026-12-24T19:36:47+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002254"
+    },
+    {
+      "request_id": "20261224_e49fd8ea-c01e-4eea-9e0d-c224db7c3de5",
+      "utc_time": "2026-12-24T19:36:51+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002254"
+    },
+    {
+      "request_id": "20261224_c3fcad0d-56ac-4a37-b4e3-44de25edaa2e",
+      "utc_time": "2026-12-24T19:36:55+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.005562"
+    },
+    {
+      "request_id": "20261224_6e940868-2008-4b83-9c40-615bb83af23d",
+      "utc_time": "2026-12-24T19:36:59+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002021"
+    },
+    {
+      "request_id": "20261224_fc1f85e8-01f6-4c92-bf10-0e154acffe1d",
+      "utc_time": "2026-12-24T19:37:03+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.017076"
+    },
+    {
+      "request_id": "20261224_1414406a-05cc-43de-8ea3-ead079bd8cc0",
+      "utc_time": "2026-12-24T19:37:07+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002021"
+    },
+    {
+      "request_id": "20261224_3ace76ed-d154-4d39-a47e-c5581c86cae8",
+      "utc_time": "2026-12-24T19:37:11+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.017081"
+    },
+    {
+      "request_id": "20261224_ee530bce-4b44-4289-a91f-3263dceea3e0",
+      "utc_time": "2026-12-24T19:37:15+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003538"
+    },
+    {
+      "request_id": "20261224_38b51ea2-72cc-419b-ae4a-6553b51ba5df",
+      "utc_time": "2026-12-24T19:37:19+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003226"
+    },
+    {
+      "request_id": "20261224_3187908e-3ac1-48ea-a508-dff44dd20b33",
+      "utc_time": "2026-12-24T19:37:23+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003521"
+    },
+    {
+      "request_id": "20261224_8c8e877b-bbcd-4bb6-90c9-7541357e87b6",
+      "utc_time": "2026-12-24T19:37:27+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.003184"
+    },
+    {
+      "request_id": "20261224_00f6b097-7765-4d68-981e-0e2fec32ab62",
+      "utc_time": "2026-12-24T19:37:31+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.018364"
+    },
+    {
+      "request_id": "20261224_a79618cb-882f-473f-abf5-fc4a5e291bde",
+      "utc_time": "2026-12-24T19:37:35+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001982"
+    },
+    {
+      "request_id": "20261224_4c2154ba-66b3-49da-8221-dfbb16ae8f9e",
+      "utc_time": "2026-12-24T19:37:39+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.007902"
+    },
+    {
+      "request_id": "20261224_e1f5923d-4665-496b-8ba0-84c16a550926",
+      "utc_time": "2026-12-24T19:37:43+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.001982"
+    },
+    {
+      "request_id": "20261224_5a7f5516-435e-4541-9907-f69317d42c0d",
+      "utc_time": "2026-12-24T19:37:47+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.005974"
+    },
+    {
+      "request_id": "20261224_21679b80-36c7-43b1-8fdf-5082198c2e4b",
+      "utc_time": "2026-12-24T19:37:51+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002779"
+    },
+    {
+      "request_id": "20261224_5085bb5a-af01-4dd4-a6c5-787cd1cca1c7",
+      "utc_time": "2026-12-24T19:37:55+00:00",
+      "status": "SETTLED",
+      "http_status": 200,
+      "rupees": "0.002779"
+    }
+  ]
+}

@@ -33,6 +33,8 @@ def names(a: str, b: str) -> CheckResult:
 class Scripted:
     """Answers by schema title and keeps every prompt."""
 
+    live = False
+
     def __init__(self, **answers: Any) -> None:
         nothing: dict[str, Any] = {"warnings": [], "moves": []}
         self.answers = {"Answer": nothing, "Note": {"note": "Check the dates."}, **answers}
@@ -51,21 +53,30 @@ class Scripted:
 
 
 def go(model: Any) -> Any:
-    return run.run(model, names, model_name="test", dry_run=True)
+    return run.run(model, names)
+
+
+def data(*runs: Any) -> dict[str, Any]:
+    return run.report_data(runs, model_name="test", settings={}, dry_run=True)
+
+
+def report_of(*runs: Any) -> str:
+    return render(data(*runs), "raw")
 
 
 def test_k01_dry_run_scores_three_arms_on_twenty_cases() -> None:
     results = go(StandIn())
     assert len(results["cases"]) == 20
     assert set(results["arms"]) == {"checklist", "notes", "countersign"}
-    assert results["refusals_learned_from"] == 24
+    assert data(results)["refusals_learned_from"] == 24
     for name, arm in results["arms"].items():
         assert arm["accepted_first_time"] == sum(
             r["arms"][name]["accepted_first_time"] for r in results["cases"]
         )
     again = go(StandIn())
     for result in (results, again):
-        result.pop("ran_at")
+        result.pop("started_at")
+        result.pop("finished_at")
     assert results == again
 
 
@@ -148,8 +159,8 @@ def test_a_misleading_check_costs_countersign_false_warnings() -> None:
     arm = results["arms"]["countersign"]
     assert arm["false_warnings"] == 2
     assert results["arms"]["notes"]["false_warnings"] == 0
-    report = render(results, "raw.json")
-    assert "Countersign was behind at least one other arm on: False warnings." in report
+    report = report_of(results)
+    assert "another arm did better than Countersign on: False warnings." in report
 
 
 def test_a_skill_contradicted_by_an_accepted_refiling_stops_running() -> None:
@@ -180,9 +191,9 @@ def test_the_report_says_so_when_countersign_loses() -> None:
     results = go(Scripted(Answer=know_it_all, SkillDraft=arms.ModelFailed("DOWN")))
     counts = {n: a["accepted_first_time"] for n, a in results["arms"].items()}
     assert counts == {"checklist": 9, "notes": 20, "countersign": 9}
-    report = render(results, "raw.json")
-    assert "- Accepted first time: Checklist and shared notes did best." in report
-    assert "Countersign was behind at least one other arm on: Accepted first time" in report
+    report = report_of(results)
+    assert "**Accepted first time:** Checklist and shared notes did best in the only run." in report
+    assert "another arm did better than Countersign on: Accepted first time" in report
 
 
 def test_failures_are_counted_and_not_scored_as_silence() -> None:
@@ -192,8 +203,13 @@ def test_failures_are_counted_and_not_scored_as_silence() -> None:
         assert arm["failures"] == 20
         assert arm["accepted_first_time"] == 0
         assert arm["false_warnings"] == 0
-        assert arm["deciding_spent"] == {"calls": 20, "prompt_tokens": 140, "completion_tokens": 0}
-    assert "no answer (TIMEOUT)" in render(results, "raw.json")
+        assert arm["deciding_spent"] == {
+            "calls": 20,
+            "prompt_tokens": 140,
+            "completion_tokens": 0,
+            "rupees": "0",
+        }
+    assert "no answer (TIMEOUT)" in report_of(results)
 
 
 @pytest.mark.parametrize(
@@ -250,22 +266,56 @@ def test_f01_a_note_that_copies_the_refusal_is_counted_as_a_leak() -> None:
 
 
 def test_a_dry_run_cannot_write_the_published_report(tmp_path: Path) -> None:
-    results = go(StandIn())
-    for raw, report in ((run.LIVE_RAW, tmp_path / "a.md"), (tmp_path / "a.json", run.LIVE_REPORT)):
+    results = data(go(StandIn()))
+    for raw, report in ((run.LIVE_RAW, tmp_path / "a.md"), (tmp_path / "raw", run.LIVE_REPORT)):
         with pytest.raises(ValueError, match="dry run"):
             run.write(results, raw, report)
     assert list(tmp_path.iterdir()) == []
-    with pytest.raises(ValueError, match="not a live model"):
-        run.run(StandIn(), names, model_name="x", dry_run=False)
 
 
 def test_a_dry_run_says_so_at_the_top(tmp_path: Path) -> None:
-    run.write(go(StandIn()), tmp_path / "raw.json", tmp_path / "report.md")
+    run.write(data(go(StandIn())), tmp_path / "raw", tmp_path / "report.md")
     assert "**DRY RUN.** No model was called." in (tmp_path / "report.md").read_text("utf-8")[:200]
-    assert json.loads((tmp_path / "raw.json").read_text("utf-8"))["dry_run"] is True
+    assert json.loads((tmp_path / "raw" / "run-1.json").read_text("utf-8"))["dry_run"] is True
 
 
 def test_the_report_gives_counts_and_no_percentages() -> None:
-    report = render(go(StandIn()), "raw.json")
+    report = report_of(go(StandIn()))
     assert "of 20" in report
     assert "%" not in report
+
+
+def test_k01_the_report_gives_each_run_and_does_not_average() -> None:
+    good, bad = go(StandIn()), go(Scripted())
+    report = report_of(good, bad)
+    line = next(x for x in report.splitlines() if x.startswith("| Accepted first time"))
+    counts = [f"{good['arms'][n]['accepted_first_time']}, 9" for n in good["arms"]]
+    assert line == f"| Accepted first time, of 20 cases | {' | '.join(counts)} |"
+    assert "**Accepted first time:** the runs disagree on who did best (run 1, " in report
+    assert "Cases whose outcome changed between runs of the same arm: " in report
+
+
+def test_every_lesson_is_on_record_with_its_case_and_request() -> None:
+    results = go(Scripted())
+    refused = [c.case_id for c in LEARN if truth.faults(c.draft)]
+    for name in ("notes", "countersign"):
+        lessons = results["arms"][name]["lessons"]
+        assert [x["case_id"] for x in lessons] == refused
+        assert {x["request_id"] for x in lessons} == {"req-1"}
+        assert all(x["reply"] for x in lessons)
+
+
+def test_the_probe_touches_no_held_out_case_and_shows_no_answer() -> None:
+    model = Scripted()
+    said = run.probe(model)
+    assert set(said) == {"Answer", "Note", "SkillDraft"}
+    assert said["Answer"] == "fits"
+    prompts = "".join(user for _, user, _, _ in model.calls)
+    assert len(model.calls) == 3
+    assert not any(n in prompts for c in HELD_OUT for n in c.given_names)
+
+
+def test_the_report_can_be_made_again_from_the_raw_files(tmp_path: Path) -> None:
+    run.write(data(go(StandIn()), go(Scripted())), tmp_path / "raw", tmp_path / "report.md")
+    again = render(run.read(tmp_path / "raw"), "raw")
+    assert again == (tmp_path / "report.md").read_text("utf-8")
