@@ -3,7 +3,7 @@
 
 import { createHash } from "node:crypto";
 import type {
-  Approval, CaseDetail, Citizen, FilingPayload, Outcome, SignedDecision, SignedSkill, SkillBody,
+  Approval, CaseDetail, Citizen, FilingPayload, OfficeLetter, Outcome, SignedDecision, SignedSkill, SkillBody,
   SkillRow, Task, TimelineEntry,
 } from "../types.ts";
 import type { Target } from "./backend.ts";
@@ -124,12 +124,23 @@ function caseOf(world: World, id: string, task: Task, state: CaseDetail["state"]
 
 const DATA: Record<string, Record<string, unknown>> = {
   REFUSED: {
-    letter_lang: "hi-IN",
-    letter_text: "सिमुलेटेड पत्र (नमूना)\n\nआपकी दो नौकरियों के बीच 151 दिनों का अंतर है। कृपया सही तारीखें दिखाने वाला कागज़ भेजें।",
+    letter_lang: "en-IN",
+    letter_text: "Simulated letter (sample)\n\nThere is a gap of 151 days between your two jobs. Please send a paper that shows the correct dates.",
   },
   CHECK_DRAFTED: { checks: [{ op: "MAX_GAP_DAYS", field: "service_periods", max_days: 60 }] },
   FIX_APPLIED: { move: { move: "TAKE_FIELD_FROM_DOC", field: "service_periods", doc: "SERVICE_LETTER" } },
   SKILL_RAN: { result: "FAIL" },
+};
+
+// The English refusal above, with a Hindi translation as the agent would attach it.
+const refusal: OfficeLetter = {
+  text: DATA.REFUSED!.letter_text as string,
+  lang: "en-IN",
+  translation: {
+    text: "नकली पत्र (नमूना)\n\nआपकी दो नौकरियों के बीच 151 दिनों का अंतर है। कृपया सही तारीखें दिखाने वाला कागज़ भेजें।",
+    lang: "hi-IN",
+    by: "sarvam",
+  },
 };
 
 const events = (world: World, list: [number, string][]): TimelineEntry[] =>
@@ -148,7 +159,7 @@ function freshWorld(): World {
   const refile = approval(world, "ap_asha_refile", "REFILE", pfFixed, { case_id: "case_asha_pf" });
   asha.cases.push(
     caseOf(world, "case_asha_pf", "PF_WITHDRAWAL", "AWAITING_APPROVAL", {
-      draft: pfFixed, field_sources: pfSources, approval: refile,
+      draft: pfFixed, field_sources: pfSources, approval: refile, letter: refusal,
       timeline: events(world, [
         [-9, "OPENED"], [-9, "READING"], [-9, "APPROVAL_ASKED"], [-8, "APPROVED"], [-8, "FILED"],
         [-5, "REMINDED"], [-2, "REFUSED"], [-2, "CHECK_DRAFTED"], [-2, "CHECK_PROVEN"], [-1, "FIX_APPLIED"],
@@ -296,6 +307,7 @@ function office(world: World, method: string, route: string, b = "", c = "", d =
     found.state = outcome === "ACCEPTED" ? "DONE" : "REFUSED";
     found.receipt = outcome === "ACCEPTED" ? filing.decision : null;
     found.next_wake_at = null;
+    found.letter = { text: filing.decision.decision.letter_text, lang: filing.decision.decision.letter_lang };
     found.timeline.push({ at: now(world), code: outcome });
   }
   return json(filing.decision);

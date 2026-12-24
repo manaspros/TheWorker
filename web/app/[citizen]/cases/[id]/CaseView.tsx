@@ -9,7 +9,7 @@ import { Confirm, Loading, Page, Problem } from "@/components/ui";
 import { send, useAction, useLoad } from "@/lib/client";
 import { approvalState } from "@/lib/shapes";
 import { clockTime, day, eventStory, shortDay, statementText, when } from "@/lib/text";
-import type { CaseDetail, Citizen, FilingPayload, Question } from "@/lib/types";
+import type { CaseDetail, Citizen, FilingPayload, OfficeLetter, Question } from "@/lib/types";
 
 export function CaseView({ citizen, id }: { citizen: Citizen; id: string }) {
   const { t, lang } = useLang();
@@ -90,14 +90,21 @@ export function CaseView({ citizen, id }: { citizen: Citizen; id: string }) {
         </section>
       )}
 
+      {data.letter && <Letter letter={data.letter} />}
+
       {data.receipt && (
         <section className="letter" data-testid="receipt">
           <h2>{t.case.receipt}</h2>
           <p className="stamp">{t.case.accepted}<span>{t.simulated}</span></p>
           <p>{t.officeName[data.receipt.decision.desk]}</p>
           <p className="soft">{t.case.decidedOn(day(lang, data.receipt.decision.decided_at))}</p>
-          <h3>{t.case.officeLetter}</h3>
-          <p className="office-words" lang={data.receipt.decision.letter_lang.slice(0, 2)}>{data.receipt.decision.letter_text}</p>
+          {/* The same words are not shown twice when this is also the newest letter. */}
+          {data.letter?.text !== data.receipt.decision.letter_text && (
+            <>
+              <h3>{t.case.officeLetter}</h3>
+              <p className="office-words" lang={data.receipt.decision.letter_lang.slice(0, 2)}>{data.receipt.decision.letter_text}</p>
+            </>
+          )}
         </section>
       )}
 
@@ -125,6 +132,23 @@ export function CaseView({ citizen, id }: { citizen: Citizen; id: string }) {
         <Confirm testid="cancel-case" label={t.case.stop} question={t.case.stopAsk} yes={t.case.stopYes} busy={action.busy} onYes={() => post("cancel", {})} />
       )}
     </Page>
+  );
+}
+
+function Letter({ letter }: { letter: OfficeLetter }) {
+  const { t } = useLang();
+  const { translation } = letter;
+  return (
+    <section className="letter" data-testid="office-letter">
+      <h2>{t.case.officeLetter}</h2>
+      {translation && (
+        <>
+          <p className="translation-mark" data-testid="letter-translation-mark">{t.case.machineTranslation}</p>
+          <p className="office-words" lang={translation.lang.slice(0, 2)} data-testid="letter-translation">{translation.text}</p>
+        </>
+      )}
+      <p className={translation ? "office-words original" : "office-words"} lang={letter.lang.slice(0, 2)} data-testid="letter-original">{letter.text}</p>
+    </section>
   );
 }
 

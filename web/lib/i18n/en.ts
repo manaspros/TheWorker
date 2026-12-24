@@ -157,6 +157,7 @@ export const en = {
     accepted: "Accepted",
     decidedOn: (when: string) => `Decided on ${when}`,
     officeLetter: "Letter from the office",
+    machineTranslation: "Machine translation. The office's own words are below.",
     stop: "Stop this work",
     stopAsk: "Stop this work? Nothing more will be sent.",
     stopYes: "Yes, stop it",

@@ -653,6 +653,40 @@ def _close_or_reopen(
             letter_lang=decision.letter_lang,
         )
     settle(conn, case_id)
+    if decision.letter_lang != case["lang"]:
+        # On a lease of its own, so that a slow translation never holds up the case.
+        store.wake(
+            conn,
+            f"letter:{decision.decision_id}",
+            "TRANSLATE",
+            clock.now(conn),
+            case_id=case_id,
+            data={"decision_id": decision.decision_id},
+        )
+
+
+def translate(work: Work) -> None:
+    """One try at the letter in the person's language, for the screen and for nothing else."""
+    decision_id = work.timer["data"]["decision_id"]
+    with work.pool.connection() as conn:
+        row = store.only(
+            conn.execute(
+                "SELECT d.signed, c.lang FROM decisions d JOIN cases c USING (case_id)"
+                " WHERE d.decision_id = %s",
+                (decision_id,),
+            ).fetchone()
+        )
+    letter, lang = SignedDecision.model_validate(row["signed"]).decision, row["lang"]
+    work.before_slow_call()
+    text = _try(lambda: work.brain.translate(letter.letter_text, letter.letter_lang, lang))
+    with work.tx() as conn:
+        work.finish(conn)
+        if text:
+            conn.execute(
+                "INSERT INTO translations (decision_id, lang, text, translated_by)"
+                " VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (decision_id, lang, text, work.brain.name),
+            )
 
 
 # --- rule changes ------------------------------------------------------------------------
@@ -1133,6 +1167,7 @@ HANDLERS: Mapping[str, Callable[[Work], None]] = {
     "NOTICES": notices,
     "RULE": rule,
     "CALL": call,
+    "TRANSLATE": translate,
     "LEARN": learn,
     "RECHECK": recheck,
     "CREDIT": credit,

@@ -155,6 +155,7 @@ export const hi: Dict = {
     accepted: "मंज़ूर",
     decidedOn: (when) => `फ़ैसले की तारीख़: ${when}`,
     officeLetter: "दफ़्तर की चिट्ठी",
+    machineTranslation: "मशीन से किया अनुवाद। दफ़्तर के अपने शब्द नीचे हैं।",
     stop: "यह काम रोकें",
     stopAsk: "यह काम रोक दें? आगे कुछ नहीं भेजा जाएगा।",
     stopYes: "हाँ, रोक दें",

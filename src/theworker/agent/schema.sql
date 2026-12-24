@@ -298,6 +298,15 @@ CREATE TABLE IF NOT EXISTS decisions (
     CHECK (signed -> 'decision' ->> 'filing_id' = filing_id)
 );
 
+-- An office letter in the person's language, only to be shown. Nothing decides from it.
+CREATE TABLE IF NOT EXISTS translations (
+    decision_id text PRIMARY KEY REFERENCES decisions,
+    lang text NOT NULL,
+    text text NOT NULL,
+    translated_by text NOT NULL,
+    fence bigint
+);
+
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint
         WHERE conname = 'cases_receipt' AND conrelid = 'cases'::regclass) THEN
@@ -427,7 +436,8 @@ DO $$
 DECLARE t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['cases', 'questions', 'skills', 'skill_pointers', 'approvals',
-        'skill_requests', 'sends', 'decisions', 'timers', 'skill_runs', 'skill_evidence', 'notices']
+        'skill_requests', 'sends', 'decisions', 'translations', 'timers', 'skill_runs',
+        'skill_evidence', 'notices']
     LOOP
         EXECUTE format('CREATE OR REPLACE TRIGGER z_fence BEFORE INSERT OR UPDATE ON %I
             FOR EACH ROW EXECUTE FUNCTION stamp_fence()', t);

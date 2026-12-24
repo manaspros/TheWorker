@@ -115,7 +115,7 @@ def test_speech_covers_every_state_in_both_languages() -> None:
 
 def test_every_timer_kind_has_a_handler() -> None:
     kinds = {"STEP", "POLL", "FOLLOW_UP", "NOTICES", "RULE", "LEARN", "RECHECK", "CREDIT"}
-    assert kinds | {"EXPIRY", "PEER", "MIRROR", "CALL"} == set(steps.HANDLERS)
+    assert kinds | {"EXPIRY", "PEER", "MIRROR", "CALL", "TRANSLATE"} == set(steps.HANDLERS)
 
 
 _RULE = (

@@ -40,6 +40,10 @@ attributes, not on wording.
 | `apply-fix` (`data-move`) | take a value from a paper, or (`data-move="ADD_DECLARATION"`) add a statement |
 | `warning-statement` | the box to tick before a statement can be added; never ticked for the person |
 | `preparing` | the approval no longer counts and the new form is not here yet |
+| `office-letter` | the newest letter from the office; the parts below are inside it |
+| `letter-translation-mark` | says the text under it is a machine translation; only with a translation |
+| `letter-translation` | the letter in the person's language; only with a translation |
+| `letter-original` | the office's own words, always |
 | `receipt` | the office's signed decision, once accepted |
 | `timeline` | each `li` has `data-code`, newest first |
 | `cancel-case`, `cancel-case-yes` | stop the work |

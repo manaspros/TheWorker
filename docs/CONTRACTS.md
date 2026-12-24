@@ -123,6 +123,9 @@ no clear answer after 3 tries → `UNCLEAR`, and the person is asked. `SKILL_REQ
 
 **A case** also carries `heard`, `lang`, `filing_id` and `created_at`. `GET /cases` gives `case_id`, `task`, `state`, `lang`,
 `filing_id` and `created_at` for each case. An amendment is a new filing at the office, so `filing_id` changes with it.
+`letter` is null until the office has written about the case. A notice counts once it was judged against a filing, and is shown
+in the case's `lang` from the office's own text. A decision's letter may be there a moment before its `translation`, which is
+tried once; `BRAIN_ANSWERED` with `method: "translate"` says who did it, or why it failed.
 
 **A warning's `moves`** are in the order to show them: papers first, a value to type next, statements last. For a gap in
 service the letter that corrects the dates always comes before the declaration, also when the skill does not list it. Each is

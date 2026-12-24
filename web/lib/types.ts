@@ -166,6 +166,14 @@ export interface Approval {
   case_id?: string | null;
   skill_id?: string | null;
 }
+export interface Words {
+  text: string;
+  lang: "en-IN" | "hi-IN";
+}
+/** The newest letter from the office. A translation is for reading only and decides nothing. */
+export interface OfficeLetter extends Words {
+  translation?: Words & { by: string };
+}
 export interface CaseDetail extends CaseSummary {
   draft?: FilingPayload | null;
   warnings: Warning[];
@@ -174,6 +182,7 @@ export interface CaseDetail extends CaseSummary {
   approval?: Approval | null;
   timeline: TimelineEntry[];
   receipt?: SignedDecision | null;
+  letter?: OfficeLetter | null;
 }
 export interface Told {
   case_id?: string | null;

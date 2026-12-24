@@ -32,7 +32,7 @@ WITH due AS (
     LEFT JOIN leases l ON l.resource = t.resource
     WHERE t.status = 'PENDING' AND t.due_at <= %(now)s
       AND (l.resource IS NULL OR l.until <= clock_timestamp())
-    ORDER BY t.kind IN ('POLL', 'NOTICES'), t.due_at
+    ORDER BY t.kind IN ('POLL', 'NOTICES', 'TRANSLATE'), t.due_at
     LIMIT 1
     FOR UPDATE OF t SKIP LOCKED
 ), taken AS (

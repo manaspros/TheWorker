@@ -173,6 +173,8 @@ button.talk-button[data-mode="held"], button.talk-button[data-mode="tapped"] {
 
 /* The office's own words and marks */
 .office-words { font-family: "Tiro Devanagari Hindi", Mukta, serif; white-space: pre-line; }
+.translation-mark { color: var(--stamp); font-weight: 700; }
+.original { border-top: 1px solid var(--edge); margin-top: 0.5rem; padding-top: 0.75rem; }
 .stamp {
   align-self: flex-start; display: flex; flex-direction: column; align-items: center; margin: 0.5rem;
   padding: 0.25rem 1.5rem; color: var(--stamp); border: 5px double var(--stamp); border-radius: 4px;

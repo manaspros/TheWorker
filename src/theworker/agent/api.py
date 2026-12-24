@@ -147,7 +147,33 @@ def _case_view(conn: Conn, case: Row) -> dict[str, Any]:
         "timeline": timeline,
         "next_wake_at": wake["due_at"] if wake else None,
         "receipt": receipt["signed"] if receipt else None,
+        "letter": _letter_view(conn, case),
     }
+
+
+def _letter_view(conn: Conn, case: Row) -> dict[str, Any] | None:
+    """The newest thing that the office wrote about this case, in its own words."""
+    row = conn.execute(
+        "SELECT d.signed -> 'decision' AS decision, n.signed -> 'notice' AS notice,"
+        " t.text, t.lang, t.translated_by FROM events e"
+        " LEFT JOIN decisions d ON d.decision_id = e.data ->> 'decision_id'"
+        " LEFT JOIN translations t ON t.decision_id = d.decision_id"
+        " LEFT JOIN notices n ON n.notice_id = e.data ->> 'notice_id'"
+        " WHERE e.case_id = %s"
+        " AND e.code IN ('REFUSED', 'ACCEPTED', 'RULE_CHANGED', 'NOTHING_TO_DO')"
+        " ORDER BY e.seq DESC LIMIT 1",
+        (case["case_id"],),
+    ).fetchone()
+    if row is None:
+        return None
+    if row["decision"] is None:
+        text = row["notice"]["text_hi" if case["lang"] == "hi-IN" else "text_en"]
+        return {"text": text, "lang": case["lang"]}
+    letter = {"text": row["decision"]["letter_text"], "lang": row["decision"]["letter_lang"]}
+    if row["text"] is None:
+        return letter
+    translation = {"text": row["text"], "lang": row["lang"], "by": row["translated_by"]}
+    return {**letter, "translation": translation}
 
 
 def _question_view(row: Row) -> dict[str, Any]:
