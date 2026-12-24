@@ -1,0 +1,46 @@
+[project]
+name = "theworker"
+version = "0.1.0"
+description = "A persistent agent that does people's paperwork and stays on it until the office accepts it."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.32",
+  "psycopg[binary,pool]>=3.2",
+  "pydantic>=2.10",
+  "pydantic-settings>=2.6",
+  "httpx>=0.28",
+  "cryptography>=44",
+  "rfc8785>=0.1.4",
+  "python-multipart>=0.0.18",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff>=0.8", "mypy>=1.13", "playwright>=1.49", "pillow>=11", "reportlab>=4.2"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/theworker"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "RUF", "SIM", "PT"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
+"scripts/**" = ["S603", "S607"]
+
+[tool.mypy]
+strict = true
+files = ["src", "scripts", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
