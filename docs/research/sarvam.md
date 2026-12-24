@@ -391,6 +391,32 @@ X-API-Key: <workspace key>
 - Consent and do-not-disturb rules are the caller's responsibility. The console's DND list is documented for campaigns; the page does not say it covers instant outbound calls, so our own consent check must stand alone.
 - **Docs:** `api-reference/conversations`, `api-reference/instant-outbound/create`, `api-reference/instant-outbound/webhook-payload`, `api-reference/analytics/transcripts`, `voice-agents/settings/api-key`, `voice-agents/deploy/telephony/rent-from-sarvam`, `voice-agents/deploy/telephony/bring-your-own`, `voice-agents/deploy/campaigns/dnd`, `voice-agents/pricing`
 
+## To unblock Voice Agents
+
+The client and its consent gate are written and tested offline (`src/theworker/sarvam/voice_agents.py`). No call has ever been placed. The account owner has to do these steps by hand, in this order:
+
+1. Sign in at `https://indus.sarvam.ai/samvaad`. Under **Settings → API Key**, create a key. This is not the model API key, which gets a 401 here.
+2. Copy the organisation ID and the workspace ID from the dashboard URL or from Settings.
+3. Under **Build**, create an agent that speaks Hindi. It must say that it is an automated call, and it may use only the variables `case_id` and `respond_by`. Commit a version. Copy the agent ID and the version number.
+4. Under **Deploy → Phone Numbers → Add Connection**, rent a number, which needs approved KYC, or connect one you already have. Copy the connection ID and the number.
+5. Add credit. A first call of up to a minute on a rented number is about Rs 63: Rs 59 for the number, which **renews every 30 days by itself**, Rs 3.50 for the minute and Rs 0.20 for each 30 seconds.
+6. Put the values in `.env`:
+
+   ```
+   VOICE_AGENTS_API_KEY=
+   VOICE_AGENTS_ORG_ID=
+   VOICE_AGENTS_WORKSPACE_ID=
+   VOICE_AGENTS_APP_ID=
+   VOICE_AGENTS_APP_VERSION=
+   VOICE_AGENTS_CONNECTION_ID=
+   VOICE_AGENTS_NUMBER=
+   TW_VOICE_CALLS=true
+   ```
+
+7. Store a consent, with an end date, for the one number to be called. Without it the client refuses before it sends anything (I04).
+
+Calls stay off until all eight values are set. The live script never places a call, even then: the first one is for the owner to start.
+
 ## 13. Costs to reserve in the ledger
 
 | Call | Reserve |

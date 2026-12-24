@@ -131,7 +131,7 @@ class FilingPayload(Strict):
 
     task: Task
     desk: Desk
-    edition: Annotated[str, Field(pattern=r"^\d{4}-[A-Z]$")]
+    edition: Annotated[str, Field(pattern=r"^[0-9]{4}-[A-Z]$")]
     fields: dict[FieldName, FieldValue]
     attachments: list[Attachment]
     declarations: list[Declaration] = []
@@ -361,7 +361,7 @@ class SkillBody(Strict):
     version: Annotated[int, Field(ge=1, le=999)]
     task: Task
     desk: Desk
-    edition: Annotated[str, Field(pattern=r"^\d{4}-[A-Z]$")]
+    edition: Annotated[str, Field(pattern=r"^[0-9]{4}-[A-Z]$")]
     checks: Annotated[list[Check], Field(min_length=1, max_length=5)]
     on_fail: Annotated[list[Move], Field(max_length=5)] = []
     expires_on: date

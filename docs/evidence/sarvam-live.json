@@ -1,0 +1,416 @@
+{
+  "generated_at": "2026-12-24T19:18:31Z",
+  "live": true,
+  "content": "invented people and papers",
+  "costs": "worked out from the price list and the reported usage, before GST",
+  "spent_this_run_inr": "1.8461",
+  "ledger_total_inr": "6.1149",
+  "products": [
+    {
+      "product": "managed_agents",
+      "what": "mirrored a skill, fixed the draft with our tools, removed it",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "bulbul",
+      "what": "spoke the Hindi PF request, and Saaras understood it",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "saaras",
+      "what": "heard Bulbul's audio as Hindi and as a PF request",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "chat",
+      "what": "planned PF_WITHDRAWAL from the transcript",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "token_factory",
+      "what": "asked in Hindi, English and mixed; 105B understood all three",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "document_ai_parse",
+      "what": "read the demo passbook; every field equals what was printed",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "document_ai_extract",
+      "what": "two fields right; the absent nominee is 'not found'",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "chat",
+      "what": "its check fails on the refused filing and passes on the fixed one",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "chat",
+      "what": "its tool loop found the one move that fixes the draft",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "prism",
+      "what": "sorted the Hindi refusal letter as SERVICE_GAP",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "translate",
+      "what": "the English sentence keeps 'pension' and 'stopped'",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "transliterate",
+      "what": "one name in two scripts is PASS, two people are FAIL",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "language_detection",
+      "what": "a Roman-letter Hindi sentence is hi-IN; 'mera pf nikalwa do' alone came back as pa-IN, and the plan still answers in Hindi",
+      "status": "OK",
+      "detail": ""
+    },
+    {
+      "product": "voice_agents",
+      "what": "refused a number without consent",
+      "status": "BLOCKED",
+      "detail": "needs a workspace key, an agent and a KYC phone number from the console"
+    }
+  ],
+  "calls": [
+    {
+      "product": "bulbul",
+      "model": "bulbul:v4-flash",
+      "purpose": "READ_ALOUD",
+      "request_id": "20261224_10fd5a3b-1a63-4e8e-8673-82c258dab12a",
+      "utc_time": "2026-12-24T19:18:18Z",
+      "cost_inr": "0.038",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "token_factory",
+      "model": "deepseekv4.1-flash-1214",
+      "purpose": "TEST_CITIZEN",
+      "request_id": "20261224_c91134eb-df1d-4d1e-9066-347faab6a4ca",
+      "utc_time": "2026-12-24T19:18:18Z",
+      "cost_inr": "0.002163",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "document_ai_extract",
+      "model": "sarvam-vision-v1",
+      "purpose": "LIVE_CHECK",
+      "request_id": "52a6d897-cb71-4281-a54d-d1da089b1cb7",
+      "utc_time": "2026-12-24T19:18:18Z",
+      "cost_inr": "1",
+      "status": "SETTLED",
+      "http_status": 201
+    },
+    {
+      "product": "document_ai_parse",
+      "model": "sarvam-vision-v1",
+      "purpose": "READ_PAPER",
+      "request_id": "8eef4d25-2b08-4876-971d-b3dae6fa3cbf",
+      "utc_time": "2026-12-24T19:18:18Z",
+      "cost_inr": "0.5",
+      "status": "SETTLED",
+      "http_status": 201
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PLAN",
+      "request_id": "20261224_b95ac59a-6665-46c5-8c4b-d91ca74b5b4c",
+      "utc_time": "2026-12-24T19:18:19Z",
+      "cost_inr": "0.001859",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "saaras",
+      "model": "saaras:v4",
+      "purpose": "HEAR_REQUEST",
+      "request_id": "20261224_a4f2c810-3718-479b-9d76-bd0524e86fd9",
+      "utc_time": "2026-12-24T19:18:19Z",
+      "cost_inr": "0.016333",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "token_factory",
+      "model": "deepseekv4.1-flash-1214",
+      "purpose": "TEST_CITIZEN",
+      "request_id": "20261224_85b26690-9352-4839-8129-5bba304751bf",
+      "utc_time": "2026-12-24T19:18:19Z",
+      "cost_inr": "0.001708",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PLAN",
+      "request_id": "20261224_a40c38a4-8cf6-4bd0-81d4-7eba02493b62",
+      "utc_time": "2026-12-24T19:18:19Z",
+      "cost_inr": "0.004494",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PLAN",
+      "request_id": "20261224_110e3ac2-8dbb-47c3-83a4-dfde6977ebb2",
+      "utc_time": "2026-12-24T19:18:20Z",
+      "cost_inr": "0.001899",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "language_detection",
+      "model": "text-lid",
+      "purpose": "REQUEST_LANGUAGE",
+      "request_id": "20261224_e6ea1948-cbf7-4251-82c9-39244cc98417",
+      "utc_time": "2026-12-24T19:18:20Z",
+      "cost_inr": "0.02065",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PLAN",
+      "request_id": "20261224_b2eb10bb-85ea-42ac-9347-0b0d7db9ed19",
+      "utc_time": "2026-12-24T19:18:20Z",
+      "cost_inr": "0.001687",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PAPER_FIELDS",
+      "request_id": "20261224_1162a5a3-56bf-4ad8-b25a-17fc52f85a94",
+      "utc_time": "2026-12-24T19:18:20Z",
+      "cost_inr": "0.005974",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "CHECK_FROM_LETTER",
+      "request_id": "20261224_c573508e-97c1-4270-920a-ceb7a5410f0f",
+      "utc_time": "2026-12-24T19:18:20Z",
+      "cost_inr": "0.00437",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "token_factory",
+      "model": "deepseekv4.1-flash-1214",
+      "purpose": "TEST_CITIZEN",
+      "request_id": "20261224_a6cefe5a-91bf-48cc-b906-e18aa07729a5",
+      "utc_time": "2026-12-24T19:18:21Z",
+      "cost_inr": "0.002124",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "managed_agents",
+      "model": "sarvam-105b",
+      "purpose": "PREPARE_CASE",
+      "request_id": "e53af7363b3aff2a79c7bd5910932c31",
+      "utc_time": "2026-12-24T19:18:21Z",
+      "cost_inr": "0.086328",
+      "status": "SETTLED",
+      "http_status": 202
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PREPARE_CASE",
+      "request_id": "20261224_851bfa61-f591-4e92-aa0c-9eb6cb2d6ebc",
+      "utc_time": "2026-12-24T19:18:21Z",
+      "cost_inr": "0.000409",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PLAN",
+      "request_id": "20261224_b2a3206f-bb5e-4f4c-966b-42eba588f6c6",
+      "utc_time": "2026-12-24T19:18:21Z",
+      "cost_inr": "0.001919",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "CHECK_FROM_LETTER",
+      "request_id": "20261224_e2fd9b20-6224-4cc4-b61e-86cc4d75c3ff",
+      "utc_time": "2026-12-24T19:18:21Z",
+      "cost_inr": "0.002935",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PREPARE_CASE",
+      "request_id": "20261224_942dfa6f-395d-4408-bcfe-31857e48081e",
+      "utc_time": "2026-12-24T19:18:21Z",
+      "cost_inr": "0.000435",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "language_detection",
+      "model": "text-lid",
+      "purpose": "REQUEST_LANGUAGE",
+      "request_id": "20261224_e3a20bde-134e-4e82-b69d-9eb95d2aed00",
+      "utc_time": "2026-12-24T19:18:22Z",
+      "cost_inr": "0.01505",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PREPARE_CASE",
+      "request_id": "20261224_2a55e885-9ccb-4773-a374-160d429c4e10",
+      "utc_time": "2026-12-24T19:18:22Z",
+      "cost_inr": "0.001563",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "prism",
+      "model": "sarvam-prism",
+      "purpose": "SORT_REFUSAL",
+      "request_id": "20261224_c1314f95-c322-452b-933d-6df063ebd253",
+      "utc_time": "2026-12-24T19:18:22Z",
+      "cost_inr": "0.001076",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "translate",
+      "model": "sarvam-translate:v1",
+      "purpose": "TRANSLATE",
+      "request_id": "20261224_c52f3bf8-4db2-495f-a5b9-a1a26a6634c4",
+      "utc_time": "2026-12-24T19:18:22Z",
+      "cost_inr": "0.042",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "transliterate",
+      "model": "transliterate",
+      "purpose": "NAME_TO_LATIN",
+      "request_id": "20261224_d3ff4a63-dea8-4549-927c-ad6ce9cde96f",
+      "utc_time": "2026-12-24T19:18:22Z",
+      "cost_inr": "0.02",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PREPARE_CASE",
+      "request_id": "20261224_18dd5e5b-337e-4eae-a12c-7b0c9cebfb58",
+      "utc_time": "2026-12-24T19:18:22Z",
+      "cost_inr": "0.000495",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "language_detection",
+      "model": "text-lid",
+      "purpose": "LIVE_CHECK",
+      "request_id": "20261224_6836fb83-fdef-4ef7-83b7-fd23b8325b12",
+      "utc_time": "2026-12-24T19:18:22Z",
+      "cost_inr": "0.0168",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PREPARE_CASE",
+      "request_id": "20261224_87e25fee-0f69-4ef8-ae58-e682e3b0c876",
+      "utc_time": "2026-12-24T19:18:22Z",
+      "cost_inr": "0.001295",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "transliterate",
+      "model": "transliterate",
+      "purpose": "NAME_TO_DEVANAGARI",
+      "request_id": "20261224_9c099587-d423-4c62-bfbb-7adca01d2a74",
+      "utc_time": "2026-12-24T19:18:23Z",
+      "cost_inr": "0.022",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "language_detection",
+      "model": "text-lid",
+      "purpose": "LIVE_CHECK",
+      "request_id": "20261224_394a3919-7140-4b16-92f3-fae9d83beb06",
+      "utc_time": "2026-12-24T19:18:23Z",
+      "cost_inr": "0.0063",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "transliterate",
+      "model": "transliterate",
+      "purpose": "NAME_TO_LATIN",
+      "request_id": "20261224_df78944d-ffc0-42ff-b379-2943d1895cf9",
+      "utc_time": "2026-12-24T19:18:23Z",
+      "cost_inr": "0.018",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "chat",
+      "model": "sarvam-105b",
+      "purpose": "PLAN",
+      "request_id": "20261224_f25a0a22-4c3a-462a-97c7-9c3b8db70e9d",
+      "utc_time": "2026-12-24T19:18:24Z",
+      "cost_inr": "0.001889",
+      "status": "SETTLED",
+      "http_status": 200
+    },
+    {
+      "product": "language_detection",
+      "model": "text-lid",
+      "purpose": "REQUEST_LANGUAGE",
+      "request_id": "20261224_6a62053b-7687-4a64-b081-4d344d151bae",
+      "utc_time": "2026-12-24T19:18:24Z",
+      "cost_inr": "0.0063",
+      "status": "SETTLED",
+      "http_status": 200
+    }
+  ]
+}
