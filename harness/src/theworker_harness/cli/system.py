@@ -240,7 +240,10 @@ def calendar(args: argparse.Namespace) -> int:
         say("Subscribe to this link in a calendar app on this computer, while `worker up` runs.")
         say("Calendar services on the web (Google, Outlook.com) cannot reach this computer;")
         say("for those use `worker calendar --export FILE` and import the file.")
-        say("Anyone with the link reads your task titles and whether schedules worked, but not their output. `--rotate` replaces it.")
+        say(
+            "Anyone with the link reads your task titles and whether schedules worked, but not"
+            " their output. `--rotate` replaces it."
+        )
     return OK
 
 
