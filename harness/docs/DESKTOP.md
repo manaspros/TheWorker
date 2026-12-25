@@ -58,7 +58,9 @@ One page for a bot with four parts: Services, Skills, How it works, People. Each
 
 - **Services (MCP).** Search a list, paste an address, paste the JSON that many projects publish, or take over
   what Claude Code or Codex already has. Then: sign in, a real test, and the list of tools in plain words, each
-  "allow", "ask first" or "off". A new tool starts as "off", as today.
+  "allow", "ask first" or "off". The start values are those of CONNECTIONS.md: when a service is added,
+  tools that say they only read start as "allow" and the others as "ask first". A tool that appears or changes
+  later is "off".
 - **A service that is a program on this computer** is shown as what it is: a program that can do all that the
   person can. The exact command is shown and approved, and a changed command or version needs a new yes. It
   exists only in local mode (R11).
@@ -77,6 +79,10 @@ One page for a bot with four parts: Services, Skills, How it works, People. Each
   contains, approve its exact bytes, switch it on for this
   bot. Scripts stay out until allowed, as today.
 - **A bot can be copied** as a file without any sign-in or key in it. Whoever opens it approves everything again.
+
+The screens are drawn in `docs/research/visual-direction/setup/` in the repository. Its README lists what each one
+needs from the server that does not exist yet. On the page, "take over" becomes "bring in", because nothing is
+removed from Claude Code or Codex.
 
 ## Order of work
 
