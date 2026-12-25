@@ -569,17 +569,12 @@ button.row:hover {
   color: var(--pass);
 }
 .foot {
-  padding: var(--g1) var(--g4) var(--g2);
-}
-.foot nav,
-.foot-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--g3);
+  gap: var(--g1) var(--g4);
+  padding: var(--g3) var(--g4);
 }
-.foot nav a,
-.foot button.link {
+.foot a {
   display: inline-flex;
   align-items: center;
   min-height: var(--ctl);
@@ -587,26 +582,9 @@ button.row:hover {
   color: var(--soft);
   text-decoration: none;
 }
-.foot button.link[aria-pressed="true"],
-.foot nav a:hover,
-.foot nav a[aria-current] {
+.foot a:hover,
+.foot a[aria-current] {
   color: var(--ink);
-}
-.foot-row label {
-  display: flex;
-  align-items: center;
-  gap: var(--g1);
-  margin: 0;
-  color: var(--soft);
-  font-size: var(--t-c);
-}
-.foot-row select {
-  box-shadow: none;
-  background: none;
-  color: var(--soft);
-  padding: 0;
-  width: auto;
-  font-size: var(--t-c);
 }
 
 /* A view: the talk in the middle, the sheets beside it. */
@@ -1464,6 +1442,17 @@ button.item[aria-current] {
   padding: var(--g4);
   display: block;
 }
+/* One size of heading on every page, as beside the line. */
+.page:not(.lone) h1 {
+  font-size: var(--t);
+}
+/* A form in the conversation is read from its top: there is nothing newer to go to. */
+.flow:has(form) + .jump {
+  display: none;
+}
+.settings select {
+  width: auto;
+}
 .lone {
   margin: 0 auto;
   height: 100%;
@@ -1852,5 +1841,62 @@ label.choice span {
   .sheet,
   .modal {
     border: 1px solid;
+  }
+}
+
+/* Settings: one thing a row, what it does under its name, its control at the right. */
+.settings h2 {
+  margin-top: var(--g5);
+}
+.settings ul {
+  list-style: none;
+  padding: 0;
+  margin: var(--g2) 0 0;
+}
+.settings li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--g4);
+  padding: var(--g3) 0;
+  border-top: 1px solid var(--line);
+}
+.settings li > span {
+  display: grid;
+  min-width: 0;
+}
+.settings li > :last-child {
+  flex: none;
+}
+input[role="switch"] {
+  appearance: none;
+  width: 40px;
+  height: 22px;
+  min-height: 22px;
+  margin: 0;
+  padding: 2px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--up2);
+  cursor: pointer;
+}
+input[role="switch"]::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--soft);
+}
+input[role="switch"]:checked {
+  background: var(--ink);
+}
+input[role="switch"]:checked::before {
+  margin-left: auto;
+  background: var(--bg);
+}
+@media (forced-colors: active) {
+  input[role="switch"] {
+    appearance: auto;
   }
 }

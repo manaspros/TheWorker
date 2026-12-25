@@ -149,7 +149,7 @@ def test_HP08_a_job_is_added_from_the_form(
     page = _open(browser, server, problems, scheme="dark")
     page.get_by_role("link", name="Schedules").click()
     page.get_by_role("button", name="Add a schedule").click()
-    page.get_by_label("What runs").select_option(label="A command, with no model (a job)")
+    page.get_by_label("What runs").select_option(label="A command, with no AI (a job)")
     page.get_by_label("Name", exact=True).fill("Weekly numbers")
     page.get_by_label("One command on each line").fill("python report.py")
     page.get_by_label("How often").fill("monday 8am")

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { get, post, type Calendar, type EngineRow, type Skill } from "./api";
 import { cost, count } from "./format";
 import { useLoad, type Loaded } from "./hooks";
@@ -21,8 +21,6 @@ function State<T>({ loaded, what }: { loaded: Loaded<T>; what: string }) {
 
 export function CalendarPage({ version }: { version: number }) {
   const loaded = useLoad("calendar", () => get<Calendar>("/api/calendar"), version);
-  const [note, setNote] = useState("");
-  const link = loaded.data ? `${window.location.origin}${loaded.data.path}` : "";
   return (
     <div className="page">
       <h1>Calendar</h1>
@@ -43,44 +41,52 @@ export function CalendarPage({ version }: { version: number }) {
               ))}
             </ul>
           )}
-          <h2>Subscribe</h2>
-          <p>
-            Add this link to a calendar app to see these times there. Anyone who has the link can read the task
-            titles.
-          </p>
-          <label>
-            Calendar link
-            <input readOnly className="mono" value={link} onFocus={(e) => { e.target.select(); }} />
-          </label>
-          <div className="actions">
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard.writeText(link).then(
-                  () => { setNote("Link copied."); },
-                  () => { setNote("The browser did not allow copying. Select the link and copy it."); },
-                );
-              }}
-            >
-              Copy link
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                post("/api/calendar/rotate").then(
-                  () => { setNote("New link made. The old one no longer works."); loaded.reload(); },
-                  (e: unknown) => { setNote(e instanceof Error ? e.message : "The link was not changed."); },
-                );
-              }}
-            >
-              Make a new link
-            </button>
-          </div>
-          <p role="status">{note}</p>
+          <CalendarLink path={loaded.data.path} onNew={loaded.reload} />
         </>
       )}
     </div>
+  );
+}
+
+/** The same times for a calendar app, on the calendar and beside the schedules. */
+export function CalendarLink({ path, onNew }: { path: string; onNew: () => void }) {
+  const [note, setNote] = useState("");
+  const link = `${window.location.origin}${path}`;
+  return (
+    <>
+      <h2>See these times in your calendar</h2>
+      <p>Add this link to a calendar app. Anyone who has the link can read the task titles.</p>
+      <label>
+        Calendar link
+        <input readOnly className="mono" value={link} onFocus={(e) => { e.target.select(); }} />
+      </label>
+      <div className="actions">
+        <button
+          type="button"
+          onClick={() => {
+            navigator.clipboard.writeText(link).then(
+              () => { setNote("Link copied."); },
+              () => { setNote("The browser did not allow copying. Select the link and copy it."); },
+            );
+          }}
+        >
+          Copy link
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            post("/api/calendar/rotate").then(
+              () => { setNote("New link made. The old one no longer works."); onNew(); },
+              (e: unknown) => { setNote(e instanceof Error ? e.message : "The link was not changed."); },
+            );
+          }}
+        >
+          Make a new link
+        </button>
+      </div>
+      <p role="status">{note}</p>
+    </>
   );
 }
 
@@ -90,12 +96,12 @@ export function EnginesPage({ version }: { version: number }) {
     <div className="page">
       <h1>Engines</h1>
       <p>
-        With “auto”, the harness keeps the default engine until your proofs show another does better on the same
-        kind of task. These are those counts.
+        Engines are the AI programs that do the work. With “auto”, TheWorker uses the usual one until the results
+        below show that another does better on that kind of task.
       </p>
       <State loaded={loaded} what="engines" />
       {loaded.data?.length === 0 && (
-        <p className="muted">No engine is set up. Add one in config.toml, then restart the harness.</p>
+        <p className="muted">No engine is set up. Add one in the settings file, config.toml, then start TheWorker again.</p>
       )}
       <ul className="records">
         {loaded.data?.map((e) => (
@@ -104,12 +110,12 @@ export function EnginesPage({ version }: { version: number }) {
               {e.name} <span className={e.available ? "tag pass" : "tag fail"}>{e.available ? "Available" : "Not available"}</span>
             </h2>
             <p className="muted">
-              {[e.version && `Version ${e.version}.`, e.detail, e.resume ? "Can resume a session." : "", e.tools ? "Can use the harness tools." : ""]
+              {[e.version && `Version ${e.version}.`, e.detail, e.resume ? "Can pick up an earlier conversation." : "", e.tools ? "Can use TheWorker’s own tools." : ""]
                 .filter(Boolean)
                 .join(" ")}
             </p>
             {e.counts.length === 0 ? (
-              <p>No proofs counted for this engine yet.</p>
+              <p>No results counted for this engine yet.</p>
             ) : (
               <div className="scroll" tabIndex={0} role="region" aria-label={`Proof counts for ${e.name}`}>
                 <table>
@@ -119,8 +125,8 @@ export function EnginesPage({ version }: { version: number }) {
                       <th scope="col">Passed</th>
                       <th scope="col">Failed</th>
                       <th scope="col">Tokens</th>
-                      <th scope="col">Known cost</th>
-                      <th scope="col">Runs with unknown cost</th>
+                      <th scope="col">Cost</th>
+                      <th scope="col">Runs with no cost reported</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -154,10 +160,10 @@ export function SkillsPage({ version }: { version: number }) {
   return (
     <div className="page">
       <h1>Skills</h1>
-      <p>A skill runs only after you approve its exact bytes. A changed byte needs a new approval.</p>
+      <p>A skill is a written guide an agent follows. It is used only after you approve it, and any change to it needs your approval again.</p>
       <State loaded={loaded} what="skills" />
       {loaded.data && !loaded.data.can_change && (
-        <p className="muted">The server’s operator approves and suspends skills. You can read them here.</p>
+        <p className="muted">Whoever runs this server approves and suspends skills. You can read them here.</p>
       )}
       {loaded.data?.skills.length === 0 && (
         <p className="muted">
@@ -183,14 +189,17 @@ export function SkillsPage({ version }: { version: number }) {
               {s.passed !== null && s.failed !== null ? `${s.passed} tasks passed, ${s.failed} failed with it. ` : ""}
               {s.approved ? "Approved." : "Not approved."} {s.active ? "In use." : ""} {s.status_reason ?? ""}
             </p>
-            <p className="muted">
-              <code>{s.digest.slice(0, 19)}</code>
-              {s.origin ? ` from ${s.origin}` : ""}
-            </p>
+            <details>
+              <summary>Which copy this is</summary>
+              <p className="muted">
+                <code>{s.digest.slice(0, 19)}</code>
+                {s.origin ? ` from ${s.origin}` : ""}
+              </p>
+            </details>
             {s.findings.length > 0 ? (
               <details>
                 <summary>
-                  {s.findings.length} scan {s.findings.length === 1 ? "finding" : "findings"}
+                  {s.findings.length} {s.findings.length === 1 ? "warning" : "warnings"} from the safety scan
                 </summary>
                 <ul>
                   {s.findings.map((f, i) => (
@@ -215,7 +224,7 @@ export function SkillsPage({ version }: { version: number }) {
                 )}
                 {s.active && (
                   <button type="button" className="secondary" disabled={busy} onClick={() => { run(`/api/skills/${s.digest}/rollback`); }}>
-                    Roll back {s.name}
+                    Go back a version of {s.name}
                   </button>
                 )}
               </div>
@@ -223,6 +232,95 @@ export function SkillsPage({ version }: { version: number }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+function Setting({ name, about, children }: { name: string; about: string; children: ReactNode }) {
+  return (
+    <li>
+      <span>
+        <b>{name}</b>
+        <small className="muted">{about}</small>
+      </span>
+      {children}
+    </li>
+  );
+}
+
+export function SettingsPage({
+  theme,
+  onTheme,
+  large,
+  onLarge,
+  serverAdmin,
+  onSignOut,
+}: {
+  theme: string;
+  onTheme: (theme: string) => void;
+  large: boolean;
+  onLarge: (large: boolean) => void;
+  serverAdmin: boolean;
+  onSignOut: () => void;
+}) {
+  const open = (path: string, name: string) => (
+    <a className="button secondary" href={`#${path}`} aria-label={`Open ${name}`}>
+      Open
+    </a>
+  );
+  return (
+    <div className="page settings">
+      <h1>Settings</h1>
+      <section aria-labelledby="set-look">
+        <h2 id="set-look">How it looks</h2>
+        <ul>
+          <Setting name="Colours" about="Kept in this browser.">
+            <select aria-label="Theme" value={theme} onChange={(e) => { onTheme(e.target.value); }}>
+              <option value="dark">Dark</option>
+              <option value="light">Light</option>
+              <option value="system">As the system</option>
+            </select>
+          </Setting>
+          <Setting name="Larger text" about="The larger size shows less at once.">
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label="Larger text"
+              checked={large}
+              onChange={(e) => { onLarge(e.target.checked); }}
+            />
+          </Setting>
+        </ul>
+      </section>
+      <section aria-labelledby="set-work">
+        <h2 id="set-work">What does the work</h2>
+        <ul>
+          <Setting name="Engines" about="The AI programs that do the tasks, and how often each one succeeded.">
+            {open("/engines", "Engines")}
+          </Setting>
+          <Setting name="Skills" about="Written guides an agent may follow. You read and approve each one.">
+            {open("/skills", "Skills")}
+          </Setting>
+        </ul>
+      </section>
+      <section aria-labelledby="set-who">
+        <h2 id="set-who">Accounts</h2>
+        <ul>
+          <Setting name="My sign-ins" about="Services you are signed in to, and what was sent to them.">
+            {open("/signins", "My sign-ins")}
+          </Setting>
+          {serverAdmin && (
+            <Setting name="People" about="Who has an account on this server.">
+              {open("/people", "People")}
+            </Setting>
+          )}
+          <Setting name="This browser" about="Signing out here does not stop tasks or schedules.">
+            <button type="button" className="secondary" onClick={onSignOut}>
+              Sign out
+            </button>
+          </Setting>
+        </ul>
+      </section>
     </div>
   );
 }

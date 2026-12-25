@@ -76,7 +76,7 @@ export function WatchFields({
             <span>Never without a change</span>
           </label>
           <p className="muted">
-            Looking costs no tokens. {onlyOnChange ? "" : "It also starts once a day without a change, in case the look misses something."}
+            Looking uses no AI, so it costs nothing. {onlyOnChange ? "" : "It also starts once a day without a change, in case the look misses something."}
           </p>
         </>
       )}

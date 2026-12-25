@@ -42,9 +42,12 @@ function exact(payload: string): string {
 export const scheduleAsks = (action: string) =>
   action === "schedule" ? "An agent asks to start a schedule" : "An agent asks to change a schedule";
 
-/** The one line in the conversation: what is asked, or what became of it. */
+/** An action by the name a person reads. An agent's own names stay as they are: they are what runs. */
+const ACTION: Record<string, string> = { full_access: "full access to your computer" };
+
+/** The one line in the conversation and the title of the sheet: what is asked, or what became of it. */
 export function approvalWords(a: Approval): string {
-  const what = a.lines ? scheduleAsks(a.action) : a.action;
+  const what = a.lines ? scheduleAsks(a.action) : (ACTION[a.action] ?? a.action);
   if (a.status === "expired" || (a.status === "asked" && a.expired)) return `${what}: the request expired`;
   // "used" is an approval that was then acted on.
   if (a.status === "approved" || a.status === "used") return `You approved: ${what}`;
@@ -61,22 +64,39 @@ export function Proposal({ lines }: { lines: string[] }) {
   );
 }
 
-export function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: () => void }) {
+/** What an approval does not say by itself: who asks. */
+export interface Asker {
+  who: string;
+  task: string;
+}
+
+export function ApprovalCard({ approval, from, onDone }: { approval: Approval; from: Asker; onDone: () => void }) {
   const { run, busy, error } = useAction(onDone);
   const open = approval.status === "asked" && !approval.expired;
   return (
     <div className="approval">
-      <p className="big">{approval.lines ? scheduleAsks(approval.action) : approval.action}</p>
-      <p>
-        <span className="muted">
-          {open ? `expires ${when(approval.expires_at)}` : approval.expired ? "expired" : approval.status}
-        </span>
-      </p>
+      <p className="big">{approvalWords(approval)}</p>
+      <dl className="facts">
+        <dt>Asked by</dt>
+        <dd>{from.who}</dd>
+        <dt>For the task</dt>
+        <dd>{from.task}</dd>
+        <dt>Account</dt>
+        <dd>{approval.action === "full_access" ? "Your user on this computer" : "No service account is named"}</dd>
+        <dt>{open ? "Open until" : "Was open until"}</dt>
+        <dd>{when(approval.expires_at)}</dd>
+        {!open && (
+          <>
+            <dt>Your answer</dt>
+            <dd>{approval.expired ? "expired" : approval.status === "used" ? "approved" : approval.status}</dd>
+          </>
+        )}
+      </dl>
       {approval.lines ? (
         <>
           <Proposal lines={approval.lines} />
           <details>
-            <summary>Exact payload</summary>
+            <summary>The exact request</summary>
             <pre tabIndex={0} aria-label={`Exact payload of ${approval.action}`}>
               {exact(approval.payload)}
             </pre>
@@ -111,7 +131,7 @@ export function RunsAsYou() {
   return (
     <p className="muted runs-as-you">
       Claude Code, Codex with write access and command engines run as your computer user. They can do what you can,
-      even run <code>worker approve</code>, and the harness cannot stop that.
+      even run <code>worker approve</code>, and TheWorker cannot stop that.
     </p>
   );
 }

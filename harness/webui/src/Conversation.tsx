@@ -765,12 +765,20 @@ const statusWords = (a: Approval) => {
   return a.status === "expired" || a.expired ? "Expired" : "Needs you";
 };
 
+const open = (task: TaskDetail) => task.approvals.some((a) => a.status === "asked" && !a.expired);
+
+/** What the task is doing. A request that is open comes before the wait the server has on record. */
+function headline(task: TaskDetail): string {
+  if (task.group === "done" || !open(task)) return state(task);
+  return task.status === "running" ? "Working now, and waiting for your approval" : "Waiting for your approval";
+}
+
 /** The sheets and lines of a task: its proof and limits, and every decision it asked for. */
 function taskPile(task: TaskDetail, hosted: boolean, onDone: () => void) {
   // While a call waits, the work is not finished, so there is nothing to confirm yet.
   const asksPerson =
     task.group !== "done" && task.waiting_kind !== "connection" && task.checks.some((c) => c.status === "needs_person");
-  const open = task.approvals.filter((a) => a.status === "asked" && !a.expired);
+  const asked = task.approvals.filter((a) => a.status === "asked" && !a.expired);
   const mine = asksPerson || needsBox(task);
   const decide = (
     <>
@@ -778,6 +786,8 @@ function taskPile(task: TaskDetail, hosted: boolean, onDone: () => void) {
       {needsBox(task) && <WaitingBox key={task.id} task={task} onDone={onDone} />}
     </>
   );
+  const engine = task.engine === "auto" ? "The agent" : `The ${task.engine} agent`;
+  const from = { who: task.bot ? `${task.bot.name}, a bot` : engine, task: task.title };
   const sheets: Sheet[] = [
     {
       key: "proof",
@@ -788,20 +798,20 @@ function taskPile(task: TaskDetail, hosted: boolean, onDone: () => void) {
     ...task.approvals.map((a) => ({
       key: `approval-${a.id}`,
       at: a.asked_at,
-      title: a.lines ? "Schedule" : a.action,
+      title: a.lines ? "Schedule" : approvalWords(a),
       status: statusWords(a),
-      needs: open.includes(a),
+      needs: asked.includes(a),
       body: (
         <>
-          <ApprovalCard approval={a} onDone={onDone} />
+          <ApprovalCard approval={a} from={from} onDone={onDone} />
           {/* One decision, one place: what else waits on the person is under it. */}
-          {a.id === open[0]?.id && decide}
+          {a.id === asked[0]?.id && decide}
         </>
       ),
     })),
   ];
-  const asks: Ask[] = task.approvals.map((a) => ({ key: `approval-${a.id}`, words: approvalWords(a), open: open.includes(a) }));
-  if (mine && open.length === 0) {
+  const asks: Ask[] = task.approvals.map((a) => ({ key: `approval-${a.id}`, words: approvalWords(a), open: asked.includes(a) }));
+  if (mine && asked.length === 0) {
     sheets.push({ key: "you", title: "Your decision", status: "Needs you", needs: true, body: decide });
     const check = task.checks.find((c) => c.status === "needs_person");
     const words = (asksPerson ? check?.target || check?.detail : task.waiting_on) || "This task waits for you";
@@ -831,9 +841,14 @@ export function TaskView({
     return (
       <div className="page">
         {error ? (
-          <p className="error" role="alert">
-            {error}
-          </p>
+          <>
+            <p className="error" role="alert">
+              {error}
+            </p>
+            <p>
+              <a href="#/">Go to the start page</a>
+            </p>
+          </>
         ) : (
           <p className="muted">Loading the task…</p>
         )}
@@ -927,7 +942,7 @@ function Task({
         </div>
         <p className="muted">
           {task.bot && <BotLink bot={task.bot} />}
-          {state(task)}
+          {headline(task)}
         </p>
       </header>
       <Flow label="Task activity">

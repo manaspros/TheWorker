@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, Page, expect, sync_playwright
+from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
 
 from theworker_harness.context.findings import Findings
 from theworker_harness.core import approvals, tick
@@ -124,6 +124,11 @@ def _open(
         viewport={"width": width, "height": height},
         color_scheme="dark" if scheme == "dark" else "light",
         reduced_motion="reduce",
+    )
+    # The page is dark until a person chooses. These tests choose to follow the system, so that
+    # `scheme` says which theme is looked at.
+    context.add_init_script(
+        "localStorage.getItem('theme') || localStorage.setItem('theme', 'system')"
     )
     page = context.new_page()
     page.on("pageerror", lambda e: problems.append(str(e)))
@@ -289,11 +294,21 @@ def test_HW01_chat_make_a_task_approve_and_see_the_next_wake(
     _check(page, "05-task-done")
 
     for name in ("Calendar", "Engines", "Skills"):
-        page.get_by_role("link", name=name).click()
+        _go_to(page, page.locator("aside"), name)
         expect(page.get_by_role("heading", level=1, name=name)).to_be_visible()
         expect(page.get_by_text(re.compile("^Loading"))).to_have_count(0)
         _check(page, f"06-{name.lower()}")
     assert problems == []
+
+
+def _go_to(page: Page, sidebar: Locator, name: str) -> None:
+    """The calendar is reached through Schedules, the other pages through Settings."""
+    if name == "Calendar":
+        sidebar.get_by_role("link", name="Schedules").click()
+        page.get_by_role("link", name="See everything that waits for a time").click()
+    else:
+        sidebar.get_by_role("link", name="Settings").click()
+        page.get_by_role("link", name=f"Open {name}").click()
 
 
 def _waiting_task(page: Page, goal: str) -> None:
@@ -330,7 +345,7 @@ def test_HW05_phone_width_with_readable_contrast(
     for path, shot in (("Calendar", "11"), ("Engines", "12")):
         if not menu.is_visible():
             page.get_by_role("button", name=re.compile("^Menu")).click()
-        menu.get_by_role("link", name=path).click()
+        _go_to(page, menu, path)
         expect(page.get_by_role("heading", level=1, name=path)).to_be_visible()
         _check(page, f"{shot}-phone-{path.lower()}-{scheme}")
     page.goto(page.url.split("#")[0] + "#/")
@@ -448,8 +463,8 @@ def test_HW01_a_cut_shows_what_was_kept_and_skills_can_be_managed(
         expect(page.get_by_text("notes.md line 1")).to_be_visible()
         _check(page, "15-cut-marker")
 
-        page.get_by_role("link", name="Skills").click()
-        page.get_by_text(re.compile(r"scan findings?$")).click()
+        _go_to(page, page.locator("aside"), "Skills")
+        page.get_by_text(re.compile(r"warnings? from the safety scan$")).click()
         _check(page, "16-skills-review")
         page.get_by_role("button", name="Approve tidy-notes").click()
         expect(page.get_by_text("Approved.", exact=False)).to_be_visible()
@@ -481,6 +496,7 @@ def test_HW02_hosted_sign_up_and_sign_in_work_in_a_browser(
         page.get_by_label("Message").press("Enter")
         expect(page.get_by_text("I looked at the folder.")).to_be_visible()
         page.get_by_role("button", name=re.compile("^Menu")).click()
+        page.get_by_role("link", name="Settings").click()
         page.get_by_role("button", name="Sign out").click()
         expect(page.get_by_role("heading", name="Sign in to TheWorker")).to_be_visible()
         page.close()

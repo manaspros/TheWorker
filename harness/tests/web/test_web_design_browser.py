@@ -92,14 +92,17 @@ def test_a_decision_is_on_the_page_once(
     expect(page.get_by_role("button", name="Approve exactly this")).to_have_count(1)
     expect(page.get_by_role("button", name="Deny")).to_have_count(1)
     expect(page.get_by_label("Exact payload of send_report")).to_have_count(1)
-    line = page.get_by_role("button", name="Approve send_report?")
+    line = page.get_by_role("region", name="Task activity").get_by_role(
+        "button", name="Approve send_report?"
+    )
     expect(line).to_have_count(1)
     expect(page.locator(".e.end:not(.settled)")).to_have_count(1)
     _check(page, "60-one-decision")
 
     page.get_by_role("button", name="Approve exactly this").click()
     # The yellow goes out and the line says what happened.
-    expect(page.get_by_role("button", name="You approved: send_report")).to_be_visible()
+    said = page.get_by_role("region", name="Task activity")
+    expect(said.get_by_role("button", name="You approved: send_report")).to_be_visible()
     expect(page.get_by_role("button", name="Approve send_report?")).to_have_count(0)
     expect(page.get_by_role("button", name="Approve exactly this")).to_have_count(0)
     assert problems == []
@@ -117,7 +120,9 @@ def test_a_new_request_never_takes_the_place_of_the_one_in_front(
     expect(front.get_by_label("Exact payload of send_report")).to_be_visible()
     approvals.ask(server.home, task, "delete_archive", {"all": True})
     # It is told on the line and lies on the pile. The buttons under the pointer stay the same ones.
-    expect(page.get_by_role("button", name="Approve delete_archive?")).to_be_visible(timeout=15_000)
+    said = page.get_by_role("region", name="Task activity")
+    later = said.get_by_role("button", name="Approve delete_archive?")
+    expect(later).to_be_visible(timeout=15_000)
     expect(front.get_by_label("Exact payload of send_report")).to_be_visible()
     expect(page.get_by_role("button", name="Approve exactly this")).to_have_count(1)
     assert problems == []
@@ -311,10 +316,12 @@ def test_both_sizes_and_themes_fit_four_widths_and_can_be_read(
     )
     page = _open(browser, server, problems, scheme=scheme)
     if size == "large":
-        more = page.get_by_role("button", name="Larger text")
+        page.goto(f"{_base(server)}/#/settings")
+        more = page.get_by_role("switch", name="Larger text")
         more.click()
         page.reload()  # the choice is remembered
-        expect(more).to_have_attribute("aria-pressed", "true")
+        expect(more).to_be_checked()
+        page.goto(f"{_base(server)}/#/")
     _chat(page, server, 2)
     chat = page.url.split("#")[1]
     pages = {"new": "/", "chat": chat, "task": f"/task/{task}", "schedules": "/schedules"}
@@ -330,7 +337,8 @@ def test_both_sizes_and_themes_fit_four_widths_and_can_be_read(
                 expect(page.locator("h1")).to_have_text("Go through the orders")
                 expect(page.get_by_text("Order 1 is checked.")).to_be_visible()
             elif name == "task":
-                expect(page.get_by_role("button", name="Approve send_report?")).to_be_visible()
+                said = page.get_by_role("region", name="Task activity")
+                expect(said.get_by_role("button", name="Approve send_report?")).to_be_visible()
             else:
                 expect(page.get_by_role("listitem", name=re.compile("^Look over"))).to_be_visible()
             _check(page, f"65-{name}-{size}-{scheme}-{width}")

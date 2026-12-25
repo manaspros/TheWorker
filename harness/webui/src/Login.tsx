@@ -14,7 +14,7 @@ export function Login({ hosted, message, onIn }: { hosted: boolean; message: str
       <main className="gate">
         <h1>Open the link from your terminal</h1>
         <p>
-          This page works with the link the harness prints when it starts. That link carries a key
+          This page works with the link TheWorker prints when it starts. That link carries a key
           that changes at every start.
         </p>
         {message && (

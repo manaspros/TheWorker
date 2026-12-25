@@ -377,7 +377,7 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   try {
     response = await fetch(path, init);
   } catch {
-    throw new ApiError("The harness did not answer. Check that it is still running.", 0);
+    throw new ApiError("TheWorker did not answer. Check that it is still running.", 0);
   }
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;

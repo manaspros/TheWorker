@@ -138,7 +138,7 @@ export function TaskForm({
           What runs
           <select value={runs} onChange={(e) => { setRuns(e.target.value as "agent" | "job"); }}>
             <option value="agent">An agent</option>
-            <option value="job">A command, with no model (a job)</option>
+            <option value="job">A command, with no AI (a job)</option>
           </select>
         </label>
       )}
@@ -161,7 +161,7 @@ export function TaskForm({
             <textarea className="mono" rows={3} required value={commands} onChange={(e) => { setCommands(e.target.value); }} placeholder="python report.py" />
           </label>
           <p className="muted">
-            They run without a shell, in the folder. It is done when each one exits with 0. No model is called.
+            Each one runs by itself in the folder, so shell signs such as | do not work. It is done when all of them finish without an error. No AI is used.
           </p>
           <label>
             Variables to pass, by name only (optional)
@@ -189,7 +189,7 @@ export function TaskForm({
 
       {!job && <fieldset>
         <legend>Checks that prove it is done</legend>
-        <p className="muted">The harness runs these itself. An agent saying it is done does not count.</p>
+        <p className="muted">TheWorker runs these itself. An agent saying it is done does not count.</p>
         {checks.map((c, index) => (
           <div className="check-draft" key={c.key}>
             <label>

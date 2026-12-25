@@ -66,7 +66,7 @@ export function SignInsPage({ version }: { version: number }) {
               <dd>{s.account ?? "The service gave no name for it"}</dd>
               <dt>Used by</dt>
               <dd>{s.used_by.join(", ") || "No bot"}</dd>
-              <dt>Scopes</dt>
+              <dt>May do</dt>
               <dd>{s.scopes.join(", ") || "What the service gave"}</dd>
               <dt>Signed in</dt>
               <dd>

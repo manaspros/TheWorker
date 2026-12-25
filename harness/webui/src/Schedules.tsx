@@ -1,7 +1,8 @@
 /* Work that comes back: what runs when, what happened, and what a person can do about it. */
 
 import { useState, type SyntheticEvent } from "react";
-import { get, post, type Me, type ScheduleEntry, type ScheduleRow } from "./api";
+import { get, post, type Calendar, type Me, type ScheduleEntry, type ScheduleRow } from "./api";
+import { CalendarLink } from "./Pages";
 import { count } from "./format";
 import { go, useLoad, useSend } from "./hooks";
 import { Proposal, scheduleAsks } from "./ProofPanel";
@@ -38,6 +39,7 @@ function summary(row: ScheduleRow): string {
 export function SchedulesPage({ me, version, onChanged }: { me: Me; version: number; onChanged: () => void }) {
   const loaded = useLoad("schedules", () => get<ScheduleRow[]>("/api/schedules"), version);
   const [adding, setAdding] = useState(false);
+  const calendar = useLoad("calendar", () => get<Calendar>("/api/calendar"), version);
   const changed = () => {
     loaded.reload();
     onChanged();
@@ -55,7 +57,7 @@ export function SchedulesPage({ me, version, onChanged }: { me: Me; version: num
   // The pile is read from the front down, so what comes soonest lies nearest to it.
   const { front, show, desk, beside } = useDesk([...sheets].reverse(), "The schedule you opened", rows[0]?.id, "Back to the list");
   return (
-    <Listing title="Schedules" note="What comes next. Jobs and watches call no model to look." desk={desk} beside={beside}>
+    <Listing title="Schedules" note="What comes next. Jobs and watches use no AI to look." desk={desk} beside={beside}>
       {loaded.error && (
         <div role="alert">
           <p className="error">{loaded.error}</p>
@@ -107,6 +109,14 @@ export function SchedulesPage({ me, version, onChanged }: { me: Me; version: num
           </Point>
         ))}
       </ul>
+      {calendar.data && (
+        <>
+          <CalendarLink path={calendar.data.path} onNew={calendar.reload} />
+          <p>
+            <a href="#/calendar">See everything that waits for a time</a>
+          </p>
+        </>
+      )}
     </Listing>
   );
 }

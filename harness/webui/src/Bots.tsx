@@ -138,7 +138,16 @@ export function BotPage({
   if (!data)
     return (
       <div className="page">
-        {loaded.error ? <Problem text={loaded.error} /> : <p className="muted">Loading the bot…</p>}
+        {loaded.error ? (
+          <>
+            <Problem text={loaded.error} />
+            <p>
+              <a href="#/bots">Go to your bots</a>
+            </p>
+          </>
+        ) : (
+          <p className="muted">Loading the bot…</p>
+        )}
       </div>
     );
   const admin = data.bot.role === "admin";

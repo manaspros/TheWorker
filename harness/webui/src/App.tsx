@@ -7,7 +7,8 @@ import { ChatView, TaskView } from "./Conversation";
 import { Drawer } from "./Drawer";
 import { go, useLoad, useMedia, useMinute, useRoute } from "./hooks";
 import { Login } from "./Login";
-import { CalendarPage, EnginesPage, SkillsPage } from "./Pages";
+import { looseCards, useAsked } from "./needs";
+import { CalendarPage, EnginesPage, SettingsPage, SkillsPage } from "./Pages";
 import { SchedulesPage } from "./Schedules";
 import { Sidebar } from "./Sidebar";
 import { SignInsPage } from "./SignIns";
@@ -25,13 +26,17 @@ function useSize() {
 }
 
 function useTheme() {
-  const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "system");
+  // Dark until the person chooses. Only a choice is stored.
+  const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "dark");
   const systemDark = useMedia("(prefers-color-scheme: dark)");
   useEffect(() => {
-    localStorage.setItem("theme", theme);
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
   }, [theme, systemDark]);
-  return [theme, setTheme] as const;
+  const choose = useCallback((chosen: string) => {
+    localStorage.setItem("theme", chosen);
+    setTheme(chosen);
+  }, []);
+  return [theme, choose] as const;
 }
 
 /** The start token arrives in the fragment. It is traded for a cookie and taken out of the bar. */
@@ -63,7 +68,7 @@ export function App() {
         setMe(await get<Me>("/api/me"));
         setProblem(failed);
       } catch (e) {
-        setProblem(e instanceof Error ? e.message : "The harness did not answer.");
+        setProblem(e instanceof Error ? e.message : "TheWorker did not answer.");
       }
     });
   }, []);
@@ -97,7 +102,7 @@ export function App() {
             </button>
           </>
         ) : (
-          <p className="muted">Connecting to the harness…</p>
+          <p className="muted">Connecting to TheWorker…</p>
         )}
       </main>
     );
@@ -204,6 +209,7 @@ function Shell({
     stream.version,
   );
 
+  const tasks = useAsked(overview.data?.tasks ?? [], stream.live);
   const [asked, setAsked] = useState<string | null>(null);
   const { cards, reload: reloadCards } = useCards(stream.version, asked);
   const [news, setNews] = useState<{ text: string; stays?: boolean } | null>(null);
@@ -243,25 +249,18 @@ function Shell({
 
   const sidebar = (
     <Sidebar
-      overview={overview.data}
+      overview={overview.data && { ...overview.data, tasks }}
       route={route}
       error={overview.error}
-      theme={theme}
-      onTheme={onTheme}
-      large={large}
-      onLarge={onLarge}
-      onSignOut={onSignOut}
       cards={cards}
-      serverAdmin={me.server_admin === true}
       onCard={(card) => {
         setMenu(false);
         openCard(card);
       }}
     />
   );
-  // A card of a task that needs you is one thing to do, not two.
-  const listed = new Set(overview.data?.tasks.filter((t) => t.group === "needs_you").map((t) => t.id));
-  const needs = listed.size + cards.filter((c) => !c.task_id || !listed.has(c.task_id)).length;
+  const needing = tasks.filter((t) => t.group === "needs_you");
+  const needs = needing.length + looseCards(tasks, cards).length;
 
   return (
     <div className="shell">
@@ -320,6 +319,15 @@ function Shell({
           <BotPage key={id} id={id} version={stream.version} onSignIn={openCard} />
         ) : section === "people" && me.server_admin ? (
           <PeoplePage />
+        ) : section === "settings" ? (
+          <SettingsPage
+            theme={theme}
+            onTheme={onTheme}
+            large={large}
+            onLarge={onLarge}
+            serverAdmin={me.server_admin === true}
+            onSignOut={onSignOut}
+          />
         ) : section === "signins" ? (
           <SignInsPage version={stream.version} />
         ) : (
@@ -330,7 +338,7 @@ function Shell({
             live={stream.live}
             cards={cards}
             popped={popped}
-            needing={overview.data?.tasks.filter((t) => t.group === "needs_you") ?? []}
+            needing={needing}
             onChanged={changed}
           />
         )}
