@@ -39,26 +39,28 @@ class Controls(Protocol):
 
 
 def toolbox(home: Home, controls: Controls | None = None) -> list[ToolSpec]:
-    """Every tool for one run.
-
-    Without `controls` there are no control tools and no skill tools: a skill's use must be
-    recorded before its text is handed over.
-    """
+    """Every tool for an engine that reaches them over `worker mcp`."""
     tools = _optional(home, "context.tools", "context_tools")
-    if controls is not None:
-        tools += _optional(home, "skills.tools", "skill_tools", controls.record_skill_use)
     tools = [
         ToolSpec(t.name, t.description + _PREFER_FIND, t.schema, t.effect, t.handler)
         if t.name == "find"
         else t
         for t in tools
     ]
-    if controls is not None:
-        tools += control_tools(controls)
+    tools += task_tools(home, controls)
     names = [tool.name for tool in tools]
     if len(set(names)) != len(names):
         raise ValueError(f"two harness tools have the same name: {sorted(names)}")
     return tools
+
+
+def task_tools(home: Home, controls: Controls | None) -> list[ToolSpec]:
+    """Skill and control tools. Without `controls` there are none: a skill's use must be recorded
+    before its text is handed over."""
+    if controls is None:
+        return []
+    skills = _optional(home, "skills.tools", "skill_tools", controls.record_skill_use)
+    return skills + control_tools(controls)
 
 
 def _optional(home: Home, module: str, function: str, *extra: object) -> list[ToolSpec]:

@@ -22,7 +22,7 @@ from dataclasses import fields
 from typing import Any
 
 from ..home import Home
-from ..toolbox import Controls, toolbox
+from ..toolbox import Controls, task_tools
 from ..types import Engine
 from .claude import ClaudeEngine
 from .codex import CodexEngine
@@ -105,6 +105,4 @@ def _native(home: Home, options: dict[str, Any], controls: Controls | None) -> E
     # Imported here: the built-in loop and its model clients are not needed to list the others.
     from ..native.engine import NativeEngine
 
-    if controls is not None:
-        options["tools"] = toolbox(home, controls)
-    return NativeEngine(home, **options)
+    return NativeEngine(home, extra_tools=task_tools(home, controls), **options)

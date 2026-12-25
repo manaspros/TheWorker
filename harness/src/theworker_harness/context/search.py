@@ -1,0 +1,253 @@
+"""Finding lines without a model: patterns, and ranking by words (SQLite FTS5, BM25)."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import subprocess
+import sys
+import threading
+import unicodedata
+from collections import OrderedDict
+from collections.abc import Iterator
+from dataclasses import dataclass
+from fnmatch import fnmatch
+from pathlib import Path
+
+from ..types import ToolError
+from .workspace import TextFile, list_paths, read_listed
+
+PATTERN_SECONDS = 20
+_LINE_CHARS = 300
+_PASSAGE_LINES = 3
+_KEPT_WORKSPACES = 4
+
+# Default settings split Hindi words at their vowel signs. Listing marks (M*) keeps them whole.
+_TOKENS = "tokenize=\"porter unicode61 remove_diacritics 0 categories 'L* N* Co M*'\""
+
+_COMMON_WORDS = """
+a an and are as at be by can do does for from has have how if in into is it its of on or that the
+their then there these this those to use used uses was what when where which who why will with
+file files value set find name called
+का की के को में से है हैं और या क्या कौन कितना कितने कितनी पर यह वह
+"""
+_COMMON = frozenset(_COMMON_WORDS.split())
+
+
+@dataclass(frozen=True)
+class Hit:
+    path: str
+    line: int
+    text: str
+
+
+@dataclass(frozen=True)
+class Passage:
+    path: str
+    start: int
+    end: int
+
+
+def grep(
+    workspace: Path,
+    pattern: str,
+    glob: str | None = None,
+    *,
+    ignore_case: bool = False,
+    limit: int = 100,
+) -> tuple[list[Hit], int]:
+    """Matching lines, at most `limit`, and how many there are in all."""
+    try:
+        re.compile(pattern)
+    except re.error as error:
+        raise ToolError(f"The pattern is not a valid regular expression: {error}") from None
+    files = list(_files(workspace, glob))
+    # A pattern with repeats can take longer than anyone will wait, and Python cannot interrupt
+    # it. In its own process it can be stopped, and it does not hold up anyone else.
+    alone = any(c in pattern for c in "*+{")
+    places = (_match_alone if alone else _match)(files, pattern, ignore_case)
+    hits = [
+        Hit(files[f].path, line + 1, _around(files[f].lines[line], at))
+        for f, line, at in places[:limit]
+    ]
+    return hits, len(places)
+
+
+def _match(files: list[TextFile], pattern: str, ignore_case: bool) -> list[tuple[int, int, int]]:
+    """File, line and column of the first match in each matching line, all from 0."""
+    wanted = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
+    return [
+        (f, number, found.start())
+        for f, file in enumerate(files)
+        for number, line in enumerate(file.lines)
+        if (found := wanted.search(line))
+    ]
+
+
+_MATCHER = """
+import json, re, sys
+files, pattern, flags = json.load(sys.stdin)
+search = re.compile(pattern, flags).search
+json.dump([(f, n, m.start()) for f, lines in enumerate(files)
+           for n, line in enumerate(lines) if (m := search(line))], sys.stdout)
+"""
+
+
+def _match_alone(
+    files: list[TextFile], pattern: str, ignore_case: bool
+) -> list[tuple[int, int, int]]:
+    asked = [[f.lines for f in files], pattern, int(re.IGNORECASE) if ignore_case else 0]
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", "-S", "-c", _MATCHER],
+            input=json.dumps(asked).encode(),
+            capture_output=True,
+            timeout=PATTERN_SECONDS,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+    except subprocess.TimeoutExpired:
+        raise ToolError(
+            f"The pattern took over {PATTERN_SECONDS} seconds. Use a simpler one, or plain words."
+        ) from None
+    if done.returncode != 0:
+        raise ToolError("The search failed. Try a simpler pattern.")
+    return [(f, line, at) for f, line, at in json.loads(done.stdout)]
+
+
+def _files(workspace: Path, glob: str | None) -> Iterator[TextFile]:
+    for relative, _ in list_paths(workspace):
+        if glob is None or matches_glob(relative, glob):
+            file = read_listed(workspace, relative)
+            if file is not None:
+                yield file
+
+
+def matches_glob(relative: str, glob: str) -> bool:
+    """`*.py` matches in any folder; `src/**` and `src/*` match everything below `src`."""
+    glob = glob.replace("\\", "/").removeprefix("./")
+    if "/" not in glob:
+        return fnmatch(relative.rsplit("/", 1)[-1], glob)
+    return fnmatch(relative, glob) or fnmatch(relative, glob.replace("**/", ""))
+
+
+def _around(line: str, at: int) -> str:
+    if len(line) <= _LINE_CHARS:
+        return line
+    start = max(0, at - _LINE_CHARS // 3)
+    end = start + _LINE_CHARS
+    return ("…" if start else "") + line[start:end] + ("…" if end < len(line) else "")
+
+
+class _Index:
+    """Whole files of one workspace, brought up to date before each question."""
+
+    def __init__(self, workspace: Path) -> None:
+        self._workspace = workspace
+        self._lock = threading.Lock()
+        self._known: dict[str, tuple[int, int]] = {}
+        self._db = sqlite3.connect(":memory:", check_same_thread=False)
+        self._db.execute(f"CREATE VIRTUAL TABLE files USING fts5(path, body, parts, {_TOKENS})")
+
+    def rank(self, question: str, limit: int) -> list[Passage]:
+        query = _query(question)
+        if not query:
+            return []
+        with self._lock:
+            self._refresh()
+            paths = [
+                row[0]
+                for row in self._db.execute(
+                    "SELECT path FROM files WHERE files MATCH ?"
+                    " ORDER BY bm25(files, 3.0, 1.0, 1.0) LIMIT 8",
+                    (query,),
+                )
+            ]
+            return self._passages(paths, query, limit)
+
+    def _refresh(self) -> None:
+        now = {path: (s.st_mtime_ns, s.st_size) for path, s in list_paths(self._workspace)}
+        for path in [p for p, state in self._known.items() if now.get(p) != state]:
+            self._db.execute("DELETE FROM files WHERE path = ?", (path,))
+            del self._known[path]
+        for path, state in now.items():
+            if path not in self._known:
+                file = read_listed(self._workspace, path)
+                if file is not None:
+                    text = unicodedata.normalize("NFC", file.text)
+                    self._db.execute(
+                        "INSERT INTO files VALUES (?,?,?)", (path, text, _word_parts(text))
+                    )
+                self._known[path] = state
+        self._db.commit()
+
+    def _passages(self, paths: list[str], query: str, limit: int) -> list[Passage]:
+        """Rank short runs of lines from the best files with the same words and weights."""
+        self._db.execute("DROP TABLE IF EXISTS passages")
+        self._db.execute(
+            "CREATE VIRTUAL TABLE temp.passages USING fts5("
+            f"path UNINDEXED, start UNINDEXED, stop UNINDEXED, body, parts, {_TOKENS})"
+        )
+        for path in paths:
+            file = read_listed(self._workspace, path)
+            if file is None:
+                continue
+            for at in range(len(file.lines)):
+                window = file.lines[at : at + _PASSAGE_LINES]
+                text = unicodedata.normalize("NFC", "\n".join(window))
+                self._db.execute(
+                    "INSERT INTO passages VALUES (?,?,?,?,?)",
+                    (path, at + 1, at + len(window), text, _word_parts(text)),
+                )
+        rows = self._db.execute(
+            "SELECT path, start, stop FROM passages WHERE passages MATCH ?"
+            " ORDER BY bm25(passages), path, start LIMIT ?",
+            (query, limit * 6),
+        )
+        best: list[Passage] = []
+        for path, start, stop in rows:
+            overlaps = any(p.path == path and start <= p.end and p.start <= stop for p in best)
+            if not overlaps and len(best) < limit:
+                best.append(Passage(path, start, stop))
+        return best
+
+
+_indexes: OrderedDict[str, _Index] = OrderedDict()
+_indexes_lock = threading.Lock()
+
+
+def rank(workspace: Path, question: str, limit: int = 5) -> list[Passage]:
+    """The passages that share the rarest words with the question, best first."""
+    key = str(workspace.resolve())
+    with _indexes_lock:
+        index = _indexes.pop(key, None) or _Index(workspace)
+        _indexes[key] = index
+        while len(_indexes) > _KEPT_WORKSPACES:
+            _indexes.popitem(last=False)
+    return index.rank(question, limit)
+
+
+def words(question: str) -> list[str]:
+    """The words worth searching for. Marks stay with their letters."""
+    text = unicodedata.normalize("NFC", question)
+    runs = "".join(c if unicodedata.category(c)[0] in "LNM" or c == "_" else " " for c in text)
+    seen = dict.fromkeys(w for w in runs.split() if w.casefold() not in _COMMON)
+    return list(seen)[:24]
+
+
+def _query(question: str) -> str:
+    terms = [part for word in words(question) for part in (word, *_split(word))]
+    return " OR ".join(f'"{t}"' for t in dict.fromkeys(terms))
+
+
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+
+def _split(word: str) -> list[str]:
+    parts = _CAMEL.split(word)
+    return parts if len(parts) > 1 else []
+
+
+def _word_parts(text: str) -> str:
+    """`parseHTTPReply` again as `parse HTTP Reply`. The tokenizer already splits at `_`."""
+    return " ".join(p for word in re.findall(r"[A-Za-z0-9]+", text) for p in _split(word))
