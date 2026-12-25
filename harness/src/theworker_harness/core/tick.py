@@ -377,6 +377,8 @@ def _fire(
         life.wait_on(tx, task, on, fired=True)
         return None
     if missing := life.needs(tx, task):
+        if missing.kind == "person":
+            missing = On("person", f"{missing.text} Run `worker cancel {_name(task)}`.")
         life.wait_on(tx, task, missing, fired=True)
         return None
     engine = ""
@@ -516,18 +518,25 @@ def _expired(task: Task) -> bool:
 # --- Limits ---------------------------------------------------------------------------------------
 
 
+def _name(task: Task) -> str:
+    """The start of the id that the person can type after a command."""
+    return task.id[:12]
+
+
 def _limit_reached(tx: sqlite3.Connection, task: Task) -> On | None:
     if task.attempts >= task.limits.max_attempts:
         return On(
             "person",
             f"It tried {task.attempts} times and is not done. "
-            "Answer with advice to let it go on, or cancel it.",
+            f'Run `worker answer {_name(task)} "your advice"` to let it go on, '
+            f"or `worker cancel {_name(task)}`.",
         )
     if task.no_progress >= task.limits.max_no_progress:
         return On(
             "person",
             f"Its last {task.no_progress} runs changed nothing. "
-            "Answer with advice to let it go on, or cancel it.",
+            f'Run `worker answer {_name(task)} "your advice"` to let it go on, '
+            f"or `worker cancel {_name(task)}`.",
         )
     for spender in _budgets(tx, task):
         tokens, money, unmeasured, unpriced = _spent(tx, spender.id)
@@ -537,13 +546,15 @@ def _limit_reached(tx: sqlite3.Connection, task: Task) -> On | None:
             return On(
                 "budget",
                 f"It is unknown how many tokens {unmeasured} run(s) used, so the token limit{whose}"
-                " cannot be kept. Remove the token limit to go on.",
+                " cannot be kept. Run `worker limits "
+                f"{_name(spender)} --max-tokens none` to remove the limit and go on.",
             )
         if limits.max_tokens is not None and tokens >= limits.max_tokens:
             return On(
                 "budget",
                 f"The token limit{whose} is used up ({tokens} of {limits.max_tokens}). "
-                "Raise it to go on.",
+                f"Run `worker limits {_name(spender)} --max-tokens N` with a higher N, or none, "
+                "to go on.",
             )
         if limits.max_microusd is None:
             continue
@@ -551,13 +562,15 @@ def _limit_reached(tx: sqlite3.Connection, task: Task) -> On | None:
             return On(
                 "budget",
                 f"The cost of {unpriced} run(s) is unknown, so the money limit{whose} cannot be "
-                "kept. Remove the money limit to go on, or use a token limit instead.",
+                f"kept. Run `worker limits {_name(spender)} --max-usd none` to remove the limit "
+                "and go on.",
             )
         if money >= limits.max_microusd:
             return On(
                 "budget",
                 f"The money limit{whose} is used up (${money / 1e6:.2f} of "
-                f"${limits.max_microusd / 1e6:.2f}). Raise it to go on.",
+                f"${limits.max_microusd / 1e6:.2f}). Run `worker limits {_name(spender)} "
+                "--max-usd AMOUNT` with a higher amount, or none, to go on.",
             )
     return None
 
@@ -956,11 +969,13 @@ def _next(
     if _expired(task):
         life.close(tx, task, "expired", "Its end date passed.")
         return
-    problem = blocked.text if blocked else None
+    problem = None
+    if blocked:
+        problem = f"{blocked.text} When that is done, run `worker wake {_name(task)}`."
     if proof is not None and proof.verdict == "tampered":
         problem = (
-            f"{proof.results[-1].detail}. Restore them, or set the contract again if you accept "
-            "the change. Then wake the task."
+            f"{proof.results[-1].detail}. To accept the change, run `worker accept "
+            f"{_name(task)}`. Or restore the files and run `worker wake {_name(task)}`."
         )
     if problem is not None:
         emit(tx, task.owner, tasks.RECHECK, {"why": problem}, task_id=task.id)

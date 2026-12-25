@@ -1,12 +1,20 @@
 import type { Group, Overview, TaskRow } from "./api";
 import { next, state } from "./format";
 
-const GROUPS: [Group, string][] = [
+type Section = Group | "closed";
+
+const GROUPS: [Section, string][] = [
   ["needs_you", "Needs you"],
   ["working", "Working"],
   ["waiting", "Waiting"],
   ["done", "Done"],
+  ["closed", "Closed"],
 ];
+
+/** The server counts every ended task as done. Only a proven one is shown as done. */
+function section(task: TaskRow): Section {
+  return task.group === "done" && task.status !== "done" ? "closed" : task.group;
+}
 
 const PAGES = [
   ["/calendar", "Calendar"],
@@ -69,10 +77,10 @@ export function Sidebar({
           </p>
         )}
         {GROUPS.map(([group, label]) => {
-          const found = tasks.filter((t) => t.group === group);
+          const found = tasks.filter((t) => section(t) === group);
           if (found.length === 0) return null;
           // Soonest first where a time matters.
-          if (group !== "done")
+          if (group !== "done" && group !== "closed")
             found.sort((a, b) => (a.wake?.due_at ?? "").localeCompare(b.wake?.due_at ?? ""));
           return (
             <section key={group} data-group={group}>

@@ -109,20 +109,25 @@ class Effect(NamedTuple):
 def effect(lines: Sequence[str]) -> Effect:
     entries = [json.loads(line) for line in lines]
     session = Session()
-    cuts = read = avoided = gone = written = 0
+    cuts = read = avoided = gone = late = written = 0
     for at, entry in enumerate(entries):
         if entry["type"] == "cut":
             pair = [from_json(e["message"]) for e in entries[at + 1 : at + 3]]
             removed = sum(map(message_tokens, session.view[entry["to"] :]))
-            gone += removed - sum(map(message_tokens, pair))
+            saved = removed - sum(map(message_tokens, pair))
             cuts += 1
             written = 2  # the next two messages are the harness's, not the model's
+            if entry["findings"]:
+                gone += saved
+            else:
+                late = saved  # `after`: the model has already given the answer that follows
         elif entry["type"] == "message":
             message = from_json(entry["message"])
             if written:
                 written -= 1
             elif message.role == "agent":
                 avoided += gone  # this call was sent without the text cut before it
+                gone, late = gone + late, 0
             elif message.role == "tools":
                 read += sum(tokens(r.text) for r in message.results)
         session._apply(entry)  # replays the ledger without a file

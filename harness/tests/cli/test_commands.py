@@ -403,8 +403,9 @@ def test_approve_and_deny_show_the_action_and_decide_it(
 
 
 def test_show_as_json_and_raising_a_limit(cli: Run) -> None:
-    cli("do", "one", "--file-check", "never.txt", "--max-usd", "1")
+    cli("do", "one", "--file-check", "never.txt")
     task_id = _only_task(cli)
+    assert cli("limits", task_id, "--max-usd", "1")[0] == 0
 
     code, out = cli("show", task_id, "--json")
     assert code == 0, out

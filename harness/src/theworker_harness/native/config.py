@@ -5,7 +5,7 @@ model = "sarvam"        # one of the models below
 
 [context]
 scout = "sarvam"        # reads files for `find`; leave it out to search without a model
-cut_over_tokens = 2000  # a reported search smaller than this stays in the conversation
+cut_over_tokens = 2000  # a search smaller than this is never cut from the conversation
 
 [models.sarvam]
 api = "openai"          # any server that speaks Chat Completions; or "anthropic"
@@ -114,7 +114,7 @@ def load_scout(home: Home) -> ChatModel | None:
 
 
 def load_cut_over(home: Home) -> int:
-    """How large a search must be, in estimated tokens, before a report cuts it out."""
+    """How large a search must be, in estimated tokens, before it is cut out."""
     return _read(home).cut_over_tokens
 
 

@@ -241,6 +241,9 @@ def _reply(session: Session, text: str) -> None:
         complain(str(error))
 
 
+_BOOKKEEPING = ("usage", "usage_estimated", "usage_includes_earlier_runs", "unknown_event")
+
+
 class Printer:
     """Engine events as a readable stream."""
 
@@ -279,6 +282,11 @@ class Printer:
                 f"  (search cut from the conversation: about {removed:,} tokens removed, "
                 "the finding stays)"
             )
+        elif isinstance(event, Note) and event.kind in _BOOKKEEPING:
+            return
+        elif isinstance(event, Note) and event.kind == "access_not_enforced":
+            asked = "read only" if event.data.get("asked") == "read_only" else "this folder"
+            self.line(f"  (This engine cannot be limited to {asked}. It can do what you can.)")
         elif isinstance(event, Note):
             detail = ", ".join(f"{k}={one_line(str(v), 40)}" for k, v in event.data.items())
             self.line(f"  ({event.kind}: {detail})")

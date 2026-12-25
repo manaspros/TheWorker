@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from .context import open_home
-from .output import OK, CliError, clean, one_line, print_json, say, style, table
+from .context import load_engines, open_home
+from .output import OK, USAGE, CliError, clean, one_line, print_json, say, style, table
 from .parse import Commands, add
 
 if TYPE_CHECKING:
@@ -80,7 +80,7 @@ def register(commands: Commands) -> None:
     ):
         placing = command(name, help_, f"worker skills {name} tax --for claude", handler)
         placing.add_argument("ref")
-        placing.add_argument("--for", dest="target", choices=["claude", "codex"], required=True)
+        placing.add_argument("--for", dest="target", choices=["claude", "codex"])
         placing.add_argument(
             "--user", action="store_true", help="your user folder instead of this project"
         )
@@ -313,11 +313,23 @@ def _where(args: argparse.Namespace) -> dict[str, Path | None]:
     }
 
 
+def _target(home: Home, args: argparse.Namespace) -> Literal["claude", "codex"]:
+    """What --for says, or the one of Claude Code and Codex that can be used here."""
+    if args.target:
+        return "claude" if args.target == "claude" else "codex"
+    engines = load_engines(home)
+    ready = [n for n in ("claude", "codex") if n in engines and engines[n].probe().available]
+    if len(ready) == 1:
+        say(f"For {ready[0]}, which is the one of claude and codex that can run here.")
+        return "claude" if ready[0] == "claude" else "codex"
+    raise CliError("Say which tool it is for: --for claude or --for codex.", USAGE)
+
+
 def place(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import place as placing
 
-        result = placing.place(home, args.ref, args.target, **_where(args))
+        result = placing.place(home, args.ref, _target(home, args), **_where(args))
         say(f"Placed in {result.path}")
         if result.withheld:
             say(f"Left out (scripts are off): {', '.join(result.withheld)}")
@@ -330,7 +342,7 @@ def unplace(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import place as placing
 
-        result = placing.remove(home, args.ref, args.target, **_where(args))
+        result = placing.remove(home, args.ref, _target(home, args), **_where(args))
         say(f"Removed {len(result.removed)} file(s).")
         for kept in result.kept:
             say(f"Kept, because it changed or is yours: {kept}")

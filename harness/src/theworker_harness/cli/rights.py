@@ -35,6 +35,14 @@ def _kind(engine: Engine) -> str:
     return "command"
 
 
+def cannot_measure(engine: Engine) -> set[str]:
+    """The limits that cannot be kept with this engine: it does not report what they count."""
+    kind = _kind(engine)
+    if kind == "command":
+        return {"max_tokens", "max_microusd"}
+    return {"max_microusd"} if kind == "codex" else set()
+
+
 def runs_as_you(engine: Engine) -> bool:
     """Whether this engine can ever act with the person's own rights."""
     return _kind(engine) != "native" or engine.probe().local_only

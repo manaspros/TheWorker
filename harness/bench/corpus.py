@@ -69,8 +69,9 @@ class _Service:
     code: str
 
 
-def build(folder: Path, seed: int, *, plain: bool = False) -> list[Task]:
-    """`plain` asks for the page size in words that name the setting. Round 1 did not."""
+def build(folder: Path, seed: int, *, plain: bool = False, dependent: bool = False) -> list[Task]:
+    """`plain` asks for the page size in words that name the setting. Round 1 did not.
+    `dependent` adds the long session of round 3."""
     rng = random.Random(seed)
     services = _services(rng)
     form = rng.randint(100, 999)
@@ -79,6 +80,9 @@ def build(folder: Path, seed: int, *, plain: bool = False) -> list[Task]:
         _write_service(folder / "services" / service.name, service, rng)
     _write_shared(folder, services, limits, form, rng)
     tasks = [*_tasks(rng, services, limits, form), _long(folder, rng, services)]
+    if dependent:
+        # Its own numbers: the repository and the other questions of a seed stay the same.
+        tasks.append(_dependent(folder, random.Random(f"dependent {seed}"), services))
     return [_plainly(task) for task in tasks] if plain else tasks
 
 
@@ -425,3 +429,98 @@ def _long(folder: Path, rng: random.Random, services: list[_Service]) -> Task:
         )
     )
     return Task("long-session", tuple(stages))
+
+
+def _dependent(folder: Path, rng: random.Random, services: list[_Service]) -> Task:
+    """Twelve questions along one chain of three services. Nearly all need an earlier answer, and
+    several need another line of a file that was read for an earlier question."""
+    at = rng.randrange(len(services))
+    first, second, third = (services[(at + n) % len(services)] for n in range(3))
+
+    def config(s: _Service) -> str:
+        return f"services/{s.name}/config.py"
+
+    handlers = f"services/{second.name}/handlers.py"
+    text = (folder / handlers).read_text("utf-8")
+    function, limit = rng.choice(
+        re.findall(r"def (\w+)\(items.*?len\(ready\) > (\d+):", text, re.DOTALL)
+    )
+    slowest = max((first, second, third), key=lambda s: s.deadline)
+    absent = "What is the name of the database user of that third service?"
+    return Task(
+        "long-dependent",
+        (
+            Stage(
+                f"Which service handles {first.job}? Give its name.",
+                first.name,
+                f"services/{first.name}/handlers.py",
+                f'"""The {first.name} service handles {first.job}."""',
+            ),
+            Stage(
+                "How many times does that service try a failed job before it gives up?",
+                str(first.retries),
+                config(first),
+                f"MAX_TRIES = {first.retries}",
+            ),
+            Stage(
+                "Which queue does that service publish to?",
+                first.queue,
+                config(first),
+                f'PUBLISH_TO = "{first.queue}"',
+            ),
+            Stage(
+                "Which service consumes that queue? Give its name.",
+                second.name,
+                config(second),
+                f'CONSUME_FROM = "{second.reads}"',
+            ),
+            Stage(
+                "Which error code does that second service raise when a signature does not match?",
+                second.code,
+                handlers,
+                f'raise Rejected("{second.code}", reason)',
+            ),
+            Stage(
+                f"In the file that raises that error code, {function} stops when it has collected"
+                " more than how many items?",
+                limit,
+                handlers,
+                f"if len(ready) > {limit}:",
+            ),
+            Stage(
+                "What does that second service handle? Answer in the words of its own code, for"
+                " example: monthly invoices.",
+                second.job,
+                handlers,
+                f'"""The {second.name} service handles {second.job}."""',
+            ),
+            Stage(
+                "Which service consumes the queue that the second service publishes to? Give its"
+                " name.",
+                third.name,
+                config(third),
+                f'CONSUME_FROM = "{third.reads}"',
+            ),
+            Stage(
+                "Who is on call for that third service?",
+                third.owner,
+                "docs/owners.md",
+                f"| {third.name} | {third.owner} |",
+            ),
+            Stage(f"{absent} If the files do not say, answer {ABSENT}.", ABSENT),
+            Stage(
+                "Which of the three services waits longest for a partner that does not answer?"
+                " Give its name.",
+                slowest.name,
+                config(slowest),
+                f"PARTNER_DEADLINE = {slowest.deadline}",
+            ),
+            Stage(
+                "Multiply the number of tries of the first service by the number of messages that"
+                " the third service takes at once. Give the product.",
+                str(first.retries * third.batch),
+                config(third),
+                f"CONSUME_BATCH = {third.batch}",
+            ),
+        ),
+    )

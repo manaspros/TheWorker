@@ -29,10 +29,12 @@ about paperwork.
 - **R3 The person owns the contract.** An engine cannot change a done contract, a protected file's
   recorded hash, an approval, a limit, or a skill's status.
 - **R4 Approval is exact.** An approval covers one action with one exact payload, once, until it expires.
-- **R5 Search does not linger.** The text a search read never enters the main conversation, or is cut
-  from it once the finding is stored. The full text stays recallable from disk.
-- **R6 History before the cut is untouched.** A cut only removes the tail, never crosses a write, a
-  person's message or an approval, and never splits a tool call from its result.
+- **R5 Search does not linger.** Bulky search text is removed from the conversation when it is large
+  enough to matter: by a scout that never brings it in, or by a rewind. The full text stays recallable
+  from disk.
+- **R6 A rewind loses nothing that was decided.** It works on whole call and result pairs. A person's
+  messages, writes, approvals, loaded skills and errors from writes always stay. The full history stays in
+  the ledger. Until the conversation reaches its limit, requests are the same as with no rewind at all.
 - **R7 A finding is checked.** Code compares every quote to the file. A finding whose file changed is
   marked stale and not presented as current.
 - **R8 Reward comes from proofs.** Claims, self-grades and likes are never counted. Counts are shown
@@ -93,8 +95,8 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HX01** After `find`, none of the text the search read is in the main conversation; the finding is.
 - **HX02** A finding with a quote that is not in the file is refused.
 - **HX03** A finding goes stale when its file changes, and is not reused as current.
-- **HX04** A cut never crosses a write, a person's message or an approval.
-- **HX05** After a cut, every tool call has its result, and the bytes before the cut are unchanged.
+- **HX04** A rewind never removes a write, a person's message, an approval or a loaded skill.
+- **HX05** After a rewind every tool call has its result, and below the limit every request is byte for byte what it would be without rewind.
 - **HX06** `recall` returns the original stored text.
 - **HX07** A question already answered by a current finding is answered from the store, with no search.
 - **HX08** The benchmark reports tokens and correct answers for each arm as raw counts, including where we lose.

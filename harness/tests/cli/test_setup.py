@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sys
 import tomllib
 from collections.abc import Callable
@@ -13,7 +14,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from theworker_harness.cli import rights
+from theworker_harness.cli import chat, rights
 from theworker_harness.cli.init import config_text
 from theworker_harness.cli.main import main
 from theworker_harness.core import tasks
@@ -22,7 +23,14 @@ from theworker_harness.engines.codex import CodexEngine
 from theworker_harness.engines.command import CommandEngine, CommandSpec
 from theworker_harness.home import Home
 from theworker_harness.native.config import load_model
-from theworker_harness.types import CommandCheck, Contract, HttpCheck, ReceiptCheck
+from theworker_harness.types import (
+    Capabilities,
+    CommandCheck,
+    Contract,
+    HttpCheck,
+    Note,
+    ReceiptCheck,
+)
 
 Run = Callable[..., tuple[int, str]]
 CHECKED = Contract(checks=[CommandCheck(argv=["python", "-V"])])
@@ -229,3 +237,76 @@ def test_proxy_addresses_reach_the_hosted_server_and_need_hosted(
     )
     assert code == 0, out
     assert given == [["10.0.0.2", "10.0.0.3"]]
+
+
+def test_what_is_unknown_is_not_shown_as_zero(cli: Run, home: Home) -> None:
+    cli("do", "one", "--file-check", "never.txt")
+    (task,) = tasks.list_(home, home.owner)
+
+    shown, why = cli("show", task.id)[1], cli("why", task.id)[1]
+
+    assert "tokens unknown, cost unknown" in shown
+    assert "0 tokens" not in shown
+    assert "$0.0000" not in why
+    assert why.count("unknown") >= 2, why
+
+
+def test_chat_says_in_words_that_access_is_not_limited(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    chat.Printer().show(Note("access_not_enforced", {"asked": "read_only"}))
+
+    out = capsys.readouterr().out
+    assert "cannot be limited to read only" in out
+    assert "_" not in out
+
+
+def test_init_without_an_engine_says_how_to_add_one(
+    cli: Run, home: Home, tmp_path: Path, workspace: Path
+) -> None:
+    off = "".join(f"[engines.{n}]\nenabled = false\n" for n in ("claude", "codex", "native"))
+    home.config_file.write_text(off, encoding="utf-8")
+
+    code, out = cli("init")
+
+    assert code == 0, out
+    assert "reads the prompt on stdin" in out
+    # The example, followed as written: its table goes in the config, and the NEXT line works.
+    example = tmp_path / "mytool.py"
+    example.write_text("import sys\nsys.stdin.read()\nprint('NEXT: 2 h waiting')\n", "utf-8")
+    table = "\n".join(line.strip() for line in out.splitlines() if line.startswith("  "))
+    lines = table[table.index("[engines.mytool]") :].splitlines()[:2]
+    text = "\n".join(lines).replace("C:/path/to/mytool.py", example.as_posix())
+    text = text.replace('["python"', f"[{json.dumps(sys.executable)}")
+    home.config_file.write_text(off + text, encoding="utf-8")
+
+    code, out = cli("do", "wait", "--file-check", "never.txt")
+
+    assert code == 4, out
+    assert "in 2 h" in out
+
+
+def test_placing_a_skill_without_for_picks_the_one_that_is_here(
+    cli: Run, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, workspace: Path
+) -> None:
+    folder = tmp_path / "tidy"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(
+        "---\nname: tidy\ndescription: Keep files tidy.\n---\nPut things back.\n", encoding="utf-8"
+    )
+    digest = cli("skills", "add", str(folder))[1].split("(")[1].split(")")[0]
+    cli("skills", "approve", digest)
+
+    code, out = cli("skills", "place", "tidy")
+    assert code == 2, out
+    assert "--for claude or --for codex" in out
+
+    monkeypatch.setattr(
+        ClaudeEngine, "probe", lambda self: Capabilities(name="claude", available=True)
+    )
+    home_config = Path(os.environ["WORKER_HOME"]) / "config.toml"
+    home_config.write_text("[engines.codex]\nenabled = false\n", encoding="utf-8")
+    assert cli("skills", "place", "tidy")[0] == 0
+    assert (workspace / ".claude/skills/tidy/SKILL.md").exists()

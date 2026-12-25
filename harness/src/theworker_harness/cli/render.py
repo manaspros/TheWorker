@@ -201,7 +201,11 @@ def _say_how_to_reply(home: Home, task: Task, needs_yes: bool) -> None:
     from ..core import approvals
 
     name = short(task.id)
-    if task.waiting_kind == "approval":
+    said = task.waiting_on or ""
+    if task.waiting_kind in ("person", "budget") and "`worker " in said:
+        if "worker cancel" not in said:
+            say(f"  Stop it: worker cancel {name}")
+    elif task.waiting_kind == "approval":
         for asked in approvals.pending(home, task.owner):
             if asked.task_id == task.id:
                 say(f"  It asks to: {asked.action} {one_line(str(asked.payload), 200)}")

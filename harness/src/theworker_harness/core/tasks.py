@@ -476,6 +476,38 @@ def set_contract(home: Home, owner: str, task_id: str, contract: Contract) -> No
             life.wake(tx, task, "You changed what done means.")
 
 
+def protected_changes(task: Task) -> tuple[Contract, list[tuple[str, str | None, str | None]]]:
+    """The contract with the protected files as they are now, and each file that differs from the
+    record as (name, recorded hash, hash now)."""
+    protected: dict[str, dict[str, str]] = {}
+    changed = set()
+    for pattern, recorded in task.contract.protected.items():
+        try:
+            now = contracts._matching(task.workspace.resolve(strict=True), pattern)
+        except (ValueError, OSError, NotImplementedError) as error:
+            raise Refused(f"Cannot read the files of {pattern!r}: {error}.") from error
+        protected[pattern] = now
+        for name in recorded.keys() | now.keys():
+            if recorded.get(name) != now.get(name):
+                changed.add((name, recorded.get(name), now.get(name)))
+    return task.contract.model_copy(update={"protected": protected}), sorted(
+        changed, key=lambda c: c[0]
+    )
+
+
+def accept_protected(home: Home, owner: str, task_id: str, contract: Contract) -> None:
+    """The person takes the protected files of `contract` as the right ones. A schedule that made
+    the task takes them too, or each of its next tasks would stop for the same files."""
+    task = get(home, owner, task_id)
+    set_contract(home, owner, task_id, contract)
+    if task.parent_id is None:
+        return
+    above = get(home, owner, task.parent_id)
+    if above.open and above.repeats and above.contract.protected == task.contract.protected:
+        updated = above.contract.model_copy(update={"protected": contract.protected})
+        set_contract(home, owner, above.id, updated)
+
+
 def raise_limits(home: Home, owner: str, task_id: str, **changes: object) -> Limits:
     """Change limits by name, for example `max_attempts=30`. None removes a token or money limit."""
     with home.db.tx() as tx:

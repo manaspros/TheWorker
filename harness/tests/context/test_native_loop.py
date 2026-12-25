@@ -228,7 +228,7 @@ async def test_HX05_a_run_that_died_in_the_middle_can_go_on(home: Home, repo: Pa
         json.loads(line)
 
 
-@pytest.mark.parametrize("search", ["find", "cut", "both", "keep"])
+@pytest.mark.parametrize("search", ["find", "cut", "both", "after", "keep"])
 async def test_every_kind_of_search_offers_what_it_describes(
     home: Home, repo: Path, search: Search
 ) -> None:
@@ -293,7 +293,7 @@ def test_an_extra_tool_may_not_take_a_name_in_use(home: Home, name: str) -> None
 
 
 @pytest.mark.parametrize("access", ["read_only", "workspace_write", "full"])
-@pytest.mark.parametrize("search", ["find", "cut", "both", "keep"])
+@pytest.mark.parametrize("search", ["find", "cut", "both", "after", "keep"])
 async def test_no_access_brings_back_commands(
     home: Home, repo: Path, access: Access, search: Search
 ) -> None:

@@ -14,7 +14,7 @@ from typing import Any
 
 import rfc8785
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # raise it with every change of schema.sql
 BUSY_MS = 15_000
 
 
@@ -75,7 +75,11 @@ class Db:
             if version == SCHEMA_VERSION:
                 return
             if version != 0:
-                raise RuntimeError(f"{self.path} was made by another version ({version})")
+                raise RuntimeError(
+                    f"{self.path} was made by another version of the harness"
+                    f" (data version {version}, this one needs {SCHEMA_VERSION})."
+                    " Move that file away to start fresh, or use the version that made it."
+                )
             for statement in _statements(
                 files(__package__).joinpath("schema.sql").read_text("utf-8")
             ):

@@ -19,7 +19,7 @@ import time
 import unicodedata
 import uuid
 from collections import defaultdict
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -50,8 +50,10 @@ RS_PER_MILLION = {"fresh": 10.0, "cached": 0.25, "output": 25.0}  # docs/researc
 SECONDS_BETWEEN_CALLS = 1.05  # 60 a minute
 
 ARMS: dict[str, Search] = {"keep": "keep", "clear": "keep", "find": "find", "cut": "cut"}
+MODES: dict[str, Search] = {**ARMS, "after": "after"}  # with the arm of round 3
 KEEP_RESULTS = 3  # for the `clear` arm
 MAX_TURNS = 14
+OFFERED: dict[str, Sequence[str]] = {"find": ("find", "recall"), "cut": ("recall",)}
 ANSWER_FORMAT = (
     "The questions are about the files in the workspace. End every answer with one line:"
     " ANSWER: <value>. Give only the value there, with no unit and no explanation. If you have"
@@ -235,6 +237,7 @@ async def play(
     make: Maker,
     purse: Purse | None,
     output: int,
+    offered: Mapping[str, Sequence[str]] = OFFERED,
 ) -> list[Row]:
     """One conversation: every stage is a new message in the same session."""
     rows: list[Row] = []
@@ -248,9 +251,8 @@ async def play(
         first_call = len(meter.calls)
         first_failure = len(meter.failures)
         model: ChatModel = ClearOld(meter) if arm == "clear" else meter
-        wanted = {"find": ("find", "recall"), "cut": ("recall",)}.get(arm, ())
-        tools = [t for t in context_tools(home, meter) if t.name in wanted]
-        engine = NativeEngine(home, model, tools, search=ARMS[arm])
+        tools = [t for t in context_tools(home, meter) if t.name in offered.get(arm, ())]
+        engine = NativeEngine(home, model, tools, search=MODES[arm])
         request = RunRequest(
             f"{label}/{number}",
             stage.question,
@@ -370,6 +372,8 @@ async def bench(
     arms: Sequence[str] = tuple(ARMS),
     only: Sequence[str] | None = None,
     plain: bool = False,
+    dependent: bool = False,
+    offered: Mapping[str, Sequence[str]] = OFFERED,
     ledgers: Path | None = None,
     on_rows: Callable[[list[Row]], None] = lambda _rows: None,
 ) -> tuple[list[Row], str | None]:
@@ -381,7 +385,7 @@ async def bench(
         for repeat in repeats:
             folder = Path(place) / f"repo{repeat}"
             folder.mkdir()
-            tasks = build(folder, repeat, plain=plain)
+            tasks = build(folder, repeat, plain=plain, dependent=dependent)
             jobs = [(arm, t) for arm in arms for t in tasks if only is None or t.name in only]
             random.Random(repeat).shuffle(jobs)
 
@@ -391,7 +395,7 @@ async def bench(
                 async with gate:
                     # A home of its own: no arm sees what another arm has stored.
                     home = Home.open(Path(place) / f"home{repeat}-{number}")
-                    done = await play(home, folder, arm, task, repeat, make, purse, output)
+                    done = await play(home, folder, arm, task, repeat, make, purse, output, offered)
                     home.db.close()
                     if ledgers is not None:
                         _keep_ledgers(home, ledgers / f"{repeat}-{arm}-{task.name}")
@@ -421,7 +425,7 @@ def _keep_ledgers(home: Home, name: Path) -> None:
 
 def table(rows: Sequence[Row]) -> str:
     """Raw counts for each task and arm, then the totals."""
-    arms = [arm for arm in ARMS if any(r.arm == arm for r in rows)]
+    arms = [arm for arm in MODES if any(r.arm == arm for r in rows)]
     names = list(dict.fromkeys(r.task for r in sorted(rows, key=lambda r: r.task)))
     lines = [
         "| Task | Arm | Correct | Calls | Input tokens | of which cached | Output | Largest call"

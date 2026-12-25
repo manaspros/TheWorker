@@ -11,6 +11,7 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from pathlib import Path
 from typing import IO, Any
 
@@ -103,15 +104,38 @@ class Session:
             return None
         calls = tuple(ToolCall(f"call_{i}", tool, {"id": i}) for i in findings)
         results = tuple(ToolResult(f"call_{i}", text) for i, text in findings.items())
+        return self._put_instead(calls, results, tuple(findings))
+
+    def shorten(self, results: Sequence[ToolResult]) -> Cut | None:
+        """Replace the open run of searches by the same calls with `results`, one for each call of
+        `span()` in order. For the end of a turn: what was done stays visible, its text goes.
+        """
+        # New IDs: some servers use the same ones in every message, and here they share one.
+        at = len(self._ledger)
+        done = [
+            (replace(call, id=f"call_{at}_{n}"), replace(result, call_id=f"call_{at}_{n}"))
+            for n, ((call, _), result) in enumerate(zip(self.span(), results, strict=True))
+        ]
+        if not done:
+            return None
+        return self._put_instead(tuple(c for c, _ in done), tuple(r for _, r in done), ())
+
+    def _put_instead(
+        self,
+        calls: tuple[ToolCall, ...],
+        results: tuple[ToolResult, ...],
+        findings: tuple[str, ...],
+    ) -> Cut | None:
         pair = (Message("agent", calls=calls), Message("tools", results=results))
         saved = self.span_tokens() - sum(map(message_tokens, pair))
         if saved <= 0:
             return None
-        removed = len(self.view) - self._mark
-        self._write({"type": "cut", "to": self._mark, "findings": list(findings)})
+        mark = len(self.view) if self._mark is None else self._mark
+        removed = len(self.view) - mark
+        self._write({"type": "cut", "to": mark, "findings": list(findings)})
         for message in pair:
             self.add(message)
-        return Cut(removed, saved, tuple(findings))
+        return Cut(removed, saved, findings)
 
     def close(self) -> None:
         if self._file is not None:
@@ -162,8 +186,13 @@ class Session:
 
 
 def _pairs(messages: Sequence[Message]) -> list[tuple[ToolCall, ToolResult]]:
-    results = {r.call_id: r for m in messages for r in m.results}
-    return [(c, results[c.id]) for m in messages for c in m.calls if c.id in results]
+    return [
+        (call, result)
+        for asked, answered in pairwise(messages)
+        for call in asked.calls
+        for result in answered.results
+        if result.call_id == call.id
+    ]
 
 
 def _same(call: ToolCall) -> str:

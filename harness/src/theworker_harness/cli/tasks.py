@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .context import load_engines, open_home
-from .output import OK, USAGE, CliError, clean, one_line, print_json, say, style, table
+from .output import NEEDS_YOU, OK, USAGE, CliError, clean, one_line, print_json, say, style, table
 from .parse import Commands, add
 
 if TYPE_CHECKING:
@@ -125,19 +125,36 @@ def register(commands: Commands) -> None:
     wake.add_argument("id")
     wake.add_argument("--detach", action="store_true", help="leave it to the next tick")
 
+    accept = command(
+        "accept",
+        "Accept changes to a task's protected files.",
+        "worker accept 3f9a",
+        "accept",
+    )
+    accept.add_argument("id")
+    accept.add_argument("--yes", action="store_true", help="do not ask; accept what is listed")
+
     limits = command(
         "limits",
-        "Raise the limits of a task that stopped at one.",
-        "worker limits 3f9a --max-usd 5",
+        "Raise or remove the limits of a task.",
+        "worker limits 3f9a --max-usd none",
         "limits",
     )
     limits.add_argument("id")
-    limits.add_argument("--max-usd", type=float)
-    limits.add_argument("--max-tokens", type=int)
+    limits.add_argument("--max-usd", type=_or_none(float), default=argparse.SUPPRESS)
+    limits.add_argument("--max-tokens", type=_or_none(int), default=argparse.SUPPRESS)
     limits.add_argument("--max-attempts", type=int)
 
     coming = command("next", "The coming wake-ups, in time order.", "worker next", "upcoming")
     coming.add_argument("--json", action="store_true")
+
+
+def _or_none(number: Any) -> Any:
+    def read(text: str) -> Any:
+        return None if text.lower() == "none" else number(text)
+
+    read.__name__ = "number or 'none'"
+    return read
 
 
 # --- Finding a task by the start of its id --------------------------------------------------------
@@ -337,6 +354,8 @@ def do(args: argparse.Namespace) -> int:
         home = open_home(args)
         engines = load_engines(home)
         _check_engine(engines, args.engine)
+        if args.max_usd is not None:
+            _check_money_limit(home, engines, args.engine)
         start, rule, tz = _schedule(args)
         contract = build_contract(args, workspace)
         limits = None
@@ -384,18 +403,62 @@ def _check_engine(engines: dict[str, Any], wanted: str) -> None:
         raise CliError(f"The engine '{wanted}' cannot run: {found.detail}")
 
 
+def _would_work(home: Home, engines: dict[str, Any], wanted: str) -> str | None:
+    """The engine that will work. With auto, the one that would be picked now."""
+    from ..core import reward
+
+    if wanted != "auto":
+        return wanted
+    ready = [name for name, e in engines.items() if e.probe().available]
+    return reward.choose(home, "general", ready).engine if ready else None
+
+
+def _check_can_count(home: Home, task: Task, changes: dict[str, object]) -> None:
+    from . import rights
+
+    wanted = [n for n in ("max_tokens", "max_microusd") if changes.get(n) is not None]
+    engine = load_engines(home).get(task.engine) if wanted else None
+    if engine is None:
+        return
+    if stuck := rights.cannot_measure(engine) & set(wanted):
+        option = "--max-tokens" if "max_tokens" in stuck else "--max-usd"
+        raise CliError(
+            f"The engine '{task.engine}' does not report what {option} counts, so the task would "
+            f"stop again. Use `{option} none` instead.",
+            USAGE,
+        )
+
+
+def _check_money_limit(home: Home, engines: dict[str, Any], wanted: str) -> None:
+    from . import rights
+
+    name = _would_work(home, engines, wanted)
+    if name is None or "max_microusd" not in rights.cannot_measure(engines[name]):
+        return
+    others = [
+        n
+        for n, e in engines.items()
+        if e.probe().available and "max_microusd" not in rights.cannot_measure(e)
+    ]
+    instead = f", or choose with --engine one that does ({', '.join(others)})" if others else ""
+    raise CliError(
+        f"The engine '{name}' does not report what a run costs, so --max-usd cannot be kept. "
+        f"Leave out --max-usd{instead}.",
+        USAGE,
+    )
+
+
 def say_rights(
     home: Home, engines: dict[str, Any], wanted: str, access: Any, contract: Contract | None
 ) -> None:
     """What the engine that will work can do. With auto, the one that would be picked now."""
-    from ..core import reward
     from . import rights
 
     if wanted == "auto":
-        ready = [name for name, e in engines.items() if e.probe().available]
-        if not ready:
+        picked = _would_work(home, engines, wanted)
+        if picked is None:
             return
-        wanted = reward.choose(home, "general", ready).engine
+        wanted = picked
         say(f"  engine: {wanted} (auto)")
     said, *warning = rights.describe(wanted, engines[wanted], access, contract)
     say(f"  {said}")
@@ -489,9 +552,10 @@ def show(args: argparse.Namespace) -> int:
             if run.cost_microusd is not None:
                 cost = f"${run.cost_microusd / 1_000_000:.4f}"
             tokens = run.usage.input_tokens + run.usage.output_tokens
+            used = f"{tokens} tokens" if tokens else "tokens unknown"
             say(
                 f"run       {render.clock(run.started_at)}  {run.engine} {run.status}, "
-                f"{tokens} tokens, {cost}"
+                f"{used}, {cost}"
             )
         render.report(home, task, full=True)
         return OK
@@ -574,8 +638,10 @@ def why(args: argparse.Namespace) -> int:
                         c.arm,
                         str(c.passed),
                         str(c.failed),
-                        str(c.tokens),
-                        f"${c.known_cost_microusd / 1_000_000:.4f}",
+                        str(c.tokens) if c.tokens else "unknown",
+                        "unknown"
+                        if c.unknown_cost_runs and not c.known_cost_microusd
+                        else f"${c.known_cost_microusd / 1_000_000:.4f}",
                         str(c.unknown_cost_runs),
                     ]
                     for c in choice.counts
@@ -687,6 +753,37 @@ def cancel(args: argparse.Namespace) -> int:
     return _guarded(work)
 
 
+def accept(args: argparse.Namespace) -> int:
+    def work() -> int:
+        from ..core import tasks
+
+        home, task = _find(args)
+        contract, changed = tasks.protected_changes(task)
+        if not changed:
+            say("No protected file differs from what was recorded, so there is nothing to accept.")
+            return OK
+        say("Protected files that differ from what was recorded (contents as short hashes):")
+        for name, before, now in changed:
+            word = "added" if before is None else "removed" if now is None else "changed"
+            hashes = " -> ".join(h.removeprefix("sha256:")[:12] for h in (before, now) if h)
+            say(f"  {word:8} {clean(name)}  {hashes}")
+        if not args.yes:
+            if not sys.stdin.isatty():
+                raise CliError(
+                    "Nothing was accepted. Read the files, then run this in a terminal, "
+                    "or add --yes.",
+                    USAGE,
+                )
+            if input("Accept these files as they are now? [y/N] ").strip().lower() != "y":
+                say("Nothing was accepted.")
+                return NEEDS_YOU
+        tasks.accept_protected(home, home.owner, task.id, contract)
+        say("Accepted. The checks run against these files now.")
+        return run_now(home, task.id, load_engines(home))
+
+    return _guarded(work)
+
+
 def limits(args: argparse.Namespace) -> int:
     def work() -> int:
         from ..core import tasks
@@ -694,12 +791,14 @@ def limits(args: argparse.Namespace) -> int:
 
         home, task = _find(args)
         changes: dict[str, object] = {}
-        if args.max_usd is not None:
-            changes["max_microusd"] = round(args.max_usd * 1_000_000)
-        if args.max_tokens is not None:
+        if hasattr(args, "max_usd"):
+            usd = args.max_usd
+            changes["max_microusd"] = None if usd is None else round(usd * 1_000_000)
+        if hasattr(args, "max_tokens"):
             changes["max_tokens"] = args.max_tokens
         if args.max_attempts is not None:
             changes["max_attempts"] = args.max_attempts
+        _check_can_count(home, task, changes)
         if not changes:
             raise CliError("Name a limit: --max-usd, --max-tokens or --max-attempts.", USAGE)
         tasks.raise_limits(home, home.owner, task.id, **changes)

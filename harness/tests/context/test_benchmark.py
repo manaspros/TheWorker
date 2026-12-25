@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
-from bench import round2
+from bench import round2, round3
 from bench.compare import choose, load
 from bench.corpus import ABSENT, Stage, build
 from bench.run import (
@@ -100,10 +102,11 @@ def test_the_purse_refuses_what_could_pass_the_cap(tmp_path: Path) -> None:
 
 def test_the_default_is_what_the_newest_recorded_round_supports() -> None:
     default = inspect.signature(NativeEngine).parameters["search"].default
-    assert round2.judge(load(round2.ROWS)).default == default == "keep"
+    assert round3.judge(load(round3.ROWS)).default == default == "keep"
 
 
-def test_round_one_still_reads_as_published() -> None:
+def test_the_older_rounds_still_read_as_published() -> None:
+    assert round2.judge(load(round2.ROWS)).default == "keep"
     recorded = load(HERE / "results" / "live.jsonl")
     assert choose(recorded) == "cut"
     right = {arm: sum(r.correct for r in recorded if r.arm == arm) for arm in ARMS}
@@ -187,3 +190,68 @@ def test_round_two_asks_for_the_page_size_plainly(tmp_path: Path) -> None:
     assert "How large is a page" in str(old)
     assert "large is a page" not in str(new)
     assert "What page size is configured for" in str(new)
+
+
+@pytest.mark.parametrize(
+    ("short", "long", "dependent", "default"),
+    [
+        ((117, 9.0), (94, 0.99), (94, 0.99), "after"),  # at the edge of every condition
+        ((116, 0.5), (96, 0.50), (96, 0.50), "keep"),  # too many short answers lost
+        ((120, 0.5), (93, 0.50), (96, 0.50), "keep"),  # too many long answers lost
+        ((120, 0.5), (96, 0.50), (93, 0.50), "keep"),  # too many dependent answers lost
+        ((120, 0.5), (96, 1.00), (96, 0.50), "keep"),  # long sessions no cheaper
+        ((120, 0.5), (96, 0.50), (96, 1.00), "keep"),  # dependent sessions no cheaper
+    ],
+)
+def test_the_rule_of_round_three(
+    short: tuple[int, float], long: tuple[int, float], dependent: tuple[int, float], default: str
+) -> None:
+    given: list[Row] = []
+    for task, seeds, asked, (right, cost) in (
+        ("one-setting", 6, 120, short),
+        ("long-session", 8, 96, long),
+        ("long-dependent", 8, 96, dependent),
+    ):
+        given += rows(task, "keep", seeds, asked, asked, 1.0)
+        given += rows(task, "after", seeds, right, asked, cost)
+    assert round3.judge(given).default == default
+    few = [r for r in given if r.task != "long-dependent" or r.repeat < 5]
+    assert round3.judge(few).default == "keep"  # five sessions are too few to decide
+
+
+def test_the_dependent_questions_are_answered_by_the_files(tmp_path: Path) -> None:
+    for seed in range(20):
+        old, new = tmp_path / f"old{seed}", tmp_path / f"new{seed}"
+        before, (*same, task) = build(old, seed), build(new, seed, dependent=True)
+        assert same == before
+        for path in old.rglob("*.*"):
+            assert path.read_bytes() == (new / path.relative_to(old)).read_bytes()
+        assert task.name == round3.DEPENDENT
+        assert len(task.stages) == 12
+        for stage in task.stages:
+            if stage.path:
+                text = (new / stage.path).read_text("utf-8")
+                assert text.count(stage.quote) >= 1, stage
+        # The chain is what the settings say: each service reads what the one before it writes.
+        names = [task.stages[n].answer for n in (0, 3, 7)]
+        settings = [(new / "services" / n / "config.py").read_text("utf-8") for n in names]
+        for writes, reads in pairwise(settings):
+            queue = re.findall(r'PUBLISH_TO = "(.+)"', writes)[0]
+            assert f'CONSUME_FROM = "{queue}"' in reads
+        waits = [int(re.findall(r"PARTNER_DEADLINE = (\d+)", s)[0]) for s in settings]
+        assert task.stages[10].answer == names[waits.index(max(waits))]
+        tries = int(re.findall(r"MAX_TRIES = (\d+)", settings[0])[0])
+        batch = int(re.findall(r"CONSUME_BATCH = (\d+)", settings[2])[0])
+        assert task.stages[11].answer == str(tries * batch)
+
+
+async def test_what_after_saves_is_counted_from_the_ledger(tmp_path: Path) -> None:
+    """Both arms play the same calls here, so the count must be the whole difference."""
+    done, _ = await round3.play_all(
+        scripted, None, tmp_path, lambda _: None, [1], [round3.DEPENDENT]
+    )
+    found = round2.effects(tmp_path)["1", "after", round3.DEPENDENT]
+    spent = {a: sum(r.input_tokens for r in done if r.arm == a) for a in round3.ARMS}
+    assert found.cuts == sum(r.cuts for r in done) > 0
+    assert found.avoided == spent["keep"] - spent["after"] > 0
+    assert all(r.correct for r in done)

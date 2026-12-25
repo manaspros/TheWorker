@@ -76,6 +76,7 @@ worker next                  # coming wake-ups
 worker why 3f9a              # which engine, and the counts behind the choice
 worker wake 3f9a             # continue now
 worker cancel 3f9a           # stop for good
+worker accept 3f9a           # take changed protected files as the right ones
 ```
 
 When a task asks you something it shows the command to reply with:
@@ -250,6 +251,7 @@ To put a skill where Claude Code or Codex reads it:
 worker skills place review-a-diff --for claude          # this project: .claude/skills
 worker skills place review-a-diff --for codex --user    # your user folder: .agents/skills
 worker skills unplace review-a-diff --for codex --user
+# without --for, the one of claude and codex that can run here is used
 ```
 
 The list shows how many tasks passed and failed with each skill on this computer. A skill becomes
@@ -332,15 +334,13 @@ A run is stopped after 30 minutes.
 ```powershell
 worker do "research this" --file-check notes.md --max-usd 1 --write
 worker limits 3f9a --max-attempts 20     # also --max-tokens, --max-usd
+worker limits 3f9a --max-usd none        # remove a money or token limit
 ```
 
-A money limit works only when the engine reports cost. Codex and command engines do not, so a task
-with `--max-usd` stops after its first run and says the cost is unknown. A command engine reports no
-tokens either, so a token limit does not work for it. There is no command that removes a limit: cancel
-the task and create it again without one.
-
-In `worker show` and `worker why`, a run of unknown cost shows `0 tokens` and `cost unknown`, and the
-"known cost" total counts it as nothing.
+A money limit works only when the engine reports cost. Codex and command engines do not, so
+`worker do --max-usd` refuses them. A command engine reports no tokens either, so a token limit
+cannot be kept with it. A task that stops for one of these reasons names the command that removes the
+limit. `worker show` and `worker why` say `unknown` for what an engine did not report.
 
 An engine that may run commands has your own rights. It could run `worker approve` for its own request.
 Approvals guard against mistakes by a well-behaved engine, not against a hostile one with a shell.
@@ -371,8 +371,8 @@ login with them.
 | `Nothing on this computer is running ticks` | Keep `worker up` open, or run `worker autostart on`. |
 | A check fails with `not installed or not on PATH` | The check runs without a shell. Use a program on PATH or a full path. |
 | `python -m pytest` says `No module named pytest` | The `python` on your PATH is not your project's. Activate its environment first, or give the full path in `--check`. |
-| `Protected files were changed` | Restore them and `worker wake`. If the change is intended, create the task again. |
-| `cost of ... is unknown, so the money limit cannot be kept` | Cancel, and create the task without `--max-usd`. |
+| `Protected files were changed` | If the change is intended, `worker accept ID`: it lists the files and asks for a yes. Otherwise restore them and `worker wake ID`. |
+| `cost of ... is unknown, so the money limit cannot be kept` | `worker limits ID --max-usd none` |
 | The web page says to open the link from your terminal | Use the newest link printed by `worker up`. |
 | `Port ... is in use` | Start with `--port` and another number. |
 | A task still waits after `worker answer` | `worker wake ID`, or have `worker up` running. |

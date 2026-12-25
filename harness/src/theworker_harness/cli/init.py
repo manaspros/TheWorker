@@ -53,6 +53,23 @@ key_env = "ANTHROPIC_API_KEY"
 }
 
 
+_HOW_TO_ADD = """To run real tasks, add an engine. Install and sign in to Claude Code or Codex, set
+SARVAM_API_KEY or ANTHROPIC_API_KEY, or add a command of your own to
+{config}:
+
+  [engines.mytool]
+  argv = ["python", "C:/path/to/mytool.py"]
+
+The command runs in the task's folder, with your account's rights. It reads the prompt on stdin
+and prints what it did. To say more, it ends with one of these lines:
+
+  ASK: your question            the task waits for `worker answer`
+  NEXT: 2 h waiting for a build     it continues after that time (m, h or d)
+  CANNOT: the reason            the task waits for you
+
+Your checks decide whether the task is done, not the command."""
+
+
 def register(commands: Commands) -> None:
     add(
         commands,
@@ -144,4 +161,6 @@ def init(args: argparse.Namespace) -> int:
         say('  worker do "describe the goal" --check "a command that proves it" --write')
     else:
         say("  worker demo")
+        say()
+        say(_HOW_TO_ADD.format(config=home.config_file))
     return OK

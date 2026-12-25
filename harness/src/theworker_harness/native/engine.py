@@ -9,9 +9,9 @@ import re
 import threading
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib.metadata import version
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 
 from ..context import clean
 from ..context.blobs import Blobs, short
@@ -43,7 +43,7 @@ from .files import file_tools
 from .http import ModelError
 from .models import ChatModel, Reply
 
-Search = Literal["find", "cut", "both", "keep"]
+Search = Literal["find", "cut", "both", "after", "keep"]
 
 RESULT_CHARS = 18_000  # a longer result is stored, and only its two ends are sent
 _ENDS = (4_000, 2_000)
@@ -97,10 +97,17 @@ class _Run:
 class NativeEngine:
     """Runs a model with tools until it answers or meets a limit.
 
-    `search` decides how the model learns from files: "find" (a scout searches in its own
-    conversation), "cut" (the model searches, then its search is cut from the conversation),
-    "both", or "keep" (nothing is removed). "keep" is the default: in the second benchmark round
-    "cut" halved the cost of long sessions, but gave wrong answers in short ones.
+    `search` decides how the model learns from files:
+
+    - "find": a scout searches in a conversation of its own.
+    - "cut": the model searches and reports, then its search is cut from the conversation.
+    - "both": it has the tools of both.
+    - "after": as "keep" until a message of the person is answered. Then the text of a large
+      search for it is removed, without asking the model. A long run of one single message has no
+      such moment, so nothing is ever removed from it.
+    - "keep": nothing is removed. This is the default: in the benchmark "cut" and "after" sent far
+      fewer tokens in long sessions, but both gave more wrong answers (bench/README.md).
+
     `commands` allows run_command in runs that may write, and marks the engine as local.
     `files=False` leaves out every tool that touches the workspace directly. `tools` replaces
     the context tools; `extra_tools` are added to them.
@@ -115,13 +122,13 @@ class NativeEngine:
         tools: Sequence[ToolSpec] | None = None,
         *,
         extra_tools: Sequence[ToolSpec] = (),
-        search: Search = "keep",  # by the rule of bench/PROTOCOL-2.md
+        search: Search = "keep",  # by the rule of bench/PROTOCOL-3.md
         commands: bool = False,
         files: bool = True,
         max_tokens: int | None = None,
     ) -> None:
-        if search not in ("find", "cut", "both", "keep"):
-            raise ValueError(f"search must be find, cut, both or keep, not {search!r}")
+        if search not in get_args(Search):
+            raise ValueError(f"search must be find, cut, both, after or keep, not {search!r}")
         for setting, value in (("commands", commands), ("files", files)):
             # A config that says "false", in quotes, must not switch commands on.
             if not isinstance(value, bool):
@@ -275,6 +282,10 @@ class NativeEngine:
                     continue
                 stumbles = 0
                 if not message.calls:
+                    if self._search == "after" and (cut := self._shorten(run)):
+                        yield cut
+                        # Its signed thinking was made with the text that is now gone.
+                        message = replace(message, original=None)
                     session.add(message)
                     yield self._finished(run, "ok", message.text.strip())
                     return
@@ -323,7 +334,7 @@ class NativeEngine:
         if given is None:
             given = context_tools(self._home, load_scout(self._home) or model)
         tools = {tool.name: tool for tool in given}
-        if self._search in ("cut", "keep"):
+        if self._search in ("cut", "after", "keep"):
             tools.pop("find", None)
         if self._files:
             for tool in file_tools(request.access, commands=self._commands, stop=stop):
@@ -417,11 +428,40 @@ class NativeEngine:
             results[-1] = ToolResult(last.call_id, text, last.ok)
         session.add(Message("tools", results=tuple(results)), cuttable=cuttable)
 
+    def _shorten(self, run: _Run) -> Note | None:
+        """The question is answered: leave one line for each look in place of its text.
+
+        It says what was done and where the text is, and nothing about the answer. That the looks
+        were enough, or that the lines prove it, is not known here.
+        """
+        session, ctx = run.session, run.ctx
+        if session.span_tokens() < run.cut_over:
+            return None
+        removed = "Its text was removed from this conversation after the question was answered."
+        left = []
+        for call, result in session.span():
+            if len(result.text) > _BRIEF_CHARS:  # a shorter one costs no more than its line
+                blob = self._blobs.put(ctx.owner, ctx.scope, call.name, call.input, result.text)
+                where = f" or recall with id {short(blob)}" if "recall" in run.tools else ""
+                line = outcome(call.name, call.input, result.text, result.ok)
+                text = f"({line}. {removed} If it is needed: the files{where}.)"
+                result = replace(result, text=text)
+            left.append(result)
+        cut = session.shorten(left)
+        if cut is None:
+            return None
+        return Note(
+            "cut",
+            {"messages": cut.messages, "tokens_removed": cut.tokens_removed, "finding_ids": []},
+        )
+
     def _is_read(self, run: _Run, call: ToolCall) -> bool:
         tool = run.tools.get(call.name)
         return tool is None or tool.effect == "read"
 
     def _may_cut(self, run: _Run, call: ToolCall) -> bool:
+        if self._search == "after":  # it leaves no findings behind that would have to stay
+            return self._is_read(run, call)
         return call.name == "report" or (self._is_read(run, call) and call.name not in _KEPT)
 
     async def _call(self, run: _Run, call: ToolCall) -> ToolResult:
