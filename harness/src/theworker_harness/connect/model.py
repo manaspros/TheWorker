@@ -1,0 +1,208 @@
+"""What bots, connections, sign-ins and calls look like from outside. No secret is ever in here."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Literal
+
+Role = Literal["admin", "member"]
+Mode = Literal["shared", "per_person"]
+AuthKind = Literal["oauth", "key", "none"]
+Policy = Literal["allow", "ask", "off"]
+CallStatus = Literal[
+    "asked",
+    "needs_sign_in",
+    "needs_approval",
+    "ready",
+    "sent",
+    "ok",
+    "error",
+    "unknown",
+    "cancelled",
+]
+
+ACCOUNT_WORDS: Mapping[Mode, str] = {
+    "shared": "The bot's account",
+    "per_person": "Each person's own account",
+}
+
+
+class ConnectError(Exception):
+    """Its text is safe to show to a person."""
+
+
+class NotFound(ConnectError):
+    """It does not exist, or this person may not see it. The two look the same on purpose."""
+
+    def __init__(self, what: str) -> None:
+        super().__init__(f"There is no such {what}. Check the id.")
+
+
+class Refused(ConnectError):
+    """The request makes sense, but not now, not by this person, or not with these values."""
+
+
+class NeedsApp(Refused):
+    """The service lets nobody register by themselves: an admin has to make an app there first."""
+
+    def __init__(self, issuer: str, redirect_uri: str) -> None:
+        super().__init__(
+            f"{issuer} needs an app that an admin registers there. Register one with the return"
+            f" address {redirect_uri}, then give its client id and secret here."
+        )
+        self.issuer = issuer
+        self.redirect_uri = redirect_uri
+
+
+@dataclass(frozen=True)
+class Bot:
+    id: str
+    name: str
+    instructions: str
+    engine: str
+    model: str | None
+    created_by: str
+    created_at: datetime
+    enabled: bool
+    role: Role  # of the person who asked
+
+
+@dataclass(frozen=True)
+class Member:
+    person: str
+    name: str
+    role: Role
+
+
+@dataclass(frozen=True)
+class ClientApp:
+    """An app that an admin registered with the service. The secret goes straight to the vault."""
+
+    client_id: str
+    client_secret: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class Found:
+    """What a look at a server address says, before anything is stored."""
+
+    url: str
+    auth: AuthKind  # "none" when it lets anybody in; it may still refuse single calls
+    issuer: str | None  # where people will sign in: show it and have the admin confirm it
+    self_register: bool  # False: an admin must register an app there first
+    redirect_uri: str | None  # the return address to register
+    scopes: tuple[str, ...]  # what the service suggests; pin fewer if you can
+
+
+@dataclass(frozen=True)
+class Connection:
+    id: str
+    bot_id: str
+    name: str
+    url: str
+    auth: AuthKind
+    mode: Mode
+    epoch: int
+    scopes: tuple[str, ...]
+    client_id: str | None
+    issuer: str | None
+    enabled: bool
+    created_at: datetime
+    signed_in: bool  # for the asking person: the bot's account, or their own
+    account: str | None  # the service's name for that account, if it gave one
+    warnings: tuple[str, ...]  # for admins
+
+
+@dataclass(frozen=True)
+class Tool:
+    """A tool as an admin sees it. `description` and `read_only` are the server's own claims."""
+
+    tool: str
+    engine_name: str  # what the engine calls: <connection>__<tool>
+    description: str
+    schema: Mapping[str, Any]
+    pin: str
+    read_only: bool
+    policy: Policy
+
+
+@dataclass(frozen=True)
+class SignIn:
+    id: str
+    shared: bool  # the bot's account, or the person's own
+    url: str
+    account: str | None
+    scopes: tuple[str, ...]
+    made_by: str
+    made_at: datetime
+    used_by: tuple[str, ...]  # "<bot> / <connection>"
+
+
+CardKind = Literal["sign_in", "allow", "key", "approve"]
+
+
+@dataclass(frozen=True)
+class Card:
+    """Something one person must do. `id` goes into /connect/{id}.
+
+    sign_in   a browser sign-in: `signin.start`
+    allow     they are signed in already, for another bot: `signin.allow`
+    key       type a key: `signin.give_key`
+    approve   say yes or no to exactly this call: `broker.decide`
+    """
+
+    id: str
+    kind: CardKind
+    bot_id: str
+    bot: str
+    connection_id: str
+    connection: str
+    mode: Mode
+    account_words: str  # whose account, in words
+    account: str | None  # known only when signed in
+    server: str  # host of the service
+    issuer: str | None  # host where the sign-in happens
+    scopes: tuple[str, ...]
+    tool: str | None  # None: nothing waits, the person only signs in
+    arguments: str | None  # exactly what will run, as JSON text
+    hidden: bool  # part of the arguments looked like a key and is not shown
+    asked_by: str | None  # name of the person whose chat or task wants it
+    task_id: str | None
+    chat_id: str | None
+    why: str  # one plain sentence
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class Done:
+    """After a sign-in: where to send the person back to."""
+
+    connection_id: str
+    task_id: str | None
+    chat_id: str | None
+    repeated: bool  # the same callback was loaded before
+
+
+@dataclass(frozen=True)
+class CallRecord:
+    """One entry of the record of calls. Never the result."""
+
+    id: str
+    at: datetime
+    bot: str
+    connection: str
+    mode: Mode
+    actor: str
+    actor_name: str
+    account: str | None
+    tool: str
+    arguments: str
+    status: CallStatus
+    detail: str | None
+    decided_by: str | None
+    task_id: str | None
+    chat_id: str | None
+    sent_at: datetime | None
+    ended_at: datetime | None
