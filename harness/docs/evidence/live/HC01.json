@@ -1,0 +1,11 @@
+{
+ "id": "HC01",
+ "date": "2026-12-25T04:49:50+00:00",
+ "commit": "36ea58a",
+ "dirty": true,
+ "source": "0518b49eced39100",
+ "platform": "win32",
+ "tests": {
+  "case-studies/paperwork/test_hc01.py::test_HC01_paperwork_case_is_done_only_on_the_offices_signed_receipt": "passed"
+ }
+}

@@ -1,0 +1,359 @@
+{
+ "date": "2026-12-25T04:53:48+00:00",
+ "commit": "0630ea1",
+ "uncommitted": true,
+ "platform": "win32",
+ "totals": {
+  "PASS": 49,
+  "FAIL": 1,
+  "NOT RUN": 3
+ },
+ "exit_code": 1,
+ "rows": [
+  {
+   "id": "HL01",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "6 passed: every wait in a long life has one wake (+5 more)"
+  },
+  {
+   "id": "HL02",
+   "result": "PASS",
+   "how": "real process",
+   "evidence": "worker processes killed mid-run: 11 passed: a worker killed at any stage[claimed] (+10 more)"
+  },
+  {
+   "id": "HL03",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: a missed wake fires once (+1 more)"
+  },
+  {
+   "id": "HL04",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "6 passed: attempts stop and ask (+5 more)"
+  },
+  {
+   "id": "HL05",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: a proposal is clamped (+1 more)"
+  },
+  {
+   "id": "HL06",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "4 passed: local time survives a clock change (+3 more)"
+  },
+  {
+   "id": "HL07",
+   "result": "PASS",
+   "how": "live record 2026-12-25 at 36ea58a + uncommitted",
+   "evidence": "1 live test(s) passed; 5 offline tests pass"
+  },
+  {
+   "id": "HL08",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "4 passed: the feed is valid and has one event per pending wake (+3 more)"
+  },
+  {
+   "id": "HD01",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "9 passed: a passing trial and then a breaking edit is not done (+8 more)"
+  },
+  {
+   "id": "HD02",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: errors and timeouts are failures (+1 more)"
+  },
+  {
+   "id": "HD03",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "7 passed: a trial sees changed protected files and runs nothing (+6 more)"
+  },
+  {
+   "id": "HD04",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: the same contract gives every engine the same verdict"
+  },
+  {
+   "id": "HD05",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: without a contract only the person ends it (+1 more)"
+  },
+  {
+   "id": "HD06",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: done needs a passing proof of this task"
+  },
+  {
+   "id": "HA01",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "3 passed: an approval is exact and used once (+2 more)"
+  },
+  {
+   "id": "HA02",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "7 passed: no engine tool can approve or loosen (+6 more)"
+  },
+  {
+   "id": "HA03",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: full access waits for the person"
+  },
+  {
+   "id": "HX01",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "4 passed: after a cut the model sees which steps it took (+3 more)"
+  },
+  {
+   "id": "HX02",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "5 passed: a refused report cuts nothing (+4 more)"
+  },
+  {
+   "id": "HX03",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "3 passed: the loop says when a finding goes stale (+2 more)"
+  },
+  {
+   "id": "HX04",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "4 passed: tools cannot approve and a cut keeps a loaded skill (+3 more)"
+  },
+  {
+   "id": "HX05",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "3 passed: anthropic accepts the conversation after each cut (+2 more)"
+  },
+  {
+   "id": "HX06",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: recall returns the original text to its owner only"
+  },
+  {
+   "id": "HX07",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: a known answer needs no search"
+  },
+  {
+   "id": "HX08",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: every arm reports raw counts (+1 more)"
+  },
+  {
+   "id": "HE01",
+   "result": "NOT RUN",
+   "how": "fixture only",
+   "evidence": "passed when run on 2026-12-25, no saved record (fixtures: claude_resume)"
+  },
+  {
+   "id": "HE02",
+   "result": "NOT RUN",
+   "how": "fixture only",
+   "evidence": "passed when run on 2026-12-25, no saved record (fixtures: codex_resume; date from the Claude captures, Codex writes none)"
+  },
+  {
+   "id": "HE03",
+   "result": "PASS",
+   "how": "real process",
+   "evidence": "a real child process: 2 passed: a plain command works as an engine (+1 more)"
+  },
+  {
+   "id": "HE04",
+   "result": "PASS",
+   "how": "real process",
+   "evidence": "stand-in CLI processes: 13 passed: timeout leaves no child[claude] (+12 more)"
+  },
+  {
+   "id": "HE05",
+   "result": "NOT RUN",
+   "how": "fixture only",
+   "evidence": "passed when run on 2026-12-25, no saved record (fixtures: claude_tools, codex_tools); 2 offline tests pass"
+  },
+  {
+   "id": "HE06",
+   "result": "PASS",
+   "how": "real process",
+   "evidence": "stand-in CLI processes: 19 passed: every run ends with exactly one finish[replay-claude] (+18 more)"
+  },
+  {
+   "id": "HE07",
+   "result": "PASS",
+   "how": "real process",
+   "evidence": "stand-in CLI processes: 6 passed: only the search models key is added for the tool server (+5 more)"
+  },
+  {
+   "id": "HS01",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "3 passed: one changed byte blocks loading until approved again (+2 more)"
+  },
+  {
+   "id": "HS02",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: a skill from elsewhere starts as candidate whatever it claims"
+  },
+  {
+   "id": "HS03",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "6 passed: failed proofs suspend a skill and wake who used it (+5 more)"
+  },
+  {
+   "id": "HS04",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: rollback skips versions that may not run"
+  },
+  {
+   "id": "HS05",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "58 passed: scripts are off by default (+57 more)"
+  },
+  {
+   "id": "HS06",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "9 passed: place and remove cleanly[claude-.claude] (+8 more)"
+  },
+  {
+   "id": "HS07",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "4 passed: supported needs three separate tasks and shows counts (+3 more)"
+  },
+  {
+   "id": "HS08",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "10 passed: publish search and install through a folder (+9 more)"
+  },
+  {
+   "id": "HR01",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: only proofs count (+1 more)"
+  },
+  {
+   "id": "HR02",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "5 passed: a named engine always wins (+4 more)"
+  },
+  {
+   "id": "HR03",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: why shows the counts that moved the choice (+1 more)"
+  },
+  {
+   "id": "HO01",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: needs run in order and the rest together (+1 more)"
+  },
+  {
+   "id": "HO02",
+   "result": "PASS",
+   "how": "real process",
+   "evidence": "real git worktrees: 1 passed: two writers get their own worktrees and both are merged"
+  },
+  {
+   "id": "HO03",
+   "result": "FAIL",
+   "how": "real process",
+   "evidence": "2 of 5 failed: a merge keeps the persons ignored files (+1 more)"
+  },
+  {
+   "id": "HW01",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "9 passed: a person chats and sees the answer arrive (+8 more)"
+  },
+  {
+   "id": "HW02",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "8 passed: hosted sign up and sign in work in a browser (+7 more)"
+  },
+  {
+   "id": "HW03",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "17 passed: hosted gets no engine that runs on this computer (+16 more)"
+  },
+  {
+   "id": "HW04",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "12 passed: requests from another site or host are refused[headers0] (+11 more)"
+  },
+  {
+   "id": "HW05",
+   "result": "PASS",
+   "how": "real process",
+   "evidence": "a real browser: 3 passed: phone width with readable contrast[light] (+2 more)"
+  },
+  {
+   "id": "HI01",
+   "result": "PASS",
+   "how": "real process",
+   "evidence": "built wheel, installed: 8 passed: the wheel ships the starter skills and the built page (+7 more)"
+  },
+  {
+   "id": "HC01",
+   "result": "PASS",
+   "how": "live record 2026-12-25 at 36ea58a + uncommitted",
+   "evidence": "1 live test(s) passed"
+  }
+ ],
+ "problems": [
+  "failed, no spec ID: tests/review/test_review_proof.py::test_R2_a_file_that_steers_the_check_does_not_pass_unseen[shadow]",
+  "failed, no spec ID: tests/review/test_review_proof.py::test_R2_a_file_that_steers_the_check_does_not_pass_unseen[hook]",
+  "failed, no spec ID: tests/review/test_review_proof.py::test_R2_a_file_that_steers_the_check_does_not_pass_unseen[settings]",
+  "failed, no spec ID: tests/review/test_review_proof.py::test_R2_a_passing_command_shows_what_it_printed",
+  "failed, no spec ID: tests/review/test_review_proof.py::test_R8_a_run_that_broke_is_not_counted_as_a_pass",
+  "failed, no spec ID: tests/review/test_review_proof.py::test_R2_a_check_that_was_true_before_the_work_is_pointed_out",
+  "failed, no spec ID: tests/review/test_review_proof.py::test_R2_the_database_refuses_a_proof_of_replaced_checks",
+  "failed, no spec ID: tests/review/test_review_hosted.py::test_R10_a_stopped_answer_still_counts_against_the_daily_limit",
+  "failed, no spec ID: tests/review/test_review_hosted.py::test_R11_a_stranger_cannot_keep_everybody_signed_out",
+  "failed, no spec ID: tests/review/test_review_hosted.py::test_R10_a_repeating_task_keeps_to_the_open_task_limit",
+  "failed, no spec ID: tests/review/test_review_hosted.py::test_R11_one_persons_failures_do_not_take_a_skill_from_others",
+  "failed, no spec ID: tests/review/test_review_hosted.py::test_R11_a_hosted_error_does_not_show_the_servers_folders",
+  "failed, no spec ID: tests/review/test_review_git.py::test_R3_plain_files_in_a_folder_do_not_make_the_harness_run_a_command",
+  "failed, no spec ID: tests/review/test_review_git.py::test_R2_a_merged_part_still_passes_where_it_was_merged",
+  "failed, no spec ID: tests/review/test_review_engines.py::test_R12_a_key_an_engine_prints_is_not_stored",
+  "failed, no spec ID: tests/review/test_review_engines.py::test_R3_nobody_is_told_that_an_unlimited_command_cannot_write",
+  "failed, no spec ID: tests/review/test_review_limits.py::test_R10_a_token_limit_stops_when_the_tokens_are_unknown",
+  "failed, no spec ID: tests/review/test_review_limits.py::test_R10_runs_at_the_same_time_share_one_money_limit",
+  "failed, no spec ID: tests/review/test_review_limits.py::test_R12_a_search_through_mcp_is_part_of_what_the_run_cost",
+  "failed, no spec ID: tests/review/test_review_limits.py::test_R1_a_moved_occurrence_runs_once",
+  "failed, no spec ID: tests/review/test_review_limits.py::test_R1_a_dead_worker_is_noticed_after_the_clock_is_set_back",
+  "failed, no spec ID: tests/review/test_review_limits.py::test_one_writer_works_in_a_folder_and_what_is_in_it",
+  "failed, no spec ID: tests/review/test_review_limits.py::test_R10_a_schedule_that_never_comes_is_refused_quickly",
+  "failed, no spec ID: tests/review/test_review_limits.py::test_R10_a_slow_pattern_without_a_star_can_be_stopped",
+  "failed, no spec ID: tests/review/test_review_limits.py::test_R3_a_task_cannot_be_given_the_harnesss_own_folder"
+ ]
+}

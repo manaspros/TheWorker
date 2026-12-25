@@ -1,0 +1,11 @@
+{
+ "id": "HL07",
+ "date": "2026-12-25T04:49:50+00:00",
+ "commit": "36ea58a",
+ "dirty": true,
+ "source": "0518b49eced39100",
+ "platform": "win32",
+ "tests": {
+  "tests/cli/test_autostart.py::test_HL07_task_scheduler_registers_runs_and_removes_a_real_task": "passed"
+ }
+}

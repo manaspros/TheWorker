@@ -48,7 +48,7 @@ ignore = ["RUF001", "RUF002", "RUF003", "S603", "S607"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
