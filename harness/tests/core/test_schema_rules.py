@@ -66,3 +66,53 @@ def test_HD06_a_proof_of_other_checks_does_not_count(home: Home) -> None:
     with home.db.tx() as tx:
         tx.execute("UPDATE tasks SET contract = '{}', contract_hash = 'h'")
         tx.execute(done)
+
+
+def test_HB14_a_sent_call_is_never_sent_again_unless_it_was_refused(home: Home) -> None:
+    at = now()
+    with home.db.tx() as tx:
+        tx.execute(
+            "INSERT INTO bots(id,name,created_by,created_at) VALUES ('b','B','local',?)", (at,)
+        )
+        tx.execute(
+            "INSERT INTO connections(id,bot_id,name,url,auth,created_at)"
+            " VALUES ('c','b','x','https://x.example','oauth',?)",
+            (at,),
+        )
+        tx.execute(
+            "INSERT INTO chats(id,owner,title,engine,workspace,created_at,updated_at)"
+            " VALUES ('ch','local','t','native','.',?,?)",
+            (at, at),
+        )
+        tx.execute(
+            "INSERT INTO runs(id,chat_id,engine,status,started_at)"
+            " VALUES ('r','ch','native','running',?)",
+            (at,),
+        )
+        for call in ("k1", "k2"):
+            tx.execute(
+                "INSERT INTO calls(id,connection_id,epoch,mode,actor,run_id,chat_id,tool,args_hash,"
+                " args_shown,status,created_at,expires_at)"
+                " VALUES (?,'c',1,'shared','local','r','ch','t','h','{}','ready',?,?)",
+                (call, at, at),
+            )
+
+    def change(sql: str) -> None:
+        with home.db.tx() as tx:
+            tx.execute(sql)
+
+    change("UPDATE calls SET status='sent', sent_at='1'")
+    change("UPDATE calls SET status='needs_sign_in', sent_at=NULL WHERE id='k1'")
+    change("UPDATE calls SET status='ready' WHERE id='k1'")
+    change("UPDATE calls SET status='sent', sent_at='2' WHERE id='k1'")
+    change("UPDATE calls SET status='unknown', ended_at='3' WHERE id='k2'")
+    for again in (
+        "UPDATE calls SET status='ready' WHERE id='k1'",
+        "UPDATE calls SET sent_at='9' WHERE id='k1'",
+        "UPDATE calls SET args_hash='other' WHERE id='k1'",
+        "UPDATE calls SET status='ready' WHERE id='k2'",
+        "UPDATE connections SET mode='per_person'",
+    ):
+        with pytest.raises(sqlite3.IntegrityError):
+            change(again)
+    change("UPDATE connections SET mode='per_person', epoch=2")

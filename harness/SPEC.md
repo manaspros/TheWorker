@@ -46,6 +46,8 @@ about paperwork.
   Codex or any command on the server. It never takes a claude.ai or ChatGPT login.
 - **R12 Say what ran.** Every run records engine, version, model, exit status, usage. Unknown cost is
   shown as unknown, never as zero.
+- **R13 to R15 Connections**: the right account or none, tokens stay in the harness, one request is one
+  call. See `docs/CONNECTIONS.md`.
 
 ## 3. Life of a task
 
@@ -136,6 +138,23 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HW03** Hosted: command, Claude Code and Codex engines are refused.
 - **HW04** Local: requests from another site or host name are refused.
 - **HW05** Usable at phone width, by keyboard, with readable contrast.
+
+### Bots and connections (against a stand-in sign-in server and MCP server)
+- **HB01** Shared: an admin signs in once; two members' calls use that one sign-in, and the record names each actor.
+- **HB02** Per person: each person's call carries only their own token; no tool argument can choose the account.
+- **HB03** A person without a sign-in gets a card; after signing in, the stored call runs once, also when the callback loads twice or the server restarts in between.
+- **HB04** Another person's sign-in page or callback is refused, and nothing is stored.
+- **HB05** A token is sent only to its own server; private addresses are refused in hosted mode, also after a redirect.
+- **HB06** No token or client secret in the database file, logs, events, engine arguments or environment, results or page.
+- **HB07** What one person's sign-in fetched cannot be reached by another person through find, recall, chats or tasks.
+- **HB08** Changing the setting in the middle of a run: the next call is refused, the task starts fresh, waiting calls end, and the old sign-in is revoked and deleted.
+- **HB09** Per person to shared, abandoned half way: nothing has changed.
+- **HB10** A scheduled task whose sign-in was revoked waits with one wake and one notice, and uses nobody else's.
+- **HB11** Many calls on an expired token cause one refresh.
+- **HB12** Removing a person: their next call fails, their sign-ins are gone, their schedules stop with a reason.
+- **HB13** A shared write waits for an admin, a personal write for the actor, with the exact arguments; a changed tool is off.
+- **HB14** A write whose answer was lost is not sent again.
+- **HB15** The whole pop-up story works in a browser, on a phone width too, and with the CLI.
 
 ### Install and case study
 - **HI01** The built wheel installs in a clean environment, and `worker demo` runs with no key and no network.

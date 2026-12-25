@@ -15,6 +15,7 @@ CREATE TABLE tasks (
   goal TEXT NOT NULL,
   task_class TEXT NOT NULL DEFAULT 'general',
   workspace TEXT NOT NULL,
+  bot_id TEXT REFERENCES bots(id),
   engine TEXT NOT NULL DEFAULT 'auto',
   model TEXT,
   access TEXT NOT NULL DEFAULT 'read_only' CHECK (access IN ('read_only','workspace_write','full')),
@@ -23,7 +24,7 @@ CREATE TABLE tasks (
   limits TEXT NOT NULL,                     -- types.Limits
   status TEXT NOT NULL CHECK (status IN
     ('running','waiting_wake','waiting_on','done','failed','cancelled','expired')),
-  waiting_kind TEXT CHECK (waiting_kind IN ('person','approval','budget','event','subtasks')),
+  waiting_kind TEXT CHECK (waiting_kind IN ('person','approval','budget','event','subtasks','connection')),
   waiting_on TEXT,
   next_wake_id TEXT REFERENCES wakes(id) DEFERRABLE INITIALLY DEFERRED,
   proof_id TEXT REFERENCES proofs(id) DEFERRABLE INITIALLY DEFERRED,
@@ -111,6 +112,7 @@ CREATE TABLE approvals (
 CREATE TABLE chats (
   id TEXT PRIMARY KEY,
   owner TEXT NOT NULL REFERENCES people(id),
+  bot_id TEXT REFERENCES bots(id),
   title TEXT NOT NULL,
   engine TEXT NOT NULL,
   model TEXT,
@@ -219,6 +221,115 @@ CREATE TABLE rewards (
   at TEXT NOT NULL,
   PRIMARY KEY (proof_id, arm_kind, arm)
 ) STRICT;
+
+-- Bots and connections (docs/CONNECTIONS.md).
+CREATE TABLE bots (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  instructions TEXT NOT NULL DEFAULT '',
+  engine TEXT NOT NULL DEFAULT 'auto',
+  model TEXT,
+  created_by TEXT NOT NULL REFERENCES people(id),
+  created_at TEXT NOT NULL,
+  disabled_at TEXT
+) STRICT;
+CREATE TABLE bot_members (
+  bot_id TEXT NOT NULL REFERENCES bots(id),
+  person TEXT NOT NULL REFERENCES people(id),
+  role TEXT NOT NULL CHECK (role IN ('admin','member')),
+  PRIMARY KEY (bot_id, person)
+) STRICT;
+CREATE TABLE connections (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id),
+  name TEXT NOT NULL,                       -- [a-z0-9-], part of the tool names
+  url TEXT NOT NULL,
+  auth TEXT NOT NULL CHECK (auth IN ('oauth','key','none')),
+  mode TEXT NOT NULL DEFAULT 'shared' CHECK (mode IN ('shared','per_person')),
+  epoch INTEGER NOT NULL DEFAULT 1,
+  scopes TEXT NOT NULL DEFAULT '[]',
+  client_id TEXT,                           -- a registered app; its secret is in secrets
+  status TEXT NOT NULL DEFAULT 'on' CHECK (status IN ('on','off','removed')),
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX connection_names ON connections(bot_id, name) WHERE status <> 'removed';
+CREATE TRIGGER connection_epoch BEFORE UPDATE ON connections
+WHEN (NEW.mode <> OLD.mode OR NEW.url <> OLD.url OR NEW.auth <> OLD.auth OR NEW.scopes <> OLD.scopes
+  OR NEW.client_id IS NOT OLD.client_id) AND NEW.epoch <= OLD.epoch
+BEGIN SELECT RAISE(ABORT, 'R13: changing a connection must raise its epoch'); END;
+CREATE TABLE connection_tools (
+  connection_id TEXT NOT NULL REFERENCES connections(id),
+  tool TEXT NOT NULL,
+  description TEXT NOT NULL,
+  schema TEXT NOT NULL,
+  pin TEXT NOT NULL,                        -- hash of name, description and schema
+  read_only INTEGER NOT NULL CHECK (read_only IN (0,1)), -- the server's claim
+  policy TEXT NOT NULL CHECK (policy IN ('allow','ask','off')),
+  PRIMARY KEY (connection_id, tool)
+) STRICT;
+CREATE TABLE secrets (                      -- encrypted; the key is not in the database
+  id TEXT PRIMARY KEY,
+  key_id TEXT NOT NULL,
+  nonce BLOB NOT NULL,
+  data BLOB NOT NULL,
+  expires_at TEXT
+) STRICT;
+CREATE TABLE sign_ins (
+  id TEXT PRIMARY KEY,
+  principal TEXT NOT NULL,                  -- person:<id> or bot:<id>
+  url TEXT NOT NULL,
+  client_id TEXT NOT NULL DEFAULT '',
+  account TEXT,                             -- the vendor's name for it, to show
+  scopes TEXT NOT NULL,
+  made_by TEXT NOT NULL REFERENCES people(id),
+  made_at TEXT NOT NULL,
+  ended_at TEXT,
+  ended_why TEXT
+) STRICT;
+CREATE UNIQUE INDEX one_sign_in ON sign_ins(principal, url, client_id) WHERE ended_at IS NULL;
+CREATE TABLE grants (                       -- which connection may use which sign-in
+  connection_id TEXT NOT NULL REFERENCES connections(id),
+  sign_in_id TEXT NOT NULL REFERENCES sign_ins(id),
+  epoch INTEGER NOT NULL,
+  granted_at TEXT NOT NULL,
+  PRIMARY KEY (connection_id, sign_in_id)
+) STRICT;
+CREATE TABLE calls (                        -- every use of a connection, and its record
+  id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL REFERENCES connections(id),
+  epoch INTEGER NOT NULL,
+  mode TEXT NOT NULL,
+  actor TEXT NOT NULL REFERENCES people(id),
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  task_id TEXT REFERENCES tasks(id),
+  chat_id TEXT REFERENCES chats(id),
+  tool TEXT NOT NULL,
+  args_secret TEXT,                         -- in secrets, until the call has ended
+  args_hash TEXT NOT NULL,
+  args_shown TEXT NOT NULL,                 -- cleaned, for cards and the record
+  status TEXT NOT NULL CHECK (status IN
+    ('asked','needs_sign_in','needs_approval','ready','sent','ok','error','unknown','cancelled')),
+  sign_in_id TEXT REFERENCES sign_ins(id),
+  decided_by TEXT REFERENCES people(id),
+  decided_at TEXT,
+  detail TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  sent_at TEXT,
+  ended_at TEXT,
+  CHECK ((task_id IS NULL) <> (chat_id IS NULL))
+) STRICT;
+CREATE INDEX calls_open ON calls(status) WHERE ended_at IS NULL;
+-- R15: a call is sent once, as it was shown, and an ended call stays ended.
+CREATE TRIGGER call_once BEFORE UPDATE ON calls
+WHEN OLD.ended_at IS NOT NULL
+  -- A call the server refused for lack of a sign-in never ran: it goes back with sent_at cleared.
+  OR (OLD.sent_at IS NOT NULL AND NOT (NEW.status = 'needs_sign_in' AND NEW.sent_at IS NULL)
+    AND (NEW.status IN ('asked','needs_sign_in','needs_approval','ready')
+      OR NEW.sent_at IS NOT OLD.sent_at))
+  OR NEW.args_hash <> OLD.args_hash OR NEW.tool <> OLD.tool OR NEW.actor <> OLD.actor
+  OR NEW.connection_id <> OLD.connection_id OR NEW.epoch <> OLD.epoch
+BEGIN SELECT RAISE(ABORT, 'R15: this call cannot be changed or sent again'); END;
 
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 
