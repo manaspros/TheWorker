@@ -4,6 +4,7 @@ import { useState, type SyntheticEvent } from "react";
 import { get, post, type Calendar, type Me, type ScheduleEntry, type ScheduleRow } from "./api";
 import { CalendarLink } from "./Pages";
 import { count } from "./format";
+import { JobChange } from "./JobChange";
 import { go, useLoad, useSend } from "./hooks";
 import { Proposal, scheduleAsks } from "./ProofPanel";
 import { splitCommand, TaskForm } from "./TaskForm";
@@ -280,7 +281,15 @@ function Schedule({
           </button>
         </div>
       )}
-      {open === "edit" && <Edit row={row} hosted={hosted} onDone={() => { setOpen(""); onChanged(); }} />}
+      {open === "edit" && (
+        <>
+          {row.job && !hosted && (
+            <JobChange key={JSON.stringify(row.job)} row={{ ...row, job: row.job }} onDone={() => { setOpen(""); onChanged(); }} />
+          )}
+          <h3>When it runs</h3>
+          <Edit row={row} hosted={hosted} onDone={() => { setOpen(""); onChanged(); }} />
+        </>
+      )}
       {open === "history" && <History id={row.id} job={row.kind === "job"} version={version} />}
     </section>
   );

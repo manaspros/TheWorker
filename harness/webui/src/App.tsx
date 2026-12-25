@@ -7,10 +7,9 @@ import { ChatView, TaskView } from "./Conversation";
 import { Drawer } from "./Drawer";
 import { go, useLoad, useMedia, useMinute, useRoute } from "./hooks";
 import { Login } from "./Login";
-import { looseCards, useAsked } from "./needs";
 import { CalendarPage, EnginesPage, SettingsPage, SkillsPage } from "./Pages";
 import { SchedulesPage } from "./Schedules";
-import { Sidebar } from "./Sidebar";
+import { looseCards, Sidebar } from "./Sidebar";
 import { SignInsPage } from "./SignIns";
 import { CallbackPage, ConnectPage } from "./SignPages";
 
@@ -27,13 +26,13 @@ function useSize() {
 
 function useTheme() {
   // Dark until the person chooses. Only a choice is stored.
-  const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "dark");
+  const [theme, setTheme] = useState(() => localStorage.getItem("theme.choice") ?? "dark");
   const systemDark = useMedia("(prefers-color-scheme: dark)");
   useEffect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
   }, [theme, systemDark]);
   const choose = useCallback((chosen: string) => {
-    localStorage.setItem("theme", chosen);
+    localStorage.setItem("theme.choice", chosen);
     setTheme(chosen);
   }, []);
   return [theme, choose] as const;
@@ -201,7 +200,7 @@ function Shell({
   const overview = useLoad("overview", () => get<Overview>("/api/overview"), stream.version);
   if (seq === null && overview.data) setSeq(overview.data.seq);
 
-  const [, section, id] = route.split("/");
+  const [, section, id, part] = route.split("/");
   const taskId = section === "task" ? (id ?? null) : null;
   const task = useLoad(
     `task:${taskId ?? ""}`,
@@ -209,7 +208,7 @@ function Shell({
     stream.version,
   );
 
-  const tasks = useAsked(overview.data?.tasks ?? [], stream.live);
+  const tasks = overview.data?.tasks ?? [];
   const [asked, setAsked] = useState<string | null>(null);
   const { cards, reload: reloadCards } = useCards(stream.version, asked);
   const [news, setNews] = useState<{ text: string; stays?: boolean } | null>(null);
@@ -249,7 +248,7 @@ function Shell({
 
   const sidebar = (
     <Sidebar
-      overview={overview.data && { ...overview.data, tasks }}
+      overview={overview.data}
       route={route}
       error={overview.error}
       cards={cards}
@@ -316,7 +315,7 @@ function Shell({
         ) : section === "bots" ? (
           <BotsPage version={stream.version} />
         ) : section === "bot" && id ? (
-          <BotPage key={id} id={id} version={stream.version} onSignIn={openCard} />
+          <BotPage key={id} id={id} part={part ?? ""} version={stream.version} onSignIn={openCard} />
         ) : section === "people" && me.server_admin ? (
           <PeoplePage />
         ) : section === "settings" ? (

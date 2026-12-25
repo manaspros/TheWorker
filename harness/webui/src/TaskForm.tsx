@@ -17,7 +17,7 @@ const KINDS: Record<Kind, string> = {
   command: "A command succeeds",
   file: "A file exists",
   http: "An address answers 200",
-  receipt: "A signed receipt is valid",
+  receipt: "Another system signs that it happened",
 };
 
 const TARGET: Record<Kind, string> = {
@@ -25,7 +25,7 @@ const TARGET: Record<Kind, string> = {
   command: "Command",
   file: "File in the folder",
   http: "Address",
-  receipt: "Receipt file in the folder",
+  receipt: "The signed file, in the folder",
 };
 
 /** Splits a command line into arguments without a shell. Quotes keep spaces together. */
@@ -49,6 +49,52 @@ const REPEATS = {
   weekly: ["Every week", "FREQ=WEEKLY"],
   words: ["Other, in words", null],
 } as const;
+
+export const envNames = (text: string) => text.split(/[\s,]+/).filter(Boolean);
+
+/** A value typed beside a name would be stored with the job, so it is not sent at all. */
+export const envProblem = (text: string) =>
+  text.includes("=") ? "Write names only, such as REPORT_TOKEN. Do not type the values here." : null;
+
+export const TELL = { failure: "When it fails", change: "When the result changes", always: "After each run" } as const;
+export const IF_IT_FAILS = { tell: "Tell me", agent: "Let an agent look into it" } as const;
+
+export function JobChoices<T extends string, F extends string>({
+  tell,
+  onTell,
+  onFail,
+  onOnFail,
+}: {
+  tell: T;
+  onTell: (tell: T) => void;
+  onFail: F;
+  onOnFail: (onFail: F) => void;
+}) {
+  return (
+    <div className="inline">
+      <label>
+        Tell me
+        <select value={tell} onChange={(e) => { onTell(e.target.value as T); }}>
+          {Object.entries(TELL).map(([value, words]) => (
+            <option key={value} value={value}>
+              {words}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        If it fails
+        <select value={onFail} onChange={(e) => { onOnFail(e.target.value as F); }}>
+          {Object.entries(IF_IT_FAILS).map(([value, words]) => (
+            <option key={value} value={value}>
+              {words}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
 
 export function TaskForm({
   hosted,
@@ -100,6 +146,11 @@ export function TaskForm({
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
+    const problem = job ? envProblem(env) : null;
+    if (problem) {
+      setError(problem);
+      return;
+    }
     setBusy(true);
     setError(null);
     const rule = REPEATS[repeat][1];
@@ -110,7 +161,7 @@ export function TaskForm({
       ...(job
         ? {
             run: commands.split("\n").map((c) => c.trim()).filter(Boolean),
-            env: env.split(/[\s,]+/).filter(Boolean),
+            env: envNames(env),
             tell,
             if_it_fails: onFail,
           }
@@ -164,26 +215,10 @@ export function TaskForm({
             Each one runs by itself in the folder, so shell signs such as | do not work. It is done when all of them finish without an error. No AI is used.
           </p>
           <label>
-            Variables to pass, by name only (optional)
+            Variables it may see, names only (optional)
             <input className="mono" value={env} onChange={(e) => { setEnv(e.target.value); }} placeholder="REPORT_TOKEN" />
           </label>
-          <div className="inline">
-            <label>
-              Tell me
-              <select value={tell} onChange={(e) => { setTell(e.target.value); }}>
-                <option value="failure">When it fails</option>
-                <option value="change">When the result changes</option>
-                <option value="always">After each run</option>
-              </select>
-            </label>
-            <label>
-              If it fails
-              <select value={onFail} onChange={(e) => { setOnFail(e.target.value); }}>
-                <option value="tell">Tell me</option>
-                <option value="agent">Let an agent look into it</option>
-              </select>
-            </label>
-          </div>
+          <JobChoices tell={tell} onTell={setTell} onFail={onFail} onOnFail={setOnFail} />
         </fieldset>
       )}
 
@@ -220,9 +255,15 @@ export function TaskForm({
             )}
             {c.kind === "receipt" && (
               <label>
-                Signer's public key
+                The other system’s public key
                 <input className="mono" value={c.extra} onChange={(e) => { change(c.key, { extra: e.target.value }); }} required />
               </label>
+            )}
+            {c.kind === "receipt" && (
+              <p className="muted">
+                The exact name of this is a signed receipt: a file that the other system signs with its own key, so
+                that nobody else can make it.
+              </p>
             )}
             {checks.length > 1 && (
               <button type="button" className="quiet" onClick={() => { setChecks(checks.filter((x) => x.key !== c.key)); }}>

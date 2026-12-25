@@ -236,8 +236,11 @@ def test_HB15_a_bot_and_its_connection_are_set_up_on_the_page(
     page.get_by_label("Name").fill("Release bot")
     page.get_by_label("Instructions").fill("Keep the release notes.")
     page.get_by_role("button", name="Create the bot").click()
-    expect(page.get_by_role("heading", name="Release bot")).to_be_visible()
+    expect(page.get_by_role("heading", name="Release bot", exact=True)).to_be_visible()
+    parts = page.get_by_role("navigation", name="Parts of this bot")
+    parts.get_by_role("link", name="People").click()
     expect(page.get_by_text("there is one person")).to_be_visible()
+    parts.get_by_role("link", name="Services").click()
 
     form = page.get_by_role("form", name="Add a connection")
     form.get_by_label("Short name").fill("notes")

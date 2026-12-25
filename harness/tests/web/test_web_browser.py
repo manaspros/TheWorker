@@ -128,7 +128,7 @@ def _open(
     # The page is dark until a person chooses. These tests choose to follow the system, so that
     # `scheme` says which theme is looked at.
     context.add_init_script(
-        "localStorage.getItem('theme') || localStorage.setItem('theme', 'system')"
+        "localStorage.getItem('theme.choice') || localStorage.setItem('theme.choice', 'system')"
     )
     page = context.new_page()
     page.on("pageerror", lambda e: problems.append(str(e)))
@@ -469,7 +469,7 @@ def test_HW01_a_cut_shows_what_was_kept_and_skills_can_be_managed(
         page.get_by_role("button", name="Approve tidy-notes").click()
         expect(page.get_by_text("Approved.", exact=False)).to_be_visible()
         page.get_by_role("button", name="Suspend tidy-notes").click()
-        expect(page.get_by_text("suspended", exact=True)).to_be_visible()
+        expect(page.get_by_text("Paused", exact=True)).to_be_visible()
     assert problems == []
 
 

@@ -504,7 +504,7 @@ function Composer({
               <label>
                 Engine
                 <select value={engine} onChange={(e) => { setEngine(e.target.value); }}>
-                  <option value="auto">auto</option>
+                  <option value="auto">Choose for me</option>
                   {engines.data?.map((e) => (
                     <option key={e.name} value={e.name} disabled={!e.available}>
                       {e.name}
@@ -665,7 +665,7 @@ export function ChatView({
         {chat && (
           <p className="muted">
             {chat.bot && <BotLink bot={chat.bot} />}
-            {chat.engine}
+            {chat.engine === "auto" ? "Engine chosen for you" : chat.engine}
             {chat.workspace ? <> in <code>{chat.workspace}</code></> : ""}
           </p>
         )}
@@ -765,11 +765,9 @@ const statusWords = (a: Approval) => {
   return a.status === "expired" || a.expired ? "Expired" : "Needs you";
 };
 
-const open = (task: TaskDetail) => task.approvals.some((a) => a.status === "asked" && !a.expired);
-
 /** What the task is doing. A request that is open comes before the wait the server has on record. */
 function headline(task: TaskDetail): string {
-  if (task.group === "done" || !open(task)) return state(task);
+  if (task.needs !== "approval") return state(task);
   return task.status === "running" ? "Working now, and waiting for your approval" : "Waiting for your approval";
 }
 

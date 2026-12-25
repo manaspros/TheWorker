@@ -1,10 +1,18 @@
+/* global localStorage, matchMedia, document */
 // Runs before the page is painted, so that a dark page never flashes white and a light one never
 // flashes black. It is a file because the content security policy allows no inline script.
 (function () {
   var theme = "dark";
   var large = false;
   try {
-    theme = localStorage.getItem("theme") || theme;
+    var chosen = localStorage.getItem("theme.choice");
+    if (chosen === null) {
+      // An earlier page stored "system" with nobody choosing it, so only a chosen colour is taken.
+      var old = localStorage.getItem("theme");
+      if (old === "light" || old === "dark") localStorage.setItem("theme.choice", (chosen = old));
+      localStorage.removeItem("theme");
+    }
+    theme = chosen || theme;
     large = localStorage.getItem("size") === "large";
   } catch {
     // A browser that keeps nothing gets the usual look.

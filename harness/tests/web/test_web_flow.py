@@ -13,9 +13,18 @@ from typing import Any
 import icalendar
 from fastapi.testclient import TestClient
 
-from theworker_harness.core import approvals, tick
+from theworker_harness.core import approvals, tasks, tick
 from theworker_harness.home import Home
-from theworker_harness.types import Engine, EngineEvent, Finished, RunRequest, Started
+from theworker_harness.types import (
+    Contract,
+    Engine,
+    EngineEvent,
+    Finished,
+    PersonCheck,
+    RunRequest,
+    Started,
+)
+from theworker_harness.web import auth, views
 
 from .conftest import CHANGE, PORT, FakeEngine, make_local, wait_for
 
@@ -195,3 +204,55 @@ def test_HW01_the_proof_shows_a_passing_checks_output_and_steering_files(
     assert steering["status"] == "needs_person"
     assert "conftest.py" in steering["detail"]
     assert (detail["checks_passed"], detail["checks_total"]) == (1, 1)
+
+
+def test_HW02_a_row_says_at_once_that_an_open_request_needs_its_own_person(
+    home: Home, workspace: Path
+) -> None:
+    def make(owner: str, goal: str) -> str:
+        return tasks.create(
+            home,
+            owner,
+            goal,
+            workspace,
+            engine="fake",
+            contract=Contract(checks=[PersonCheck()]),
+            start_at=datetime.now(UTC) + timedelta(days=1),
+        )
+
+    def row(owner: str, task: str) -> tuple[str, str | None]:
+        found = next(r for r in views.task_rows(home, owner) if r["id"] == task)
+        return found["group"], found["needs"]
+
+    ada, bo = (
+        auth.signup(home, auth.create_invite(home), name, f"{name}-password")
+        for name in ("ada", "bo")
+    )
+    mine, theirs, quiet = make(ada, "Mine"), make(bo, "Theirs"), make(ada, "Quiet")
+    asked = approvals.ask(home, mine, "send_report", {"to": "office@example.com"})
+    approvals.ask(home, theirs, "send_report", {"to": "office@example.com"})
+
+    assert {r["id"] for r in views.task_rows(home, ada)} == {mine, quiet}
+    assert row(ada, mine) == ("needs_you", "approval")
+    assert row(ada, quiet) == ("waiting", None)
+    assert row(bo, theirs) == ("needs_you", "approval")
+    # Also while the run that asked is still going.
+    held = home.db.read().execute("SELECT next_wake_id FROM tasks WHERE id = ?", (mine,)).fetchone()
+    with home.db.tx() as tx:
+        tx.execute(
+            "UPDATE tasks SET status = 'running', next_wake_id = NULL, lease_owner = 'w',"
+            " lease_until = '2999-01-01T00:00:00Z' WHERE id = ?",
+            (mine,),
+        )
+    assert row(ada, mine) == ("needs_you", "approval")
+    with home.db.tx() as tx:
+        back = (
+            "UPDATE tasks SET status = 'waiting_wake', next_wake_id = ?, lease_owner = NULL,"
+            " lease_until = NULL WHERE id = ?"
+        )
+        tx.execute(back, (held["next_wake_id"], mine))
+
+    approvals.decide(home, ada, asked, False)
+    assert row(ada, mine) == ("waiting", None)
+    approvals.ask(home, quiet, "late", {}, expires_in_s=-1)
+    assert row(ada, quiet) == ("waiting", None)

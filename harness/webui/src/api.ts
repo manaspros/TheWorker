@@ -13,6 +13,8 @@ export interface TaskRow {
   status: string;
   group: Group;
   waiting_kind: string | null;
+  /** What the person is needed for, or null when they are not. */
+  needs: "approval" | "person" | "budget" | "connection" | null;
   waiting_on: string | null;
   wake: Wake | null;
   checks_passed: number;
@@ -172,6 +174,20 @@ export interface ScheduleRow {
   awaiting: string | null;
   folder: string | null;
   requests: ScheduleRequest[];
+  /** What a job runs. Variables by name: their values are not stored. */
+  job: JobView | null;
+}
+export interface JobView {
+  commands: string[];
+  env: string[];
+  tell: "always" | "change" | "failure";
+  if_it_fails: "tell" | "agent";
+  timeout_s: number;
+}
+export interface JobPreview extends JobView {
+  scripts: { name: string; text: string; changed: boolean }[];
+  /** Sent back with the yes, which counts only for what was shown. */
+  seen: string;
 }
 export interface Preview {
   when: string;
@@ -381,7 +397,9 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   }
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-    const detail = typeof body?.detail === "string" ? body.detail : `Request failed (${response.status}).`;
+    const said = typeof body?.detail === "string" ? body.detail : `Request failed (${response.status}).`;
+    // "Id" is a word for programs. What a person can use is that the thing may be gone.
+    const detail = said.replace(/(There is no such [^.]+\.) Check the id\./, "$1 It may have been removed.");
     if (response.status === 401 && path !== "/api/login") window.dispatchEvent(new Event("signed-out"));
     throw new ApiError(detail, response.status);
   }

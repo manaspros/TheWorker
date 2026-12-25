@@ -1,3 +1,4 @@
+import { when } from "./time";
 import type { StoredEvent } from "./api";
 
 export interface Tool {
@@ -117,7 +118,11 @@ export function timeline(events: StoredEvent[]): { items: Item[]; streaming: str
       failure = -1;
       if (data.status !== "ok" && data.status !== "cancelled" && !(run_id && kept.has(run_id))) {
         failure = items.length;
-        items.push({ kind: "notice", seq, at, text: text(data.error) || "The run did not finish.", bad: true });
+        const why = text(data.error) || "The run did not finish.";
+        // A time that has passed is not the next one.
+        const next = text(data.retry_at);
+        const then = Date.parse(next) > Date.now() ? ` It can be tried again ${when(next)}.` : "";
+        items.push({ kind: "notice", seq, at, text: why + then, bad: true });
       }
     } else if (type === "note" || type === "finding") {
       const inner = (type === "note" ? data.data : data) as Record<string, unknown>;

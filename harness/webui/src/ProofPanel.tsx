@@ -231,7 +231,9 @@ export function ProofPanel({ task, hosted, onDone }: { task: TaskDetail; hosted:
           {task.checks.map((c, i) => (
             <li key={i} data-status={c.status ?? "none"}>
               <div className="check-head">
-                <span>{c.label}</span>
+                <span title={c.kind === "receipt" ? "Exact name: signed receipt" : undefined}>
+                  {c.kind === "receipt" ? "The other system signed for it" : c.label}
+                </span>
                 <span className="result">{c.status ? RESULT[c.status] : "Not run"}</span>
               </div>
               {c.target && <code>{c.target}</code>}

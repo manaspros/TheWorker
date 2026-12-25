@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import type { Card, Group, Overview, TaskRow } from "./api";
 import { cardTitle } from "./Connect";
-import { cardNeeds, looseCards, taskNeeds } from "./needs";
 import { next, state } from "./format";
 import { brief, isDue } from "./time";
 
@@ -14,6 +13,22 @@ const GROUPS: [Section, string][] = [
   ["done", "Done"],
   ["closed", "Closed"],
 ];
+
+const CARD = { sign_in: "Sign in", allow: "Allow", key: "Give key", approve: "Approve" } as const;
+const NEEDS = { approval: "Approve", person: "Answer", budget: "Raise limit", connection: "Sign in" } as const;
+
+/** What a task needs: the request that waits for the person on a card, or what the server says. */
+function taskNeeds(task: TaskRow, cards: Card[]): string {
+  const card = cards.find((c) => c.task_id === task.id);
+  if (card) return CARD[card.kind];
+  return task.needs ? NEEDS[task.needs] : "Look";
+}
+
+/** The cards with no row of their own: a task that is already listed is one thing to do, not two. */
+export function looseCards(tasks: TaskRow[], cards: Card[]): Card[] {
+  const listed = new Set(tasks.filter((t) => t.group === "needs_you").map((t) => t.id));
+  return cards.filter((c) => !c.task_id || !listed.has(c.task_id));
+}
 
 /** The server counts every ended task as done. Only a proven one is shown as done. */
 function section(task: TaskRow): Section {
@@ -135,7 +150,7 @@ export function Sidebar({
                       >
                         <span className="row-title">{cardTitle(c)}</span>
                         <span className="row-meta">
-                          {cardNeeds(c)}
+                          {CARD[c.kind]}
                           <span className="sr-only">, {from}</span>
                         </span>
                       </button>

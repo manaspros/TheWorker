@@ -84,9 +84,9 @@ _TASKS = (
     " LEFT JOIN bot_members m ON m.bot_id = k.bot_id AND m.person = c.actor"
     " WHERE c.task_id = t.id AND c.ended_at IS NULL"
     " AND (c.mode = 'per_person' OR m.role = 'admin')) AS call_is_mine,"
-    " EXISTS (SELECT 1 FROM approvals a WHERE a.task_id = t.id AND a.action = 'schedule_change'"
+    " EXISTS (SELECT 1 FROM approvals a WHERE a.task_id = t.id"
     " AND a.status = 'asked' AND a.expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))"
-    " AS change_asked"
+    " AS asked"
     " FROM tasks t LEFT JOIN wakes w ON w.id = t.next_wake_id"
     " WHERE t.owner = ?"
 )
@@ -115,11 +115,18 @@ def _task_row(conn: sqlite3.Connection, row: sqlite3.Row) -> Row:
     elif kind == "connection" and row["call_is_mine"]:
         kind = "person"
     group = group_of(row["status"], kind)
+    # An open request needs the person at once, also while the run that made it is still going.
+    needs = None
+    if group != "done" and row["asked"]:
+        group, needs = "needs_you", "approval"
+    elif group == "needs_you":
+        needs = "connection" if row["waiting_kind"] == "connection" else kind
     return {
         "id": row["id"],
         "title": row["title"],
         "status": row["status"],
-        "group": "needs_you" if row["change_asked"] else group,
+        "group": group,
+        "needs": needs,
         "paused": paused,
         "waiting_kind": row["waiting_kind"],
         "waiting_on": row["waiting_on"],

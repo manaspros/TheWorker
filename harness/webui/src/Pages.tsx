@@ -96,7 +96,7 @@ export function EnginesPage({ version }: { version: number }) {
     <div className="page">
       <h1>Engines</h1>
       <p>
-        Engines are the AI programs that do the work. With “auto”, TheWorker uses the usual one until the results
+        Engines are the AI programs that do the work. With “Choose for me”, TheWorker uses the usual one until the results
         below show that another does better on that kind of task.
       </p>
       <State loaded={loaded} what="engines" />
@@ -151,6 +151,16 @@ export function EnginesPage({ version }: { version: number }) {
   );
 }
 
+/** The exact state is under "Which copy this is". */
+export const SKILL_STATE: Record<string, string> = {
+  draft: "New",
+  candidate: "Not proven yet",
+  supported: "Proven",
+  suspended: "Paused",
+  revoked: "Withdrawn",
+  expired: "Out of date",
+};
+
 const finding = (f: Skill["findings"][number]) =>
   `${f.severity}: ${f.message} (${f.path}${f.line ? ` line ${f.line}` : ""})`;
 
@@ -181,7 +191,7 @@ export function SkillsPage({ version }: { version: number }) {
             <h2>
               {s.name} <span className="muted">{s.version}</span>{" "}
               <span className={s.status === "supported" ? "tag pass" : s.status === "suspended" || s.status === "revoked" ? "tag fail" : "tag"}>
-                {s.status}
+                {SKILL_STATE[s.status] ?? s.status}
               </span>
             </h2>
             <p>{s.description}</p>
@@ -192,7 +202,7 @@ export function SkillsPage({ version }: { version: number }) {
             <details>
               <summary>Which copy this is</summary>
               <p className="muted">
-                <code>{s.digest.slice(0, 19)}</code>
+                State: {s.status}. <code>{s.digest.slice(0, 19)}</code>
                 {s.origin ? ` from ${s.origin}` : ""}
               </p>
             </details>

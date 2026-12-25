@@ -1900,3 +1900,30 @@ input[role="switch"]:checked::before {
     appearance: auto;
   }
 }
+
+/* The parts of a bot, and the change of a job under its schedule. */
+.parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--g4);
+  margin-bottom: var(--g4);
+}
+.parts a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ctl);
+  color: var(--soft);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+.parts a[aria-current] {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+.job-change {
+  margin-block: var(--g4);
+}
+.job-change pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

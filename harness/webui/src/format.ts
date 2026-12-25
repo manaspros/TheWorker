@@ -26,6 +26,7 @@ const WAITING_ON: Record<string, string> = {
   budget: "Limit reached, waiting for you",
   event: "Waiting for an event",
   subtasks: "Waiting for its subtasks",
+  engine: "Waiting for the AI service to answer again",
   connection: "Waiting for a sign-in or an approval",
 };
 
@@ -41,6 +42,6 @@ export function state(task: TaskRow): string {
 export function next(task: TaskRow): string | null {
   // A schedule that is paused or only proposed does not come back by itself.
   if (!task.wake || task.paused || (task.wake.rule && task.waiting_kind === "approval")) return null;
-  const verb = task.waiting_kind ? "checks back" : task.wake.kind === "start" ? "starts" : "continues";
+  const verb = task.waiting_kind === "engine" ? "tries again" : task.waiting_kind ? "checks back" : task.wake.kind === "start" ? "starts" : "continues";
   return isDue(task.wake.due_at) ? `${verb} now` : `${verb} ${when(task.wake.due_at)}`;
 }

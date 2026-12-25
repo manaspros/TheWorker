@@ -67,7 +67,7 @@ def test_the_page_starts_black_and_a_choice_is_kept(
     page.goto(server.url)
     expect(page.get_by_role("main")).to_be_visible()
     assert page.evaluate(_PAINT) == BLACK
-    assert page.evaluate("localStorage.getItem('theme')") is None
+    assert page.evaluate("localStorage.getItem('theme.choice')") is None
 
     # The theme is there before the app is, so nothing flashes white while it loads.
     page.route("**/assets/index-*.js", lambda route: route.abort())
@@ -93,6 +93,45 @@ def test_the_page_starts_black_and_a_choice_is_kept(
     page.emulate_media(color_scheme="dark")
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
     context.close()
+
+
+@pytest.mark.parametrize(
+    ("stored", "painted", "kept"),
+    [
+        # What the earlier page wrote by itself, on a computer set to light: not a choice.
+        ({"theme": "system"}, "dark", None),
+        ({"theme": "light"}, "light", "light"),
+        ({"theme": "dark"}, "dark", "dark"),
+        ({}, "dark", None),
+        # A choice made since is never overruled by what was there before.
+        ({"theme": "dark", "theme.choice": "system"}, "light", "system"),
+        ({"theme": "system", "theme.choice": "light"}, "light", "light"),
+    ],
+)
+def test_only_a_theme_that_somebody_chose_is_taken_over(
+    browser: Browser,  # noqa: F811
+    server: Running,
+    problems: list[str],  # noqa: F811
+    stored: dict[str, str],
+    painted: str,
+    kept: str | None,
+) -> None:
+    context = browser.new_context(color_scheme="light", reduced_motion="reduce")
+    writes = "".join(f"localStorage.setItem('{k}', '{v}');" for k, v in stored.items())
+    # Once only: a later load finds what the page itself left.
+    context.add_init_script(f"if (!sessionStorage.getItem('set')) {{ {writes} }}")
+    context.add_init_script("sessionStorage.setItem('set', '1')")
+    page = context.new_page()
+    page.on("pageerror", lambda e: problems.append(str(e)))
+    page.goto(server.url)
+    expect(page.get_by_role("main")).to_be_visible()
+    for _ in range(2):
+        expect(page.locator("html")).to_have_attribute("data-theme", painted)
+        assert page.evaluate("localStorage.getItem('theme.choice')") == kept
+        page.reload()
+        expect(page.get_by_role("main")).to_be_visible()
+    context.close()
+    assert problems == []
 
 
 @pytest.mark.parametrize("width", [1280, 390])
@@ -232,7 +271,7 @@ def test_sign_in_and_people_fit_and_can_be_read_on_a_server(
         for name in ("adele", "miro"):
             auth.signup(home, auth.create_invite(home), name, f"{name}-password")
         context = browser.new_context(color_scheme="dark" if scheme == "dark" else "light")
-        context.add_init_script("localStorage.setItem('theme', 'system')")
+        context.add_init_script("localStorage.setItem('theme.choice', 'system')")
         page = context.new_page()
         page.on("pageerror", lambda e: problems.append(str(e)))
         for width, height in ((1280, 800), (390, 780)):

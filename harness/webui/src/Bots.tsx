@@ -14,6 +14,7 @@ import {
   type Mode,
   type Policy,
   type Preset,
+  type Skill,
 } from "./api";
 import { Modal, NO_NAME } from "./Connect";
 import { Listing, useDesk, type Sheet } from "./Desk";
@@ -46,11 +47,11 @@ function EngineSelect({ value, onChange }: { value: string; onChange: (engine: s
   const names = engines.data?.map((e) => e.name) ?? [];
   return (
     <label>
-      Engine
+      Agent that does the thinking
       <select value={value} onChange={(e) => { onChange(e.target.value); }}>
         {["auto", ...names, ...(value === "auto" || names.includes(value) ? [] : [value])].map((n) => (
           <option key={n} value={n}>
-            {n}
+            {n === "auto" ? "Choose for me" : n}
           </option>
         ))}
       </select>
@@ -120,8 +121,11 @@ export function BotPage({
   id,
   version,
   onSignIn,
+  part,
 }: {
   id: string;
+  /** Which of the four parts, from the address. */
+  part: string;
   version: number;
   /** Opens the card with this id. */
   onSignIn: (card: string) => void;
@@ -134,7 +138,7 @@ export function BotPage({
     status: accountState(c),
     body: data && <ConnectionCard connection={c} data={data} onChanged={loaded.reload} onSignIn={onSignIn} />,
   }));
-  const { front, show, desk, beside } = useDesk(sheets, "The connection you opened", sheets[0]?.key, "Back to the list");
+  const { front, show, desk, beside } = useDesk(sheets, "The service you opened", sheets[0]?.key, "Back to the list");
   if (!data)
     return (
       <div className="page">
@@ -151,6 +155,7 @@ export function BotPage({
       </div>
     );
   const admin = data.bot.role === "admin";
+  const shown = PARTS.find(([key]) => key === part)?.[0] ?? "services";
   return (
     <Listing
       title={
@@ -160,45 +165,92 @@ export function BotPage({
         </>
       }
       note={admin ? "You are an admin" : "You are a member"}
-      desk={desk}
-      beside={beside}
+      desk={shown === "services" ? desk : null}
+      beside={shown === "services" && beside}
     >
       <p>
         <a href="#/bots">All bots</a>
       </p>
-      {admin ? (
-        <About key={data.bot.id} bot={data.bot} onChanged={loaded.reload} />
-      ) : (
-        <p className="instructions">{data.bot.instructions || "This bot has no instructions."}</p>
-      )}
-      <section aria-label="Connections">
-        <h2>Connections</h2>
-        {data.connections.length === 0 && (
-          <p className="muted">
-            Nothing is connected. {admin ? "Add a service below to give this bot tools." : "An admin can add one."}
+      <nav className="parts" aria-label="Parts of this bot">
+        {PARTS.map(([key, label]) => (
+          <a key={key} href={`#/bot/${id}${key === "services" ? "" : `/${key}`}`} aria-current={shown === key ? "page" : undefined}>
+            {label}
+          </a>
+        ))}
+      </nav>
+      {shown === "services" && (
+        <section aria-label="Services">
+          <h2>{data.bot.name} can use</h2>
+          {data.connections.length === 0 && (
+            <p className="muted">
+              No service yet. {admin ? "Add one below to give this bot tools." : "An admin can add one."}
+            </p>
+          )}
+          <ul className="items">
+            {data.connections.map((c) => (
+              <li key={c.id}>
+                <button type="button" className="item" aria-current={front === c.id || undefined} onClick={() => { show(c.id); }}>
+                  <b>{c.name}</b>
+                  <span>{accountState(c)}</span>
+                  <span>{c.auth === "none" ? "No sign-in" : c.mode === "shared" ? "The bot's account" : "Each person's own account"}</span>
+                  <span>
+                    {c.tools.length} {c.tools.length === 1 ? "tool" : "tools"}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {admin && <AddConnection botId={id} presets={data.presets} onChanged={loaded.reload} />}
+          <p>
+            <a href="#/signins">Record of calls and sign-ins</a>
           </p>
-        )}
-        <ul className="items">
-          {data.connections.map((c) => (
-            <li key={c.id}>
-              <button type="button" className="item" aria-current={front === c.id || undefined} onClick={() => { show(c.id); }}>
-                <b>{c.name}</b>
-                <span>{accountState(c)}</span>
-                <span>{c.auth === "none" ? "No sign-in" : c.mode === "shared" ? "The bot's account" : "Each person's own account"}</span>
-                <span>
-                  {c.tools.length} {c.tools.length === 1 ? "tool" : "tools"}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        {admin && <AddConnection botId={id} presets={data.presets} onChanged={loaded.reload} />}
-      </section>
-      <Members data={data} onChanged={loaded.reload} />
-      <p>
-        <a href="#/signins">Record of calls and sign-ins</a>
-      </p>
+        </section>
+      )}
+      {shown === "skills" && <BotSkills version={version} />}
+      {shown === "how" &&
+        (admin ? (
+          <About key={data.bot.id} bot={data.bot} onChanged={loaded.reload} />
+        ) : (
+          <section aria-label="How it works">
+            <h2>What it should know and do</h2>
+            <p className="instructions">{data.bot.instructions || "This bot has no instructions."}</p>
+          </section>
+        ))}
+      {shown === "people" && <Members data={data} onChanged={loaded.reload} />}
     </Listing>
+  );
+}
+
+const PARTS = [
+  ["services", "Services"],
+  ["skills", "Skills"],
+  ["how", "How it works"],
+  ["people", "People"],
+] as const;
+
+/** Skills are approved for the whole installation, so every bot here has the same ones. */
+function BotSkills({ version }: { version: number }) {
+  const loaded = useLoad("bot-skills", () => get<{ skills: Skill[] }>("/api/skills"), version);
+  const used = loaded.data?.skills.filter((s) => s.approved && s.active) ?? [];
+  return (
+    <section aria-label="Skills">
+      <p>A skill is a written guide that the bot follows for one kind of work.</p>
+      <Problem text={loaded.error} />
+      {!loaded.data && !loaded.error && <p className="muted">Loading the skills…</p>}
+      {loaded.data && used.length === 0 && <p className="muted">No skill is in use yet.</p>}
+      <ul className="records">
+        {used.map((s) => (
+          <li key={s.digest}>
+            <h2>{s.name}</h2>
+            <p className="muted">{s.description}</p>
+          </li>
+        ))}
+      </ul>
+      {used.length > 0 && <p className="muted">These are used by every bot here.</p>}
+      <p>
+        <a href="#/skills">Look at all skills and approve them</a>
+      </p>
+    </section>
   );
 }
 
@@ -213,8 +265,7 @@ function About({ bot, onChanged }: { bot: Bot; onChanged: () => void }) {
   const { send, busy, error } = useSend(onChanged);
   const change = (body: Record<string, unknown>) => send(() => post(`/api/bots/${bot.id}`, body));
   return (
-    <details>
-      <summary>Name, instructions and engine</summary>
+    <section aria-label="How it works">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -226,7 +277,7 @@ function About({ bot, onChanged }: { bot: Bot; onChanged: () => void }) {
           <input value={name} maxLength={60} onChange={(e) => { setName(e.target.value); setSaved(false); }} />
         </label>
         <label>
-          Instructions
+          What it should know and do
           <textarea rows={4} value={instructions} onChange={(e) => { setInstructions(e.target.value); setSaved(false); }} />
         </label>
         <EngineSelect value={engine} onChange={(v) => { setEngine(v); setSaved(false); }} />
@@ -241,7 +292,7 @@ function About({ bot, onChanged }: { bot: Bot; onChanged: () => void }) {
           <span role="status">{saved ? "Saved." : ""}</span>
         </div>
       </form>
-    </details>
+    </section>
   );
 }
 
