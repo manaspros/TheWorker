@@ -1,4 +1,6 @@
-"""The lists for the three first tasks, and the checks of their answers. Code does both, never a model.
+"""The lists for the three first tasks, and the checks of their answers.
+
+Code does both, never a model.
 
     examples.py list  KIND FOLDER [SOURCE]    writes FOLDER/work/list.txt, and prints the same list
     examples.py check KIND FOLDER [SOURCE]    ends with 0 only if the answer holds; says why if not
@@ -69,15 +71,23 @@ def downloads(source):
             count, total, last = measure(path)
         except OSError:
             continue
-        items.append({"name": path.name, "folder": path.is_dir(), "files": count, "bytes": total, "at": last})
+        items.append(
+            {"name": path.name, "folder": path.is_dir(), "files": count, "bytes": total, "at": last}
+        )
     return sorted(items, key=lambda i: (-i["bytes"], i["name"]))
 
 
 def downloads_text(items):
-    lines = [f"{total(items)} in Downloads. The largest first: number, size, date of the last change, name."]
+    lines = [
+        f"{total(items)} in Downloads. "
+        "The largest first: number, size, date of the last change, name."
+    ]
     for number, i in enumerate(items[:MOST_ROWS], 1):
         inside = f" (a folder with {files(i['files'])})" if i["folder"] else ""
-        lines.append(f"{number}. {size(i['bytes'])}, {date.fromtimestamp(i['at'])}, {plain(i['name'])}{inside}")
+        lines.append(
+            f"{number}. {size(i['bytes'])}, {date.fromtimestamp(i['at'])}, "
+            f"{plain(i['name'])}{inside}"
+        )
     if rest := items[MOST_ROWS:]:
         lines.append(f"And {total(rest)} in smaller entries.")
     return lines
@@ -91,11 +101,16 @@ def check_downloads(before, now, answer):
     after = {i["name"]: i for i in now}
     gone = [i["name"] for i in before if after.get(i["name"]) != i]
     if gone:
-        raise Wrong(f"{len(gone)} of the listed entries changed while the task ran. The first is {plain(gone[0])}.")
+        raise Wrong(
+            f"{len(gone)} of the listed entries changed while the task ran. "
+            f"The first is {plain(gone[0])}."
+        )
     rows, taken = [], []
     for group in answer["groups"]:
         numbers = group["items"]
-        if not numbers or not all(type(n) is int and 1 <= n <= min(len(before), MOST_ROWS) for n in numbers):
+        if not numbers or not all(
+            type(n) is int and 1 <= n <= min(len(before), MOST_ROWS) for n in numbers
+        ):
             raise Wrong(f"The group {group['name']!r} names a number that is not in the list.")
         taken += numbers
         rows.append([text(group["name"]), total([before[n - 1] for n in numbers])])
@@ -104,7 +119,10 @@ def check_downloads(before, now, answer):
     facts = [["Before", total(before)], ["After", total(now)]]
     if rows:
         facts.append(["The groups", total([before[n - 1] for n in taken])])
-    said = "The app listed the files before and after, by itself. It also added up the sizes in the answer."
+    said = (
+        "The app listed the files before and after, by itself. "
+        "It also added up the sizes in the answer."
+    )
     if len(now) > len(before):
         said += " What is new came in while the task ran."
     return {"proof": "Nothing was changed", "rows": rows, "facts": facts, "how": said}
@@ -115,7 +133,10 @@ def check_downloads(before, now, answer):
 
 def starts(source):
     if source:  # a folder that stands for this computer in a test
-        return sorted(({"name": p.stem, "from": "test"} for p in Path(source).iterdir()), key=lambda i: i["name"])
+        return sorted(
+            ({"name": p.stem, "from": "test"} for p in Path(source).iterdir()),
+            key=lambda i: i["name"],
+        )
     found = set()
     if sys.platform == "win32":
         import winreg
@@ -129,15 +150,27 @@ def starts(source):
             try:
                 with winreg.OpenKey(root, run, 0, winreg.KEY_READ | view) as key:
                     # Only the name. The command beside it can hold a key.
-                    found |= {(winreg.EnumValue(key, n)[0], whose) for n in range(winreg.QueryInfoKey(key)[1])}
+                    found |= {
+                        (winreg.EnumValue(key, n)[0], whose)
+                        for n in range(winreg.QueryInfoKey(key)[1])
+                    }
             except OSError:
                 continue
         menu = r"Microsoft\Windows\Start Menu\Programs\Startup"
-        places = [(Path(os.environ.get("APPDATA", "")) / menu, "for you"), (Path(os.environ.get("PROGRAMDATA", "")) / menu, "for everyone")]
+        places = [
+            (Path(os.environ.get("APPDATA", "")) / menu, "for you"),
+            (Path(os.environ.get("PROGRAMDATA", "")) / menu, "for everyone"),
+        ]
     elif sys.platform == "darwin":
-        places = [(Path.home() / "Library/LaunchAgents", "for you"), (Path("/Library/LaunchAgents"), "for everyone")]
+        places = [
+            (Path.home() / "Library/LaunchAgents", "for you"),
+            (Path("/Library/LaunchAgents"), "for everyone"),
+        ]
     else:
-        places = [(Path.home() / ".config/autostart", "for you"), (Path("/etc/xdg/autostart"), "for everyone")]
+        places = [
+            (Path.home() / ".config/autostart", "for you"),
+            (Path("/etc/xdg/autostart"), "for everyone"),
+        ]
     for place, whose in places:
         if place.is_absolute() and place.is_dir():
             found |= {(p.stem, whose) for p in place.iterdir() if p.name != "desktop.ini"}
@@ -161,10 +194,25 @@ def check_starts(before, now, answer):
     if sorted(said) != list(range(1, len(before) + 1)) or len(answer["apps"]) != len(before):
         raise Wrong(f"The answer has to explain each of the {len(before)} numbers exactly once.")
     order = sorted(said.values(), key=lambda a: (a["needed"] is not False, a["item"]))
-    rows = [[f"{plain(before[a['item'] - 1]['name'])}{'' if a['needed'] else ': you could do without'}", text(a["what"])] for a in order]
-    facts = [["Before", apps(len(before))], ["After", apps(len(now))], ["Explained", f"{len(said)} of {len(before)}"]]
-    return {"proof": "Nothing was changed", "rows": rows, "facts": facts,
-            "how": "The app made the list before and after, by itself, and compared the two."}
+    rows = [
+        [
+            f"{plain(before[a['item'] - 1]['name'])}"
+            f"{'' if a['needed'] else ': you could do without'}",
+            text(a["what"]),
+        ]
+        for a in order
+    ]
+    facts = [
+        ["Before", apps(len(before))],
+        ["After", apps(len(now))],
+        ["Explained", f"{len(said)} of {len(before)}"],
+    ]
+    return {
+        "proof": "Nothing was changed",
+        "rows": rows,
+        "facts": facts,
+        "how": "The app made the list before and after, by itself, and compared the two.",
+    }
 
 
 # --- Dinners --------------------------------------------------------------------------------------
@@ -181,11 +229,18 @@ def check_dinners(_before, _now, answer):
     if longest > 30:
         raise Wrong(f"One dinner takes {longest} minutes, and 30 is the most.")
     rows = [[text(d["name"]), f"{d['minutes']} minutes"] for d in dinners]
-    facts = [["In the dinners", f"{len(needs)} things"], ["On the list", f"{len(needs)} of {len(needs)}"],
-             ["Longest dinner", f"{longest} minutes, as the answer says"]]
-    return {"proof": "The list has everything", "rows": rows, "facts": facts,
-            "after": "To buy: " + ", ".join(text(b) for b in answer["to_buy"]) + ".",
-            "how": "The app compared the list with the three dinners, one thing at a time."}
+    facts = [
+        ["In the dinners", f"{len(needs)} things"],
+        ["On the list", f"{len(needs)} of {len(needs)}"],
+        ["Longest dinner", f"{longest} minutes, as the answer says"],
+    ]
+    return {
+        "proof": "The list has everything",
+        "rows": rows,
+        "facts": facts,
+        "after": "To buy: " + ", ".join(text(b) for b in answer["to_buy"]) + ".",
+        "how": "The app compared the list with the three dinners, one thing at a time.",
+    }
 
 
 # --------------------------------------------------------------------------------------------------
@@ -228,11 +283,18 @@ def main(what, kind, folder, source=""):
         try:
             answer = json.loads((work / "answer.json").read_text("utf-8-sig"))
             proof = holds(before, make(source), answer)
-            proof |= {"ok": True, "intro": text(answer["intro"]), "outro": str(answer.get("outro") or "")[:1000]}
+            proof |= {
+                "ok": True,
+                "intro": text(answer["intro"]),
+                "outro": str(answer.get("outro") or "")[:1000],
+            }
         except FileNotFoundError:
             raise Wrong("There is no file answer.json.") from None
         except (KeyError, TypeError, ValueError, AttributeError) as error:
-            raise Wrong(f"answer.json does not have the form that was asked for ({type(error).__name__}: {error}).") from None
+            raise Wrong(
+                "answer.json does not have the form that was asked for "
+                f"({type(error).__name__}: {error})."
+            ) from None
     except Wrong as problem:
         write(folder / "proof.json", {"ok": False, "why": str(problem), "at": time.time()})
         print(problem)
