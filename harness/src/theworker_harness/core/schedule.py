@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from datetime import time as time_of_day
@@ -264,11 +265,18 @@ def _instant(local: datetime, where: ZoneInfo) -> datetime:
 
 
 def propose(
-    home: Home, task_id: str, at: datetime, reason: str, *, run_id: str | None = None
+    home: Home,
+    task_id: str,
+    at: datetime,
+    reason: str,
+    *,
+    run_id: str | None = None,
+    watch: Mapping[str, Any] | None = None,
 ) -> datetime:
     """Called for an engine during its run. Returns the time after clamping; the last one counts.
 
-    The proposal is an event of the run. It takes effect only when that run is stored.
+    The proposal is an event of the run. It takes effect only when that run is stored. `watch` is
+    kept with it (see `watches.for_wait`).
     """
     if at.tzinfo is None:
         raise Refused("The time needs a time zone, for example 2027-01-05T14:00:00+05:30.")
@@ -286,12 +294,17 @@ def propose(
             tx,
             row["owner"],
             "proposal",
-            {"at": stamp(chosen), "asked_for": stamp(at), "reason": reason[:500]},
+            {
+                "at": stamp(chosen),
+                "asked_for": stamp(at),
+                "reason": reason[:500],
+                **({"watch": dict(watch)} if watch else {}),
+            },
             task_id=task_id,
             run_id=row["run"],
         )
     return chosen
 
 
-def parse_proposal(data: dict[str, str]) -> Proposal:
+def parse_proposal(data: Mapping[str, Any]) -> Proposal:
     return Proposal(parse_time(data["at"]), data["reason"])

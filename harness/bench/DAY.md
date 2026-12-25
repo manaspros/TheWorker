@@ -1,7 +1,8 @@
 # A simulated day: what always-on work costs and misses
 
-Purpose: a baseline before anything is changed, and the same day again after each change. The research
-behind it is [harness-always-on.md](../../docs/research/harness-always-on.md).
+Purpose: a baseline (`today`), and the same day again with the always-on design (`watched`). The rules of
+that design are in [ALWAYS-ON.md](../docs/ALWAYS-ON.md), the research behind it in
+[harness-always-on.md](../../docs/research/harness-always-on.md).
 
 `uv run python -m bench.day --name NAME` runs the day, stores `results/day-NAME.json` and prints all
 stored days side by side. `--report` only prints. It takes a few minutes, uses no network and costs
@@ -23,9 +24,9 @@ Monday, midnight to midnight, UTC, seed 1. The same mix is lived through twice.
 
 | What | How much |
 |---|---|
-| Mailbox, every 30 minutes | 48 looks; its check says whether mail is open |
-| Service status, every 30 minutes | 48 looks; its check always passes |
-| Price page, every hour | 24 looks; its check always passes |
+| Mailbox, every 30 minutes | 48 looks; its check says whether mail is open. `watched`: code runs that check |
+| Service status, every 30 minutes | 48 looks; its check always passes. `watched`: code looks at the file **every minute** |
+| Price page, every hour | 24 looks; its check always passes. `watched`: code compares the lines with prices |
 | Daily report | 1 |
 | Tasks from the person | 10: six ordinary, one that gets it wrong twice, one with a question, one that needs the person's yes, and one that waits for a build. One of the six is cut off by the kill |
 | Chat messages | 20 in two chats |
@@ -44,7 +45,8 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 
 - **Tokens, native:** the system text, tool list and messages of every request that was sent, at four
   bytes a token, as everywhere in the harness. The system text comes to 337 tokens and the tool list to
-  1,163. The research counted 355 and 1,202 with a real tokenizer, for one tool more.
+  1,131 for `today` and 1,484 for `watched`. The research counted 355 and 1,202 with a real tokenizer, for
+  one tool more.
 - **Tokens, Claude Code and Codex: estimates.** The same requests, each at 7,759 or 11,549 tokens, plus
   what the conversation grew by. These two numbers come from the few recorded runs in
   `tests/engines/fixtures`. Neither program was run for this.
@@ -52,230 +54,134 @@ what waits for them at 9, 13, 17 and 21 o'clock.
   one.
 - **Missed:** not acted on by midnight.
 
-## Baseline: `today`
+## The counts
 
-| Count | today, calm | today, rough |
-| --- | ---: | ---: |
-| Model calls | 365 | 211 |
-| Requests that the provider refused | 0 | 117 |
-| Input tokens, native | 597,772 | 348,619 |
-| of these: system text and tool list | 513,486 | 294,286 |
-| of these: in needless runs | 342,833 | 163,390 |
-| Output tokens, native | 7,111 | 4,054 |
-| Input tokens, Claude Code (estimate) | about 2,880,000 | about 1,670,000 |
-| Input tokens, Codex (estimate) | about 4,260,000 | about 2,470,000 |
-| Runs | 158 | 116 |
-| Needless runs: nothing to do | 106 | 51 |
-| Runs without any answer from the provider | 0 | 29 |
-| Events that mattered | 20 | 20 |
-| of these missed by midnight | 1 | 12 |
-| Event to action, median of the others | 19.6 min | 20.4 min |
-| Event to action, longest of the others | 50.6 min | 43.2 min |
-| Tasks and answers from the person | 11 | 11 |
-| Until a model works on it, longest | 0.0 min | 155.9 min |
-| Chat messages | 20 | 20 |
-| of these never answered | 0 | 6 |
-| Until the reply starts, longest | 0.2 min | 1.1 min |
-| Times something waited for the person | 2 | 2 |
-| Tasks lost: open, with no next time | 0 | 0 |
-| One-off tasks done, of 10 | 10 | 9 |
-| Planned looks skipped | 0 | 62 |
-| Standing jobs stuck at midnight | 0 | 3 |
-| Engine probes | 308 | 307 |
-| Database growth, KB | 972 | 648 |
-| Session files, KB | 499 | 326 |
-| Event rows | 2,177 | 1,480 |
+| Count | today, calm | today, rough | watched, calm | watched, rough |
+| --- | ---: | ---: | ---: | ---: |
+| Model calls | 365 | 211 | 168 | 166 |
+| Requests that the provider refused | 0 | 117 | 0 | 78 |
+| Input tokens, native | 597,772 | 348,619 | 333,350 | 334,836 |
+| of these: system text and tool list | 513,486 | 294,286 | 275,248 | 277,506 |
+| of these: in needless runs | 342,833 | 163,390 | 27,359 | 31,196 |
+| Output tokens, native | 7,111 | 4,054 | 4,617 | 4,459 |
+| Input tokens, Claude Code (estimate) | about 2,880,000 | about 1,670,000 | about 1,340,000 | about 1,320,000 |
+| Input tokens, Codex (estimate) | about 4,260,000 | about 2,470,000 | about 1,970,000 | about 1,950,000 |
+| Runs | 158 | 116 | 60 | 77 |
+| Needless runs: nothing to do | 106 | 51 | 7 | 8 |
+| Runs without any answer from the provider | 0 | 29 | 0 | 20 |
+| Events that mattered | 20 | 20 | 20 | 20 |
+| of these missed by midnight | 1 | 12 | 0 | 1 |
+| Event to action, median of the others | 19.6 min | 20.4 min | 13.6 min | 18.3 min |
+| Event to action, longest of the others | 50.6 min | 43.2 min | 43.2 min | 105.7 min |
+| Tasks and answers from the person | 11 | 11 | 11 | 11 |
+| Until a model works on it, longest | 0.0 min | 155.9 min | 0.0 min | 152.5 min |
+| Chat messages | 20 | 20 | 20 | 20 |
+| of these never answered | 0 | 6 | 0 | 0 |
+| of these answered later, by itself | 0 | 0 | 0 | 6 |
+| Until the reply starts, longest | 0.2 min | 1.1 min | 0.2 min | 168.5 min |
+| Times something waited for the person | 2 | 2 | 2 | 2 |
+| Tasks lost: open, with no next time | 0 | 0 | 0 | 0 |
+| One-off tasks done, of 10 | 10 | 9 | 10 | 10 |
+| Planned looks skipped | 0 | 62 | 0 | 2 |
+| Standing jobs stuck at midnight | 0 | 3 | 0 | 0 |
+| Engine probes | 308 | 307 | 308 | 312 |
+| Database growth, KB | 972 | 648 | 368 | 420 |
+| Session files, KB | 499 | 326 | 208 | 232 |
+| Event rows | 2,177 | 1,480 | 828 | 948 |
 
 Runs / needless / without an answer / input tokens, by kind of work:
 
-| Work | today, calm | today, rough |
-| --- | ---: | ---: |
-| mailbox | 49 / 40 / 0 / 182,880 | 28 / 20 / 4 / 86,845 |
-| price page | 24 / 19 / 0 / 98,985 | 15 / 9 / 4 / 44,669 |
-| service status | 48 / 45 / 0 / 154,637 | 26 / 21 / 4 / 70,226 |
-| daily report | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 8,547 |
-| chat | 20 / 0 / 0 / 32,589 | 20 / 0 / 6 / 19,377 |
-| fix 1 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 11,222 |
-| fix 2 | 1 / 0 / 0 / 11,247 | 1 / 0 / 0 / 11,247 |
-| release after the build | 4 / 2 / 0 / 19,175 | 5 / 1 / 3 / 9,597 |
-| fix 3, special | 3 / 0 / 0 / 16,177 | 3 / 0 / 0 / 16,177 |
-| fix 4, special | 2 / 0 / 0 / 10,804 | 5 / 0 / 3 / 10,870 |
-| fix 5 | 1 / 0 / 0 / 11,407 | 4 / 0 / 3 / 11,946 |
-| draft | 1 / 0 / 0 / 5,126 | 1 / 0 / 0 / 5,126 |
-| fix 6 | 1 / 0 / 0 / 11,637 | 1 / 0 / 0 / 11,637 |
-| fix 7 | 1 / 0 / 0 / 11,657 | 3 / 0 / 2 / 12,023 |
-| fix 8 | 1 / 0 / 0 / 11,682 | 2 / 0 / 0 / 19,110 |
+| Work | today, calm | today, rough | watched, calm | watched, rough |
+| --- | ---: | ---: | ---: | ---: |
+| mailbox | 49 / 40 / 0 / 182,880 | 28 / 20 / 4 / 86,845 | 10 / 1 / 0 / 75,631 | 12 / 1 / 2 / 75,911 |
+| price page | 24 / 19 / 0 / 98,985 | 15 / 9 / 4 / 44,669 | 6 / 1 / 0 / 39,753 | 6 / 1 / 0 / 39,753 |
+| service status | 48 / 45 / 0 / 154,637 | 26 / 21 / 4 / 70,226 | 9 / 5 / 0 / 42,515 | 11 / 6 / 2 / 40,515 |
+| daily report | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 10,312 | 1 / 0 / 0 / 10,312 |
+| chat | 20 / 0 / 0 / 32,589 | 20 / 0 / 6 / 19,377 | 20 / 0 / 0 / 33,421 | 25 / 0 / 9 / 27,158 |
+| fix 1 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 13,340 | 1 / 0 / 0 / 13,340 |
+| fix 2 | 1 / 0 / 0 / 11,247 | 1 / 0 / 0 / 11,247 | 1 / 0 / 0 / 13,365 | 1 / 0 / 0 / 13,365 |
+| release after the build | 4 / 2 / 0 / 19,175 | 5 / 1 / 3 / 9,597 | 2 / 0 / 0 / 11,697 | 2 / 0 / 0 / 11,697 |
+| fix 3, special | 3 / 0 / 0 / 16,177 | 3 / 0 / 0 / 16,177 | 3 / 0 / 0 / 19,354 | 3 / 0 / 0 / 19,354 |
+| fix 4, special | 2 / 0 / 0 / 10,804 | 5 / 0 / 3 / 10,870 | 2 / 0 / 0 / 12,922 | 3 / 0 / 1 / 12,922 |
+| fix 5 | 1 / 0 / 0 / 11,407 | 4 / 0 / 3 / 11,946 | 1 / 0 / 0 / 13,525 | 7 / 0 / 6 / 13,932 |
+| draft | 1 / 0 / 0 / 5,126 | 1 / 0 / 0 / 5,126 | 1 / 0 / 0 / 6,185 | 1 / 0 / 0 / 6,185 |
+| fix 6 | 1 / 0 / 0 / 11,637 | 1 / 0 / 0 / 11,637 | 1 / 0 / 0 / 13,755 | 1 / 0 / 0 / 13,755 |
+| fix 7 | 1 / 0 / 0 / 11,657 | 3 / 0 / 2 / 12,023 | 1 / 0 / 0 / 13,775 | 1 / 0 / 0 / 13,775 |
+| fix 8 | 1 / 0 / 0 / 11,682 | 2 / 0 / 0 / 19,110 | 1 / 0 / 0 / 13,800 | 2 / 0 / 0 / 22,862 |
 
 Missed:
 
 - today, calm: INC-2
 - today, rough: INC-2, m-4, INC-3, p-3, build, m-8, p-4, m-5, m-9, p-5, INC-4, m-10
+- watched, calm: nothing
+- watched, rough: INC-3
 
 The four numbers in the second table are runs / needless runs / runs without an answer / input tokens.
 "fix 3" is the one that gets it wrong twice, "fix 4" the one with the question, and "fix 8" the one that
-is cut off. The code is commit `9bf5cb0`.
+is cut off. `today` is commit `9bf5cb0`.
+`watched` ran in the working tree above `6ae08ef`, which held work of others too, so no commit gives exactly
+this code.
 
-## What it shows
+## What `today` showed
 
-1. **On the calm day 106 of 158 runs had nothing to do.** They used 342,833 of 597,772 input tokens.
-2. **System text and tool list are about 85% of the input**, because each short run sends them again.
-3. **An outage of three hours ends the standing jobs for the day.** Runs fail at 0, 5, 35 and 155
-   minutes, and the fourth failure plans the next try for 9:00 the next morning. Until then the open
-   occurrence blocks its schedule: 62 looks were skipped, and 11 events were missed that the calm day
-   caught. The jobs wait for a time, not for the person, so **nothing asks for the person's attention**. The research saw such tasks wait for the
-   person instead. Since then a run that the provider refused no longer counts as one without progress.
-4. **An event that is over between two looks is missed** also on the calm day. More looks would find it,
-   but each costs a run.
+1. On the calm day 106 of 158 runs had nothing to do. They used 342,833 of 597,772 input tokens.
+2. System text and tool list are about 85% of the input, because each short run sends them again.
+3. An outage of three hours ended the standing jobs for the day, and nothing asked for the person's
+   attention. 62 looks were skipped, and 11 events were missed that the calm day caught.
+4. An event that is over between two looks (`INC-2`) is missed also on the calm day.
 5. The restart and the kill lost no task. The killed run was paid for and done again.
-6. Six chat messages were sent during the outage. They got an error and no answer later.
+
+## What changed with `watched`
+
+- **Calm:** 365 to 168 model calls, 597,772 to 333,350 input tokens, 106 to 7 needless runs. Missed events: 1
+  to 0. `INC-2` is found because the status page is looked at every minute, which costs no tokens. The build is
+  acted on after 37 seconds and not 50 minutes, because its task names the file it waits for.
+- **Rough:** missed events 12 to 1. The one left, `INC-3`, was over before the provider was back. Standing jobs
+  stuck at midnight: 3 to 0. One-off tasks done: 9 to 10 of 10. After the outage and after the rate limit,
+  every open task was tried within 4 minutes.
+- **Chat messages without an answer, rough: 6 to 0.** The six that were sent during the outage waited, and got
+  two answers, one in each chat, within 4 minutes of the provider's return.
+
+### What did not get better, or got worse
+
+- **Longest time from an event to the action, rough: 43.2 to 105.7 minutes.** That is `m-4`, which waited for
+  the end of the outage. `today` missed it and did not count it.
+- **Longest time until a reply, rough: 1.1 to 168.5 minutes.** That is the first message of the outage, which
+  `today` never answered. For the late answers the time is until they were complete.
+- **A task from the person still waits for the provider:** 152.5 minutes at the longest (155.9 before).
+- "fix 5" made 6 tries without an answer (3 before), because one task or chat at a time tries again every 15
+  minutes at the latest. All work together: 29 to 20 runs without an answer, 117 to 78 refused requests.
+- **Each request is 353 tokens longer.** The tool list grew from 1,131 to 1,484 tokens: 234 for the new tool
+  `schedule`, about 90 for `files` in `propose_next`, the rest for other texts. An earlier run of `watched`,
+  before these two were there, used 297,556 input tokens on the calm day and 285,951 on the rough one, now
+  333,350 and 334,836. The rough day now also answers six more messages.
+- "Planned looks skipped" does not mean the same in both. `today` counts each skipped look. `watched` counts
+  the runs during which looks were held back, once for each.
+
+## Not accepted yet: needless runs
+
+The limit is 5% on the calm day. It is **7 of 60 runs, 11.7%** (14.5% before `propose_next` could name files):
+
+| Needless runs | Why |
+|---|---|
+| 4, service status | The incident ended. The page did change, and code cannot know that this change needs nothing |
+| 3, one for each standing job | The first look always starts the work, so that nothing from before is missed |
+
+Both follow from rules 2 and 4 of the watch in ALWAYS-ON.md. The limit and the rules stay as they are, so the
+test for it is a known failure.
 
 ## Limits
 
 - One seed, one mix, a scripted worker. A real model may need more calls and can misread a page. Use the
   numbers to compare designs, not to predict a bill.
-- The result of the outage depends on its length: one of under 2 h 35 min would have ended before the
-  fourth try.
+- The result of the outage for `today` depends on its length: one of under 2 h 35 min would have ended before
+  the fourth try.
+- The provider's `retry-after` is translated into the time of the simulated day, because the engine adds it to
+  the computer's clock.
+- The caps for a day are not in these numbers: the day has no runaway schedule. `tests/core/test_caps.py`
+  covers them.
 - Not covered: checks that start commands, git worktrees, subtasks, the OS timer (`worker tick` every
   minute), hosted mode, and webhooks, which do not exist yet.
 - `propose_next` with `in_minutes` reads the computer's clock and not the harness's (`toolbox._when`), so
   the script gives a time instead.
 - Cached tokens and money are not reported.
-
----
-
-# Proposal: the "build first" list
-
-Nothing here is built. It is meant to be decided on once, because a new schema version cannot open an
-older database.
-
-## 1. A watch: code looks, and an engine starts only on a change
-
-A watch belongs to a repeating task or to a task that waits. There are four kinds of look:
-
-| Look | A change is | Who may set it |
-|---|---|---|
-| `files`: patterns in the workspace, and optionally an expression for the lines that count | other bytes in these files or lines, never a file time | person; an engine for its own wait |
-| `http`: an address, and optionally a path into its JSON | not a 304, and another body or value | person |
-| `command`: a program without a shell | another exit code or output | person, on their own computer only |
-| `checks`: the task's own checks | they do not pass | person |
-
-Behaviour:
-
-1. The schedule's rule says when to look. Each look is claimed with a lease and fence like any work, but
-   makes no run, no occurrence and no event. The pending wake is **moved**, not replaced, so that a look
-   every minute adds no rows.
-2. No change: nothing else happens. A change: the occurrence is made as today. The reason given to the
-   engine names the files or the address that changed, as data and not as instructions.
-3. The hash is taken **before** the work starts and becomes the known one only when that occurrence is
-   done. So a change during the run, or a run that failed, is found by the next look.
-4. The first look always starts the work. After 24 hours without a start it starts once anyway, in case
-   the look misses something. The person can change this or switch it off.
-5. A look that fails is neither "changed" nor "unchanged". It is tried again at the next time. After an
-   hour of failures the person is told once, and the looking goes on.
-6. A waiting task gets the same: `propose_next` may name files of the workspace. The harness looks at them
-   every minute and starts the task on a change, or at the proposed time at the latest.
-
-For this day: the mailbox would use `checks`, the status page `files`, and the price page `files` with an
-expression for its price lines. Without one, the 40 saves that change only the time would wake it. At most
-the 342,833 tokens of needless runs can be saved this way.
-
-## 2. Checks before a timed or a retry wake
-
-When a `retry`, `proposed` or `check_back` wake is due and the task has run before, its checks run first,
-in the same claim.
-
-- They pass and had failed before: the task is done, without an engine.
-- They pass and had already passed before the first run, as for a refactor: this says nothing, so the
-  engine starts.
-- They fail: the engine starts at once, with the fresh results in its prompt.
-- Only a person can decide, or the checks could not run: as today.
-
-No schema is needed.
-
-## 3. A pause while a provider is down
-
-- Engines say why they stopped, not only in words: `down`, `limited`, `money` (no credit, or a spending
-  cap) or `key`, and until when if the provider said so.
-- Such a run pauses that engine for all tasks. If it got no answer at all, it uses no attempt and no
-  no-progress count. One that got some answers counts as an attempt, so that it stays bounded.
-- `down` and `limited`: **one** task tries again after 1, 2, 5 and 10 minutes and then every 15, or at the
-  time the provider named. The others wait for the engine and start when that try succeeds.
-- `money` and `key`: the person is told at once. It is tried again once an hour, or when they say so.
-- A task with engine `auto` may use another engine meanwhile. One with a named engine waits.
-- A chat message is always tried, and a success ends the pause. After 30 minutes of pause the person is
-  told once.
-
-On this day the standing jobs would go on within 15 minutes of 14:00.
-
-## 4. Caps for a day
-
-- **For everything on this computer:** `day_tokens` and `day_microusd`, with a part kept for the person
-  (20% by default). Schedules, retries and proposed times stop at 80%. Chat, and a task that the person
-  has just made, woken or answered, may use the rest.
-- **For a schedule:** the same two limits over all its occurrences of a day. Today a schedule's limits
-  apply to each occurrence alone.
-- Checked when work is claimed. What is reached stops new runs, not those already working, so the
-  overshoot is at most one run for each run at work.
-- A day is the schedule's day in its own time zone, and the computer's for the cap over everything. Work
-  that is held waits until the next midnight, and the person is told once.
-- Looks and checks cost no tokens and go on.
-
-## The schema
-
-```sql
-CREATE TABLE watches (
-  task_id TEXT PRIMARY KEY REFERENCES tasks(id),
-  look TEXT NOT NULL,                       -- types.Look
-  set_by TEXT NOT NULL CHECK (set_by IN ('person','engine')),
-  every_s INTEGER CHECK (every_s >= 60),    -- for a wait; a schedule looks at its rule's times
-  until TEXT,                               -- for a wait: start then in any case
-  full_every_s INTEGER DEFAULT 86400 CHECK (full_every_s >= 3600), -- NULL: only on a change
-  seen TEXT,                                -- hash from which the last finished work started
-  taken TEXT,                               -- hash from which the open work started
-  started_at TEXT,
-  looked_at TEXT,
-  looks INTEGER NOT NULL DEFAULT 0,
-  failing_since TEXT,
-  problem TEXT
-) STRICT;
-
-CREATE TABLE engine_pauses (
-  engine TEXT PRIMARY KEY,
-  why TEXT NOT NULL CHECK (why IN ('down','limited','money','key')),
-  detail TEXT NOT NULL,
-  since TEXT NOT NULL,
-  probe_at TEXT NOT NULL,                   -- moved forward in the claim, so only one task tries
-  tries INTEGER NOT NULL DEFAULT 0,
-  told_at TEXT
-) STRICT;
-
-CREATE INDEX runs_started ON runs(started_at);  -- for the sums of a day
--- tasks.waiting_kind: add 'engine'
-```
-
-The caps need no table. Those of a schedule are two new fields in `tasks.limits`, and those of the
-computer are rows in `settings`.
-
-In `types.py`: `Look` (`FilesLook | HttpLook | CommandLook | ChecksLook`), `Limits.day_tokens` and
-`Limits.day_microusd`, `Finished.stopped: Literal["down","limited","money","key"] | None` and
-`Finished.retry_at: datetime | None`, and `"engine"` in `WaitingKind`.
-
-## To decide
-
-1. **Runs whose tokens are unknown, under a day's cap.** They are not zero. Either all timed work stops
-   for that day, or such a run is charged with the largest measured run of its engine and shown as an
-   assumption. I suggest the second: one cancelled run should not stop a day.
-2. **The default cap.** I suggest none, and a line in `worker doctor` with what the last seven days used.
-3. **May an engine set a `files` watch for its own wait?** I suggest yes: it can only start its own task,
-   only for files it can read already, and never later than without it.
-
-## How to accept it
-
-Run this day again under a new name.
-
-- **Calm:** no missed event, not even `INC-2`, once the status page is looked at every minute. At most 5%
-  needless runs.
-- **Rough:** only `INC-3` may be missed. It is over before the provider is back, so no model could read
-  the page in time. No standing job is stuck at midnight, and every task is tried within 15 minutes of
-  the provider's return.
-- The day has no runaway schedule, so the caps need a test of their own.

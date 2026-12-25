@@ -12,8 +12,10 @@ import re
 import secrets
 import shlex
 import sqlite3
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
+from ..connect import broker
 from ..context.findings import Findings, render
 from ..home import Home
 from ..skills import registry as skills
@@ -49,6 +51,10 @@ Before you stop, call try_checks. It runs the checks now and shows each result, 
 what fails. For the rest, use the harness's other tools: propose_next, ask_person, cannot_do,
 add_subtask, request_done."""
 
+_CONNECTIONS = """\
+Tools named service__tool act at another service, with the account that the bot's admins chose. You
+cannot choose the account. A call may have to wait for a person; then you are told so."""
+
 _WITHOUT_TOOLS = """\
 To tell the harness something, end your answer with one line in one of these forms:
 NEXT: 2 h waiting for the build        (minutes, hours or days, then the reason)
@@ -56,8 +62,10 @@ ASK: the question for the person
 CANNOT: the reason"""
 
 
-def build(home: Home, task: Task, *, reason: str, tools: bool) -> tuple[str, str]:
-    """The system text and the prompt."""
+def build(
+    home: Home, task: Task, *, reason: str, tools: bool, news: Sequence[str] = ()
+) -> tuple[str, str]:
+    """The system text and the prompt. `news` is how calls ended that the last run left waiting."""
     mark = f"data-{secrets.token_hex(8)}"
 
     def data(label: str, text: str) -> str:
@@ -81,9 +89,23 @@ def build(home: Home, task: Task, *, reason: str, tools: bool) -> tuple[str, str
         )
     if tools and (known := _skills(home)):
         parts.append(data("Skills you can load with skill_load", known))
+    if done := broker.made(conn, task.id):
+        parts.append(data("Calls made for this task already. Do not repeat them", "\n".join(done)))
+    if news:
+        parts.append(data("Calls that waited have ended", "\n\n".join(news)))
     if reason:
         parts.append(data("Why you were started now", reason))
-    return f"{SYSTEM}\n{_WITH_TOOLS if tools else _WITHOUT_TOOLS}", "\n\n".join(parts)
+    system = f"{SYSTEM}\n{_WITH_TOOLS if tools else _WITHOUT_TOOLS}"
+    return system + bot_words(conn, task.bot_id), "\n\n".join(parts)
+
+
+def bot_words(conn: sqlite3.Connection, bot_id: str | None) -> str:
+    """What the admins of the bot wrote. It stands as instructions, below our own."""
+    if bot_id is None:
+        return ""
+    row = conn.execute("SELECT name, instructions FROM bots WHERE id = ?", (bot_id,)).fetchone()
+    said = f" Its admins say:\n{row['instructions']}" if row["instructions"] else ""
+    return f"\n\nYou are {row['name']}, a bot that a team shares.{said}\n{_CONNECTIONS}"
 
 
 def _contract(task: Task) -> str:

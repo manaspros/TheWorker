@@ -22,7 +22,7 @@ A watch belongs to a repeating task or to a task that waits. There are four kind
 Behaviour:
 
 1. The schedule's rule says when to look. Each look is claimed with a lease and fence like any work, but
-   makes no run, no occurrence and no event. The pending wake is **moved**, not replaced, so that a look
+   makes no run and no occurrence. The pending wake is **moved**, not replaced, so that a look
    every minute adds no rows.
 2. No change: nothing else happens. A change: the occurrence is made as today. The reason given to the
    engine names the files or the address that changed, as data and not as instructions.
@@ -34,15 +34,15 @@ Behaviour:
    hour of failures the person is told once, and the looking goes on.
 6. A waiting task gets the same: `propose_next` may name files of the workspace. The harness looks at them
    every minute and starts the task on a change, or at the proposed time at the latest.
-
-For this day: the mailbox would use `checks`, the status page `files`, and the price page `files` with an
-expression for its price lines. Without one, the 40 saves that change only the time would wake it. At most
-the 342,833 tokens of needless runs can be saved this way.
+7. While an occurrence is open nobody looks. The history gets one event for each run that held looks back, and
+   one for each stretch of looks that started nothing, never one for each look.
+8. In hosted mode a look follows the hosted address rules. Commands and expressions for lines are refused
+   there: a slow expression would stop the server for everyone.
 
 ## 2. Checks before a timed or a retry wake
 
 When a `retry`, `proposed` or `check_back` wake is due and the task has run before, its checks run first,
-in the same claim.
+in the same claim. So a run that was lost with its process is not repeated if its work was finished.
 
 - They pass and had failed before: the task is done, without an engine.
 - They pass and had already passed before the first run, as for a refactor: this says nothing, so the
@@ -56,16 +56,30 @@ No schema is needed.
 
 - Engines say why they stopped, not only in words: `down`, `limited`, `money` (no credit, or a spending
   cap) or `key`, and until when if the provider said so.
-- Such a run pauses that engine for all tasks. If it got no answer at all, it uses no attempt and no
+- Such a run pauses that engine for all tasks. If the work names a model, the pause is for that engine and
+  model, because one engine may reach several providers. If it got no answer at all, it uses no attempt and no
   no-progress count. One that got some answers counts as an attempt, so that it stays bounded.
 - `down` and `limited`: **one** task tries again after 1, 2, 5 and 10 minutes and then every 15, or at the
-  time the provider named. The others wait for the engine and start when that try succeeds.
+  time the provider named, if that is at most a day ahead. The others wait for the engine and start when that try succeeds.
 - `money` and `key`: the person is told at once. It is tried again once an hour, or when they say so.
 - A task with engine `auto` may use another engine meanwhile. One with a named engine waits.
-- A chat message is always tried, and a success ends the pause. After 30 minutes of pause the person is
-  told once.
+- A success ends the pause, also one of a chat. After 30 minutes of pause the person is told once.
 
-On this day the standing jobs would go on within 15 minutes of 14:00.
+**A chat message is kept.** It is always tried, because the person may have put something right. If the
+provider refuses it before giving any answer:
+
+- The message is kept, and the person is told at once what is wrong and that the answer will come. For `money`
+  and `key` they are told what they have to do. In hosted mode that is a task for the person who runs the
+  server, and no name of a model or provider is shown.
+- When the pause ends, what waits in a chat is answered once: one answer to all its messages, in their order.
+  A waiting chat also takes its turn to try, so a pause ends without tasks too. This needs `worker up` or the
+  installed timer to be running, as all work without the person does.
+- The person can withdraw a message until it is answered, also while the answer is being written. It leaves the
+  chat, and the engine starts a new session, because the old one may hold it.
+- After 24 hours a message is not answered by itself any more, and the chat says so.
+- The answer may do what the person allowed with their last message, and no more.
+- A reply that had begun is not begun again: tools may have worked already. A background answer that is cut off
+  twice is given up, and the chat says so.
 
 ## 4. Caps for a day
 

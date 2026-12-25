@@ -1,0 +1,202 @@
+"""Agent schedules that keep doing the same thing, and the job that would replace each (HP12).
+
+Code reads the tool steps that the engines recorded and calls no model. Where a step does not say
+what was run, it says that it cannot tell, and suggests nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+import sqlite3
+from dataclasses import dataclass
+from typing import Any
+
+from ..home import Home
+from ..types import Contract
+from . import jobs, schedules
+
+RUNS = 5
+# What Claude Code, Codex and the built-in loop call the tools that run a command or write a file.
+_COMMANDS = {"Bash", "PowerShell", "command_execution", "run_command"}
+_WRITES = {"Write", "Edit", "MultiEdit", "NotebookEdit", "file_change", "write_file", "edit_file"}
+_READS = {"Read", "Grep", "Glob", "LS", "read_file", "list_files", "search", "find", "read"}
+_READS |= {"outline", "try_checks", "request_done", "propose_next", "schedule"}
+_SHELL = {"&&", "||", "|", ";", ">", ">>", "<", "&", "2>&1"}
+_WRAPPERS = {"bash", "sh", "zsh", "powershell", "pwsh", "powershell.exe", "pwsh.exe"}
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    task_id: str
+    title: str
+    rule: str
+    commands: tuple[str, ...]  # empty when no job can be named
+    why_not: str  # what keeps it from being one, or ""
+    tokens: int | None  # of the runs that were compared
+    unreported: int
+    contract: Contract
+
+
+def find(home: Home, owner: str) -> list[Suggestion]:
+    """One for each agent schedule whose last proven runs did the same, or nearly."""
+    found = []
+    conn = home.db.read()
+    for schedule in schedules.list_(home, owner):
+        if schedule.kind == "job" or schedule.state in ("ended", "proposed"):
+            continue
+        if one := _look(conn, schedule):
+            found.append(one)
+    return found
+
+
+def _look(conn: sqlite3.Connection, schedule: schedules.Schedule) -> Suggestion | None:
+    task = schedule.task
+    ids = [
+        r["id"]
+        for r in conn.execute(
+            "SELECT id FROM tasks WHERE parent_id = ? AND status = 'done' AND engine <> ?"
+            " ORDER BY rowid DESC LIMIT ?",
+            (task.id, jobs.JOB, RUNS),
+        )
+    ]
+    if len(ids) < RUNS:
+        return None
+    marks = ",".join("?" * len(ids))
+    spent = conn.execute(
+        f"SELECT coalesce(sum({schedules._TOKENS}), 0) AS tokens,"  # noqa: S608
+        f" coalesce(sum({schedules._UNREPORTED}), 0) AS unreported"
+        f" FROM runs WHERE task_id IN ({marks})",
+        ids,
+    ).fetchone()
+
+    def said(commands: tuple[str, ...], why_not: str) -> Suggestion:
+        tokens = None if spent["unreported"] and not spent["tokens"] else spent["tokens"]
+        return Suggestion(
+            task.id,
+            task.title,
+            schedule.rule,
+            commands,
+            why_not,
+            tokens,
+            spent["unreported"],
+            task.contract,
+        )
+
+    runs = []
+    for run_id in ids:
+        steps = _steps(conn, run_id, str(task.workspace))
+        if isinstance(steps, str):
+            return said((), steps)
+        runs.append(steps)
+    if len({tuple(map(tuple, r)) for r in runs}) == 1:
+        commands = tuple(shlex.join(argv) for argv in runs[0])
+        if not commands:
+            return None  # the engine did the work by reading alone: there is nothing to run
+        if any(part in _SHELL for argv in runs[0] for part in argv):
+            return said((), "they use a shell. Put the commands in a script, and --run that")
+        return said(commands, "")
+    if difference := _one_part(runs):
+        return said((), difference)
+    return None
+
+
+def _steps(conn: sqlite3.Connection, run_id: str, folder: str) -> list[list[str]] | str:
+    """The commands of a run in their order, or why they cannot stand for it."""
+    rows = conn.execute(
+        "SELECT data FROM events WHERE task_id = ? AND type = 'tool_started' ORDER BY seq",
+        (run_id,),
+    ).fetchall()
+    if not rows:
+        return "cannot tell: the engine recorded no tool steps"
+    commands = []
+    for row in rows:
+        data = json.loads(row["data"])
+        name, given = str(data["name"]).removeprefix("mcp__worker__"), data["input"]
+        if name in _COMMANDS:
+            argv = _argv(given, folder)
+            if argv is None:
+                return f"cannot tell: a `{name}` step does not say what it ran"
+            commands.append(argv)
+        elif name in _WRITES:
+            return "the engine changed files itself, not only through commands"
+        elif name not in _READS:
+            return f"cannot tell what the step `{name}` did"
+    return commands
+
+
+def _argv(given: Any, folder: str) -> list[str] | None:
+    if not isinstance(given, dict):
+        return None
+    if isinstance(argv := given.get("argv"), list) and argv:
+        return [str(part) for part in argv]
+    text = given.get("command")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        parts = shlex.split(text, posix=True)
+        wrapper = parts[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if (
+            len(parts) > 2
+            and wrapper in _WRAPPERS
+            and parts[-2].lower() in ("-c", "-lc", "-command")
+        ):
+            parts = shlex.split(parts[-1], posix=True)
+    except (ValueError, IndexError):
+        return None
+    # Engines often go to the folder first, where the job runs anyway.
+    if parts[:1] == ["cd"] and parts[2:3] == ["&&"] and parts[1].rstrip("/") == folder:
+        parts = parts[3:]
+    return parts or None
+
+
+def _one_part(runs: list[list[list[str]]]) -> str:
+    """If the runs differ in one argument only, such as a date, say which."""
+    shapes = {tuple(len(argv) for argv in run) for run in runs}
+    if len(shapes) != 1:
+        return ""
+    (shape,) = shapes
+    places = [
+        (c, p)
+        for c, length in enumerate(shape)
+        for p in range(length)
+        if len({run[c][p] for run in runs}) > 1
+    ]
+    if len(places) != 1:
+        return ""
+    ((command, part),) = places
+    seen = ", ".join(dict.fromkeys(run[command][part] for run in runs[::-1]))
+    return (
+        f"only one part differs, in command {command + 1}: {seen}. A job runs the same each time,"
+        " so let the command work that part out itself"
+    )
+
+
+def command_line(found: Suggestion) -> str:
+    """The `worker schedule add` that would do the same."""
+    from ..cli.when import describe_rule
+
+    def quoted(text: str) -> str:
+        return '"' + text.replace('"', '\\"') + '"'
+
+    words = describe_rule(found.rule).removeprefix("every ")
+    parts = ["worker schedule add", quoted(found.title), "--every", quoted(words)]
+    for command in found.commands:
+        parts += ["--run", quoted(command)]
+    for check in found.contract.checks:
+        if check.kind == "command":
+            parts += ["--check", quoted(shlex.join(check.argv))]
+        elif check.kind == "file":
+            text = f"{check.path}:{check.contains}" if check.contains else check.path
+            parts += ["--file-check", quoted(text)]
+    parts += ["--replaces", found.task_id[:12]]
+    return " ".join(parts)
+
+
+def first_time(home: Home, task_id: str) -> bool:
+    """Whether the hint for this schedule is still to be shown; from now on it has been."""
+    key = f"hint.job.{task_id}"
+    if home.setting(key):
+        return False
+    home.set_setting(key, "shown")
+    return True

@@ -36,10 +36,23 @@ _MANY = 1_000
 def settle(tx: sqlite3.Connection, task: Task, proof: Proof) -> list[str]:
     """Store a proof with everything that follows from it. Returns the skills it suspended."""
     contracts.store(tx, task.owner, proof)
-    if proof.passed and not _earned(tx, proof):
+    if _cut_off(tx, proof) or (proof.passed and not _earned(tx, proof)):
         return []
     record(tx, proof, task_class=task.task_class)
     return skills.on_proof(tx, proof.id, task.id, proof.run_id, proof.passed)
+
+
+def _cut_off(conn: sqlite3.Connection, proof: Proof) -> bool:
+    """Whether the last run says nothing about its engine: the harness stopped or died, or the
+    provider refused before any answer."""
+    run = conn.execute(
+        "SELECT status, cost_microusd = 0 AND coalesce(json_extract(usage, '$.output_tokens'), 0)"
+        " = 0 AS free FROM runs WHERE id = ?",
+        (proof.run_id,),
+    ).fetchone()
+    return run is not None and (
+        run["status"] in ("lost", "cancelled") or (run["status"] == "error" and run["free"] == 1)
+    )
 
 
 def _earned(conn: sqlite3.Connection, proof: Proof) -> bool:

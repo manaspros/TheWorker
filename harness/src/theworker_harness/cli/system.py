@@ -15,7 +15,17 @@ from .output import ERROR, OK, CliError, clean, one_line, print_json, say, style
 from .parse import Commands, add
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ..home import Home
+
+
+def _or_none(number: Callable[[str], float]) -> Callable[[str], float | None]:
+    def read(text: str) -> float | None:
+        return None if text.lower() == "none" else number(text)
+
+    read.__name__ = "number or 'none'"
+    return read
 
 
 def register(commands: Commands) -> None:
@@ -46,8 +56,128 @@ def register(commands: Commands) -> None:
     )
     engines.add_argument("--json", action="store_true")
 
+    caps = add(
+        commands,
+        "caps",
+        "Set or remove what all work together may use in one day.",
+        "worker caps --day-tokens 2000000 --day-usd 5",
+        "system:caps",
+    )
+    caps.add_argument("--day-tokens", type=_or_none(int), default=argparse.SUPPRESS)
+    caps.add_argument("--day-usd", type=_or_none(float), default=argparse.SUPPRESS)
+    caps.add_argument(
+        "--reserve",
+        type=int,
+        metavar="PERCENT",
+        help="the part kept for what you start yourself",
+    )
+    caps.add_argument("--off", action="store_true", help="remove both caps")
+
+    retry = add(
+        commands,
+        "retry",
+        "Try a paused engine now instead of at its next time.",
+        "worker retry claude",
+        "system:retry",
+    )
+    retry.add_argument("engine", help="as `worker doctor` names it")
+
     doctor = add(commands, "doctor", "Check this setup.", "worker doctor", "system:doctor")
     doctor.add_argument("--json", action="store_true")
+
+
+def _money(microusd: int) -> str:
+    return f"${microusd / 1_000_000:,.2f}"
+
+
+def _cap_words(home: Home) -> str:
+    from ..core import caps
+
+    found = caps.get(home)
+    parts = [f"{found.tokens:,} tokens"] if found.tokens else []
+    if found.microusd:
+        parts.append(_money(found.microusd))
+    if not parts:
+        return "No cap for a day. Set one: worker caps --day-tokens N (or --day-usd N)."
+    return (
+        f"Cap for a day: {' and '.join(parts)}, {found.reserve_percent}% of it kept for what you"
+        " start yourself. `worker caps` changes it."
+    )
+
+
+def say_use(home: Home) -> None:
+    """The last seven days, the cap, and the engines that are paused."""
+    from ..core import caps, pauses
+    from . import render
+
+    days = [d for d in caps.days(home, 7) if d.use.runs]
+    say("Use in the last 7 days:")
+    if not days:
+        say("  no runs")
+    else:
+        rows = []
+        for d in days:
+            notes = []
+            if d.use.unmeasured:
+                notes.append(f"{d.use.unmeasured} did not report tokens")
+            cost = "unknown"
+            if d.use.microusd or not d.use.unpriced:
+                cost = _money(d.use.microusd)
+                if d.use.unpriced:
+                    notes.append(f"{d.use.unpriced} of unknown cost")
+            tokens = f"{d.use.tokens:,}"
+            if d.use.unmeasured and not d.use.tokens:
+                tokens = "not reported"
+            row = [f"{d.day:%a %d %b}", str(d.use.runs), tokens, cost, ", ".join(notes)]
+            rows.append(row)
+        table(rows, ["DAY", "RUNS", "TOKENS", "COST", ""])
+    say(_cap_words(home))
+    for paused in pauses.current(home):
+        say(style(f"Paused: {paused.text}", "yellow"))
+        say(f"  It said: {one_line(paused.detail, 200)}")
+        say(f"  Next try: {render.clock(paused.probe_at)}. Now: worker retry {paused.name}")
+
+
+def caps(args: argparse.Namespace) -> int:
+    from ..core import caps as core
+    from ..core.errors import CoreError
+
+    home = open_home(args)
+    before = core.get(home)
+    tokens, microusd = before.tokens, before.microusd
+    if hasattr(args, "day_tokens"):
+        tokens = args.day_tokens
+    if hasattr(args, "day_usd"):
+        microusd = None if args.day_usd is None else round(args.day_usd * 1_000_000)
+    if args.off:
+        tokens, microusd = None, None
+    reserve = before.reserve_percent if args.reserve is None else args.reserve
+    if (tokens, microusd, reserve) != (before.tokens, before.microusd, before.reserve_percent):
+        try:
+            core.set_caps(
+                home, home.owner, tokens=tokens, microusd=microusd, reserve_percent=reserve
+            )
+        except CoreError as error:
+            raise CliError(str(error)) from error
+        say("Changed. Work that a cap held is looked at again now.")
+    say_use(home)
+    return OK
+
+
+def retry(args: argparse.Namespace) -> int:
+    from ..core import pauses
+    from ..core.errors import CoreError
+
+    home = open_home(args)
+    try:
+        pauses.try_now(home, home.owner, args.engine)
+    except CoreError as error:
+        raise CliError(str(error)) from error
+    say(
+        f"One task tries {args.engine} again within a minute, if `worker up` or"
+        " `worker autostart on` is on. `worker tick` does it now."
+    )
+    return OK
 
 
 def autostart(args: argparse.Namespace) -> int:
@@ -60,7 +190,7 @@ def autostart(args: argparse.Namespace) -> int:
     try:
         if args.state == "on":
             name = module.on(job)
-            say(f"On: '{name}' runs `worker tick` at login and every minute.")
+            say(f"On: '{name}' starts due work at login and every minute.")
             say(f"Data folder: {job.home}")
             say(f"Output: {job.log}")
             say(auto.LIMITS)
@@ -68,6 +198,8 @@ def autostart(args: argparse.Namespace) -> int:
                 "Scheduled runs see your account's environment variables, "
                 "not ones set in a single terminal."
             )
+            say()
+            say_use(home)
         elif args.state == "off":
             removed = module.off(job)
             say("Off." if removed else "It was not on. Nothing changed.")
@@ -78,9 +210,9 @@ def autostart(args: argparse.Namespace) -> int:
             if last:
                 moment = datetime.fromisoformat(last)
                 seconds = int((datetime.now(UTC) - moment).total_seconds())
-                say(f"Last tick: {render.clock(moment)}, {seconds}s ago.")
+                say(f"Last looked for due work: {render.clock(moment)}, {seconds}s ago.")
             else:
-                say("Last tick: never.")
+                say("Last looked for due work: never.")
             if found.installed:
                 say(auto.LIMITS)
     except auto.AutostartError as error:
@@ -108,7 +240,7 @@ def calendar(args: argparse.Namespace) -> int:
         say("Subscribe to this link in a calendar app on this computer, while `worker up` runs.")
         say("Calendar services on the web (Google, Outlook.com) cannot reach this computer;")
         say("for those use `worker calendar --export FILE` and import the file.")
-        say("Anyone with the link can read your task titles. `--rotate` replaces it.")
+        say("Anyone with the link reads your task titles and whether schedules worked, but not their output. `--rotate` replaces it.")
     return OK
 
 
@@ -157,6 +289,8 @@ def doctor(args: argparse.Namespace) -> int:
             say(f"{style(item.result.ljust(4), colours[item.result])}  {item.check}: {item.detail}")
             if item.todo:
                 say(f"      {item.todo}")
+        say()
+        say_use(home)
     return ERROR if any(f.result == "fail" for f in found) else OK
 
 
@@ -173,12 +307,29 @@ def _checks(home: Home) -> Iterator[Finding]:
     yield _time_zone()
     yield from _engine_checks(home)
     yield from _timer(home)
+    yield from _use_and_pauses(home)
     yield _skill_log(home)
     if shutil.which("git"):
         yield Finding("git", "ok", "found")
     else:
         yield Finding(
             "git", "warn", "not found", "Install git to let subtasks work in separate copies."
+        )
+
+
+def _use_and_pauses(home: Home) -> Iterator[Finding]:
+    from ..core import caps, pauses
+    from . import render
+
+    days = [d.use for d in caps.days(home, 7)]
+    used = render.tokens_words(sum(d.tokens for d in days), sum(d.unmeasured for d in days))
+    yield Finding("use", "ok", f"{sum(d.runs for d in days)} runs in 7 days: {used}")
+    for paused in pauses.current(home):
+        yield Finding(
+            f"paused {paused.name}",
+            "warn",
+            f"{paused.text} It said: {one_line(paused.detail, 200)}",
+            f"Next try {render.clock(paused.probe_at)}. Now: `worker retry {paused.name}`.",
         )
 
 
@@ -243,15 +394,15 @@ def _timer(home: Home) -> Iterator[Finding]:
             "autostart", "warn", status.detail, "`worker autostart on` continues waiting tasks."
         )
     if fresh:
-        yield Finding("last tick", "ok", f"{int(age.total_seconds())}s ago")  # type: ignore[union-attr]
+        yield Finding("last look for due work", "ok", f"{int(age.total_seconds())}s ago")  # type: ignore[union-attr]
     else:
         yield Finding(
-            "last tick",
+            "last look for due work",
             "fail" if status.installed else "warn",
             "never" if age is None else f"{int(age.total_seconds() // 60)} minutes ago",
             f"Look in {home.path / 'tick.log'}."
             if status.installed
-            else "Nothing is running ticks.",
+            else "Nothing on this computer starts due work.",
         )
     overdue = (
         home.db.read()

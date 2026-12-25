@@ -16,7 +16,63 @@ if TYPE_CHECKING:
 
     from ..core.tasks import Task
     from ..home import Home
-    from ..types import Contract
+    from ..types import Contract, Limits
+
+
+def work_options(parser: argparse.ArgumentParser) -> None:
+    """What `do` and `schedule add` both take."""
+    parser.add_argument("goal")
+    parser.add_argument(
+        "--check", action="append", default=[], help="a command that must exit 0 (no shell)"
+    )
+    parser.add_argument(
+        "--file-check",
+        action="append",
+        default=[],
+        metavar="PATH[:TEXT]",
+        help="a file that must exist, and contain TEXT if given",
+    )
+    parser.add_argument(
+        "--protect", action="append", default=[], metavar="GLOB", help="files that must not change"
+    )
+    parser.add_argument("--engine", default="auto", help="see `worker engines` (default: auto)")
+    parser.add_argument("--model")
+    parser.add_argument("--bot", help="give it to a bot, with that bot's connections")
+    parser.add_argument(
+        "--http-check",
+        action="append",
+        default=[],
+        metavar="URL[=STATUS]",
+        help="an address that must answer with STATUS (default 200)",
+    )
+    parser.add_argument("--receipt", metavar="PATH", help="a file that must carry a signed receipt")
+    parser.add_argument(
+        "--receipt-key", metavar="KEY", help="the signer's Ed25519 public key, base64"
+    )
+    parser.add_argument(
+        "--receipt-field",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="a field the signed receipt must have",
+    )
+    parser.add_argument(
+        "--write", action="store_true", help="let the engine change files (see what it says)"
+    )
+    parser.add_argument("--dir", type=Path, default=Path("."), help="the folder to work in")
+    parser.add_argument("--max-usd", type=float, help="ask you before spending more than this")
+    job = parser.add_argument_group("a job: commands, and no model")
+    job.add_argument(
+        "--run", action="append", metavar="CMD", help="run this (no shell); repeat for more"
+    )
+    job.add_argument("--env", action="append", metavar="NAME", help="pass this variable to it")
+    job.add_argument(
+        "--tell", choices=("always", "change", "failure"), help="when to notify you (failure)"
+    )
+    job.add_argument(
+        "--if-it-fails", choices=("tell", "agent"), help="agent: an engine looks into it (tell)"
+    )
+    job.add_argument("--timeout", metavar="TIME", help="for each command, as 90s or 10m (5m)")
 
 
 def register(commands: Commands) -> None:
@@ -29,47 +85,11 @@ def register(commands: Commands) -> None:
         'worker do "make the tests pass" --check "python -m pytest -q" --protect "tests/*" --write',
         "do",
     )
-    do.add_argument("goal")
-    do.add_argument(
-        "--check", action="append", default=[], help="a command that must exit 0 (no shell)"
-    )
-    do.add_argument(
-        "--file-check",
-        action="append",
-        default=[],
-        metavar="PATH[:TEXT]",
-        help="a file that must exist, and contain TEXT if given",
-    )
-    do.add_argument(
-        "--protect", action="append", default=[], metavar="GLOB", help="files that must not change"
-    )
-    do.add_argument("--engine", default="auto", help="see `worker engines` (default: auto)")
-    do.add_argument("--model")
-    do.add_argument(
-        "--http-check",
-        action="append",
-        default=[],
-        metavar="URL[=STATUS]",
-        help="an address that must answer with STATUS (default 200)",
-    )
-    do.add_argument("--receipt", metavar="PATH", help="a file that must carry a signed receipt")
-    do.add_argument("--receipt-key", metavar="KEY", help="the signer's Ed25519 public key, base64")
-    do.add_argument(
-        "--receipt-field",
-        action="append",
-        default=[],
-        metavar="NAME=VALUE",
-        help="a field the signed receipt must have",
-    )
-    do.add_argument(
-        "--write", action="store_true", help="let the engine change files (see what it says)"
-    )
+    work_options(do)
     do.add_argument(
         "--at", metavar="WHEN", help="start then, for example 'tomorrow 9am' or 'in 2h'"
     )
     do.add_argument("--every", metavar="WHEN", help="repeat, for example 'weekday 9am' or '2h'")
-    do.add_argument("--dir", type=Path, default=Path("."), help="the folder to work in")
-    do.add_argument("--max-usd", type=float, help="ask you before spending more than this")
     how = do.add_mutually_exclusive_group()
     how.add_argument(
         "--watch",
@@ -123,7 +143,7 @@ def register(commands: Commands) -> None:
 
     wake = command("wake", "Continue a task now instead of waiting.", "worker wake 3f9a", "wake")
     wake.add_argument("id")
-    wake.add_argument("--detach", action="store_true", help="leave it to the next tick")
+    wake.add_argument("--detach", action="store_true", help="do not run it here; it runs by itself")
 
     accept = command(
         "accept",
@@ -144,6 +164,8 @@ def register(commands: Commands) -> None:
     limits.add_argument("--max-usd", type=_or_none(float), default=argparse.SUPPRESS)
     limits.add_argument("--max-tokens", type=_or_none(int), default=argparse.SUPPRESS)
     limits.add_argument("--max-attempts", type=int)
+    limits.add_argument("--day-tokens", type=_or_none(int), default=argparse.SUPPRESS)
+    limits.add_argument("--day-usd", type=_or_none(float), default=argparse.SUPPRESS)
 
     coming = command("next", "The coming wake-ups, in time order.", "worker next", "upcoming")
     coming.add_argument("--json", action="store_true")
@@ -336,33 +358,60 @@ def _schedule(args: argparse.Namespace) -> tuple[datetime | None, str | None, st
         if first is None:
             raise CliError("That schedule never happens.", USAGE)
         start = first
-        say(f"Understood: {when.describe_rule(rule)}, first on {when.describe(first, tz)}.")
+        say(f"Understood: {when.describe_rule(rule)}.")
     elif start:
         say(f"Understood: {when.describe(start, tz)}.")
     return start, rule, tz
 
 
+def _limits(args: argparse.Namespace) -> Limits | None:
+    from ..types import Limits
+
+    changes: dict[str, int] = {}
+    for flag, field, scale in (
+        ("max_usd", "max_microusd", 1_000_000),
+        ("day_usd", "day_microusd", 1_000_000),
+        ("day_tokens", "day_tokens", 1),
+    ):
+        value = getattr(args, flag, None)
+        if value is None:
+            continue
+        if value <= 0:
+            raise CliError(f"--{flag.replace('_', '-')} must be more than 0.", USAGE)
+        changes[field] = round(value * scale)
+    return Limits.model_validate(changes) if changes else None
+
+
+def _full_every(args: argparse.Namespace) -> dict[str, Any]:
+    return {"full_every": None} if getattr(args, "only_on_change", False) else {}
+
+
 def do(args: argparse.Namespace) -> int:
     def work() -> int:
-        from ..core import tasks
-        from ..types import Limits
-        from . import render
+        from ..core import tasks, watches
+        from ..core.errors import CoreError
+        from . import render, schedule
 
         workspace = args.dir.expanduser().resolve()
         if not workspace.is_dir():
             raise CliError(f"{workspace} is not a folder.", USAGE)
         home = open_home(args)
         engines = load_engines(home)
-        _check_engine(engines, args.engine)
-        if args.max_usd is not None:
-            _check_money_limit(home, engines, args.engine)
+        if args.run:
+            return _do_job(args, home, engines, workspace)
+        if given := [n for n in ("env", "tell", "if_it_fails", "timeout") if getattr(args, n)]:
+            raise CliError(f"--{given[0].replace('_', '-')} goes with --run.", USAGE)
+        bot = _bot(home, args.bot)
+        engine = bot.engine if bot and args.engine == "auto" else args.engine
+        _check_engine(engines, engine)
+        if args.max_usd is not None or getattr(args, "day_usd", None) is not None:
+            _check_money_limit(home, engines, engine)
+        look = schedule.look_from(args)
+        if args.every:
+            schedule._warn_first(home)
         start, rule, tz = _schedule(args)
         contract = build_contract(args, workspace)
-        limits = None
-        if args.max_usd is not None:
-            if args.max_usd <= 0:
-                raise CliError("--max-usd must be more than 0.", USAGE)
-            limits = Limits(max_microusd=round(args.max_usd * 1_000_000))
+        limits = _limits(args)
         task_id = tasks.create(
             home,
             home.owner,
@@ -370,6 +419,7 @@ def do(args: argparse.Namespace) -> int:
             workspace,
             engine=args.engine,
             model=args.model,
+            bot_id=bot.id if bot else None,
             access="workspace_write" if args.write else "read_only",
             contract=contract,
             limits=limits,
@@ -377,16 +427,133 @@ def do(args: argparse.Namespace) -> int:
             rule=rule,
             tz=tz,
         )
+        if look:
+            try:
+                watches.set_watch(home, home.owner, task_id, look, **_full_every(args))
+            except CoreError:
+                tasks.cancel(home, home.owner, task_id, "What it should watch was refused.")
+                raise
         task = tasks.get(home, home.owner, task_id)
-        say(f"Task {style(render.short(task_id), 'bold')} in {workspace}")
+        word = "Schedule" if rule else "Task"
+        say(f"{word} {style(render.short(task_id), 'bold')} in {workspace}")
         for words in render.checks_in_words(task.contract):
             say(f"  done when: {words}")
-        say_rights(home, engines, args.engine, task.access, task.contract)
+        say_rights(home, engines, engine, task.access, task.contract)
+        if bot:
+            say_connections(home, engines, engine, bot.name)
         if start or rule or args.detach:
-            return render.report(home, task)
+            return render.report(home, task, warn=not rule)
         return run_now(home, task_id, engines, watch=args.watch)
 
     return _guarded(work)
+
+
+def _seconds(text: str | None) -> float:
+    if text is None:
+        return 300.0
+    import re
+
+    found = re.fullmatch(r"(\d+)\s*([smh]?)", text.strip().lower())
+    seconds = int(found[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[found[2]] if found else 0
+    if not 1 <= seconds <= 3600:
+        raise CliError("--timeout is from 1s to 1h, for example 90s or 10m.", USAGE)
+    return float(seconds)
+
+
+def _do_job(args: argparse.Namespace, home: Home, engines: dict[str, Any], workspace: Path) -> int:
+    import os
+    import shlex
+
+    from ..core import jobs, watches
+    from ..core.errors import CoreError
+    from . import render, schedule
+
+    agent = args.if_it_fails == "agent"
+    for flag, given in (
+        ("--model", args.model),
+        ("--bot", args.bot),
+        ("--engine", args.engine != "auto" and not agent),
+        ("--write", args.write and not agent),
+        ("--unless-checks-pass", getattr(args, "unless_checks_pass", False)),
+    ):
+        if given:
+            raise CliError(f"{flag} does not go with --run: a job uses no engine.", USAGE)
+    if agent:
+        _check_engine(engines, args.engine)
+    look = schedule.look_from(args)
+    commands = [split_command(text) for text in args.run]
+    env = list(dict.fromkeys(args.env or []))
+    if bad := next((name for name in env if "=" in name), None):
+        raise CliError(f"--env takes a name only: --env {bad.partition('=')[0]}", USAGE)
+    checked = build_contract(args, workspace)
+    extra = [c for c in checked.checks if c.kind != "person"] if checked else []
+    if args.every:
+        schedule._warn_first(home)
+    start, rule, tz = _schedule(args)
+    done = jobs.contract(
+        workspace,
+        commands,
+        timeout_s=_seconds(args.timeout),
+        extra=extra,
+        protect=args.protect,
+    )
+    stored = jobs.settings(
+        len(commands),
+        env=env,
+        tell=args.tell or "failure",
+        on_fail=args.if_it_fails or "tell",
+        write=args.write,
+        engine=args.engine,
+    )
+    task_id = jobs.create(
+        home,
+        home.owner,
+        args.goal,
+        workspace,
+        done,
+        stored,
+        limits=_limits(args),
+        start_at=start,
+        rule=rule,
+        tz=tz,
+    )
+    if look:
+        try:
+            watches.set_watch(home, home.owner, task_id, look, **_full_every(args))
+        except CoreError:
+            from ..core import tasks
+
+            tasks.cancel(home, home.owner, task_id, "What it should watch was refused.")
+            raise
+    word = "Schedule" if rule else "Task"
+    say(f"{word} {style(render.short(task_id), 'bold')} in {workspace}")
+    say("  A job: no engine and no model.")
+    for argv in commands:
+        say(f"  runs: {clean(shlex.join(argv))}")
+    for words in render.checks_in_words(done.model_copy(update={"checks": extra})) if extra else []:
+        say(f"  also done when: {words}")
+    if env:
+        say(f"  gets: {', '.join(env)}. Read when it runs, never stored or shown.")
+        if missing := [name for name in env if name not in os.environ]:
+            say(style(f"  Not set here now: {', '.join(missing)}.", "yellow"))
+    names = jobs.scripts(workspace, commands)
+    if names:
+        say(
+            f"  It runs only while {', '.join(names)} stays as it is now, or you accept the change."
+        )
+    else:
+        say("  It names no script in this folder, so a change of one is not noticed.")
+    say("  Write it to bear being run again: a job that is cut off runs once more.")
+    task = _task_of(home, task_id)
+    if start or rule or args.detach:
+        return render.report(home, task, warn=not rule)
+    return run_now(home, task_id, engines, watch=args.watch)
+
+
+def _task_of(home: Home, task_id: str) -> Task:
+    from ..core import tasks
+
+    return tasks.get(home, home.owner, task_id)
 
 
 def _check_engine(engines: dict[str, Any], wanted: str) -> None:
@@ -401,6 +568,22 @@ def _check_engine(engines: dict[str, Any], wanted: str) -> None:
     found = engines[wanted].probe()
     if not found.available:
         raise CliError(f"The engine '{wanted}' cannot run: {found.detail}")
+
+
+def _bot(home: Home, wanted: str | None) -> Any:
+    if wanted is None:
+        return None
+    from .bots import find_bot
+
+    return find_bot(home, wanted)
+
+
+def say_connections(home: Home, engines: dict[str, Any], wanted: str, bot: str) -> None:
+    """Which bot works, and a warning when the engine cannot use its connections."""
+    name = _would_work(home, engines, wanted)
+    say(f"  bot: {clean(bot)}")
+    if name is not None and not engines[name].probe().tools:
+        say(style(f"  The engine '{name}' cannot use the bot's connections.", "yellow"))
 
 
 def _would_work(home: Home, engines: dict[str, Any], wanted: str) -> str | None:
@@ -467,20 +650,44 @@ def say_rights(
 
 
 def run_now(home: Home, task_id: str, engines: dict[str, Any], *, watch: bool = False) -> int:
-    """Run what is due, showing this task's progress, then report."""
+    """Run what is due, showing this task's progress, then report. What a bot needs from the
+    person at the terminal is asked on the way, and the task goes on after it."""
     import asyncio
 
     from ..core import tasks
     from . import render, runner
 
     try:
-        asyncio.run(runner.run(home, engines, task_id, watch=watch))
+        while True:
+            asyncio.run(runner.run(home, engines, task_id, watch=watch))
+            if not _did_what_it_needs(home, task_id):
+                break
     except KeyboardInterrupt:
         say()
         say("Stopped. The task is kept and will be tried again.")
         say(f"To drop it: worker cancel {render.short(task_id)}")
         return 130
     return render.report(home, tasks.get(home, home.owner, task_id))
+
+
+def _did_what_it_needs(home: Home, task_id: str) -> bool:
+    from ..connect import broker
+    from .signin import guarded, handle, interactive
+
+    task = tasks_get(home, task_id)
+    if task.waiting_kind != "connection" or not interactive():
+        return False
+    card = next((c for c in broker.cards(home, home.owner) if c.task_id == task_id), None)
+    if card is None:
+        return False
+    say()
+    return bool(guarded(lambda: int(handle(home, card.id))))
+
+
+def tasks_get(home: Home, task_id: str) -> Task:
+    from ..core import tasks
+
+    return tasks.get(home, home.owner, task_id)
 
 
 # --- Looking --------------------------------------------------------------------------------------
@@ -497,7 +704,7 @@ def as_json(task: Task) -> dict[str, Any]:
 
 
 def tasks_list(args: argparse.Namespace) -> int:
-    from ..core import tasks
+    from ..core import schedules, tasks
     from . import render
 
     home = open_home(args)
@@ -507,10 +714,11 @@ def tasks_list(args: argparse.Namespace) -> int:
     elif not found:
         say('No tasks yet. Start one: worker do "goal" --check "command"')
     else:
+        replaced = schedules.not_judged_ids(home, home.owner)
         rows = [
             [
                 render.short(t.id),
-                render.status_word(t),
+                render.status_word(t, replaced),
                 render.away(t.wake.due_at) if t.wake else "",
                 one_line(t.title, 60),
             ]
@@ -520,25 +728,37 @@ def tasks_list(args: argparse.Namespace) -> int:
     return OK
 
 
+def _unreported(run: Any) -> bool:
+    """The engine gave no count of tokens, so its zeros are not a measurement."""
+    zero = not run.usage.input_tokens + run.usage.output_tokens
+    return not run.usage.known or (zero and run.cost_microusd is None)
+
+
 def show(args: argparse.Namespace) -> int:
     def work() -> int:
         from dataclasses import asdict
 
-        from ..core import tasks
+        from ..core import schedules, tasks
         from . import render
 
         home, task = _find(args)
         runs = tasks.runs(home, home.owner, task.id)
         if args.json:
             proofs = tasks.proofs(home, home.owner, task.id)
-            print_json(
-                as_json(task)
-                | {"runs": [asdict(r) for r in runs], "proofs": [_proof(p) for p in proofs]}
-            )
+            stored = []
+            for run in runs:
+                data = asdict(run)
+                if _unreported(run):
+                    data["usage"] |= dict.fromkeys(
+                        ("input_tokens", "cached_tokens", "output_tokens")
+                    )
+                stored.append(data)
+            print_json(as_json(task) | {"runs": stored, "proofs": [_proof(p) for p in proofs]})
             return OK
         say(style(clean(task.title), "bold"))
         say(f"id        {task.id}")
-        say(f"status    {render.status_word(task)}")
+        replaced = schedules.not_judged_ids(home, home.owner)
+        say(f"status    {render.status_word(task, replaced)}")
         say(f"folder    {task.workspace}")
         say(f"engine    {task.engine}{f' ({task.model})' if task.model else ''}")
         say(f"access    {task.access.replace('_', ' ')}")
@@ -552,7 +772,7 @@ def show(args: argparse.Namespace) -> int:
             if run.cost_microusd is not None:
                 cost = f"${run.cost_microusd / 1_000_000:.4f}"
             tokens = run.usage.input_tokens + run.usage.output_tokens
-            used = f"{tokens} tokens" if tokens else "tokens unknown"
+            used = "tokens not reported" if _unreported(run) else f"{tokens} tokens"
             say(
                 f"run       {render.clock(run.started_at)}  {run.engine} {run.status}, "
                 f"{used}, {cost}"
@@ -695,8 +915,8 @@ def decide(args: argparse.Namespace) -> int:
     def work() -> int:
         import json
 
-        from ..core import approvals
-        from . import render
+        from ..core import approvals, schedules, tasks
+        from . import render, schedule
 
         home = open_home(args)
         waiting = approvals.pending(home, home.owner)
@@ -716,6 +936,13 @@ def decide(args: argparse.Namespace) -> int:
         asked = by_id[0]
         yes = args.command == "approve"
         say(f"{'Allowing' if yes else 'Refusing'}: {asked.action}")
+        if asked.action in schedules.ACTIONS:
+            for line in schedules.describe_proposal(asked.action, asked.payload):
+                say(clean(line))
+            approvals.decide(home, home.owner, asked.id, yes)
+            say()
+            schedule.say_state(home, tasks.get(home, home.owner, asked.task_id))
+            return OK
         say(clean(json.dumps(asked.payload, indent=2, default=str)))
         approvals.decide(home, home.owner, asked.id, yes)
         render.say_continues(home, asked.task_id, "Done.")
@@ -798,9 +1025,17 @@ def limits(args: argparse.Namespace) -> int:
             changes["max_tokens"] = args.max_tokens
         if args.max_attempts is not None:
             changes["max_attempts"] = args.max_attempts
+        if hasattr(args, "day_tokens"):
+            changes["day_tokens"] = args.day_tokens
+        if hasattr(args, "day_usd"):
+            usd = args.day_usd
+            changes["day_microusd"] = None if usd is None else round(usd * 1_000_000)
         _check_can_count(home, task, changes)
         if not changes:
-            raise CliError("Name a limit: --max-usd, --max-tokens or --max-attempts.", USAGE)
+            raise CliError(
+                "Name a limit: --max-usd, --max-tokens, --max-attempts, --day-tokens or --day-usd.",
+                USAGE,
+            )
         tasks.raise_limits(home, home.owner, task.id, **changes)
         say("Limits changed.")
         render.report(home, tasks.get(home, home.owner, task.id))

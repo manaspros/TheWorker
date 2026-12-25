@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
 
+from ..engines.process import clean_env
 from ..types import ToolError
 from .workspace import TextFile, list_paths, locate, read_listed
 
@@ -158,6 +159,7 @@ def _match_alone(
             input=json.dumps(asked).encode(),
             capture_output=True,
             timeout=PATTERN_SECONDS,
+            env=clean_env(),
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
         )
     except subprocess.TimeoutExpired:

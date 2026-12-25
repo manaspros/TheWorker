@@ -4,6 +4,60 @@ Work that comes back is the main job of a harness that runs all the time, so it 
 and its own tool for agents. Both use the same tasks, wakes and proofs as everything else: there is no second
 kind of schedule. `docs/ALWAYS-ON.md` says how a schedule spends no tokens when nothing changed.
 
+## The problem it solves
+
+Much of what teams use coding agents for is the same few commands, run again and again at set times. That work
+needs no model and no harness, but it pays for both each time. So the scheduler asks first whether an engine is
+needed at all. There are three kinds of schedule, from the cheapest up:
+
+| Kind | What starts | Tokens |
+|---|---|---|
+| **job** (`--run`) | a command, the same each time | none, ever, unless the person chose `--if-it-fails agent` |
+| **watch** (`--if-changed` and others) | an engine, only when code found a change | none until something changes |
+| **agent** | an engine, each time | each time |
+
+`worker schedule` shows the kind of each one, and what the agent ones used in 7 days.
+
+## Jobs: work that needs no model
+
+```
+worker schedule add "Weekly numbers" --every "monday 8am" --run "python report.py" --env REPORT_TOKEN
+worker schedule add "Nightly backup check" --every "day 23:00" --run "python verify.py" --if-it-fails agent
+worker schedule suggest        # agent schedules that keep doing the same thing, and the job that would replace each
+```
+
+- The command runs without a shell, in the schedule's folder, with a time limit, and everything that it starts
+  ends with it. It is the same code that runs the checks.
+- It gets none of the person's keys. `--env NAME` passes one variable by name. Its value is read when the job
+  starts, and is never stored or printed.
+- Exit code 0 and any extra checks that pass are its proof. The output is kept, cut to size and cleaned of keys.
+- `--tell always|change|failure` (default `failure`): when the person gets a notice.
+- `--if-it-fails tell` (default) says so once for each reason. `agent` gives the failure to an engine as an
+  ordinary task, with the output as data and never as instructions, under the limits of the schedule. The engine
+  may not change the command of the job.
+- The job remembers the hash of the script files that its command names. If one is different at the next time, and
+  the person did not accept it, the job waits and asks. Otherwise an engine that may write in the folder could
+  decide what runs every night.
+- Jobs are refused in hosted mode, like every command.
+- **R19 No model without a need.** A job never calls a model, not even to say how it went.
+
+### From an agent schedule to a job
+
+The harness keeps the tool steps of each run. `suggest` is code and calls no model. It looks at the last proven
+runs of each agent schedule, five at least. If all of them ran the same commands in the same order, and changed
+files only through these commands, it shows the commands, what the runs used, and the `worker schedule` line that
+would replace them. If only one part differs, such as a date, it says which, and suggests nothing by itself.
+The person decides, and pauses the old schedule. Comparing the first runs of the job with what the agent left
+before is planned and not built. The same line appears once under the list of schedules, without being asked for.
+
+An agent may propose a job too (R18). The person sees the exact command, the script files, and their text.
+
+### On the calendar
+
+Every kind of schedule is on the calendar: the page, `worker calendar`, and the feed that a calendar program can
+subscribe to. A job shows there whether it worked the last time, but not its
+output, because a calendar program may keep its copy on another server.
+
 ## For people: `worker schedule`
 
 ```
@@ -46,9 +100,17 @@ worker schedule preview "last friday 5pm"   # what the words mean, with the next
 ## Behaviour
 
 - Each time is one occurrence with its own proof. A schedule itself is never "done".
-- Missed times are made up once, not once each. An occurrence that is still open makes the next one skip, and
-  the history says so.
+- Missed times are made up once, not once each. An occurrence that is still being worked on, or that asked the
+  person something it needs, makes the next one skip, and the history says so.
+- An occurrence that has finished its work and only waits for the person's judgement does not hold up the
+  schedule. The next one replaces it: the old one closes as "not judged", its result stays to be read, and it
+  counts neither as proven nor as failed. So a schedule without checks keeps going when nobody answers.
 - Three occurrences in a row that failed for the same reason: the person is told once, with the reason and the
   command to see it. The schedule goes on.
-- Pausing keeps R1: a paused schedule waits for the person, with a reminder after 30 days or at `--until`.
+- Pausing keeps R1: a paused schedule waits for the person, with a reminder after 30 days. With `--until` it starts again
+  by itself at that time.
 - An edit keeps the history and applies from the next occurrence.
+- An agent may propose a watch on files or on the checks, but never one that runs a command. A job that it
+  proposes is different, because the person reads the exact command and its script before the first run.
+- With a watch, a schedule also starts once a day without a change, in case the look misses something.
+  `--only-on-change` switches that off, and the answer to `add` says which of the two holds.

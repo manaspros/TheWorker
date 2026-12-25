@@ -37,6 +37,9 @@ _SYSTEM_VARS = (  # noqa: SIM905 - the words read better than a list
     " NODE_EXTRA_CA_CERTS HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY"
 ).split()
 
+# They open the stored sign-ins. No child process gets them, whatever it is allowed otherwise.
+SECRET_KEY_VARS = ("WORKER_SECRET_KEY", "WORKER_SECRET_KEY_OLD")
+
 _SHIM_TARGET = re.compile(r'"%(?:~dp0|dp0%)\\?([^"%]+\.(?:js|cjs|mjs|exe))"', re.IGNORECASE)
 
 
@@ -53,7 +56,13 @@ def clean_env(
         if any(fnmatchcase(name.upper(), pattern) for pattern in patterns)
     }
     kept.update(extra or {})
-    return kept
+    return without_secret_keys(kept)
+
+
+def without_secret_keys(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """`env`, or this process's own, for a child that needs more than `clean_env` gives."""
+    given = os.environ if env is None else env
+    return {name: value for name, value in given.items() if name.upper() not in SECRET_KEY_VARS}
 
 
 def resolve_program(name: str, env: Mapping[str, str]) -> list[str]:

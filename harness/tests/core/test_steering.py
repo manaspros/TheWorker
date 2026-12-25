@@ -11,7 +11,7 @@ from core_support import PY, Fake, make, writes
 
 from theworker_harness.core import contracts, steering, tasks, tick
 from theworker_harness.home import Home
-from theworker_harness.types import CommandCheck, Contract, Finished, RunRequest, Usage
+from theworker_harness.types import CommandCheck, Contract, Finished, Limits, RunRequest, Usage
 
 pytest_plugins = ("core_fixtures",)
 
@@ -249,3 +249,21 @@ def test_HD03_a_weaker_script_taken_from_another_package_is_named(home: Home, fo
     put(folder, "packages/docs/package.json", {"scripts": {"test": "exit 0"}})
     found = asked(home, folder, NPM, {"package.json": scripts(test="exit 0")})
     assert found == "package.json: script test (changed)"
+
+
+async def test_a_run_is_told_how_many_tokens_are_left(home: Home, workspace: Path) -> None:
+    """The built-in loop stops there, so one run cannot use the budget several times over."""
+    engine = Fake(lambda r: Finished("ok", "Not yet.", Usage(300, 0, 100), 10))
+    parent = make(home, workspace, limits=Limits(max_tokens=1000))
+    task_id = make(home, workspace, limits=Limits(max_tokens=5000), parent_id=parent)
+    free = make(home, workspace)
+    for _ in range(2):
+        await tick.tick(home, {"fake": engine})
+        for one in (parent, task_id, free):
+            if tasks.get(home, "local", one).open:
+                tasks.wake_now(home, "local", one)
+    left = [(r.task_id, r.max_tokens) for r in engine.requests]
+    assert {n for one, n in left if one == free} == {None}
+    # The subtask has more of its own, but spends from the 1,000 of the task above it.
+    shared = [n for one, n in left if one in (parent, task_id)]
+    assert shared == [1000, 600, 200]

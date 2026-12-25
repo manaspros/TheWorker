@@ -9,7 +9,18 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from core_support import DONE, PERSON, Clock, Fake, check_rules, due, make, python, writes
+from core_support import (
+    DONE,
+    PERSON,
+    Clock,
+    Fake,
+    check_rules,
+    claim_run,
+    due,
+    make,
+    python,
+    writes,
+)
 
 from theworker_harness.core import approvals, contracts, schedule, tasks, tick
 from theworker_harness.core.errors import NotFound, Refused
@@ -156,10 +167,17 @@ async def test_waking_or_moving_a_schedule_keeps_the_schedule(
 async def test_HL06_an_occurrence_that_waits_for_the_person_is_not_piled_upon(
     home: Home, workspace: Path, clock: Clock
 ) -> None:
+    """It asked something it needs. One that only waits for a judgement is replaced (HP07)."""
     parent = make(home, workspace, rule="FREQ=DAILY;BYHOUR=9", contract=PERSON)
+
+    def asks(request: object) -> str:
+        running = home.db.read().execute("SELECT id FROM tasks WHERE status = 'running'")
+        tasks.ask_person(home, running.fetchone()["id"], "Which one?")
+        return "I need to know."
+
     for _ in range(4):
         clock.move(days=1)
-        await tick.tick(home, {"fake": Fake()})
+        await tick.tick(home, {"fake": Fake(asks)})
     (child,) = tasks.list_(home, "local", parent_id=parent)
     skipped = [e for e in after(home.db, "local", task_id=parent) if e.type == "occurrence_skipped"]
     assert len(skipped) == 3
@@ -219,15 +237,14 @@ async def test_HL04_unknown_tokens_stop_at_a_token_limit(
     assert len(engine.requests) == 2
 
 
-def test_HL04_a_run_that_was_lost_used_an_unknown_number_of_tokens(
+async def test_HL04_a_run_that_was_lost_used_an_unknown_number_of_tokens(
     home: Home, workspace: Path, clock: Clock
 ) -> None:
     task_id = make(home, workspace, limits=Limits(max_tokens=1000))
-    able = {"fake": Fake().probe()}
-    assert tick.claim_next(home, able, "dies", set())
+    assert await claim_run(home, Fake(), "dies")
     clock.move(minutes=5)
     tick.recover(home)
-    assert tick.claim_next(home, able, "next", set()) is None
+    assert await claim_run(home, Fake(), "next") is None
     assert tasks.get(home, "local", task_id).waiting_kind == "budget"
 
 
@@ -456,7 +473,7 @@ async def test_an_outdated_worker_stores_nothing(home: Home, workspace: Path, cl
     assert tick.claim_next(home, able, "other", set()) is None
     clock.move(seconds=tick.LEASE_S + 1)
     tick.recover(home)
-    new = tick.claim_next(home, able, "new", set())
+    new = await claim_run(home, Fake(), "new")
     assert new is not None
     assert new.task.fence == old.task.fence + 1
     (workspace / "done.txt").touch()
@@ -484,7 +501,7 @@ async def test_lost_runs_restart_at_once_then_back_off(
     task_id = make(home, workspace)
     waits = []
     for _ in range(3):
-        assert tick.claim_next(home, {"fake": Fake().probe()}, "w", set())
+        assert await claim_run(home, Fake(), "w")
         clock.move(seconds=tick.LEASE_S + 1)
         tick.recover(home)
         waits.append((due(home, task_id) - clock.now).total_seconds())

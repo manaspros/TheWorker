@@ -3,6 +3,9 @@
 The command runs with the person's own rights. The harness cannot limit what it reads or
 writes. When a config names arguments per access level, a level with none is refused.
 
+An exit code of 69 or 75 (`unavailable` and `try again` in sysexits.h) says that its provider is
+down. Else what it wrote to stderr may say why it was refused (see refusal.py).
+
 It gets WORKER_RUN_ID, and WORKER_TASK_ID and WORKER_GOAL when the run has them. A command reports
 no token count, so usage is unknown.
 """
@@ -12,14 +15,17 @@ from __future__ import annotations
 import json
 import tempfile
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from ..types import Capabilities, EngineEvent, Finished, Note, RunRequest, TextDelta, Usage
 from .process import clean_env, resolve_program
+from .refusal import by_words, retry_time
 from .stream import JsonTranslator, Outcome, Translator, failure, run_process
 
+_TRY_LATER = (69, 75)
 _TEXT_LIMIT = 100_000
 _GOAL_LIMIT = 30_000  # Windows holds 32,767 characters in one variable
 
@@ -127,7 +133,11 @@ def _fill(part: str, values: Mapping[str, str]) -> str:
 
 def _finish(outcome: Outcome, text: str) -> Finished:
     if outcome.exit_code != 0 or outcome.timed_out:
-        return failure(outcome, f"the command exited with code {outcome.exit_code}", text=text)
+        failed = failure(outcome, f"the command exited with code {outcome.exit_code}", text=text)
+        if outcome.timed_out:
+            return failed
+        why = "down" if outcome.exit_code in _TRY_LATER else by_words(outcome.stderr)
+        return replace(failed, stopped=why, retry_at=retry_time(outcome.stderr, datetime.now(UTC)))
     return Finished(status="ok", text=text, usage=Usage(known=False), exit_code=0)
 
 

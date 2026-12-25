@@ -27,9 +27,10 @@ import socket
 import sqlite3
 import ssl
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal
 
@@ -179,6 +180,15 @@ def _broken(error: Exception) -> CheckResult:
     return CheckResult(kind="contract", status="error", detail=_short(_why(error)))
 
 
+async def problems_now(home: Home, task: Task) -> list[CheckResult]:
+    """The checks that do not pass, as far as the harness can tell alone. For a schedule: whether
+    there is work. Raises if one of them could not run."""
+    found = await _results(home, task, False, "")
+    if broken := next((r for r in found if r.status == "error"), None):
+        raise ValueError(f"A check could not run. {broken.detail}")
+    return [r for r in found if r.status not in ("pass", "needs_person")]
+
+
 async def look_before(home: Home, task: Task, longest_s: float) -> None:
     """Try the checks before an engine starts, once for each contract. If they pass already, a
     pass after the run does not show that the run did anything."""
@@ -283,6 +293,11 @@ async def _run(check: Check, workspace: Path, local: bool) -> CheckResult:
 
 
 def _matching(workspace: Path, pattern: str) -> dict[str, str]:
+    return {name: file_hash(path) for name, path in matching(workspace, pattern)}
+
+
+def matching(workspace: Path, pattern: str) -> Iterator[tuple[str, Path]]:
+    """Name and real path of each file. Raises ValueError if anything leads out of the workspace."""
     root = workspace.resolve(strict=True)
     if ".." in Path(pattern).parts or Path(pattern).is_absolute() or Path(pattern).drive:
         raise ValueError("the pattern must stay inside the workspace")
@@ -291,14 +306,12 @@ def _matching(workspace: Path, pattern: str) -> dict[str, str]:
         pattern += "/*"
     elif (root / pattern).is_dir():
         pattern += "/**/*"
-    found = {}
     for path in root.glob(pattern):
         name = path.relative_to(root).as_posix()
         if path.is_dir() and (path.is_symlink() or path.is_junction()):
             raise ValueError(f"{name} is a link to a folder")
         if path.is_file() and not CACHES.intersection(path.relative_to(root).parts[:-1]):
-            found[name] = file_hash(inside(root, name))
-    return found
+            yield name, inside(root, name)
 
 
 def _changed(workspace: Path, contract: Contract) -> CheckResult | None:
@@ -389,28 +402,55 @@ def seen(task: Task, run_id: str | None, workspace_state: str) -> dict[str, str 
 
 
 async def _command(check: CommandCheck, workspace: Path) -> tuple[bool, str]:
-    program, *rest = check.argv
+    code, tail, _ = await run_program(check.argv, workspace, check.timeout_s)
+    shown = shlex.join(check.argv)
+    if code == check.expect_exit:
+        return True, f"{shown} exited with {code}.\n{tail}".strip()
+    return False, f"{shown} exited with {code}, expected {check.expect_exit}.\n{tail}"
+
+
+async def run_program(
+    argv: Sequence[str], workspace: Path, timeout_s: float, env: Mapping[str, str] | None = None
+) -> tuple[int, str, str]:
+    """Without a shell, in the workspace, with none of our keys, and nothing it starts outlives it.
+    Returns the exit code, the end of what it printed, and a hash of all it printed to stdout.
+    `env`: variables the person named for it. Their values are taken out of what it printed."""
+    program, *rest = argv
+    named = env or {}
+    values = sorted(
+        ((part, name) for name, value in named.items() for part in value.splitlines()),
+        key=lambda found: -len(found[0]),
+    )
+
+    def hidden(text: str) -> str:
+        for part, name in values:
+            if len(part) >= 3:
+                text = text.replace(part, f"<{name}>")
+        return text
+
     if Path(program).name != program:
         program = str(workspace / program)
-    shown = shlex.join(check.argv)
+    printed = sha256()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as cache:
         # Python then ignores compiled files in the workspace, which need not match their source.
-        env = clean_env(extra={"PYTHONPYCACHEPREFIX": cache, "PYTHONDONTWRITEBYTECODE": "1"})
+        given = clean_env(extra={"PYTHONPYCACHEPREFIX": cache, "PYTHONDONTWRITEBYTECODE": "1"})
         child = await ChildProcess.start(
-            [program, *rest], cwd=workspace, env=env, timeout_s=check.timeout_s
+            [program, *rest], cwd=workspace, env=given | dict(named), timeout_s=timeout_s
         )
         async with child:
             tail = ""
             async for line in child.lines():
-                tail = f"{tail}{clean.text(line.text)[-_DETAIL:]}\n"[-_KEPT:]
+                said = hidden(line.text)
+                printed.update(f"{said}\n".encode("utf-8", "replace"))
+                tail = f"{tail}{clean.text(said)[-_DETAIL:]}\n"[-_KEPT:]
             code = await child.wait()
             # Hidden before it is cut: half a key is not known for one.
-            tail = f"{clean.text(tail)}{clean.text(child.stderr_tail)}".strip()[-_DETAIL:]
+            errors = clean.text(hidden(child.stderr_tail))
+            tail = f"{clean.text(tail)}{errors}".strip()[-_DETAIL:]
             if child.timed_out:
-                raise TimeoutError(f"{shown} did not finish in {check.timeout_s:g} s. {tail}")
-    if code == check.expect_exit:
-        return True, f"{shown} exited with {code}.\n{tail}".strip()
-    return False, f"{shown} exited with {code}, expected {check.expect_exit}.\n{tail}"
+                shown = shlex.join(argv)
+                raise TimeoutError(f"{shown} did not finish in {timeout_s:g} s. {tail}")
+    return code, tail, printed.hexdigest()
 
 
 def _file(check: FileCheck, workspace: Path) -> tuple[bool, str]:
@@ -471,7 +511,7 @@ def _differences(value: Any, expected: Mapping[str, str | int | bool | None]) ->
     wrong = []
     for path, want in expected.items():
         try:
-            got = _at(value, path)
+            got = value_at(value, path)
         except (KeyError, IndexError, ValueError, TypeError):
             wrong.append(f"{path} is missing")
             continue
@@ -481,7 +521,7 @@ def _differences(value: Any, expected: Mapping[str, str | int | bool | None]) ->
     return "; ".join(wrong)
 
 
-def _at(value: Any, path: str) -> Any:
+def value_at(value: Any, path: str) -> Any:
     if isinstance(value, dict) and path in value:
         return value[path]
     for part in path.split("."):
@@ -493,28 +533,7 @@ def _at(value: Any, path: str) -> Any:
 
 
 async def _http(check: HttpCheck, local: bool) -> tuple[bool, str]:
-    start = httpx.URL(check.url)
-    if start.scheme not in ("http", "https") or not start.host:
-        raise ValueError("the address must start with http:// or https://")
-    # `trust_env` off: a proxy would make the connection, and our address check would be void.
-    async with httpx.AsyncClient(
-        verify=ssl.create_default_context(), trust_env=False, timeout=check.timeout_s
-    ) as client:
-        url = start
-        for _ in range(_MAX_REDIRECTS + 1):
-            status, headers, body = await _get(client, url, local)
-            if status == check.status or not (300 <= status < 400 and "location" in headers):
-                break
-            following = url.join(headers["location"])
-            if (following.scheme, following.host, following.port) != (
-                start.scheme,
-                start.host,
-                start.port,
-            ):
-                raise ValueError(f"{start.host} sent us to another address, {following.host}")
-            url = following
-        else:
-            raise ValueError("too many redirects")
+    status, _, body = await fetch(check.url, local, check.timeout_s, wanted=check.status)
     if status != check.status:
         return False, f"{check.url} answered {status}, expected {check.status}."
     if check.json_equals:
@@ -524,8 +543,41 @@ async def _http(check: HttpCheck, local: bool) -> tuple[bool, str]:
     return True, f"{check.url} answered as expected."
 
 
+async def fetch(
+    address: str,
+    local: bool,
+    timeout_s: float,
+    *,
+    wanted: int = 200,
+    headers: Mapping[str, str] | None = None,
+) -> tuple[int, httpx.Headers, bytes]:
+    """One GET by the rules at the top of this file. `local`: for the person at this computer.
+    Follows redirects at the same address, unless the status is `wanted`."""
+    start = httpx.URL(address)
+    if start.scheme not in ("http", "https") or not start.host:
+        raise ValueError("the address must start with http:// or https://")
+    # `trust_env` off: a proxy would make the connection, and our address check would be void.
+    async with httpx.AsyncClient(
+        verify=ssl.create_default_context(), trust_env=False, timeout=timeout_s
+    ) as client:
+        url = start
+        for _ in range(_MAX_REDIRECTS + 1):
+            status, answered, body = await _get(client, url, local, headers or {})
+            if status == wanted or not (300 <= status < 400 and "location" in answered):
+                return status, answered, body
+            following = url.join(answered["location"])
+            if (following.scheme, following.host, following.port) != (
+                start.scheme,
+                start.host,
+                start.port,
+            ):
+                raise ValueError(f"{start.host} sent us to another address, {following.host}")
+            url = following
+    raise ValueError("too many redirects")
+
+
 async def _get(
-    client: httpx.AsyncClient, url: httpx.URL, local: bool
+    client: httpx.AsyncClient, url: httpx.URL, local: bool, headers: Mapping[str, str]
 ) -> tuple[int, httpx.Headers, bytes]:
     port = url.port or (443 if url.scheme == "https" else 80)
     failure: Exception = OSError(f"{url.host} has no address")
@@ -534,7 +586,7 @@ async def _get(
             async with client.stream(
                 "GET",
                 url.copy_with(host=address),
-                headers={"Host": url.netloc.decode("ascii")},
+                headers={**headers, "Host": url.netloc.decode("ascii")},
                 extensions={"sni_hostname": url.raw_host.decode("ascii")},
             ) as response:
                 body = b""
@@ -579,6 +631,11 @@ def _is_public(text: str) -> bool:
         if inner is not None:
             address = inner
     return address.is_global and not address.is_multicast
+
+
+def explain(error: Exception) -> str:
+    """For a person: what went wrong, without keys and control characters."""
+    return _short(_why(error))
 
 
 def _why(error: Exception) -> str:

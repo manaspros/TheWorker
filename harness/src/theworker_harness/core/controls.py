@@ -6,14 +6,24 @@ a limit or an access level (R3).
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
+from typing import Any
 
 from ..home import Home
 from ..skills import registry as skills
-from ..types import ToolContext, ToolError
-from . import orchestrate, schedule, tasks, trials
+from ..types import (
+    CommandCheck,
+    Contract,
+    FileCheck,
+    FilesLook,
+    HttpLook,
+    Look,
+    ToolContext,
+    ToolError,
+)
+from . import life, orchestrate, schedule, schedules, tasks, trials, watches
 from .errors import CoreError
 
 
@@ -21,11 +31,22 @@ class EngineControls:
     def __init__(self, home: Home) -> None:
         self._home = home
 
-    def propose_next(self, context: ToolContext, at: datetime, reason: str) -> str:
+    def propose_next(
+        self, context: ToolContext, at: datetime, reason: str, files: Sequence[str] = ()
+    ) -> str:
+        """With `files`, the task continues when one of them changes, and at `at` in any case."""
         with _refusals():
-            chosen = schedule.propose(self._home, _task(context), at, reason, run_id=context.run_id)
+            task_id = _task(context)
+            workspace = life.load(self._home.db.read(), task_id).workspace
+            watch = watches.for_wait(workspace, files) if files else None
+            chosen = schedule.propose(
+                self._home, task_id, at, reason, run_id=context.run_id, watch=watch
+            )
         moved = "" if chosen == at else " That is the nearest time the person's limits allow."
-        return f"If the checks do not pass, the task continues at {chosen.isoformat()}.{moved}"
+        sooner = ", or as soon as one of these files changes" if files else ""
+        return (
+            f"If the checks do not pass, the task continues at {chosen.isoformat()}{sooner}.{moved}"
+        )
 
     def ask_person(self, context: ToolContext, question: str) -> str:
         with _refusals():
@@ -53,14 +74,92 @@ class EngineControls:
             tasks.cannot_do(self._home, _task(context), reason, run_id=context.run_id)
         return "The person will see your reason and decide. End this run now."
 
+    def schedule(self, context: ToolContext, action: str, asked: Mapping[str, Any]) -> str:
+        with _refusals():
+            if action == "list":
+                return self._mine(context)
+            return self._ask(context, action, asked)
+
+    def _mine(self, context: ToolContext) -> str:
+        from ..cli.when import describe, describe_rule
+
+        lines = []
+        for s in schedules.mine(self._home, context):
+            state = {"on": "runs", "paused": "paused", "proposed": "waits for the person's yes"}
+            times = ", ".join(describe(t, s.tz) for t in s.next[:3])
+            lines.append(
+                f"{schedules.short(s.task.id)}: {s.task.title!r}, {describe_rule(s.rule)},"
+                f" {state[s.state]}{f', next {times}' if times else ''}"
+            )
+        return "\n".join(lines) or "There is no schedule of yours."
+
+    def _ask(self, context: ToolContext, action: str, asked: Mapping[str, Any]) -> str:
+        from ..cli import when as words
+        from ..cli.tasks import split_command
+
+        tz = words.local_zone()
+        try:
+            rule = words.parse_every(asked["when"]) if "when" in asked else None
+            checks = [_check(c, split_command) for c in asked.get("checks", [])]
+        except (words.WhenError, ValueError) as error:
+            raise ToolError(str(error)) from error
+        look = _look(asked.get("if_changed", []))
+        try:
+            commands = [split_command(c) for c in asked.get("run", [])]
+        except ValueError as error:
+            raise ToolError(str(error)) from error
+        if action == "change":
+            if checks or commands or "goal" in asked:
+                raise ToolError("`change` takes `when` and `if_changed` only")
+            task_id = schedules.change(self._home, context, rule=rule, look=look)
+            then = "The old one holds until the person says yes."
+        else:
+            if "goal" not in asked or rule is None:
+                raise ToolError(
+                    '`propose` needs a `goal` and a `when` such as "weekday 9am", "day 18:00" or'
+                    ' "2h"'
+                )
+            task_id = schedules.propose(
+                self._home,
+                context,
+                goal=asked["goal"],
+                rule=rule,
+                tz=tz,
+                checks=Contract(checks=checks) if checks else Contract(),
+                look=look,
+                commands=commands,
+            )
+            then = "Nothing runs until the person says yes."
+        name = schedules.short(task_id)
+        return (
+            f"Asked. {then} Tell them: `worker schedule show {name}` shows it, `worker approve"
+            f" {name}` allows it."
+        )
+
     def record_skill_use(self, context: ToolContext, digest: str) -> None:
         skills.record_use(self._home, context, digest)
+
+
+def _check(given: str, split: Callable[[str], list[str]]) -> Any:
+    """A command that must exit 0, or `file:PATH[:TEXT]`."""
+    if not given.startswith("file:"):
+        return CommandCheck(argv=split(given))
+    path, _, contains = given.removeprefix("file:").partition(":")
+    return FileCheck(path=path, contains=contains or None)
 
 
 def _task(context: ToolContext) -> str:
     if context.task_id is None:
         raise ToolError("This works inside a task. This is a chat.")
     return context.task_id
+
+
+def _look(changed: Sequence[str]) -> Look | None:
+    if not changed:
+        return None
+    if len(changed) == 1 and changed[0].startswith(("http://", "https://")):
+        return HttpLook(url=changed[0])
+    return FilesLook(patterns=list(changed))
 
 
 @contextmanager

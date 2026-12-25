@@ -2,7 +2,8 @@
 
 Task Scheduler starts this with pythonw, which has no console. The tick runs as a
 child with a hidden console that its own children (checks, engines) inherit, so
-nothing flashes on screen.
+nothing flashes on screen. The child is the harness itself, so it gets the whole environment, also
+WORKER_SECRET_KEY.
 """
 
 from __future__ import annotations

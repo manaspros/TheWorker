@@ -54,12 +54,17 @@ async def test_HL02_a_worker_killed_at_any_stage(home: Home, workspace: Path, st
     statuses = [r.status for r in tasks.runs(home, "local", task_id)]
     if stage == "stored":
         assert (ran, statuses) == ([], ["ok"])
-    else:
+    elif stage in ("claimed", "running"):
         assert (ran, statuses) == ([task_id], ["lost", "ok"])
         assert task.fence == before.fence + 1
-    assert len(tasks.proofs(home, "local", task_id)) == 1
-    (count,) = reward.counts(home.db, "general")
-    assert (count.passed, count.failed) == (1, 0)
+        # The checks ran first and did not pass. That does not count against the engine.
+        assert [p.passed for p in tasks.proofs(home, "local", task_id)] == [False, True]
+    else:
+        # The work was there, so the checks were enough. Nobody earned the pass.
+        assert (ran, statuses) == ([task_id], ["lost"])
+        assert [p.passed for p in tasks.proofs(home, "local", task_id)] == [True]
+    counts = [(c.passed, c.failed) for c in reward.counts(home.db, "general")]
+    assert counts == ([(1, 0)] if statuses[-1] == "ok" else [])
     check_rules(home)
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -24,8 +25,10 @@ class Recorder:
             file.write(json.dumps(line, default=str) + "\n")
         return f"{name} recorded"
 
-    def propose_next(self, context: ToolContext, at: datetime, reason: str) -> str:
-        return self.record("propose_next", context, at=at, reason=reason)
+    def propose_next(
+        self, context: ToolContext, at: datetime, reason: str, files: Sequence[str] = ()
+    ) -> str:
+        return self.record("propose_next", context, at=at, reason=reason, files=files)
 
     def ask_person(self, context: ToolContext, question: str) -> str:
         return self.record("ask_person", context, question=question)
@@ -41,6 +44,9 @@ class Recorder:
 
     def cannot_do(self, context: ToolContext, reason: str) -> str:
         return self.record("cannot_do", context, reason=reason)
+
+    def schedule(self, context: ToolContext, action: str, asked: Mapping[str, Any]) -> str:
+        return self.record("schedule", context, action=action, asked=asked)
 
     def record_skill_use(self, context: ToolContext, digest: str) -> None:
         self.record("skill_use", context, digest=digest)

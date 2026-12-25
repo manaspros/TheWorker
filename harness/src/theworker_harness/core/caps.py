@@ -1,0 +1,295 @@
+"""Caps for a day: over everything on this computer, and over all occurrences of a schedule.
+
+The cap over everything keeps a part for the person. Work that starts by itself (schedules, retries,
+proposed times) stops before that part. A chat, and a task that the person just made, woke or
+answered, may use it. A schedule's own cap is in its limits (`day_tokens`, `day_microusd`).
+
+A cap is looked at when a run is claimed. It stops new runs and not those at work, so it can be
+passed by at most what these still use. Held work waits for the next midnight.
+
+A run that gave no count is not free. Under a cap it is charged with the largest run that was
+measured for its engine, else for any engine, else with a fixed amount, and every text and total
+says how much of it is such an assumption.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, tzinfo
+
+from ..home import LOCAL_OWNER, Home
+from ..store.db import canonical, stamp
+from ..store.events import emit
+from . import clock, contracts, life, notices
+from .errors import Refused
+from .life import On, Task
+from .schedule import zone
+
+_KEY = "caps"
+_RESERVE = 20
+_GUESS_TOKENS = 100_000
+_GUESS_MICROUSD = 1_000_000
+_TREE = (
+    " AND r.task_id IN (WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL"
+    " SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id) SELECT id FROM tree)"
+)
+_TOKENS = (
+    "coalesce(json_extract(r.usage, '$.input_tokens'), 0)"
+    " + coalesce(json_extract(r.usage, '$.output_tokens'), 0)"
+)
+
+
+@dataclass(frozen=True)
+class Caps:
+    """For everything on this computer in one day. None: no cap."""
+
+    tokens: int | None = None
+    microusd: int | None = None
+    reserve_percent: int = _RESERVE  # kept for the person
+
+
+@dataclass(frozen=True)
+class Use:
+    runs: int = 0
+    tokens: int = 0  # measured
+    microusd: int = 0  # measured
+    unmeasured: int = 0  # runs that gave no count of tokens
+    unpriced: int = 0  # runs of unknown cost
+    assumed_tokens: int = 0  # what a cap charges for the unmeasured ones
+    assumed_microusd: int = 0
+
+
+@dataclass(frozen=True)
+class DayUse:
+    day: date
+    use: Use
+
+
+@dataclass(frozen=True)
+class Held:
+    """Why no run may start, and until when."""
+
+    on: On
+    until: datetime
+
+
+def get(home: Home) -> Caps:
+    return _read(home.db.read())
+
+
+def set_caps(
+    home: Home,
+    owner: str,
+    *,
+    tokens: int | None,
+    microusd: int | None,
+    reserve_percent: int = _RESERVE,
+) -> Caps:
+    """Replaces the caps. Work that a limit held is looked at again now."""
+    if owner != home.owner:
+        raise Refused("Only the person who runs this server can do that.")
+    if any(cap is not None and cap <= 0 for cap in (tokens, microusd)):
+        raise Refused("A cap must be more than 0. Leave it out for no cap.")
+    if not 0 <= reserve_percent <= 90:
+        raise Refused("The part kept for you must be between 0 and 90 percent.")
+    caps = Caps(tokens, microusd, reserve_percent)
+    data = {"tokens": tokens, "microusd": microusd, "reserve_percent": reserve_percent}
+    with home.db.tx() as tx:
+        tx.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)", (_KEY, canonical(data))
+        )
+        emit(tx, owner, "caps_set", data)
+        for task in life.select(tx, "t.waiting_kind = 'budget'", ()):
+            life.move(tx, task, clock.now())
+    return caps
+
+
+def today(home: Home) -> Use:
+    """Since midnight on this computer."""
+    start, end = _day(clock.now(), None)
+    return _use(home.db.read(), start, end)
+
+
+def days(home: Home, count: int = 7) -> list[DayUse]:
+    """Today first."""
+    found, at = [], clock.now()
+    for _ in range(count):
+        start, end = _day(at, None)
+        found.append(DayUse(start.astimezone().date(), _use(home.db.read(), start, end)))
+        at = start - timedelta(hours=1)
+    return found
+
+
+def of_schedule(home: Home, owner: str, task_id: str) -> Use:
+    """What the occurrences of a schedule used since midnight in its time zone."""
+    conn = home.db.read()
+    life.load(conn, task_id, owner)
+    start, end = _day(clock.now(), zone(life.zone_of(conn, task_id)))
+    return _use(conn, start, end, task_id)
+
+
+# --- For the clockwork and the chats --------------------------------------------------------------
+
+
+def reached(tx: sqlite3.Connection, task: Task) -> Held | None:
+    """Whether a cap forbids a run of this task now. The person is told once a day."""
+    if schedule := _schedule_above(tx, task):
+        limits = schedule.limits
+        if limits.day_tokens is not None or limits.day_microusd is not None:
+            start, end = _day(clock.now(), zone(life.zone_of(tx, schedule.id)))
+            caps = Caps(limits.day_tokens, limits.day_microusd, 0)
+            whose = f"the schedule {schedule.title!r}"
+            use = _use(tx, start, end, schedule.id)
+            if said := _over(caps, use, whose, by_person=True):
+                return _hold(tx, schedule.owner, schedule.id, said, start, end)
+    return _reached_by_all(tx, by_person=_by_person(tx, task))
+
+
+def check_chat(home: Home, *, by_person: bool) -> None:
+    with home.db.tx() as tx:
+        held = _reached_by_all(tx, by_person=by_person)
+    if held is not None:
+        raise Refused(held.on.text)
+
+
+def _reached_by_all(tx: sqlite3.Connection, *, by_person: bool) -> Held | None:
+    caps = _read(tx)
+    if caps.tokens is None and caps.microusd is None:
+        return None
+    start, end = _day(clock.now(), None)
+    use = _use(tx, start, end)
+    said = _over(caps, use, "this computer", by_person=by_person)
+    return _hold(tx, LOCAL_OWNER, "all", said, start, end) if said else None
+
+
+def _hold(
+    tx: sqlite3.Connection, owner: str, subject: str, said: str, start: datetime, end: datetime
+) -> Held:
+    task_id = None if subject == "all" else subject
+    notices.tell_once(tx, owner, "cap", subject, stamp(start), said, task_id)
+    return Held(On("budget", said), end)
+
+
+def _over(caps: Caps, use: Use, whose: str, *, by_person: bool) -> str:
+    part = 100 if by_person else 100 - caps.reserve_percent
+    for cap, used, assumed, unknown, show in (
+        (caps.tokens, use.tokens, use.assumed_tokens, use.unmeasured, _tokens),
+        (caps.microusd, use.microusd, use.assumed_microusd, use.unpriced, _dollars),
+    ):
+        if cap is None or used + assumed < cap * part / 100:
+            continue
+        text = f"The cap of {show(cap)} a day for {whose} is reached: {show(used + assumed)} used."
+        if part < 100:
+            text = (
+                f"{show(used + assumed)} of the cap of {show(cap)} a day for {whose} are used."
+                f" The last {caps.reserve_percent}% are for what you start yourself."
+            )
+        if assumed:
+            text += f" Of these, {show(assumed)} are assumed for {unknown} run(s) of unknown use."
+        return f"{text} Work goes on after midnight, or when you raise the cap."
+    return ""
+
+
+def _tokens(count: int) -> str:
+    return f"{count:,} tokens"
+
+
+def _dollars(microusd: int) -> str:
+    return f"${microusd / 1e6:,.2f}"
+
+
+def _schedule_above(tx: sqlite3.Connection, task: Task) -> Task | None:
+    while task.parent_id is not None:
+        task = life.load(tx, task.parent_id)
+        if tx.execute(
+            "SELECT 1 FROM wakes WHERE task_id = ? AND rule IS NOT NULL", (task.id,)
+        ).fetchone():
+            return task
+    return None
+
+
+def _by_person(tx: sqlite3.Connection, task: Task) -> bool:
+    """Whether the person made, woke or answered this task since it last worked."""
+    if task.wake is not None and task.wake.kind == "manual":
+        return True
+    worked = tx.execute(
+        "SELECT max(e.seq) FROM events e JOIN runs r ON r.id = e.run_id"  # noqa: S608
+        " WHERE e.task_id = ? AND e.type = 'run.started' AND NOT (r.status = 'error'"
+        f" AND coalesce(r.cost_microusd, 1) = 0 AND {_TOKENS} = 0)",
+        (task.id,),
+    ).fetchone()[0]
+    if worked is None and task.parent_id is None:
+        return True
+    said = tx.execute(
+        "SELECT 1 FROM events WHERE task_id = ? AND seq > ? AND (type IN"
+        " ('contract_set', 'limits_set', 'approval.decided', ?) OR (type = 'message'"
+        " AND json_extract(data, '$.role') = 'person'))",
+        (task.id, worked or 0, contracts.CONFIRMED),
+    ).fetchone()
+    return said is not None
+
+
+# --- Counting -------------------------------------------------------------------------------------
+
+
+def _use(
+    conn: sqlite3.Connection, start: datetime, end: datetime, schedule_id: str | None = None
+) -> Use:
+    """A run belongs to the day it started in. One at work counts with what it used so far."""
+    below = _TREE if schedule_id else ""
+    rows = conn.execute(
+        f"SELECT r.engine, r.status = 'running' AS working, {_TOKENS} AS tokens,"  # noqa: S608
+        " coalesce(json_extract(r.usage, '$.known'), 1) AS known, r.cost_microusd AS cost"
+        f" FROM runs r WHERE r.started_at >= ? AND r.started_at < ?{below}",
+        (stamp(start), stamp(end), *([schedule_id] if schedule_id else [])),
+    ).fetchall()
+    ended = [r for r in rows if not r["working"]]
+    unmeasured = [
+        r["engine"] for r in ended if not r["known"] or (r["tokens"] == 0 and r["cost"] is None)
+    ]
+    unpriced = [r["engine"] for r in ended if r["cost"] is None]
+    largest = _largest(conn) if unmeasured or unpriced else {}
+    guess = largest.get("", (0, 0))
+    return Use(
+        runs=len(rows),
+        tokens=sum(r["tokens"] for r in rows),
+        microusd=sum(r["cost"] or 0 for r in rows),
+        unmeasured=len(unmeasured),
+        unpriced=len(unpriced),
+        assumed_tokens=sum(
+            largest.get(e, (0, 0))[0] or guess[0] or _GUESS_TOKENS for e in unmeasured
+        ),
+        assumed_microusd=sum(
+            largest.get(e, (0, 0))[1] or guess[1] or _GUESS_MICROUSD for e in unpriced
+        ),
+    )
+
+
+def _largest(conn: sqlite3.Connection) -> dict[str, tuple[int, int]]:
+    """The most tokens and money that one run used, for each engine and, as "", for all."""
+    rows = conn.execute(
+        f"SELECT r.engine, max({_TOKENS}) AS tokens, coalesce(max(r.cost_microusd), 0) AS cost"  # noqa: S608
+        " FROM runs r GROUP BY r.engine"
+    ).fetchall()
+    found = {r["engine"]: (r["tokens"], r["cost"]) for r in rows}
+    found[""] = (
+        max((t for t, _ in found.values()), default=0),
+        max((c for _, c in found.values()), default=0),
+    )
+    return found
+
+
+def _day(now: datetime, where: tzinfo | None) -> tuple[datetime, datetime]:
+    """The midnights around `now`. Without a zone, this computer's."""
+    first = now.astimezone(where).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+    nights = (first, first + timedelta(days=1))
+    if where is None:
+        return nights[0].astimezone(), nights[1].astimezone()
+    return nights[0].replace(tzinfo=where), nights[1].replace(tzinfo=where)
+
+
+def _read(conn: sqlite3.Connection) -> Caps:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (_KEY,)).fetchone()
+    return Caps(**json.loads(row["value"])) if row else Caps()

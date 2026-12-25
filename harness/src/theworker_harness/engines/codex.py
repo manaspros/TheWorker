@@ -25,6 +25,8 @@ import json
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 from ..home import Home
@@ -41,6 +43,7 @@ from ..types import (
     Usage,
 )
 from .process import clean_env, output_of, resolve_program
+from .refusal import by_words, retry_time
 from .stream import (
     MCP_COMMAND,
     MCP_NAME,
@@ -58,6 +61,8 @@ _SANDBOX = {
     "full": "danger-full-access",
 }
 _TOOL_ITEMS = {"command_execution", "mcp_tool_call", "tool_call", "file_change", "web_search"}
+# The request may have been worked on before the connection broke.
+_CUT_OFF = ("stream disconnected", "server response")
 _QUIET_ITEMS = {"reasoning", "todo_list"}
 
 
@@ -184,6 +189,7 @@ class _Translator(JsonTranslator):
         self._text = ""
         self._error: str | None = None
         self._failed = False
+        self._answered = False
         self.includes_earlier_runs = False
         self.session_id = request.session_id
         self.totals: dict[str, float] | None = None
@@ -217,6 +223,7 @@ class _Translator(JsonTranslator):
     def _item(self, item: dict[str, Any], kind: str) -> list[EngineEvent]:
         type_ = item.get("type")
         done = kind == "item.completed"
+        self._answered = self._answered or type_ != "error"
         if type_ == "agent_message":
             if not done:
                 return []
@@ -272,8 +279,17 @@ class _Translator(JsonTranslator):
             and not outcome.timed_out
         )
         if not ok:
-            return failure(outcome, self._error, text=self._text, usage=usage)
+            return self._refusal(failure(outcome, self._error, text=self._text, usage=usage))
         return Finished(status="ok", text=self._text, usage=usage, exit_code=0)
+
+    def _refusal(self, finished: Finished) -> Finished:
+        said = self._error or finished.error or ""  # the second holds what stderr said
+        if self.stop_reason or not (why := by_words(said)):
+            return finished
+        finished = replace(finished, stopped=why, retry_at=retry_time(said, datetime.now(UTC)))
+        if self._answered or any(words in said for words in _CUT_OFF):
+            return finished
+        return replace(finished, usage=Usage(), cost_microusd=0)  # refused, so nothing was used
 
     def _run_usage(self) -> Usage:
         """Totals of a resumed session include earlier runs."""

@@ -146,17 +146,12 @@ class Provider:
         await asyncio.sleep(ANSWER_S)
         return httpx.Response(200, content=_stream(content, size))
 
-    def explain(self, run: Run, event: EngineEvent) -> EngineEvent:
-        """Says why a run was refused. The built-in engine does not say it yet, only in words."""
-        if not isinstance(event, Finished) or event.status != "error" or event.stopped:
-            return event
-        last = next((r for r in reversed(self.requests) if r.run == run.number), None)
-        if last is None or not last.refused:
-            return event
-        if last.refused == "down":
-            return replace(event, stopped="down")
-        until = MIDNIGHT + timedelta(seconds=LIMITED[1])
-        return replace(event, stopped="limited", retry_at=until)
+    def in_this_time(self, event: EngineEvent) -> EngineEvent:
+        """The engine adds the provider's `retry-after` to the computer's clock, which is not the
+        clock of this day."""
+        if isinstance(event, Finished) and event.retry_at is not None:
+            return replace(event, retry_at=MIDNIGHT + timedelta(seconds=LIMITED[1]))
+        return event
 
     def _next(self, run: Run, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         last = messages[-1]["content"]
@@ -254,7 +249,7 @@ class Native:
         runs.append(run)
         async with aclosing(self._engine(run).run(request)) as events:  # type: ignore[type-var]
             async for event in events:
-                yield self._provider.explain(run, event)
+                yield self._provider.in_this_time(event)
 
 
 class Day:
@@ -275,6 +270,7 @@ class Day:
         self.asked: list[tuple[float, str]] = []  # what the person found waiting for them
         self.person_events: list[tuple[str, float, str]] = []  # name, when, work that must follow
         self.replies: dict[str, float | None] = {}  # seconds to the first words of each reply
+        self._sent: dict[str, tuple[str, float]] = {}  # the chat and time of each message
         self._dead: list[SkipLoop] = []
         self._replies: list[asyncio.Task[None]] = []
         self._chats: list[str] = []
@@ -371,6 +367,7 @@ class Day:
         began, first = self.now, None
         question = f"Question {number}: what do the numbers of the last days say?"
         self.replies[f"message {number}"] = None
+        self._sent[f"message {number}"] = (chat_id, self.now)
         async for event in chat.send(self.home, self.engines, self.home.owner, chat_id, question):
             if first is None and isinstance(event, TextDelta):
                 first = self.now - began
@@ -439,12 +436,27 @@ class Day:
             "matter": self._matter(),
             "person": self._answered(),
             "did_not_matter": sum(not e.matters and e.at < self.until for e in self.world.events),
-            "replies": self.replies,
+            "replies": self._replied(),
+            "replies_late": sum(v is None for v in self.replies.values())
+            - sum(v is None for v in self._replied().values()),
             "person_asked": [work for _, work in self.asked],
             "probes": self.engine.probes,
             "tasks": self._tasks(),
             "database": self._database(),
         }
+
+    def _replied(self) -> dict[str, float | None]:
+        """With the answers that came later by themselves, up to when they were complete."""
+        found = dict(self.replies)
+        for name, (chat_id, sent) in self._sent.items():
+            if found[name] is not None:
+                continue
+            for message in chat.messages(self.home, self.home.owner, chat_id):
+                at = (message.created_at - MIDNIGHT).total_seconds()
+                if message.role == "agent" and at > sent:
+                    found[name] = round(at - sent)
+                    break
+        return found
 
     def _matter(self) -> dict[str, float | None]:
         """Seconds from each event that matters to the action, or None if there was none."""
@@ -583,6 +595,7 @@ def report(stored: list[dict[str, Any]]) -> str:
         line("Until a model works on it, longest", lambda c: _minutes(max, c["person"])),
         line("Chat messages", lambda c: len(c["replies"])),
         line("of these never answered", lambda c: _none(c["replies"])),
+        line("of these answered later, by itself", lambda c: c.get("replies_late", 0)),
         line("Until the reply starts, longest", lambda c: _minutes(max, c["replies"])),
         line("Times something waited for the person", lambda c: len(c["person_asked"])),
         line("Tasks lost: open, with no next time", lambda c: c["tasks"]["lost"]),

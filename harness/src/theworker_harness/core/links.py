@@ -116,7 +116,7 @@ async def _talk(home: Home, engines: Mapping[str, Engine]) -> None:
 
 
 async def sweep(home: Home) -> None:
-    """End the work of people who left a bot, revoke ended sign-ins, and drop what nobody reads."""
+    """End the work of people who left a bot, and drop what nobody reads."""
     where = f"t.status IN {life.OPEN} AND t.bot_id IS NOT NULL"
     if any(left(home.db.read(), t) for t in life.select(home.db.read(), where, ())):
         with home.db.tx() as tx:
@@ -124,4 +124,13 @@ async def sweep(home: Home) -> None:
                 if left(tx, task):
                     life.close(tx, task, "cancelled", GONE)
     broker.tidy(home)
-    await signin.revoke_ended(home)
+
+
+async def revoke(home: Home) -> None:
+    """End sign-ins at the services too. Run it beside other work: a service may take its time."""
+    try:
+        await signin.revoke_ended(home)
+    except sqlite3.OperationalError:
+        _log.warning("the database is busy; ending sign-ins at their services later")
+    except Exception:
+        _log.exception("could not end sign-ins at their services")

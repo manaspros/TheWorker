@@ -96,4 +96,4 @@ def status(job: Job, runner: Runner = run) -> Status:
     done = runner(["schtasks", "/query", "/tn", name(job)])
     if done.returncode != 0:
         return Status(False, name(job), "No task in Task Scheduler.")
-    return Status(True, name(job), "Task Scheduler runs a tick at login and every minute.")
+    return Status(True, name(job), "Task Scheduler starts due work at login and every minute.")

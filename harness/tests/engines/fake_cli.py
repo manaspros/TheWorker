@@ -61,5 +61,10 @@ elif behaviour == "hang":
     time.sleep(60)
 elif behaviour == "silent":
     pass
+elif behaviour == "fail":
+    say("".join(lines))
+    sys.stderr.write((folder / "stderr.txt").read_text("utf-8"))
+    sys.stderr.flush()
+    os._exit(int((folder / "exit.txt").read_text("utf-8")))
 else:
     sys.exit(f"unknown behaviour {behaviour}")

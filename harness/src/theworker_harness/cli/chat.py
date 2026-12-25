@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .context import load_engines, open_home
-from .output import OK, CliError, clean, complain, one_line, say, style
+from .output import NEEDS_YOU, OK, CliError, clean, complain, one_line, say, style
 from .parse import Commands, add
 
 if TYPE_CHECKING:
@@ -29,6 +29,7 @@ def register(commands: Commands) -> None:
     )
     parser.add_argument("--engine", default="auto")
     parser.add_argument("--model")
+    parser.add_argument("--bot", help="talk to a bot, which can use its connections")
     parser.add_argument("--write", action="store_true", help="let the engine change files")
 
 
@@ -49,6 +50,8 @@ class Session:
         self.model = model
         self.access: Access = access
         self.chat_id: str | None = None
+        self.bot_id: str | None = None
+        self.bot_name = ""
 
 
 def chat(args: argparse.Namespace) -> int:
@@ -61,6 +64,13 @@ def chat(args: argparse.Namespace) -> int:
         args.model,
         "workspace_write" if args.write else "read_only",
     )
+    if args.bot:
+        from .bots import find_bot
+
+        bot = find_bot(home, args.bot)
+        session.bot_id, session.bot_name = bot.id, bot.name
+        if session.engine == "auto":
+            session.engine = bot.engine
     if session.engine != "auto" and session.engine not in session.engines:
         raise CliError(f"There is no engine '{session.engine}'. See `worker engines`.", 2)
     if not any(e.probe().available for e in session.engines.values()):
@@ -71,6 +81,10 @@ def chat(args: argparse.Namespace) -> int:
     if interactive:
         say(f"worker in {session.workspace}. /help lists commands.")
     _rights(session)
+    if session.bot_id:
+        from .tasks import say_connections
+
+        say_connections(home, session.engines, session.engine, session.bot_name)
     while True:
         try:
             line = input(style("> ", "cyan") if interactive else "").strip()
@@ -84,7 +98,7 @@ def chat(args: argparse.Namespace) -> int:
             except KeyboardInterrupt:
                 say("\n(/quit leaves)")
                 continue
-            return OK
+            return NEEDS_YOU if _cards(session) else OK
         if not line:
             continue
         if line.startswith("/"):
@@ -183,6 +197,7 @@ def _task(session: Session, goal: str) -> None:
                 session.workspace,
                 engine=session.engine,
                 model=session.model,
+                bot_id=session.bot_id,
             )
         task_id = chats.to_task(
             session.home,
@@ -202,7 +217,8 @@ def _task(session: Session, goal: str) -> None:
     run_now(session.home, task_id, session.engines)
 
 
-def _reply(session: Session, text: str) -> None:
+def _reply(session: Session, text: str | None) -> None:
+    """Send `text`, or with None let the chat go on after a call that waited."""
     import asyncio
 
     from ..core import chat as chats
@@ -210,16 +226,13 @@ def _reply(session: Session, text: str) -> None:
 
     async def stream() -> None:
         assert session.chat_id is not None  # noqa: S101
+        who = (session.home, session.engines, session.home.owner, session.chat_id)
         printer = Printer()
+        events = (
+            chats.go_on(*who) if text is None else chats.send(*who, text, access=session.access)
+        )
         try:
-            async for event in chats.send(
-                session.home,
-                session.engines,
-                session.home.owner,
-                session.chat_id,
-                text,
-                access=session.access,
-            ):
+            async for event in events:
                 printer.show(event)
         finally:
             printer.end()
@@ -230,15 +243,55 @@ def _reply(session: Session, text: str) -> None:
                 session.home,
                 session.home.owner,
                 session.workspace,
-                title=one_line(text, 60),
+                title=one_line(text or "New chat", 60),
                 engine=session.engine,
                 model=session.model,
+                bot_id=session.bot_id,
             )
         asyncio.run(stream())
     except KeyboardInterrupt:
         say(style("\nReply stopped.", "yellow"))
     except CoreError as error:
         complain(str(error))
+    if text is not None:
+        _serve_bot(session)
+
+
+def _cards(session: Session) -> list[str]:
+    """The requests of this chat that wait for the person."""
+    if session.bot_id is None or session.chat_id is None:
+        return []
+    from ..connect import broker
+
+    found = broker.cards(session.home, session.home.owner)
+    return [c.id for c in found if c.chat_id == session.chat_id]
+
+
+def _serve_bot(session: Session) -> None:
+    """Ask for what the bot's calls wait for, make them, and let the reply go on."""
+    import asyncio
+
+    from ..connect import broker
+    from ..connect.model import ConnectError
+    from ..core import clock
+    from .signin import handle
+
+    while waiting := _cards(session):
+        assert session.chat_id is not None  # noqa: S101
+        try:
+            say()
+            if not handle(session.home, waiting[0]):
+                return
+            asyncio.run(broker.step(session.home, clock.now()))
+        except (ConnectError, CliError) as error:
+            complain(str(error))
+            return
+        except (KeyboardInterrupt, EOFError):
+            say("\nLeft it. The request still waits: `worker calls`")
+            return
+        conn = session.home.db.read()
+        if broker.fresh(conn, session.chat_id) and not broker.open_calls(conn, session.chat_id):
+            _reply(session, None)
 
 
 _BOOKKEEPING = ("usage", "usage_estimated", "usage_includes_earlier_runs", "unknown_event")
@@ -279,8 +332,7 @@ class Printer:
         elif isinstance(event, Note) and event.kind == "cut":
             removed = int(event.data.get("tokens_removed", 0))
             self.line(
-                f"  (search cut from the conversation: about {removed:,} tokens removed, "
-                "the finding stays)"
+                f"  (made room: about {removed:,} tokens of old searches left the conversation)"
             )
         elif isinstance(event, Note) and event.kind in _BOOKKEEPING:
             return

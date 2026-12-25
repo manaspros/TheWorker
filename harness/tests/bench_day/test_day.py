@@ -15,7 +15,7 @@ from bench import day
 from bench.day import Day, load, report, simulate
 from bench.day_world import DAY, HOUR, events, jobs
 from bench.skiploop import SkipLoop
-from theworker_harness.core import tasks
+from theworker_harness.core import pauses, tasks
 from theworker_harness.home import Home
 
 
@@ -98,23 +98,28 @@ def test_two_runs_of_the_same_hours_count_the_same() -> None:
     for one in counted:
         del one["database"]  # its size depends on random ids
     assert counted[0] == counted[1]
-    assert counted[0]["work"]["mailbox"]["runs"] == 2
+    # The first look at each. After that code looks, and there was nothing to do.
+    assert {name: row["runs"] for name, row in counted[0]["work"].items()} == {
+        "mailbox": 1,
+        "price page": 1,
+        "service status": 1,
+    }
 
 
 def test_the_counts_are_those_the_harness_stored(
     lived: list[Day], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Also over an orderly restart. The one cut-off answer is all that the harness cannot know."""
-    monkeypatch.setattr(day, "RESTARTED", (3605.0, 3665.0))
+    """Also over an orderly restart. Only answers that were cut off are not in it."""
+    monkeypatch.setattr(day, "RESTARTED", (5.0, 65.0))
     found = live(lived, tmp_path, rough=True, until=1.6 * HOUR)
     assert found["matter"]["m-6"] is not None
     home = lived[0].home
     rows = home.db.read().execute("SELECT status, usage FROM runs").fetchall()
     stored = sum(json.loads(r["usage"]).get("input_tokens", 0) for r in rows)
     cut = [r for r in rows if r["status"] == "cancelled"]
-    assert len(cut) == 1
+    assert len(cut) == 2  # the first look at the mailbox and the one at the status page
     answered = lived[0].provider.requests
-    in_cut = {r.number for r in lived[0].provider.runs if 3600 <= r.at < 3605}
+    in_cut = {r.number for r in lived[0].provider.runs if r.at < 5}
     unknown = sum(r.input for r in answered if r.run in in_cut)
     assert stored == found["input"] - unknown
     assert found["tasks"]["lost"] == 0
@@ -124,13 +129,14 @@ def test_a_killed_process_loses_its_run_but_not_the_task(
     lived: list[Day], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(day, "RESTARTED", (100.0, 101.0))
-    monkeypatch.setattr(day, "KILLED", (1808.0, 2100.0))  # while it looks at the mailbox
-    found = live(lived, tmp_path, rough=True, until=3000)
+    monkeypatch.setattr(day, "KILLED", (5408.0, 5700.0))  # while it answers m-6
+    found = live(lived, tmp_path, rough=True, until=6000)
     home: Home = lived[0].home
     statuses = [r["status"] for r in home.db.read().execute("SELECT status FROM runs")]
     assert statuses.count("lost") == 1
     assert "cancelled" not in statuses
     assert found["work"]["mailbox"]["runs"] == 3  # midnight, the killed one, and that one again
+    assert found["matter"]["m-6"] is not None
     assert found["tasks"]["lost"] == 0
 
 
@@ -144,6 +150,8 @@ def test_an_outage_is_no_model_call_and_an_unseen_event_is_missed(
     assert found["refused_requests"] == 4 * sum(r["no_answer"] for r in found["work"].values())
     assert found["matter"] == {"m-6": None}
     assert all(t.open for t in tasks.list_(lived[0].home, "local", open_only=True))
+    (pause,) = pauses.current(lived[0].home)
+    assert pause.why == "down"  # said by the built-in engine itself
 
 
 def test_the_published_numbers_are_the_stored_ones() -> None:
@@ -151,3 +159,24 @@ def test_the_published_numbers_are_the_stored_ones() -> None:
     assert "today" in [s["name"] for s in stored]
     published = (Path(day.__file__).parent / "DAY.md").read_text("utf-8")
     assert report(stored) in published
+
+
+NEW = "watched"
+
+
+def test_HT08_no_event_is_missed_and_no_task_is_lost() -> None:
+    """From the stored days: one takes minutes. Run them again when the design changes."""
+    days = next(s for s in load() if s["name"] == NEW)["days"]
+    missed = {d: [name for name, s in days[d]["matter"].items() if s is None] for d in days}
+    # INC-3 was over before the provider was back, so no model could have read the page in time.
+    assert missed == {"calm": [], "rough": ["INC-3"]}
+    for counted in days.values():
+        assert (counted["tasks"]["lost"], counted["tasks"]["stuck"]) == (0, [])
+        assert set(counted["tasks"]["one_off"].values()) == {"done"}
+
+
+@pytest.mark.xfail(strict=True, reason="not reached: see `Not accepted yet` in bench/DAY.md")
+def test_HT08_at_most_one_run_in_twenty_is_needless() -> None:
+    calm = next(s for s in load() if s["name"] == NEW)["days"]["calm"]
+    runs = sum(row["runs"] for row in calm["work"].values())
+    assert sum(row["needless"] for row in calm["work"].values()) <= 0.05 * runs

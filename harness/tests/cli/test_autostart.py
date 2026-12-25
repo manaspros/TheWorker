@@ -147,7 +147,7 @@ def test_HL07_task_scheduler_registers_runs_and_removes_a_real_task(tmp_path: Pa
             time.sleep(0.5)  # the Task Scheduler gives no event to wait on
         assert log.exists(), "the task never started a tick"
         assert "ran 0 task(s)" in log.read_text("utf-8", "replace")
-        assert "Last tick: never" not in worker("autostart", "status")
+        assert "Last looked for due work: never" not in worker("autostart", "status")
     finally:
         worker("autostart", "off")
 

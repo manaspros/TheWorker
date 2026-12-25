@@ -16,6 +16,8 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from ..connect import bots
+from ..connect import rows as connect_rows
 from ..home import Home
 from ..store.db import canonical, new_id, parse_time, stamp
 from ..store.events import emit
@@ -30,7 +32,7 @@ from ..types import (
     TaskStatus,
     Usage,
 )
-from . import clock, contracts, life, reward, steering
+from . import clock, contracts, life, reward, schedules, steering
 from .errors import NotFound, Refused
 from .life import Task as Task
 from .life import Wake as Wake
@@ -96,6 +98,7 @@ def create(
     tz: str = "UTC",
     parent_id: str | None = None,
     needs: Sequence[str] = (),
+    bot_id: str | None = None,
 ) -> str:
     """A new task, due now or at `start_at`. With `rule`, a repeating task (see life.py)."""
     folder = Path(workspace).expanduser()
@@ -128,6 +131,7 @@ def create(
             tz=tz,
             parent_id=parent_id,
             needs=needs,
+            bot_id=bot_id,
         )
         if steers is not None:
             steering.remember(tx, owner, task_id, steers)
@@ -179,11 +183,15 @@ def insert(
     parent_id: str | None = None,
     needs: Sequence[str] = (),
     task_id: str | None = None,
+    bot_id: str | None = None,
 ) -> str:
     """`create` inside a transaction, for a folder that may not exist yet. A rule must be
     `anchored`, and `start_at` its first time."""
     if tx.execute("SELECT 1 FROM people WHERE id = ?", (owner,)).fetchone() is None:
         raise NotFound("person")
+    if bot := check_bot(tx, bot_id, owner):
+        engine = bot["engine"] if engine == "auto" else engine
+        model = model or (bot["model"] if engine == bot["engine"] else None)
     goal = goal.strip()
     if not goal:
         raise Refused("Say what the task should achieve.")
@@ -220,8 +228,21 @@ def insert(
         tz=tz,
         parent_id=parent_id,
         needs=tuple(dict.fromkeys(needs)),
+        bot_id=bot_id,
     )
     return task_id
+
+
+def check_bot(conn: sqlite3.Connection, bot_id: str | None, person: str) -> sqlite3.Row | None:
+    """The bot, if this person may start work with it now."""
+    if bot_id is None:
+        return None
+    row: sqlite3.Row | None = conn.execute("SELECT * FROM bots WHERE id = ?", (bot_id,)).fetchone()
+    if row is None or connect_rows.role(conn, bot_id, person) is None:
+        raise NotFound("bot")
+    if why := bots.barred(conn, bot_id, person):
+        raise Refused(why)
+    return row
 
 
 def _check_allowed(home: Home, owner: str, access: Access, contract: Contract) -> None:
@@ -328,9 +349,7 @@ def wake_now(home: Home, owner: str, task_id: str) -> None:
         if task.status == "running":
             raise Refused("This task is already working.")
         if task.repeats:
-            if life.open_occurrence(tx, task_id):
-                raise Refused("The last one is still open. Finish or cancel it first.")
-            life.occurrence(tx, task, "You started it.")
+            schedules.start_one(tx, task)
         else:
             life.wake(tx, task, "You woke it.", "manual")
 
@@ -349,6 +368,8 @@ def reschedule(home: Home, owner: str, task_id: str, at: datetime) -> datetime:
         task = _open(tx, owner, task_id)
         if task.status == "running" or task.wake is None:
             raise Refused("This task is working right now. Choose a time when it stops.")
+        # The person's time counts, not an earlier start that the engine asked for.
+        tx.execute("DELETE FROM watches WHERE task_id = ? AND set_by = 'engine'", (task_id,))
         on = life.On(task.waiting_kind, task.waiting_on or "") if task.waiting_kind else None
         at = max(at, clock.now())
         if task.limits.expires_at is not None:
@@ -433,6 +454,11 @@ def confirm_done(home: Home, owner: str, task_id: str, yes: bool, note: str = ""
 def _confirmable(conn: sqlite3.Connection, task: Task) -> None:
     if task.status == "running":
         raise Refused("The task is working right now. Confirm when it stops.")
+    if not task.open and schedules.not_judged(conn, task.id):
+        raise Refused(
+            "A newer run of its schedule replaced this one, so it is not judged any more. Its"
+            " result stays: `worker log`. Judge the newest one."
+        )
     if not task.open:
         raise Refused(f"This task has already ended: {task.status}.")
     if task.repeats:

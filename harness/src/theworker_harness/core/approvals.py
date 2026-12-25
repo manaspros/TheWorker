@@ -53,8 +53,21 @@ def ask(
         return _ask(tx, task, action, payload, expires_in_s)
 
 
+def ask_in(
+    tx: sqlite3.Connection,
+    task: life.Task,
+    action: str,
+    payload: Mapping[str, Any],
+    expires_in: timedelta,
+) -> str:
+    """`ask` inside a transaction."""
+    return _ask(tx, task, action, payload, int(expires_in.total_seconds()))
+
+
 def decide(home: Home, owner: str, approval_id: str, yes: bool) -> None:
     """Only for a person's click or command. Never offered as an engine tool."""
+    from . import schedules
+
     with home.db.tx() as tx:
         row = tx.execute(
             "SELECT a.* FROM approvals a JOIN tasks t ON t.id = a.task_id"
@@ -79,7 +92,12 @@ def decide(home: Home, owner: str, approval_id: str, yes: bool) -> None:
             task_id=row["task_id"],
         )
         task = life.load(tx, row["task_id"])
-        if task.waiting_kind == "approval":
+        if row["action"] in schedules.ACTIONS:
+            payload = json.loads(row["payload"])
+            if yes:
+                consume(tx, task.id, row["action"], payload)
+            schedules.decided(tx, task, row["action"], payload, yes)
+        elif task.waiting_kind == "approval":
             said = "approved" if yes else "refused"
             life.wake(tx, task, f"The person {said}: {row['action']}.")
 

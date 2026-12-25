@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from .context import load_engines, open_home
 from .output import OK, USAGE, CliError, say
@@ -31,6 +32,11 @@ def register(commands: Commands) -> None:
     web.add_argument("--host", default="127.0.0.1", help="hosted only: the address to listen on")
     web.add_argument(
         "--allow-host", action="append", default=[], help="hosted only: your public host name"
+    )
+    web.add_argument(
+        "--public-url",
+        metavar="URL",
+        help="hosted only: the https address people reach it at, needed to sign in to connections",
     )
     web.add_argument(
         "--proxy",
@@ -86,6 +92,8 @@ def web(args: argparse.Namespace) -> int:
         raise CliError("The local page is only for this computer. Use --hosted to share.", USAGE)
     if not args.hosted and args.proxy:
         raise CliError("--proxy is for `worker web --hosted`.", USAGE)
+    if not args.hosted and args.public_url:
+        raise CliError("--public-url is for `worker web --hosted`.", USAGE)
     if not args.hosted:
         say("This serves the page only. `worker up` also runs due tasks.")
     return _serve(args, hosted=args.hosted, ticks=args.hosted, browser=False)
@@ -119,6 +127,13 @@ def _serve(args: argparse.Namespace, *, hosted: bool, ticks: bool, browser: bool
     if ticks:
         beat(home)
         threading.Thread(target=heartbeat, daemon=True).start()
+    public = getattr(args, "public_url", None)
+    allowed = list(getattr(args, "allow_host", []))
+    if hosted:
+        if public:
+            public = _public(public)
+            allowed.append(urlsplit(public).netloc)
+        _say_limits(home, public)
     say("Ctrl+C stops.")
     try:
         app.serve(
@@ -127,7 +142,8 @@ def _serve(args: argparse.Namespace, *, hosted: bool, ticks: bool, browser: bool
             hosted=hosted,
             port=args.port,
             host=host,
-            allowed_hosts=getattr(args, "allow_host", []),
+            allowed_hosts=allowed,
+            public_url=public,
             default_workspace=None if hosted else Path.cwd(),
             ticks=ticks,
             proxies=getattr(args, "proxy", []),
@@ -137,6 +153,30 @@ def _serve(args: argparse.Namespace, *, hosted: bool, ticks: bool, browser: bool
     finally:
         stop.set()
     return OK
+
+
+def _public(address: str) -> str:
+    parts = urlsplit(address.strip())
+    if parts.scheme != "https" or not parts.netloc or parts.path.strip("/") or parts.query:
+        raise CliError("--public-url is the server's https address without a path.", USAGE)
+    return f"https://{parts.netloc}"
+
+
+def _say_limits(home: Home, public: str | None) -> None:
+    """What will not work here, before anybody finds out."""
+    say("Hosted: no commands, jobs, Claude Code or Codex run on this server.")
+    if public:
+        say(f"People sign in to connections at {public}.")
+        return
+    rows = home.db.read().execute(
+        "SELECT DISTINCT name FROM connections WHERE auth = 'oauth' AND status <> 'removed'"
+    )
+    names = ", ".join(r["name"] for r in rows.fetchall())
+    which = f" Not usable until then: {names}." if names else ""
+    say(
+        "No --public-url, so nobody can sign in to a connection that needs a browser sign-in."
+        f"{which} Connections with a key, or without sign-in, work."
+    )
 
 
 def mcp(args: argparse.Namespace) -> int:

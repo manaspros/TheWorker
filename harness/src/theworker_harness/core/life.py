@@ -1,7 +1,8 @@
 """The task's life: the only code that changes a task's status.
 
 Each function works inside the caller's transaction, so a status and its wake are stored together
-or not at all. A wake is never edited: leaving a wait retires the old one and writes a new one.
+or not at all. Leaving a wait retires its wake and writes a new one. Only a wait that goes on as it
+was, for an engine that is paused or for a change that code looks for, has its wake moved.
 
 A repeating task (its wake has a rule) never runs an engine. Each time it is due, it creates a
 child task with the same goal and contract, and that child is proven on its own. The parent stays
@@ -9,8 +10,9 @@ in `waiting_wake` for the next occurrence (R1), and is never `done`, because no 
 cover work that has no end (R2). When its rule runs out it becomes `expired`, the end the person
 chose. Occurrences missed while the computer was off collapse into one. An occurrence is skipped,
 and the skip recorded, while the one before it is open, also when that waits for the person: work
-that nobody looks at must not pile up. When the person moves an occurrence, the next one is the
-first after its old place in the calendar.
+that nobody looks at must not pile up. With a watch (see watches.py) the rule says when to look, and
+an occurrence is made when there is something to do. When the person moves an occurrence, the next
+one is the first after its old place in the calendar.
 """
 
 from __future__ import annotations
@@ -60,6 +62,7 @@ class Task:
     goal: str
     task_class: str
     workspace: Path
+    bot_id: str | None
     engine: str
     model: str | None
     access: Access
@@ -120,6 +123,7 @@ def from_row(r: sqlite3.Row) -> Task:
         goal=r["goal"],
         task_class=r["task_class"],
         workspace=Path(r["workspace"]),
+        bot_id=r["bot_id"],
         engine=r["engine"],
         model=r["model"],
         access=r["access"],
@@ -180,13 +184,14 @@ def insert(
     tz: str = "UTC",
     parent_id: str | None = None,
     needs: tuple[str, ...] = (),
+    bot_id: str | None = None,
 ) -> None:
     at = clock.stamp()
     wake_id = _add_wake(tx, task_id, due, kind, reason, rule, tz)
     tx.execute(
-        "INSERT INTO tasks(id, owner, parent_id, title, goal, task_class, workspace, engine, model,"
-        " access, contract, contract_hash, limits, status, next_wake_id, created_at, updated_at)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'waiting_wake',?,?,?)",
+        "INSERT INTO tasks(id, owner, parent_id, title, goal, task_class, workspace, bot_id,"
+        " engine, model, access, contract, contract_hash, limits, status, next_wake_id, created_at,"
+        " updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'waiting_wake',?,?,?)",
         (
             task_id,
             owner,
@@ -195,6 +200,7 @@ def insert(
             goal,
             task_class,
             str(workspace),
+            bot_id,
             engine,
             model,
             access,
@@ -258,15 +264,40 @@ def wait(
     )
 
 
+def move(
+    tx: sqlite3.Connection,
+    task: Task,
+    at: datetime,
+    *,
+    planned: bool = False,
+    reason: str | None = None,
+) -> None:
+    """Wait on for the same, until `at`. Adds no rows. `planned`: this is the schedule's next time,
+    which can be planned only once."""
+    if task.wake is None:
+        raise ValueError("this task has no wake")
+    tx.execute(
+        "UPDATE wakes SET due_at = ?, reason = coalesce(?, reason),"
+        " occurrence_key = coalesce(?, occurrence_key) WHERE id = ? AND status = 'pending'",
+        (stamp(at), reason, f"{task.id}:{stamp(at)}" if planned else None, task.wake.id),
+    )
+
+
 def wait_on(tx: sqlite3.Connection, task: Task, on: On, *, fired: bool = False) -> None:
     """Wait for a person or an event, with a check-back time so that it is never forgotten."""
     now = clock.now()
     at = now + timedelta(minutes=30)
     if on.kind in ("person", "approval", "budget"):
         at = next_morning(zone_of(tx, task.id), now)
+    if on.kind == "connection":
+        at = now + timedelta(hours=72)  # when the request for the person runs out
     if task.limits.expires_at is not None:
         at = max(now, min(at, task.limits.expires_at))
     wait(tx, task, at=at, kind="check_back", reason=on.text, on=on, fired=fired)
+    if task.parent_id and on.kind in ("person", "budget"):
+        from . import schedules
+
+        schedules.tell_of_failures(tx, task)
 
 
 def wake(tx: sqlite3.Connection, task: Task, reason: str, kind: WakeKind = "event") -> None:
@@ -311,6 +342,10 @@ def close(
             close(tx, child, "cancelled", "The task it belongs to ended.")
     _tell_dependents(tx, task, status)
     _tell_parent(tx, task)
+    if task.parent_id and status in ("failed", "expired"):
+        from . import schedules
+
+        schedules.tell_of_failures(tx, task)
 
 
 def _tell_dependents(tx: sqlite3.Connection, task: Task, status: TaskStatus) -> None:
@@ -363,17 +398,22 @@ def needs(conn: sqlite3.Connection, task: Task) -> On | None:
     return On("event", f"Waiting for {rows[0]['title']!r}.") if rows else None
 
 
-def fire_schedule(tx: sqlite3.Connection, task: Task) -> None:
+def fire_schedule(
+    tx: sqlite3.Connection, task: Task, reason: str = "Its scheduled time came."
+) -> None:
     """The repeating task is due: make this occurrence, then plan the next one."""
+    from . import schedules
+
     if task.wake is None or task.wake.rule is None:
         raise ValueError("this task does not repeat")
     after = clock.now()
     if task.wake.kind != "schedule" and (moved := moved_from(tx, task.id)):
         after = max(after, moved)
-    if busy := open_occurrence(tx, task.id):
-        emit(tx, task.owner, "occurrence_skipped", {"still_open": busy}, task_id=task.id)
+    schedules.note_missed(tx, task)
+    if busy := schedules.clear_way(tx, task):
+        schedules.note_skipped(tx, task, busy)
     else:
-        occurrence(tx, task, "Its scheduled time came.")
+        occurrence(tx, task, reason)
     upcoming = next_occurrence(task.wake.rule, task.wake.tz, after)
     if upcoming is None:
         close(tx, task, "expired", "The schedule has ended.", fired=True)
@@ -404,7 +444,7 @@ def moved_from(conn: sqlite3.Connection, task_id: str) -> datetime | None:
     return parse_time(row["place"]) if row else None
 
 
-def occurrence(tx: sqlite3.Connection, task: Task, reason: str) -> str:
+def occurrence(tx: sqlite3.Connection, task: Task, reason: str, kind: WakeKind = "start") -> str:
     child = new_id("task")
     insert(
         tx,
@@ -420,9 +460,11 @@ def occurrence(tx: sqlite3.Connection, task: Task, reason: str) -> str:
         limits=task.limits,
         task_class=task.task_class,
         due=clock.now(),
+        kind=kind,
         reason=reason,
         tz=zone_of(tx, task.id),
         parent_id=task.id,
+        bot_id=task.bot_id,
     )
     return child
 

@@ -17,6 +17,8 @@ from types import ModuleType
 
 from platformdirs import user_data_path
 
+from ..engines.process import without_secret_keys
+
 LIMITS = (
     "A computer that is asleep, switched off or logged out runs nothing. "
     "Work that fell due meanwhile runs once when it is next on."
@@ -55,7 +57,13 @@ def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     try:
         return subprocess.run(
-            argv, capture_output=True, text=True, errors="replace", timeout=60, creationflags=flags
+            argv,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=60,
+            creationflags=flags,
+            env=without_secret_keys(),
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise AutostartError(f"Could not run {argv[0]}: {error}") from error

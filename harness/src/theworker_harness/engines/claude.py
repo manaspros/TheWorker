@@ -21,6 +21,8 @@ import shlex
 import subprocess
 import tempfile
 from collections.abc import AsyncIterator, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +40,7 @@ from ..types import (
     Usage,
 )
 from .process import clean_env, output_of, resolve_program
+from .refusal import Why, by_status, by_words
 from .stream import (
     MCP_COMMAND,
     MCP_NAME,
@@ -56,6 +59,16 @@ _SETTINGS_ENV = {
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
     "DISABLE_AUTOUPDATER": "1",
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+}
+_REFUSED: dict[str, Why] = {
+    "authentication_failed": "key",
+    "oauth_org_not_allowed": "key",
+    "cloud_credential_error": "key",
+    "billing_error": "money",
+    "account_on_hold": "money",
+    "rate_limit": "limited",
+    "overloaded": "down",
+    "server_error": "down",
 }
 _QUIET_SYSTEM = {"status", "thinking_tokens", "hook_started", "hook_progress", "hook_response"}
 
@@ -206,6 +219,8 @@ class _Translator(JsonTranslator):
         self._streamed = False
         self._texts: list[str] = []
         self._result: dict[str, Any] | None = None
+        self._rejected: dict[str, Any] = {}  # the last word about the plan's limit, if it was a no
+        self._refused: Why | None = None  # by the last request, until one is answered
         self.session_id: str | None = None
         self.total_cost: int | None = None
 
@@ -224,7 +239,9 @@ class _Translator(JsonTranslator):
         if kind == "user":
             return self._tool_results(record)
         if kind == "rate_limit_event":
-            return [Note("rate_limit", record.get("rate_limit_info", {}))]
+            info = record.get("rate_limit_info", {})
+            self._rejected = info if info.get("status") == "rejected" else {}
+            return [Note("rate_limit", info)]
         if kind == "result":
             self._result = record
             self.session_id = record.get("session_id") or self.session_id
@@ -244,6 +261,9 @@ class _Translator(JsonTranslator):
                     events += self.note("harness_tools_unavailable", status=server.get("status"))
             return events
         if subtype == "api_retry":
+            self._refused = _REFUSED.get(str(record.get("error"))) or by_status(
+                record.get("error_status")
+            )
             return [Note("retry", {key: record.get(key) for key in ("attempt", "error")})]
         if subtype == "permission_denied":
             return [Note("permission_denied", {"tool": record.get("tool_name")})]
@@ -254,6 +274,11 @@ class _Translator(JsonTranslator):
     def _assistant(self, record: dict[str, Any]) -> list[EngineEvent]:
         events: list[EngineEvent] = []
         subagent = bool(record.get("parent_tool_use_id"))
+        if not subagent and record.get("error"):
+            # Claude Code wrote this message itself, about the error. `result` repeats it.
+            self._refused = _REFUSED.get(str(record["error"])) or self._refused
+            return []
+        self._refused = None
         for block in record["message"]["content"]:
             if block["type"] == "tool_use":
                 events.append(ToolStarted(block["id"], block["name"], block.get("input") or {}))
@@ -285,7 +310,7 @@ class _Translator(JsonTranslator):
         result = self._result
         text = "".join(self._texts[-1:])
         if result is None:
-            return failure(outcome, None, text=text)
+            return replace(failure(outcome, None, text=text), stopped=self._refused)
         raw = result.get("usage") or {}
         cached = raw.get("cache_read_input_tokens") or 0
         usage = Usage(
@@ -296,26 +321,37 @@ class _Translator(JsonTranslator):
             cached_tokens=cached,
             output_tokens=raw.get("output_tokens") or 0,
         )
-        if isinstance(result.get("result"), str):
-            text = result["result"]
         ok = (
             result.get("subtype") == "success"
             and not result.get("is_error")
             and outcome.exit_code == 0
             and not outcome.timed_out
         )
+        stopped, retry_at = (None, None) if ok else self._why_stopped(result)
+        if isinstance(result.get("result"), str) and not stopped:
+            text = result["result"]
         if not ok:
             finished = failure(outcome, _reason(result), text=text, usage=usage)
         else:
             finished = Finished(status="ok", text=text, usage=usage, exit_code=0)
-        return Finished(
-            finished.status,
-            finished.text,
-            finished.usage,
-            self._run_cost(),
-            finished.exit_code,
-            finished.error,
+        cost = self._run_cost()
+        return replace(finished, cost_microusd=cost, stopped=stopped, retry_at=retry_at)
+
+    def _why_stopped(self, result: dict[str, Any]) -> tuple[Why | None, datetime | None]:
+        if str(result.get("subtype")).startswith("error_max"):
+            return None, None  # our own limits
+        why = (
+            by_words(_reason(result)) or self._refused or by_status(result.get("api_error_status"))
         )
+        if self._rejected.get("errorCode") == "credits_required":
+            why = "money"
+        resets = self._rejected.get("resetsAt")
+        if why != "limited" or not isinstance(resets, int | float):
+            return why, None
+        try:
+            return why, datetime.fromtimestamp(resets, UTC)
+        except (ValueError, OverflowError, OSError):
+            return why, None
 
     def _run_cost(self) -> int | None:
         """The reported total includes earlier runs of a resumed session."""

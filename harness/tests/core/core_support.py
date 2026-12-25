@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
+import shutil
+import subprocess
 import sys
+import tempfile
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from theworker_harness.core import tasks
+from theworker_harness.core import contracts, tasks, tick
 from theworker_harness.home import Home
 from theworker_harness.types import (
     Capabilities,
@@ -98,6 +102,60 @@ def python(code: str, **options: object) -> CommandCheck:
 def make(home: Home, workspace: Path, **options: object) -> str:
     options = {"contract": DONE, "access": "workspace_write", **options}
     return tasks.create(home, home.owner, "Do the thing", workspace, **options)  # type: ignore[arg-type]
+
+
+def has(path: str) -> Contract:
+    return Contract(checks=[FileCheck(path=path)])
+
+
+def by_goal(home: Home, **acts: object) -> Fake:
+    """An engine that does what the goal's first word says."""
+
+    def act(request: RunRequest) -> str:
+        goal = request.prompt.split("The task:\n")[1].split()[0]
+        return acts[goal](request)  # type: ignore[operator,no-any-return]
+
+    return Fake(act)
+
+
+def git_in(folder: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@localhost", *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
+_STARTED: dict[tuple[tuple[str, str], ...], Path] = {}
+
+
+def start_repo(folder: Path, files: dict[str, str]) -> Path:
+    """A repository with one commit. Git makes it once, and each test gets a copy: starting git
+    is most of the time of these tests."""
+    key = tuple(files.items())
+    if key not in _STARTED:
+        made = Path(tempfile.mkdtemp(prefix="worker-repo-"))
+        atexit.register(shutil.rmtree, made, ignore_errors=True)
+        git_in(made, "init", "-q", "-b", "main")
+        for name, text in files.items():
+            (made / name).write_text(text, "utf-8")
+        git_in(made, "add", "-A")
+        git_in(made, "commit", "-q", "-m", "start")
+        _STARTED[key] = made
+    shutil.copytree(_STARTED[key], folder, dirs_exist_ok=True)
+    return folder
+
+
+async def claim_run(home: Home, engine: Fake, worker: str) -> tick.Claim | None:
+    """The next claim that starts an engine, after the checks if they run first."""
+    able = {engine.name: engine.probe()}
+    claim = tick.claim_next(home, able, worker, set())
+    if claim is None or claim.before is None:
+        return claim
+    proof = await contracts.prove(home, claim.task, None)
+    return tick._after_the_checks(home, able, claim, claim.before, proof)
 
 
 def due(home: Home, task_id: str) -> datetime:

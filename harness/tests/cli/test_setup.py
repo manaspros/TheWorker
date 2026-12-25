@@ -239,13 +239,35 @@ def test_proxy_addresses_reach_the_hosted_server_and_need_hosted(
     assert given == [["10.0.0.2", "10.0.0.3"]]
 
 
+def test_a_hosted_server_says_at_the_start_what_will_not_work(
+    cli: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[tuple[object, object]] = []
+    monkeypatch.setattr(
+        "theworker_harness.web.app.serve",
+        lambda *a, **k: given.append((k["public_url"], k["allowed_hosts"])),
+    )
+
+    code, out = cli("web", "--hosted", "--port", "8797")
+    assert code == 0, out
+    assert "no commands, jobs, Claude Code or Codex" in out
+    assert "No --public-url, so nobody can sign in" in out
+    code, out = cli("web", "--hosted", "--port", "8797", "--public-url", "https://w.example.org/")
+    assert code == 0, out
+    assert "People sign in to connections at https://w.example.org." in out
+    assert given == [(None, []), ("https://w.example.org", ["w.example.org"])]
+    assert cli("web", "--hosted", "--public-url", "http://w.example.org")[0] == 2
+    assert cli("web", "--public-url", "https://w.example.org")[0] == 2
+    assert len(given) == 2
+
+
 def test_what_is_unknown_is_not_shown_as_zero(cli: Run, home: Home) -> None:
     cli("do", "one", "--file-check", "never.txt")
     (task,) = tasks.list_(home, home.owner)
 
     shown, why = cli("show", task.id)[1], cli("why", task.id)[1]
 
-    assert "tokens unknown, cost unknown" in shown
+    assert "tokens not reported, cost unknown" in shown
     assert "0 tokens" not in shown
     assert "$0.0000" not in why
     assert why.count("unknown") >= 2, why

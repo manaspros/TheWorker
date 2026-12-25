@@ -12,6 +12,11 @@ at once; if runs keep getting lost, it backs off.
 Some wakes never start an engine. A check-back reminds the person and waits again. A confirmation,
 a new contract, ended subtasks or a merge that was blocked first run only the checks.
 
+Before a retry, a proposed time or a check-back of a task that ran before, the checks run first,
+under the same lease (`Claim.before`). The world may have done the rest, and then no engine is
+needed. If they do not pass, what the wake was for goes on, with their fresh results. Until then
+the old wait is kept on record, so that a crash cannot turn a wait for the person into a run.
+
 A money limit cannot be kept if a run's cost is unknown. Unknown is not zero: after such a run the
 task waits for the person, until they remove the money limit. Tokens and money spent by subtasks
 count against their parents too. Tokens follow the same rule.
@@ -19,13 +24,18 @@ count against their parents too. Tokens follow the same rule.
 Runs at the same time share a money limit. Each is given its part when it is claimed, and that part
 counts as spent until the run ends. A task that finds everything given out waits its turn.
 
+A schedule with a watch is not claimed here: its look is (see watches.py). Looks run beside the
+engines, so that a long run does not hide a change.
+
 One writing task at a time works in a folder and in what is inside it. Others wait their turn.
 
 A run that changes nothing counts towards `max_no_progress`. One that only waits for someone else,
 such as an office that has not replied, is no sign of going in circles: if it changed nothing and
-asks to be started again in an hour or more, the count stays as it is. The same holds for a run
-that was refused before any model call, by a limit or an outage. It stays bounded, because
+asks to be started again in an hour or more, the count stays as it is. It stays bounded, because
 each run is still an attempt, and `max_attempts`, the budgets and the end date hold as always.
+
+A run that its provider refused pauses the engine (see pauses.py). If it got no answer at all it was
+no attempt either.
 """
 
 from __future__ import annotations
@@ -45,6 +55,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import NamedTuple
 
+from ..connect import broker
 from ..context.tools import with_searches
 from ..home import Home
 from ..skills import place
@@ -57,25 +68,35 @@ from ..types import (
     Engine,
     Finished,
     Note,
+    PersonCheck,
     RunRequest,
     Started,
+    ToolStarted,
     Usage,
 )
 from . import (
     approvals,
+    caps,
     chat,
     clock,
     contracts,
+    jobs,
     life,
+    links,
     orchestrate,
+    pauses,
     prompts,
     reward,
+    schedules,
     steering,
     tasks,
     trials,
+    unanswered,
+    watches,
 )
 from .contracts import Proof
 from .life import On, Task
+from .pauses import Pause
 from .schedule import Planned, back_off, clamp, next_time, parse_proposal
 from .stream import Recorder, drive
 from .workspace import fingerprint, overlap
@@ -86,6 +107,8 @@ _POLL_S = 1.0  # how often new due work is looked for
 _SWEEP_S = 30.0
 _PROBE_S = 300.0
 _MAX_MOVES = 5
+_LOOKERS = 4  # looks at the same time
+_ANSWERS = 3  # chats at the same time that get the answer to messages that waited
 _LOOK_S = 120.0  # how long the checks may take when they are tried before the first run
 _REAL_WAIT = timedelta(minutes=45)  # an hour, less the time since the engine asked
 _TREE = (
@@ -98,6 +121,9 @@ _CHECKS_FIRST = (
     "subtasks_closed",
     tasks.RECHECK,
 )
+_LOOK_KINDS = ("retry", "proposed", "check_back")  # wakes before which the checks run first
+_LOOKED = "checks_first"
+_AFTER_A_CRASH = timedelta(minutes=5)
 _log = logging.getLogger(__name__)
 
 
@@ -114,6 +140,8 @@ class Claim:
     reason: str
     last_message: int  # rowid of the newest message when the run started
     max_microusd: int | None = None  # this run's part of the money limits
+    max_tokens: int | None = None  # what is left of the token limits
+    before: Task | None = None  # as it waited, while the checks run first
 
 
 async def tick(home: Home, engines: Mapping[str, Engine], max_parallel: int = 2) -> list[str]:
@@ -133,7 +161,11 @@ async def _work(
 ) -> list[str]:
     worker = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
     active: set[asyncio.Task[None]] = set()
+    looking: set[asyncio.Task[None]] = set()
+    answering: dict[str, asyncio.Task[None]] = {}  # by chat
     stopping = asyncio.create_task(stop.wait()) if stop else None
+    calls: asyncio.Task[None] | None = None
+    revoking: asyncio.Task[None] | None = None
     worked: list[str] = []
     abilities: dict[str, Capabilities] = {}
     swept = probed = float("-inf")
@@ -143,9 +175,16 @@ async def _work(
             if loop.time() - swept >= _SWEEP_S:
                 swept = loop.time()
                 await sweep(home)
+                if revoking is None or revoking.done():
+                    revoking = asyncio.create_task(links.revoke(home))  # beside the rest too
             if loop.time() - probed >= _PROBE_S:
                 probed = loop.time()
                 abilities = await _probe(engines)
+            if stop is None:
+                await links.step(home, engines)
+            elif calls is None or calls.done():
+                # Beside the rest: a service may take its time to answer.
+                calls = asyncio.create_task(links.step(home, engines))
             skip: set[str] = set()
             while len(active) < max_parallel:
                 try:
@@ -156,27 +195,49 @@ async def _work(
                 if claim is None:
                     break
                 worked.append(claim.task.id)
-                active.add(asyncio.create_task(_carry(home, engines, abilities, claim)))
-            if stop is None and not active:
+                active.add(asyncio.create_task(_carry_on(home, engines, abilities, claim)))
+            while len(looking) < _LOOKERS and (look := _claim_look(home)):
+                looking.add(asyncio.create_task(watches.look(home, look)))
+            for chat_id, owner in chat.due(home):
+                if len(answering) < _ANSWERS and chat_id not in answering:
+                    job = asyncio.create_task(chat.answer(home, engines, owner, chat_id))
+                    answering[chat_id] = job
+            if stop is None and not active and not looking and not answering:
                 break
-            waiting = active | ({stopping} if stopping else set())
+            waiting = (
+                active | looking | set(answering.values()) | ({stopping} if stopping else set())
+            )
             done, _ = await asyncio.wait(
                 waiting, timeout=_POLL_S, return_when=asyncio.FIRST_COMPLETED
             )
-            for finished in done & active:
+            answering = {c: job for c, job in answering.items() if job not in done}
+            for finished in done - {stopping}:
                 active.discard(finished)
+                looking.discard(finished)
                 if error := finished.exception():
                     # Its lease runs out, and the sweeper starts the task again.
                     _log.error("a run could not be stored", exc_info=error)
         if stop is None:
+            if revoking:
+                await revoking
             await _tidy(home)
     finally:
         if stopping:
             stopping.cancel()
-        for job in active:
+        beside = [job for job in (calls, revoking) if job]
+        busy = [*active, *looking, *answering.values(), *beside]
+        for job in busy:
             job.cancel()
-        await asyncio.gather(*active, return_exceptions=True)
+        await asyncio.gather(*busy, return_exceptions=True)
     return list(dict.fromkeys(worked))
+
+
+def _claim_look(home: Home) -> watches.Looking | None:
+    try:
+        return watches.claim(home)
+    except Exception:  # the look is due again soon, and other work must not wait for it
+        _log.exception("could not start a look")
+        return None
 
 
 async def _probe(engines: Mapping[str, Engine]) -> dict[str, Capabilities]:
@@ -195,11 +256,22 @@ async def _probe(engines: Mapping[str, Engine]) -> dict[str, Capabilities]:
 
 async def sweep(home: Home) -> None:
     """Repair what dead workers left, end what has expired, and withdraw skills."""
-    for step in (recover, chat.recover, skills.expire_due, _withdraw_skills):
+    for step in (
+        recover,
+        chat.recover,
+        unanswered.drop_all_old,
+        skills.expire_due,
+        _withdraw_skills,
+        pauses.tell_of_long_ones,
+    ):
         try:
             step(home)
         except Exception:  # the next sweep tries again; due work must not wait for it
             _log.exception("the sweep failed at %s", step.__name__)
+    try:
+        await links.sweep(home)
+    except Exception:
+        _log.exception("could not tidy up after bots and connections")
     await _tidy(home)
 
 
@@ -282,6 +354,8 @@ def _expire(tx: sqlite3.Connection, task: Task) -> None:
 
 
 def _recover_lost(tx: sqlite3.Connection, task: Task) -> None:
+    if _wait_as_before(tx, task):
+        return
     tx.execute(
         "UPDATE runs SET status = 'lost', ended_at = ? WHERE task_id = ? AND status = 'running'",
         (clock.stamp(), task.id),
@@ -303,6 +377,23 @@ def _recover_lost(tx: sqlite3.Connection, task: Task) -> None:
     life.wait(tx, task, at=at, kind="retry", reason="The last run was cut off. Starting again.")
 
 
+def _wait_as_before(tx: sqlite3.Connection, task: Task) -> bool:
+    """If the worker died while the checks ran first, the task waits for what it waited for."""
+    row = tx.execute(
+        "SELECT data FROM events WHERE task_id = ? AND type = ? AND"
+        " json_extract(data, '$.fence') = ? AND NOT EXISTS"
+        " (SELECT 1 FROM runs WHERE task_id = ? AND fence = ?)",
+        (task.id, _LOOKED, task.fence, task.id, task.fence),
+    ).fetchone()
+    if row is None:
+        return False
+    was = json.loads(row["data"])
+    on = On(was["on"], was["text"]) if was["on"] else None
+    at = clock.now() + _AFTER_A_CRASH
+    life.wait(tx, task, at=at, kind=was["kind"], reason=was["reason"], on=on)
+    return True
+
+
 # --- Claiming -------------------------------------------------------------------------------------
 
 
@@ -321,7 +412,9 @@ def claim_next(
                 r["id"]
                 for r in tx.execute(
                     "SELECT t.id FROM wakes w JOIN tasks t ON t.next_wake_id = w.id"
-                    " WHERE w.status = 'pending' AND w.due_at <= ? ORDER BY w.due_at, w.rowid",
+                    " WHERE w.status = 'pending' AND w.due_at <= ? AND NOT (w.kind = 'schedule'"
+                    " AND EXISTS (SELECT 1 FROM watches x WHERE x.task_id = t.id))"
+                    " ORDER BY w.due_at, w.rowid",
                     (clock.stamp(),),
                 )
             ]
@@ -370,45 +463,108 @@ def _fire(
     if _expired(task):
         life.close(tx, task, "expired", "Its end date passed.", fired=True)
         return None
-    if task.repeats:
-        life.fire_schedule(tx, task)
+    if links.left(tx, task):
+        life.close(tx, task, "cancelled", links.GONE, fired=True)
         return None
+    if task.repeats:
+        if task.waiting_kind:
+            schedules.held_due(tx, task)
+        else:
+            life.fire_schedule(tx, task)
+        return None
+    if task.engine == jobs.JOB and jobs.of(tx, task):  # never an engine, so never a model
+        if jobs.blocked(tx, task):
+            return None
+        return _take(tx, worker, task, jobs.JOB, None, None)
+    if _checks_may_do(tx, task):
+        return _take(tx, worker, task, "", None, None, first=True)
+    return _start(tx, home, abilities, worker, task, money)
+
+
+def _checks_may_do(tx: sqlite3.Connection, task: Task) -> bool:
+    """Whether to look first if the task is done by now, without an engine."""
+    if task.wake is None or task.wake.kind not in _LOOK_KINDS or _checks_first(tx, task):
+        return False
+    if all(isinstance(c, PersonCheck) for c in task.contract.checks):
+        return False
+    if task.waiting_kind == "engine" and pauses.any_(tx):
+        return False  # many may wait for one engine, and look again each time it is tried
+    return tasks.last_run(tx, task.id) is not None
+
+
+def _start(
+    tx: sqlite3.Connection,
+    home: Home,
+    abilities: Mapping[str, Capabilities],
+    worker: str,
+    task: Task,
+    money: int | None,
+    held: Claim | None = None,
+) -> Claim | None:
+    """Start an engine, or store why the task waits on. `held` is the claim under which the checks
+    ran first; then the task is running, and `task` still shows the wait it left."""
+    if task.wake is None:
+        raise ValueError("this task has no wake")
+    fired = held is None
     if task.wake.kind == "check_back" and (on := _still_waiting(tx, task)):
         emit(tx, task.owner, "reminder", {"on": on.kind, "text": on.text}, task_id=task.id)
-        life.wait_on(tx, task, on, fired=True)
+        life.wait_on(tx, task, on, fired=fired)
         return None
     if missing := life.needs(tx, task):
         if missing.kind == "person":
             missing = On("person", f"{missing.text} Run `worker cancel {_name(task)}`.")
-        life.wait_on(tx, task, missing, fired=True)
+        life.wait_on(tx, task, missing, fired=fired)
+        return None
+    if off := links.blocked(tx, task):
+        life.wait_on(tx, task, off, fired=fired)
         return None
     engine = ""
     checks_only = _checks_first(tx, task)
     if not checks_only:
         if stopped := _limit_reached(tx, task):
-            life.wait_on(tx, task, stopped, fired=True)
+            life.wait_on(tx, task, stopped, fired=fired)
+            return None
+        if hold := caps.reached(tx, task):
+            life.wait(
+                tx,
+                task,
+                at=hold.until,
+                kind="check_back",
+                reason=task.wake.reason,
+                on=hold.on,
+                fired=fired,
+            )
             return None
         chosen = _choose(tx, home, abilities, task)
         if isinstance(chosen, On):
-            life.wait_on(tx, task, chosen, fired=True)
+            life.wait_on(tx, task, chosen, fired=fired)
+            return None
+        if isinstance(chosen, Pause):
+            pauses.wait(tx, task, chosen, task.wake.reason, fired=fired)
             return None
         engine = chosen
         if task.access == "full" and (on := approvals.full_access(tx, task)):
-            life.wait_on(tx, task, on, fired=True)
+            life.wait_on(tx, task, on, fired=fired)
             return None
-    return _take(tx, worker, task, engine, abilities.get(engine), money)
+        pauses.trying(tx, pauses.name_of(engine, task.model))
+    return _take(tx, worker, task, engine, abilities.get(engine), money, held=held)
 
 
 def _still_waiting(tx: sqlite3.Connection, task: Task) -> On | None:
-    """What a check-back finds. A person, an approval or a limit is never waited out."""
+    """What a check-back finds. A person or an approval is never waited out. A limit is looked at
+    again, because a cap for a day ends with the day."""
     if task.waiting_kind is None or task.waiting_on is None:
         return None
     if task.waiting_kind == "approval":
         return approvals.open_request(tx, task.id)
     if task.waiting_kind == "subtasks" and life.open_subtasks(tx, task.id) == 0:
         return None
-    if task.waiting_kind == "event":
+    if task.waiting_kind in ("event", "engine"):
         return None
+    if task.waiting_kind == "budget":
+        return _limit_reached(tx, task)
+    if task.waiting_kind == "connection":
+        return links.waits(tx, task)
     return On(task.waiting_kind, task.waiting_on)
 
 
@@ -436,7 +592,8 @@ def _checks_first(tx: sqlite3.Connection, task: Task) -> bool:
 
 def _choose(
     tx: sqlite3.Connection, home: Home, abilities: Mapping[str, Capabilities], task: Task
-) -> str | On:
+) -> str | On | Pause:
+    """The engine to start now, or what has to be waited for."""
     local = task.owner == home.owner
     usable = [n for n, a in abilities.items() if a.available and (local or not a.local_only)]
     if task.engine != "auto" and task.engine not in usable:
@@ -446,7 +603,13 @@ def _choose(
     if not usable:
         return On("event", "Waiting for an engine: none can run here. See `worker doctor`.")
     named = None if task.engine == "auto" else task.engine
-    choice = reward.choose(home, task.task_class, usable, named=named)
+    names = [named] if named else usable
+    if task.wake is None or task.wake.kind != "manual":  # a person who wakes it wants a try
+        held = {n: p for n in names if (p := pauses.holds(tx, pauses.name_of(n, task.model)))}
+        if len(held) == len(names):
+            return min(held.values(), key=lambda p: p.probe_at)
+        names = [n for n in names if n not in held]
+    choice = reward.choose(home, task.task_class, names, named=named)
     emit(
         tx,
         task.owner,
@@ -464,21 +627,44 @@ def _take(
     engine: str,
     ability: Capabilities | None,
     money: int | None,
+    *,
+    first: bool = False,
+    held: Claim | None = None,
 ) -> Claim:
+    """Take the lease and store the run. With `first`, only the checks run for now."""
     if task.wake is None:
         raise ValueError("this task has no wake")
     now = clock.now()
     run_id = new_id("run") if engine else None
     tx.execute(
         "UPDATE tasks SET status = 'running', waiting_kind = NULL, waiting_on = NULL,"
-        " next_wake_id = NULL, lease_owner = ?, lease_until = ?, fence = fence + 1,"
+        " next_wake_id = NULL, lease_owner = ?, lease_until = ?, fence = fence + ?,"
         " attempts = attempts + ?, updated_at = ? WHERE id = ?",
-        (worker, stamp(now + timedelta(seconds=LEASE_S)), int(bool(engine)), stamp(now), task.id),
+        (
+            worker,
+            stamp(now + timedelta(seconds=LEASE_S)),
+            int(held is None),
+            int(bool(engine)),
+            stamp(now),
+            task.id,
+        ),
     )
-    tx.execute(
-        "UPDATE wakes SET status = 'fired', fired_at = ? WHERE id = ?", (stamp(now), task.wake.id)
-    )
+    if held is None:
+        tx.execute(
+            "UPDATE wakes SET status = 'fired', fired_at = ? WHERE id = ?",
+            (stamp(now), task.wake.id),
+        )
+        tx.execute("DELETE FROM watches WHERE task_id = ?", (task.id,))  # the wait is over
     taken = life.load(tx, task.id)
+    if first:
+        data = {
+            "fence": taken.fence,
+            "kind": task.wake.kind,
+            "reason": task.wake.reason,
+            "on": task.waiting_kind,
+            "text": task.waiting_on,
+        }
+        emit(tx, task.owner, _LOOKED, data, task_id=task.id)
     if run_id is not None:
         tx.execute(
             "INSERT INTO runs(id, task_id, fence, engine, engine_version, model, status,"
@@ -509,7 +695,9 @@ def _take(
     last = tx.execute(
         "SELECT coalesce(max(rowid), 0) FROM messages WHERE task_id = ?", (task.id,)
     ).fetchone()[0]
-    return Claim(taken, worker, run_id, engine, task.wake.reason, last, money)
+    before = task if first else None
+    left = _tokens_left(tx, task)
+    return Claim(taken, worker, run_id, engine, task.wake.reason, last, money, left, before)
 
 
 def _expired(task: Task) -> bool:
@@ -644,6 +832,22 @@ def _allowance(tx: sqlite3.Connection, task: Task, slots: int) -> int | None:
     return min(parts) if parts else None
 
 
+def _tokens_left(tx: sqlite3.Connection, task: Task) -> int | None:
+    """What the token limits leave, less what runs at work have noted. They do not share it out as
+    they do with money, so runs at the same time can pass a limit together."""
+    left = []
+    for spender in _budgets(tx, task):
+        if (limit := spender.limits.max_tokens) is not None:
+            noted = tx.execute(
+                f"{_TREE} SELECT coalesce(sum(coalesce(json_extract(r.usage, '$.input_tokens'), 0)"  # noqa: S608
+                " + coalesce(json_extract(r.usage, '$.output_tokens'), 0)), 0)"
+                " FROM runs r JOIN tree ON r.task_id = tree.id WHERE r.status = 'running'",
+                (spender.id,),
+            ).fetchone()[0]
+            left.append(max(1, limit - _spent(tx, spender.id).tokens - noted))
+    return min(left) if left else None
+
+
 # --- Working --------------------------------------------------------------------------------------
 
 
@@ -658,13 +862,25 @@ def fenced(tx: sqlite3.Connection, claim: Claim) -> Task:
     return life.load(tx, claim.task.id)
 
 
-async def _carry(
+async def _carry_on(
     home: Home,
     engines: Mapping[str, Engine],
     abilities: Mapping[str, Capabilities],
     claim: Claim,
 ) -> None:
-    """Do the claimed work while holding the lease. Ends quietly if the task is taken away."""
+    following = await _carry(home, engines, abilities, claim)
+    if following is not None:
+        await _carry(home, engines, abilities, following)
+
+
+async def _carry(
+    home: Home,
+    engines: Mapping[str, Engine],
+    abilities: Mapping[str, Capabilities],
+    claim: Claim,
+) -> Claim | None:
+    """Do the claimed work while holding the lease. Ends quietly if the task is taken away. Returns
+    the claim to go on with, when the checks ran first and an engine is needed."""
 
     def guard(tx: sqlite3.Connection) -> None:
         fenced(tx, claim)
@@ -675,7 +891,7 @@ async def _carry(
     try:
         await asyncio.wait({work, hold}, return_when=asyncio.FIRST_COMPLETED)
         if work.done():
-            work.result()
+            return work.result()
     except LeaseLost:
         pass
     except asyncio.CancelledError:
@@ -686,13 +902,18 @@ async def _carry(
         _log.exception("task %s: the harness failed", claim.task.id)
         why = f"The harness failed: {str(error) or type(error).__name__}"
         with suppress(LeaseLost):
+            if claim.before is not None:
+                with home.db.tx() as tx:
+                    _wait_as_before(tx, fenced(tx, claim))
+                return None
             finish(home, claim, Finished(status="error", text="", error=why), None)
     finally:
         await _stop(work)
         await _stop(hold)
+    return None
 
 
-async def _stop(job: asyncio.Task[None]) -> None:
+async def _stop[T](job: asyncio.Task[T]) -> None:
     job.cancel()
     await asyncio.gather(job, return_exceptions=True)
 
@@ -734,6 +955,8 @@ def _not_finished(
     broke, it asked for something or for more time, or the person wrote while it worked."""
     if not contracts.passed_before(conn, proof.task_id, proof.contract_hash):
         return False
+    if claim.before is not None:
+        return True
     if finished is not None and (finished.status != "ok" or prompts.ending(finished.text)):
         return True
     task_id = claim.task.id
@@ -746,6 +969,8 @@ def _not_finished(
         or _news(conn, claim) is not None
         or approvals.open_request(conn, task_id) is not None
         or life.open_subtasks(conn, task_id) > 0
+        or links.waits(conn, claim.task) is not None
+        or broker.fresh(conn, task_id)
     )
 
 
@@ -765,8 +990,11 @@ async def _attempt(
     abilities: Mapping[str, Capabilities],
     claim: Claim,
     recorder: Recorder,
-) -> None:
+) -> Claim | None:
     task = claim.task
+    if claim.engine == jobs.JOB and claim.run_id is not None:
+        await jobs.run(home, claim)
+        return None
     blocked = await orchestrate.prepare(home, task)
     if blocked is None and not task.workspace.is_dir():
         blocked = orchestrate.Blocked(f"The folder {task.workspace} does not exist any more.")
@@ -774,7 +1002,7 @@ async def _attempt(
         # No engine started, so the cost is known: nothing.
         nothing = Finished(status="error", text="", error=blocked.text, cost_microusd=0)
         finish(home, claim, nothing, None, blocked)
-        return
+        return None
     if task.owner == home.owner:  # nobody else's checks can be commands
         await asyncio.to_thread(steering.remember_first, home, task.owner, task.id, task.workspace)
     finished = None
@@ -783,31 +1011,85 @@ async def _attempt(
         ability = abilities.get(claim.engine)
         tools = ability is not None and ability.tools
         request = _request(home, claim, tools=tools)
+        paused = pauses.find(home.db.read(), _engine_of(claim)) is not None
 
         def current(conn: sqlite3.Connection) -> Task:
             return fenced(conn, claim)
 
-        async with trials.offered(home, claim.run_id, current) if tools else nullcontext():
+        async with (
+            trials.offered(home, claim.run_id, current) if tools else nullcontext(),
+            broker.offered(home, claim.run_id) if tools and task.bot_id else nullcontext(),
+        ):
             async for event in drive(engines[claim.engine], request):
                 if isinstance(event, Note) and event.kind == "usage":
                     _note_usage(home, claim, event)
                     continue
                 recorder.add(event)
+                if paused and isinstance(event, ToolStarted):
+                    paused = False
+                    _note_answer(home, claim)
                 if isinstance(event, Started):
                     _note_start(home, claim, event)
                 if isinstance(event, Finished):
                     finished = event
         recorder.flush()
     proof, blocked = await _prove_and_land(home, claim, finished)
+    if (
+        claim.before is not None
+        and blocked is None
+        and proof.verdict != "tampered"
+        and (not proof.passed or _not_finished(home.db.read(), claim, proof, None))
+    ):
+        return _after_the_checks(home, abilities, claim, claim.before, proof)
     progress = await asyncio.to_thread(_progress, task, proof)
     finish(home, claim, finished, proof, blocked, progress)
+    return None
+
+
+def _after_the_checks(
+    home: Home, abilities: Mapping[str, Capabilities], claim: Claim, before: Task, proof: Proof
+) -> Claim | None:
+    """The checks ran first and the task is not done. Go on with what its wake was for."""
+    suspended: list[str] = []
+    with home.db.tx() as tx:
+        task = fenced(tx, claim)
+        if proof.contract_hash != life.contract_hash(task.contract):
+            life.wake(tx, task, "You changed what done means.")
+            return None
+        if proof.passed:
+            contracts.store(tx, task.owner, proof)  # it says nothing about the last run
+        else:
+            suspended = reward.settle(tx, task, proof)
+        following = None
+        if news := _news(tx, claim):
+            if news == "person":
+                tasks.new_round(tx, task.id)
+            life.wake(tx, task, "There was a message while its checks ran.")
+        elif (money := _allowance(tx, task, 1)) == 0:
+            _wait_as_before(tx, task)
+        else:
+            was = replace(
+                task,
+                wake=before.wake,
+                waiting_kind=before.waiting_kind,
+                waiting_on=before.waiting_on,
+            )
+            following = _start(tx, home, abilities, claim.worker, was, money, claim)
+        tasks.recall_skills(tx, suspended)
+    if suspended:
+        _withdraw_skills(home)
+    return following
 
 
 def _request(home: Home, claim: Claim, *, tools: bool) -> RunRequest:
     task = claim.task
     if claim.run_id is None:
         raise ValueError("this claim starts no engine")
-    system, prompt = prompts.build(home, task, reason=claim.reason, tools=tools)
+    news: list[str] = []
+    if task.bot_id is not None:
+        with home.db.tx() as tx:
+            news = broker.news(tx, task.id, claim.run_id)
+    system, prompt = prompts.build(home, task, reason=claim.reason, tools=tools, news=news)
     tool_env: dict[str, str] = {}
     if tools and task.owner == home.owner:
         from ..mcp_server import tool_env as run_token  # slow to import, and only needed here
@@ -823,6 +1105,7 @@ def _request(home: Home, claim: Claim, *, tools: bool) -> RunRequest:
         max_turns=task.limits.max_turns,
         timeout_s=task.limits.run_timeout_s,
         max_microusd=claim.max_microusd,
+        max_tokens=claim.max_tokens,
         allow_commands=()
         if task.access == "read_only"
         else tuple(tuple(c.argv) for c in task.contract.checks if isinstance(c, CommandCheck)),
@@ -839,6 +1122,17 @@ def _note_start(home: Home, claim: Claim, event: Started) -> None:
             "UPDATE runs SET engine_session = ?, model = coalesce(?, model) WHERE id = ?",
             (event.session_id, event.model, claim.run_id),
         )
+
+
+def _engine_of(claim: Claim) -> str:
+    return pauses.name_of(claim.engine, claim.task.model)
+
+
+def _note_answer(home: Home, claim: Claim) -> None:
+    """The others need not wait until this run ends to know that the engine answers."""
+    with home.db.tx() as tx:
+        fenced(tx, claim)
+        pauses.answered(tx, claim.task.owner, _engine_of(claim), claim.task.id)
 
 
 def _note_usage(home: Home, claim: Claim, event: Note) -> None:
@@ -892,6 +1186,8 @@ def _give_back(home: Home, claim: Claim) -> None:
     """We are being stopped. The task did nothing wrong, so this attempt is not counted."""
     with suppress(LeaseLost), home.db.tx() as tx:
         task = fenced(tx, claim)
+        if claim.before is not None and _wait_as_before(tx, task):
+            return
         if claim.run_id is not None:
             tx.execute(
                 "UPDATE runs SET status = 'cancelled', summary = ?, ended_at = ? WHERE id = ?",
@@ -924,6 +1220,9 @@ def finish(
         task = fenced(tx, claim)
         if finished is not None and claim.run_id is not None:
             _store_run(tx, claim, finished)
+            _note_provider(tx, claim, finished)
+            if finished.status == "ok":
+                broker.told(tx, claim.run_id)
         # Proven against checks that the person has replaced since: it says nothing now.
         outdated = proof is not None and proof.contract_hash != life.contract_hash(task.contract)
         suspended: list[str] = []
@@ -932,7 +1231,12 @@ def finish(
         if claim.run_id is not None and progress is not None:
             count = 0
             if progress == task.progress_hash:
-                waits = _used_nothing(finished) or _really_waits(tx, claim, task, finished)
+                waits = (
+                    (finished is not None and finished.stopped is not None)
+                    or _used_nothing(finished)
+                    or _really_waits(tx, claim, task, finished)
+                    or broker.did_something(tx, claim.run_id)
+                )
                 count = task.no_progress + (not waits)
             tx.execute(
                 "UPDATE tasks SET progress_hash = ?, no_progress = ? WHERE id = ?",
@@ -974,6 +1278,17 @@ def _store_run(tx: sqlite3.Connection, claim: Claim, finished: Finished) -> None
     )
     if ask := prompts.ending(finished.text):
         emit(tx, claim.task.owner, ask[0], ask[1], task_id=claim.task.id, run_id=claim.run_id)
+
+
+def _note_provider(tx: sqlite3.Connection, claim: Claim, finished: Finished) -> None:
+    """What the end of a run says about its engine: it was refused, or it answered."""
+    task, run_id = claim.task, claim.run_id or ""
+    if finished.stopped is not None:
+        pauses.refused(tx, task.owner, _engine_of(claim), finished, task.id)
+        if pauses.got_nothing(tx, run_id, finished):
+            tx.execute("UPDATE tasks SET attempts = attempts - 1 WHERE id = ?", (task.id,))
+    elif finished.status == "ok" or finished.usage.output_tokens:
+        pauses.answered(tx, task.owner, _engine_of(claim), task.id)
 
 
 def _next(
@@ -1018,7 +1333,12 @@ def _next(
             tasks.new_round(tx, task.id)
         life.wake(tx, task, "There was a message while it worked.")
         return
-    if on := _engine_wants(tx, claim, task):
+    if broker.fresh(tx, task.id):
+        life.wake(tx, task, "A call that waited has ended.")
+        return
+    wanted = _engine_wants(tx, claim, task)
+    # What it asked is on record. The call is what the work waits for, and its end wakes the task.
+    if on := links.waits(tx, task) or wanted:
         life.wait_on(tx, task, on)
         return
     if on := approvals.open_request(tx, task.id):
@@ -1032,16 +1352,25 @@ def _next(
         life.wait_on(tx, task, On("person", " ".join(questions)))
         return
     if claim.run_id is None and proof is not None:
-        life.wake(tx, task, "The checks do not pass yet.", "retry")
+        life.wake(tx, task, "The checks do not pass yet.")
         return
     if stopped := _limit_reached(tx, task):
         life.wait_on(tx, task, stopped)
+        return
+    if finished is not None and finished.stopped is not None:
+        pause = pauses.find(tx, _engine_of(claim))
+        if pause is None or task.engine == "auto":  # another engine may do it at once
+            life.wake(tx, task, claim.reason)
+        else:
+            pauses.wait(tx, task, pause, claim.reason)
         return
     planned = _plan(tx, claim, task, clock.now())
     reason = planned.reason
     if broke and planned.kind == "retry" and finished is not None:
         reason = f"The engine did not finish: {(finished.error or finished.status)[:300]}"
     life.wait(tx, task, at=planned.at, kind=planned.kind, reason=reason)
+    if planned.kind == "proposed":
+        watches.follow(tx, task, claim.run_id, planned.at)
 
 
 def _engine_wants(tx: sqlite3.Connection, claim: Claim, task: Task) -> On | None:

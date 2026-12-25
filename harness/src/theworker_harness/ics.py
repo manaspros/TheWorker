@@ -9,6 +9,8 @@ import hmac
 import re
 import secrets
 
+from .cli.render import tokens_words
+from .core import schedules
 from .home import Home
 from .store.db import parse_time
 
@@ -50,7 +52,7 @@ def owner_for(home: Home, candidate: str) -> str | None:
 def feed(home: Home, owner: str) -> bytes:
     rows = home.db.read().execute(
         "SELECT w.id, w.kind, w.reason, w.due_at, w.created_at, w.task_id, t.title,"
-        " t.waiting_kind, t.waiting_on"
+        " t.waiting_kind, t.waiting_on, w.rule"
         " FROM wakes w JOIN tasks t ON t.id = w.task_id"
         " WHERE w.status = 'pending' AND t.owner = ? ORDER BY w.due_at, w.id",
         (owner,),
@@ -69,6 +71,8 @@ def feed(home: Home, owner: str) -> bytes:
         description = [] if row["reason"] == row["waiting_on"] else [row["reason"]]
         if waiting and row["waiting_on"]:
             description.append(row["waiting_on"])
+        if row["rule"]:
+            description += _of_schedule(home, owner, row["task_id"])
         description.append(f"Task {row['task_id']}: worker show {row['task_id']}")
         lines += [
             "BEGIN:VEVENT",
@@ -86,6 +90,17 @@ def feed(home: Home, owner: str) -> bytes:
 
 
 _NEEDS_PERSON = ("person", "approval", "budget")
+
+
+def _of_schedule(home: Home, owner: str, task_id: str) -> list[str]:
+    """Its kind, and how it went the last time. Never what it said: a calendar program may keep its
+    copy on somebody else's server."""
+    found = schedules.get(home, owner, task_id)
+    used = tokens_words(found.tokens_7d, found.unreported_7d)
+    lines = [f"Kind: {found.kind}", f"In 7 days: {used}"]
+    if last := found.last:
+        lines.append(f"Last: {last.text}")
+    return lines
 
 
 def _utc(text: str) -> str:

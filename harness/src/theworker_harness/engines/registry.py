@@ -17,13 +17,16 @@ preset = "gemini"
 
 from __future__ import annotations
 
+import copy
 import tomllib
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from dataclasses import fields
 from typing import Any
 
 from ..home import Home
 from ..toolbox import Controls, task_tools
-from ..types import Engine
+from ..types import Engine, EngineEvent, RunRequest
 from .claude import ClaudeEngine
 from .codex import CodexEngine
 from .command import PRESETS, CommandEngine, CommandSpec, preset
@@ -103,6 +106,17 @@ def _build(home: Home, name: str, options: dict[str, Any], controls: Controls | 
 
 def _native(home: Home, options: dict[str, Any], controls: Controls | None) -> Engine:
     # Imported here: the built-in loop and its model clients are not needed to list the others.
+    from ..connect.tools import for_run
     from ..native.engine import NativeEngine
 
-    return NativeEngine(home, extra_tools=task_tools(home, controls), **options)
+    class Native(NativeEngine):
+        """The built-in loop, with the connections of the bot that a run belongs to."""
+
+        async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
+            one = copy.copy(self)
+            one._extra_tools = (*self._extra_tools, *for_run(home, request.run_id))
+            async with aclosing(NativeEngine.run(one, request)) as events:  # type: ignore[type-var]
+                async for event in events:
+                    yield event
+
+    return Native(home, extra_tools=task_tools(home, controls), **options)

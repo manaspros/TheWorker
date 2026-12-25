@@ -50,6 +50,7 @@ about paperwork.
   call. See `docs/CONNECTIONS.md`.
 - **R16 and R17 Always on**: no engine without a reason, and an outage is a pause. See `docs/ALWAYS-ON.md`.
 - **R18 An agent proposes a schedule, a person starts it.** See `docs/SCHEDULER.md`.
+- **R19 No model without a need.** A job runs a command at its times and never calls a model. See `docs/SCHEDULER.md`.
 
 ## 3. Life of a task
 
@@ -142,7 +143,7 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HW05** Usable at phone width, by keyboard, with readable contrast.
 
 ### Always on
-- **HT01** An idle hour, and a look that finds no change, make no model call and add no rows.
+- **HT01** An idle hour, and a look that finds no change, make no model call. A stretch of such looks adds one event to the history, however long it is, and no other row.
 - **HT02** A change during a run, or before a run that failed, is found by the next look.
 - **HT03** A look that fails counts as neither changed nor unchanged; the person is told once after an hour.
 - **HT04** Checks that now pass finish a waiting task without an engine; checks that always passed do not.
@@ -158,6 +159,13 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HP04** An agent's proposal starts nothing until the person says yes to exactly what was shown; it never has more access or higher limits than its run, and at most 3 are open.
 - **HP05** With nothing running due work, `add` and the list say so first.
 - **HP06** Three failures in a row for one reason are told once, and the schedule goes on.
+- **HP07** A schedule that nobody answers keeps running: the next occurrence replaces one that only waits for a judgement, which counts neither as proven nor as failed, and its result can still be read.
+- **HP08** A job runs its command at its times with no model call and no tokens; exit code and checks are its proof, and the history shows its output without keys.
+- **HP09** A job gets none of the person's keys except those named with `--env`, whose values are stored and printed nowhere; its time limit ends everything it started.
+- **HP10** A script that changed since the person accepted it does not run: the job waits and asks.
+- **HP11** A job that fails tells once for each reason, or starts one agent task if the person chose that, under the schedule's limits; that task cannot change the job.
+- **HP12** `suggest` finds an agent schedule whose last five proven runs did the same, names the exact job, calls no model, and suggests nothing for runs that differ.
+- **HP13** Every kind of schedule is in the calendar feed with its times and last result.
 
 ### Bots and connections (against a stand-in sign-in server and MCP server)
 - **HB01** Shared: an admin signs in once; two members' calls use that one sign-in, and the record names each actor.

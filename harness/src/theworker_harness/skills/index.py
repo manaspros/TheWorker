@@ -27,6 +27,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ..engines.process import without_secret_keys
 from ..home import Home
 from ..store.db import canonical, now
 from . import package as packages
@@ -189,7 +190,7 @@ def _git(folder: Path | None, *args: str) -> bytes:
             cwd=folder,
             capture_output=True,
             timeout=GIT_TIMEOUT_S,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            env={**without_secret_keys(), "GIT_TERMINAL_PROMPT": "0"},
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise SkillError(f"git {args[0]} did not finish. Check that git works here.") from error

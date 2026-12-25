@@ -26,7 +26,7 @@ from ..context.workspace import read_text
 from ..engines.redact import redacted
 from ..home import Home
 from ..store.db import new_id
-from ..toolbox import Controls, control_tools
+from ..toolbox import Controls, control_tools, without_change
 from ..types import (
     Capabilities,
     EngineEvent,
@@ -54,6 +54,13 @@ _MAX_STUMBLES = 3
 _FINDING = re.compile(r"\bf_[0-9a-f]{20}\b")
 # They speak about a task: its checks, its next time, its subtasks. A chat has none of these.
 _TASK_ONLY = frozenset(tool.name for tool in control_tools(cast(Controls, None)))
+
+
+def _in_schedule(home: Home, context: ToolContext) -> bool:
+    from ..core.schedules import in_schedule  # `core` uses this module's package
+
+    return in_schedule(home, context)
+
 
 _BASE = """You do a task for a person, in one workspace folder, through the tools you are given.
 Work until the task is done, then answer in plain words: what you did and what is still open.
@@ -230,6 +237,8 @@ class NativeEngine:
         tools = self._tools_for(request, model, stop)
         if ctx.task_id is None:
             tools = [tool for tool in tools if tool.name not in _TASK_ONLY]
+        elif not _in_schedule(self._home, ctx):
+            tools = without_change(tools)
         run = _Run(
             request,
             ctx,

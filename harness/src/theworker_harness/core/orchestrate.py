@@ -168,6 +168,7 @@ def _add(
         parent_id=parent.id,
         needs=needs,
         task_id=task_id,
+        bot_id=parent.bot_id,  # the same bot and owner, so the same connections and accounts
     )
 
 

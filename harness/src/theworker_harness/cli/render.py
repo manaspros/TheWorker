@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from ..types import Contract
 
 HEARTBEAT = "last_tick"
+_ON_YOU = ("person", "approval", "budget", "connection")
 HEARTBEAT_STALE_S = 180
 _MARK = {
     "pass": "green",
@@ -48,6 +49,19 @@ def zone() -> str:
         return "UTC"
 
 
+def tokens_words(tokens: int | None, unreported: int) -> str:
+    """Tokens of some runs. What a run did not report is unknown, never nothing."""
+    if unreported and not tokens:
+        return "tokens not reported"
+    text = f"{tokens:,} tokens" if tokens else "no tokens"
+    if not unreported:
+        return text
+    theirs = (
+        "run that did not report its own" if unreported == 1 else "runs that did not report theirs"
+    )
+    return f"{text}, and {unreported} {theirs}"
+
+
 def clock(moment: datetime) -> str:
     return when.describe(moment, zone())
 
@@ -65,9 +79,13 @@ def away(moment: datetime) -> str:
     return f"in {round(seconds / 86400)} days"
 
 
-def status_word(task: Task) -> str:
+def status_word(task: Task, not_judged: frozenset[str] = frozenset()) -> str:
+    if task.id in not_judged:
+        return "not judged"
+    if task.status == "waiting_on" and task.repeats:
+        return "proposed" if task.waiting_kind == "approval" else "paused"
     if task.status == "waiting_on":
-        if task.waiting_kind in ("person", "approval", "budget"):
+        if task.waiting_kind in _ON_YOU:
             return "waiting on you"
         return f"waiting on {task.waiting_kind}"
     if task.status == "waiting_wake":
@@ -116,7 +134,7 @@ def _field(result: Any, name: str) -> str:
 
 
 def nothing_will_wake_it(home: Home) -> str | None:
-    """A warning when no timer or server is running ticks, so waiting work would sit still."""
+    """A warning when no timer or server starts due work, so waiting work would sit still."""
     last = home.setting(HEARTBEAT)
     if last:
         age = (datetime.now(UTC) - datetime.fromisoformat(last)).total_seconds()
@@ -130,7 +148,7 @@ def nothing_will_wake_it(home: Home) -> str | None:
     except autostart.AutostartError:
         pass
     return (
-        "Nothing on this computer is running ticks, so it will not continue by itself yet.\n"
+        "Nothing on this computer starts due work yet, so this will not continue by itself.\n"
         "Run `worker autostart on` once, or keep `worker up` open."
     )
 
@@ -140,7 +158,7 @@ def exit_code(task: Task) -> int:
         return OK
     if task.status in ("failed", "cancelled", "expired"):
         return ERROR
-    if task.status == "waiting_on" and task.waiting_kind in ("person", "approval", "budget"):
+    if task.status == "waiting_on" and task.waiting_kind in _ON_YOU:
         return NEEDS_YOU
     return WILL_CONTINUE
 
@@ -148,14 +166,16 @@ def exit_code(task: Task) -> int:
 def say_continues(home: Home, task_id: str, done: str) -> None:
     """After the person did something: what now, in a line."""
     name = short(task_id)
-    say(f"{done} It runs at the next tick, or now with `worker wake {name}`.")
     if warning := nothing_will_wake_it(home):
+        say(f"{done} To go on now: `worker wake {name}`.")
         say(style(warning, "yellow"))
+    else:
+        say(f"{done} It goes on within a minute, or now with `worker wake {name}`.")
 
 
-def report(home: Home, task: Task, *, full: bool = False) -> int:
+def report(home: Home, task: Task, *, full: bool = False, warn: bool = True) -> int:
     """Say plainly where a task stands: proven done, what happens next, or what it needs."""
-    from ..core import tasks
+    from ..core import schedules, tasks
 
     proofs = tasks.proofs(home, task.owner, task.id)
     results = proofs[-1].results if proofs else ()
@@ -164,6 +184,11 @@ def report(home: Home, task: Task, *, full: bool = False) -> int:
     if task.status == "done":
         say(style("Proven done.", "green") + " These checks passed:")
         say_checks(results, full=full)
+    elif task.status == "cancelled" and task.id in schedules.not_judged_ids(home, task.owner):
+        say(
+            "Not judged: a newer run of its schedule replaced it, so it is neither proven nor"
+            f" failed. `worker log {name}` shows its result."
+        )
     elif task.status in ("failed", "cancelled", "expired"):
         say(style(f"This task is {task.status}.", "red") + f" `worker log {name}` shows why.")
     elif task.status == "running":
@@ -171,8 +196,9 @@ def report(home: Home, task: Task, *, full: bool = False) -> int:
     elif task.wake and not task.attempts and task.wake.kind == "start" and not task.repeats:
         say(f"It starts {clock(task.wake.due_at)}, {away(task.wake.due_at)}.")
     elif task.repeats and task.wake:
-        say(f"Scheduled {when.describe_rule(task.wake.rule or '')} ({task.wake.tz}).")
-        say(f"Next: {when.describe(task.wake.due_at, task.wake.tz)}, {away(task.wake.due_at)}.")
+        from .schedule import say_state
+
+        say_state(home, task)
     elif exit_code(task) == NEEDS_YOU:
         say(style("Not done. It is waiting on you:", "yellow") + f" {clean(task.waiting_on or '')}")
         if results:
@@ -190,7 +216,7 @@ def report(home: Home, task: Task, *, full: bool = False) -> int:
             say(f"It continues by itself: {clock(task.wake.due_at)}, {away(task.wake.due_at)}.")
             if task.status == "waiting_wake":
                 say(f"Why then: {clean(task.wake.reason)}")
-    if task.status in ("waiting_wake", "waiting_on"):
+    if warn and task.status in ("waiting_wake", "waiting_on"):
         warning = nothing_will_wake_it(home)
         if warning:
             say(style(warning, "yellow"))
@@ -205,6 +231,8 @@ def _say_how_to_reply(home: Home, task: Task, needs_yes: bool) -> None:
     if task.waiting_kind in ("person", "budget") and "`worker " in said:
         if "worker cancel" not in said:
             say(f"  Stop it: worker cancel {name}")
+    elif task.waiting_kind == "connection":
+        _say_what_the_bot_needs(home, task)
     elif task.waiting_kind == "approval":
         for asked in approvals.pending(home, task.owner):
             if asked.task_id == task.id:
@@ -220,6 +248,19 @@ def _say_how_to_reply(home: Home, task: Task, needs_yes: bool) -> None:
     else:
         say(f'  Reply:   worker answer {name} "your answer"')
         say(f"  Stop it: worker cancel {name}")
+
+
+def _say_what_the_bot_needs(home: Home, task: Task) -> None:
+    from ..connect import broker
+    from .signin import command_for, describe
+
+    cards = [c for c in broker.cards(home, task.owner) if c.task_id == task.id]
+    for card in cards:
+        describe(card)
+        say(f"  Do it:   {command_for(card)}")
+    if not cards:
+        say("  An admin of the bot has to sign in or approve. It goes on by itself after that.")
+    say(f"  Stop it: worker cancel {short(task.id)}")
 
 
 def event_line(type_: str, data: Mapping[str, Any]) -> str | None:
@@ -255,6 +296,10 @@ def event_line(type_: str, data: Mapping[str, Any]) -> str | None:
         return f"approval {'given' if data.get('yes') else 'refused'}: {data.get('action')}"
     if type_ == "engine_chosen":
         return f"engine {data.get('engine')}: {one_line(str(data.get('why', '')), 160)}"
+    if type_ in ("job.set", "job.ran", "job.agent"):
+        return None  # the checks and the notices say it
+    if type_ == "run.started" and data.get("engine") == "job":
+        return "running the job"
     if type_ == "run.started":
         return f"attempt {data.get('attempt')} with {data.get('engine')}"
     if type_ == "run.lost":

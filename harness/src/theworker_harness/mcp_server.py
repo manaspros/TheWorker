@@ -20,12 +20,14 @@ import mcp_types as types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
+from .connect.tools import for_run
+from .core.schedules import in_schedule
 from .engines.stream import MCP_NAME
 from .home import Home
 from .native.config import key_names
 from .native.http import ModelError
 from .store.db import canonical
-from .toolbox import Controls, control_tools, toolbox
+from .toolbox import Controls, control_tools, toolbox, without_change
 from .types import Access, ToolContext, ToolError, ToolSpec
 
 TOKEN_VAR = "WORKER_RUN_TOKEN"  # noqa: S105 - a variable name
@@ -150,6 +152,9 @@ def serve(
         # A chat has no checks, next time or subtasks.
         hidden = {tool.name for tool in control_tools(controls)}
         tools = [tool for tool in tools if tool.name not in hidden]
+    elif not in_schedule(home, context):
+        tools = without_change(tools)
+    tools += for_run(home, context.run_id)
     server = build_server(home, token, tools)
 
     async def run() -> None:

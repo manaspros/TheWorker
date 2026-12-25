@@ -13,7 +13,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 AT_EXAMPLES = "Try: 'today 17:30', 'tomorrow 9am', 'friday 14:00', 'in 2h', '2027-01-05 14:00'."
-EVERY_EXAMPLES = "Try: 'weekday 9am', 'day 18:00', 'monday,friday 9am', '2h', '30m'."
+EVERY_EXAMPLES = (
+    "Try: 'weekday 9am', 'day 18:00', 'monday,friday 9am', 'last friday 5pm' (of each month), '2h'."
+)
+_NTH = {"first": 1, "second": 2, "third": 3, "fourth": 4, "last": -1}
 
 _DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 _CODES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
@@ -231,6 +234,17 @@ def parse_every(text: str) -> str:
         freq = "MINUTELY" if interval[2].startswith("m") else "HOURLY"
         return f"FREQ={freq};INTERVAL={count}"
 
+    monthly = re.fullmatch(r"(first|second|third|fourth|last) ([a-z]+) (?:at )?(.+)", words)
+    if monthly and (monthly[2] == "day" or _weekday(monthly[2]) is not None):
+        clock = _clock(monthly[3])
+        at = f"BYHOUR={clock.hour};BYMINUTE={clock.minute};BYSECOND=0"
+        number, name = _NTH[monthly[1]], monthly[2]
+        if name == "day":
+            if number not in (1, -1):
+                raise WhenError("Say 'first day' or 'last day' of the month.")
+            return f"FREQ=MONTHLY;BYMONTHDAY={number};{at}"
+        return f"FREQ=MONTHLY;BYDAY={number}{_CODES[_weekday(name) or 0]};{at}"
+
     found = re.fullmatch(
         r"([a-z]+(?:\s*(?:,|and)\s*[a-z]+)*?)\s+(?:at\s+)?(noon|midnight|\d.*)", words
     )
@@ -254,7 +268,8 @@ def parse_every(text: str) -> str:
 
 
 def describe_rule(rule: str) -> str:
-    parts = dict(p.split("=", 1) for p in rule.removeprefix("RRULE:").split(";") if "=" in p)
+    line = next((x for x in rule.split() if "FREQ=" in x), rule).removeprefix("RRULE:")
+    parts = dict(p.split("=", 1) for p in line.split(";") if "=" in p)
     freq = parts.get("FREQ", "")
     if freq in ("MINUTELY", "HOURLY"):
         unit = "minute" if freq == "MINUTELY" else "hour"
@@ -265,6 +280,15 @@ def describe_rule(rule: str) -> str:
     clock = f"{int(parts['BYHOUR']):02d}:{int(parts.get('BYMINUTE', 0)):02d}"
     if freq == "DAILY":
         return f"every day at {clock}"
+    if freq == "MONTHLY":
+        nth = {str(number): word for word, number in _NTH.items()}
+        if day := nth.get(parts.get("BYMONTHDAY", "")):
+            return f"every {day} day of the month at {clock}"
+        found = re.fullmatch(r"(-?\d)([A-Z]{2})", parts.get("BYDAY", ""))
+        if found and found[1] in nth and found[2] in _CODES:
+            day = _DAYS[_CODES.index(found[2])].title()
+            return f"every {nth[found[1]]} {day} of the month at {clock}"
+        return rule
     days = parts.get("BYDAY", "").split(",")
     if days == _CODES[:5]:
         return f"every weekday at {clock}"

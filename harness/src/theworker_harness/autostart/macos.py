@@ -59,4 +59,4 @@ def off(job: Job, runner: Runner = run) -> bool:
 def status(job: Job, runner: Runner = run) -> Status:
     if runner(["launchctl", "print", f"{_domain()}/{name(job)}"]).returncode != 0:
         return Status(False, name(job), "No launchd agent is loaded.")
-    return Status(True, name(job), "launchd runs a tick at login and every minute.")
+    return Status(True, name(job), "launchd starts due work at login and every minute.")

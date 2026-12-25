@@ -154,10 +154,86 @@ worker calendar --export wakes.ics     # a copy to import
 worker calendar --rotate               # replace the link
 ```
 
-Anyone with the link can read your task titles. Online calendar services cannot reach your computer,
+Anyone with the link can read your task titles and whether schedules worked, but not their output. Online calendar services cannot reach your computer,
 so import the exported file there.
 
-## Engines and models
+## Schedules
+
+Work that comes back has its own command. Each time is a task of its own, with its own proof. Ask first
+whether it needs a model at all.
+
+### A job: the same command each time, no model
+
+```
+$ worker schedule add "Weekly numbers" --every "monday 8am" --run "python report.py" --env REPORT_TOKEN
+$ worker schedule add "Backup check" --every "day 23:00" --run "python verify.py" --if-it-fails agent
+```
+
+- The command runs without a shell, in the folder, and everything it starts ends with it. Give `--run` more
+  than once for several steps; the first one that fails stops the rest. `--timeout 10m` limits each (5m if
+  you give none, at most 1h).
+- Exit code 0 is the proof. `--check`, `--file-check` and the other checks can add to it.
+- It gets none of your keys. `--env NAME` passes one variable, read where the job runs (the shell of
+  `worker up`, or what autostart starts). Its value is never stored, and is taken out of the output.
+- `--tell failure` (the default) notifies you once for each reason, until the job has worked again.
+  `always` tells each time, `change` when the result or the output differs from the last one.
+- `--if-it-fails agent` starts one ordinary task for each failure reason, with the output as data. It reads only,
+  unless you give `--write`. It cannot change the job.
+- The script files that the command names, in the folder, are remembered. If one changes, the job waits:
+  look at it, then `worker accept ID`, or put it back and `worker wake ID`. Files that these scripts load
+  are not remembered; add them with `--protect`.
+- A job that is cut off (the computer stops, say) runs once more, so write it to bear that.
+- Jobs work only on your own computer.
+
+`worker schedule suggest` looks at agent schedules whose last five proven runs ran the same commands and
+wrote no file themselves, and prints the `schedule add` line that does the same without a model. It calls no
+model. Where an engine does not record what it ran, it says that it cannot tell. The line appears once under
+`worker schedule` too. With `--replaces ID` the old schedule is paused, not removed.
+
+### An agent schedule
+
+```
+$ worker schedule add "Sort the inbox folder" --every "weekday 9am" --file-check summary.txt --write
+Scheduled every weekday at 09:00 (Asia/Calcutta).
+Next: Mon 28 Dec 2026 09:00 Asia/Calcutta (UTC+05:30), in 3 days.
+      Tue 29 Dec 2026 09:00 Asia/Calcutta (UTC+05:30), in 4 days.
+```
+
+`add` takes what `do` takes: checks, protected files, engine, model, access, bot, limits. `worker do --every`
+is a short form of it. If nothing on your computer runs due work (`worker up` or `worker autostart on`),
+`add` and the list say so before anything else.
+
+| Command | What it does |
+|---|---|
+| `worker schedule` | the list: kind (job, watch or agent), next time, last result, tokens in 7 days, and what is wrong |
+| `worker schedule show ID` | the rule, the next five times, the last results and what each used |
+| `worker schedule history ID` | every time it was due: started, skipped and why, proven or not |
+| `worker schedule edit ID --every "monday 8am"` | a new time from the next run on; the history stays |
+| `worker schedule pause ID --until "monday 9am"` | nothing starts until then; without `--until`, until `resume` |
+| `worker schedule run ID` | once, now; the plan stays |
+| `worker schedule remove ID` | it never starts again |
+| `worker schedule preview "last friday 5pm"` | what the words mean, with the next five exact times |
+
+To spend no tokens when nothing changed, add `--if-changed` with files or an address,
+`--if-output-changed` with a command, or `--unless-checks-pass`. As a safety check, a watched schedule also
+starts once a day without a change; `--only-on-change` switches that off.
+`--day-tokens` and `--day-usd` limit all runs of one day together.
+
+An agent can propose a schedule, a job, or a change to its own, with its `schedule` tool. For a job you see
+the exact command and the text of its scripts. Nothing runs until you say yes: `worker schedule show ID` shows the goal, the next three times, the engine, the access and the
+checks, and `worker approve ID` or `worker deny ID` answers. A proposal expires after 7 days.
+
+**Nobody has to answer.** A schedule without checks asks you whether each result is done. If you do not say,
+the next run replaces the waiting one: it closes as "not judged", counts neither as proven nor as failed, and
+its result stays readable with `worker log ID`. The list shows what the newest one said and how many older ones
+were not judged. A run that asks a real question, or waits for an approval or a sign-in, holds the schedule
+until you answer, and the list says that it stands still.
+
+`worker schedule`, `show` and `history` take `--json`.
+
+When a schedule fails three times in a row for the same reason, the list says so. It goes on. A run that
+stopped after its last attempt ends as failed at the next time, so that it does not hold back the later ones.
+
 
 `--engine auto`, the default, picks among the engines that can run, and changes its pick only when
 your own proofs show another engine does better on the same kind of task (at least 10 tasks each).
@@ -214,6 +290,7 @@ model = "claude"             # the name of a model below
 api = "anthropic"
 model = "claude-opus-5-6"
 key_env = "ANTHROPIC_API_KEY"
+window = 1000000             # the most tokens the model can read at once
 
 [models.sarvam]
 api = "openai"               # any server that speaks Chat Completions
@@ -221,6 +298,7 @@ model = "sarvam-105b"
 base_url = "https://api.sarvam.ai/v2"
 key_env = "SARVAM_API_KEY"
 max_tokens = 4000
+window = 128000
 extra = { reasoning_effort = "none" }
 price = { input = 0.11, cached = 0.003, output = 0.28 }  # US dollars per million tokens
 
@@ -230,8 +308,26 @@ model = "my-model"
 base_url = "http://127.0.0.1:8080/v1"   # a server on your own machine, no key
 ```
 
-An optional `[context]` table names a `scout` model that reads files for the built-in search. How
-searching and the conversation are handled is measured in [the benchmark](../bench/README.md).
+Everything the built-in engine reads stays in its conversation until that is nearly full. Then the
+harness makes room: old, large search and read results go, and the lines of them that were used stay. What
+was said, decided and changed stays word for word, and the model can ask for a full text again. "Nearly full"
+is three quarters of `window` but at most 200,000 tokens, or 100,000 for a model without a `window`, so set it.
+
+Two optional settings:
+
+```toml
+[context]
+limit_tokens = 60000         # make room at this size, whatever the window is
+scout = "sarvam"             # a model from [models] that reads files for the `find` tool
+```
+
+A lower limit makes each call of a long conversation smaller, but the model may need something that is gone.
+In the latest round of [the benchmark](../bench/README.md) keeping everything gave the most right answers, so
+set a limit only when long conversations cost too much.
+
+Claude Code and Codex handle their own conversations. They get `find` from the harness, and without a `scout` it
+ranks lines by their words. The built-in engine searches by itself, unless `[engines.native]` has
+`search = "find"`.
 
 ## Skills
 
@@ -311,8 +407,12 @@ operator, pay for. Set that up in `config.toml` as above.
 
 ```powershell
 worker web --hosted --invite                                   # prints a one-time signup code
-worker web --hosted --port 8798 --allow-host worker.example.org
+worker web --hosted --port 8798 --public-url https://worker.example.org
 ```
+
+`--public-url` is the https address that people reach the server at. Signing in to a connection that needs
+a browser sign-in (see Bots and connections) does not work without it, and the server says so when it
+starts, with the names of the connections. Its host name is allowed by itself; `--allow-host` adds others.
 
 The server listens on `127.0.0.1` unless you set `--host`. Put it behind an HTTPS reverse proxy: the
 sign-in cookie is sent over HTTPS only. If the proxy is on another machine, add `--proxy ADDRESS`
@@ -326,6 +426,39 @@ Claude's and OpenAI's terms limit what a hosted service may do with their models
 [summary and links](../../docs/research/harness-engines.md#terms-subscription-logins-versus-api-keys)
 before you serve anyone. It is not legal advice.
 
+## Bots and connections
+
+A bot has a name, instructions, members and connections to other services over MCP. Each connection
+uses one kind of account: the bot's (`shared`, the default) or each person's own (`per-person`). A
+call waits rather than use any other. The rules are in [CONNECTIONS.md](CONNECTIONS.md).
+
+The commands below were run against the stand-in service in this repository, not a real one. Start
+it in a second terminal with `uv run python tests/connect/standin.py --port 8931`.
+
+```powershell
+worker bots add helper --instructions "Be brief."
+worker connections add helper http://127.0.0.1:8931/mcp --name notes --yes
+worker signin helper/notes                # opens the browser and waits
+worker connections                        # which account each connection uses
+worker connections show notes             # the tools, and which run without asking
+worker connections tools notes allow add_note    # or ask, or off
+worker connections mode notes per-person --yes   # says what is deleted and restarted
+worker signins                            # who is signed in; `signins remove ID` signs out
+worker calls                              # what was called, and what waits for you
+```
+
+`--yes` accepts the sign-in address that was found, or the change of account, without asking.
+Instead of an address you can give a preset name: `linear`, `notion`, `github`, `slack`, `gmail`,
+`google-drive` or `google-calendar`. None of them was tried with a real account. A plain key and an
+app's client secret are asked for at a hidden prompt; no command takes one as an argument.
+
+Give a bot work with `worker do "..." --bot helper`, or talk to it with `worker chat --bot helper`.
+When a call needs you, the terminal shows the bot, the service, the account and what will run, and
+goes on by itself once you have signed in or said yes. Without a terminal, `do` exits with code 3
+and prints the command to run: `worker signin ID`, or `worker calls approve ID`. The engine has to
+support the harness's tools; a command engine cannot use connections. `do --bot` and `chat --bot`
+were tested with a stand-in engine, not with Claude Code, Codex or a model.
+
 ## Limits and budgets
 
 A task stops and asks you when it reaches a limit: 12 attempts, or 3 runs in a row with no progress.
@@ -336,6 +469,18 @@ worker do "research this" --file-check notes.md --max-usd 1 --write
 worker limits 3f9a --max-attempts 20     # also --max-tokens, --max-usd
 worker limits 3f9a --max-usd none        # remove a money or token limit
 ```
+
+A cap for a day covers all work on this computer together, and pauses it until the next day.
+
+```powershell
+worker caps --day-tokens 2000000 --day-usd 5   # part of it is kept for what you start yourself
+worker caps                                    # the last seven days, the caps and paused engines
+worker caps --off                              # remove them
+worker retry claude                            # try a paused engine now
+```
+
+`worker doctor` and `worker autostart on` show the same seven days, the cap and any paused engine, with what
+the provider said and when it is tried again.
 
 A money limit works only when the engine reports cost. Codex and command engines do not, so
 `worker do --max-usd` refuses them. A command engine reports no tokens either, so a token limit

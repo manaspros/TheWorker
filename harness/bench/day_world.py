@@ -274,8 +274,9 @@ def _wrong_twice(number: int) -> Plays:
 def _after_the_build(world: World, prompt: str) -> Play:
     (status,) = yield [_read("status.txt")]
     if "finished" not in status:
-        at = world.midnight + timedelta(seconds=world.seconds() + 2 * HOUR)
-        yield [("propose_next", {"at": at.isoformat(), "reason": "waiting for the build"})]
+        at = world.midnight + timedelta(seconds=world.seconds() + 12 * HOUR)
+        wait = {"at": at.isoformat(), "reason": "waiting for the build", "files": ["status.txt"]}
+        yield [("propose_next", wait)]
         return "The build is still running."
     yield [_write("release.md", "Release notes\nreleased 4.2\n")]
     return "The release notes name version 4.2."

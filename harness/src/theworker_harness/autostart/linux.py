@@ -91,6 +91,6 @@ def status(job: Job, runner: Runner = run) -> Status:
     return Status(
         True,
         name(job),
-        "systemd runs a tick every minute while you are logged in. "
+        "systemd starts due work every minute while you are logged in. "
         "`loginctl enable-linger` keeps it running after you log out.",
     )

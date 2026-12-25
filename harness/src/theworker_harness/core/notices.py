@@ -1,0 +1,67 @@
+"""What the harness tells a person about its own state, such as a provider that does not answer.
+
+A notice is an event of type `notice`. It is not a message of a task, because an engine reads those.
+The same thing is told once: `tell_once` keeps a mark of what it told last about a subject.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
+
+from ..home import Home
+from ..store.db import parse_time
+from ..store.events import emit
+
+About = Literal["engine", "watch", "cap", "schedule"]
+_TYPE = "notice"
+
+
+@dataclass(frozen=True)
+class Notice:
+    seq: int
+    at: datetime
+    about: About
+    text: str
+    task_id: str | None
+
+
+def tell(
+    tx: sqlite3.Connection, owner: str, about: About, text: str, task_id: str | None = None
+) -> None:
+    emit(tx, owner, _TYPE, {"about": about, "text": text}, task_id=task_id)
+
+
+def tell_once(
+    tx: sqlite3.Connection,
+    owner: str,
+    about: About,
+    subject: str,
+    mark: str,
+    text: str,
+    task_id: str | None = None,
+) -> None:
+    """`mark` says which time this is, such as the day. The same mark is not told again."""
+    key = f"told.{about}.{subject}"
+    row = tx.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    if row is not None and row["value"] == mark:
+        return
+    tx.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)", (key, mark))
+    tell(tx, owner, about, text, task_id)
+
+
+def recent(home: Home, owner: str, limit: int = 20) -> list[Notice]:
+    """Newest first."""
+    rows = home.db.read().execute(
+        "SELECT * FROM events WHERE owner = ? AND type = ? ORDER BY seq DESC LIMIT ?",
+        (owner, _TYPE, limit),
+    )
+    found = []
+    for r in rows:
+        data = json.loads(r["data"])
+        at = parse_time(r["at"])
+        found.append(Notice(r["seq"], at, data["about"], data["text"], r["task_id"]))
+    return found
