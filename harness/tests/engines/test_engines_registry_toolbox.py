@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,17 +16,26 @@ from mcp_launch import Recorder
 from theworker_harness.core.controls import EngineControls
 from theworker_harness.engines.registry import ConfigError, load
 from theworker_harness.home import Home
+from theworker_harness.native.engine import NativeEngine
+from theworker_harness.native.models import Scripted
 from theworker_harness.toolbox import Controls, control_tools, toolbox
-from theworker_harness.types import ToolContext, ToolError
+from theworker_harness.types import RunRequest, ToolContext, ToolError
 
-_CONTROL_NAMES = ["propose_next", "ask_person", "request_done", "add_subtask", "cannot_do"]
+_CONTROL_NAMES = [
+    "propose_next",
+    "ask_person",
+    "try_checks",
+    "request_done",
+    "add_subtask",
+    "cannot_do",
+]
 
 
 def _context(workspace: Path, task_id: str | None = "task_1") -> ToolContext:
     return ToolContext("run_1", "local", workspace, "workspace_write", task_id=task_id)
 
 
-def test_the_control_tools_are_these_five(home: Home) -> None:
+def test_the_control_tools_are_these_six(home: Home) -> None:
     tools = control_tools(Recorder(home))
     assert [t.name for t in tools] == _CONTROL_NAMES
     assert all(t.effect == "control" for t in tools)
@@ -105,9 +115,15 @@ def test_HA02_control_tools_refuse_extra_arguments(home: Home, workspace: Path) 
         tools["add_subtask"].handler(
             _context(workspace), {"goal": "g", "limits": {}, "access": "full"}
         )
+    # An engine cannot choose what a trial runs.
+    assert tools["try_checks"].schema["properties"] == {}
+    with pytest.raises(ToolError, match="argv, checks"):
+        tools["try_checks"].handler(_context(workspace), {"checks": [], "argv": ["x"]})
     assert not (home.path / "calls.jsonl").exists()
     with pytest.raises(ToolError, match="chat"):
         tools["request_done"].handler(_context(workspace, None), {})
+    with pytest.raises(ToolError, match="chat"):
+        tools["try_checks"].handler(_context(workspace, None), {})
 
 
 def test_propose_next_passes_one_aware_time(home: Home, workspace: Path) -> None:
@@ -178,7 +194,11 @@ def test_a_bad_config_says_where_and_why(home: Home, text: str, message: str) ->
         load(home)
 
 
-def test_the_built_in_loop_gets_the_control_tools_when_core_passes_controls(home: Home) -> None:
+def test_the_built_in_loop_gets_the_control_tools_when_core_passes_controls(
+    home: Home, workspace: Path
+) -> None:
     native = load(home, controls=Recorder(home))["native"]
-    names = {tool.name for tool in native._tools}  # type: ignore[attr-defined]
-    assert {"find", "recall", *_CONTROL_NAMES} <= names
+    assert isinstance(native, NativeEngine)
+    request = RunRequest("run_1", "p", workspace, "read_only")
+    names = {tool.name for tool in native._tools_for(request, Scripted([]), threading.Event())}
+    assert {"recall", *_CONTROL_NAMES} <= names

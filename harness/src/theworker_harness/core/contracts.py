@@ -24,7 +24,7 @@ import socket
 import sqlite3
 import ssl
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -155,19 +155,43 @@ def store(tx: sqlite3.Connection, owner: str, proof: Proof) -> None:
 
 async def prove(home: Home, task: Task, run_id: str | None) -> Proof:
     """Run every check. Whatever goes wrong here is a failed check, never an exception."""
+    state = ""
+
+    def person(check: PersonCheck) -> CheckResult:
+        return _person(home, task, run_id, state, check)
+
     try:
-        return make(task, run_id, await _results(home, task, run_id))
+        if any(isinstance(c, PersonCheck) for c in task.contract.checks):
+            # Taken before the commands run, because they may write files of their own.
+            workspace = await asyncio.to_thread(task.workspace.resolve, True)
+            state = await asyncio.to_thread(fingerprint, workspace)
+        return make(task, run_id, await _results(home, task, person))
     except Exception as error:
-        broken = CheckResult(kind="contract", status="error", detail=_short(_why(error)))
-        return make(task, run_id, [broken])
+        return make(task, run_id, [_broken(error)])
 
 
-async def _results(home: Home, task: Task, run_id: str | None) -> list[CheckResult]:
+async def trial(home: Home, task: Task) -> list[CheckResult]:
+    """What the checks say now, for the engine at work. Proves nothing, and does not tell what the
+    person said."""
+
+    def person(check: PersonCheck) -> CheckResult:
+        return CheckResult(kind="person", status="needs_person", detail=_short(check.question))
+
+    try:
+        return await _results(home, task, person)
+    except Exception as error:
+        return [_broken(error)]
+
+
+def _broken(error: Exception) -> CheckResult:
+    return CheckResult(kind="contract", status="error", detail=_short(_why(error)))
+
+
+async def _results(
+    home: Home, task: Task, person: Callable[[PersonCheck], CheckResult]
+) -> list[CheckResult]:
     contract = task.contract
     workspace = await asyncio.to_thread(task.workspace.resolve, True)
-    wants_person = any(isinstance(c, PersonCheck) for c in contract.checks)
-    # Taken before the commands run, because they may write files of their own.
-    state = await asyncio.to_thread(fingerprint, workspace) if wants_person else ""
     before = await asyncio.to_thread(_changed, workspace, contract)
     if before:
         # One result per check, in order, so that a reader can match them up.
@@ -180,7 +204,7 @@ async def _results(home: Home, task: Task, run_id: str | None) -> list[CheckResu
     results = []
     for check in contract.checks:
         if isinstance(check, PersonCheck):
-            results.append(_person(home, task, run_id, state, check))
+            results.append(person(check))
         else:
             results.append(await _run(check, workspace, local))
     after = await asyncio.to_thread(_changed, workspace, contract)

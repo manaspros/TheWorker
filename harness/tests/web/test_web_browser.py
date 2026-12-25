@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import socket
 import threading
@@ -28,7 +29,10 @@ from theworker_harness.web.app import create_app, launch_url
 
 from .conftest import FakeEngine
 
-SCREENS = Path(__file__).parents[2] / "docs" / "screens"
+HARNESS = Path(__file__).parents[2]
+# WORKER_SCREENS=docs/screens replaces the committed pictures.
+SCREENS = HARNESS / os.environ.get("WORKER_SCREENS", "var/screens")
+SCREENS.mkdir(parents=True, exist_ok=True)
 REPLY = """I read `notes.md`. Two things are still open:
 
 - the summary table

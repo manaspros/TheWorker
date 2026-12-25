@@ -33,6 +33,9 @@ class Recorder:
     def request_done(self, context: ToolContext) -> str:
         return self.record("request_done", context)
 
+    def try_checks(self, context: ToolContext) -> str:
+        return self.record("try_checks", context)
+
     def add_subtask(self, context: ToolContext, goal: str, needs: list[str]) -> str:
         return self.record("add_subtask", context, goal=goal, needs=needs)
 

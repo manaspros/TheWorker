@@ -13,7 +13,7 @@ from datetime import datetime
 from ..home import Home
 from ..skills import registry as skills
 from ..types import ToolContext, ToolError
-from . import orchestrate, schedule, tasks
+from . import orchestrate, schedule, tasks, trials
 from .errors import CoreError
 
 
@@ -31,6 +31,10 @@ class EngineControls:
         with _refusals():
             tasks.ask_person(self._home, _task(context), question, run_id=context.run_id)
         return "The person will see your question when this run ends. End it now."
+
+    def try_checks(self, context: ToolContext) -> str:
+        with _refusals():
+            return trials.ask(self._home, _task(context), context.run_id)
 
     def request_done(self, context: ToolContext) -> str:
         with _refusals():

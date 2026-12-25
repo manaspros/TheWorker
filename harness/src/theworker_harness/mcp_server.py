@@ -138,14 +138,17 @@ def serve(
     """Run until the client closes stdin. The return value is the command's exit code."""
     token = (os.environ if environ is None else environ).get(TOKEN_VAR, "")
     try:
-        context_for(home, token)
+        context = context_for(home, token)
     except ToolError as error:
         print(
             f"worker mcp: {error}. It is started by the harness for one run, not by hand.",
             file=sys.stderr,
         )
         return 1
-    server = build_server(home, token, toolbox(home, controls))
+    tools = toolbox(home, controls)
+    if context.task_id is None:  # a chat has no checks, next time or subtasks
+        tools = [tool for tool in tools if tool.effect != "control"]
+    server = build_server(home, token, tools)
 
     async def run() -> None:
         async with stdio_server() as (read, write):

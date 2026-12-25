@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from .home import Home
 from .types import ToolContext, ToolError, ToolSpec
 
+MAX_TRIALS = 5  # for one run
 _PREFER_FIND = (
     " Use this before searching with grep, glob or reading files one by one: it checks its quotes"
     " against the files and keeps the search text out of your context."
@@ -26,6 +27,8 @@ class Controls(Protocol):
     def propose_next(self, context: ToolContext, at: datetime, reason: str) -> str: ...
 
     def ask_person(self, context: ToolContext, question: str) -> str: ...
+
+    def try_checks(self, context: ToolContext) -> str: ...
 
     def request_done(self, context: ToolContext) -> str: ...
 
@@ -84,6 +87,9 @@ def control_tools(controls: Controls) -> list[ToolSpec]:
     def ask_person(context: ToolContext, args: Mapping[str, Any]) -> str:
         return controls.ask_person(context, _text(args, "question"))
 
+    def try_checks(context: ToolContext, args: Mapping[str, Any]) -> str:
+        return controls.try_checks(context)
+
     def request_done(context: ToolContext, args: Mapping[str, Any]) -> str:
         return controls.request_done(context)
 
@@ -100,10 +106,11 @@ def control_tools(controls: Controls) -> list[ToolSpec]:
     return [
         _control(
             "propose_next",
-            "Say when this task should be continued, when it cannot be finished now (waiting for"
-            " a build, a reply, a date). Give `in_minutes` or `at`, not both. The harness wakes"
-            " the task then; do not wait or sleep yourself. The time is kept inside the person's"
-            " limits.",
+            "Say when this task should be continued, only when it cannot be finished now because it"
+            " really has to wait (for a build, a reply, a date). Do not use it to have the checks"
+            " run: they run when you stop, and try_checks runs them now. Give `in_minutes` or"
+            " `at`, not both. The harness wakes the task then; do not wait or sleep yourself. The"
+            " time is kept inside the person's limits.",
             {
                 "in_minutes": {"type": "number", "exclusiveMinimum": 0},
                 "at": {"type": "string", "description": "ISO 8601 time with a zone or Z"},
@@ -119,6 +126,15 @@ def control_tools(controls: Controls) -> list[ToolSpec]:
             {"question": text},
             ["question"],
             ask_person,
+        ),
+        _control(
+            "try_checks",
+            "Run the checks that decide whether this task is done, now, and see each result. Call"
+            " it before you stop, and fix what fails. It takes no arguments and decides nothing:"
+            f" the harness checks again when you stop. At most {MAX_TRIALS} times in one run.",
+            {},
+            [],
+            try_checks,
         ),
         _control(
             "request_done",

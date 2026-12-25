@@ -29,7 +29,7 @@ import re
 import sqlite3
 import uuid
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -40,7 +40,18 @@ from ..skills import registry as skills
 from ..store.db import canonical, new_id, stamp
 from ..store.events import emit
 from ..types import Capabilities, CommandCheck, Engine, Finished, RunRequest, Started
-from . import approvals, chat, clock, contracts, life, orchestrate, prompts, reward, tasks
+from . import (
+    approvals,
+    chat,
+    clock,
+    contracts,
+    life,
+    orchestrate,
+    prompts,
+    reward,
+    tasks,
+    trials,
+)
 from .contracts import Proof
 from .life import On, Task
 from .schedule import Planned, back_off, clamp, next_time, parse_proposal
@@ -632,13 +643,19 @@ async def _attempt(
     finished = None
     if claim.run_id is not None:
         ability = abilities.get(claim.engine)
-        request = _request(home, claim, tools=ability is not None and ability.tools)
-        async for event in drive(engines[claim.engine], request):
-            recorder.add(event)
-            if isinstance(event, Started):
-                _note_start(home, claim, event)
-            if isinstance(event, Finished):
-                finished = event
+        tools = ability is not None and ability.tools
+        request = _request(home, claim, tools=tools)
+
+        def current(conn: sqlite3.Connection) -> Task:
+            return fenced(conn, claim)
+
+        async with trials.offered(home, claim.run_id, current) if tools else nullcontext():
+            async for event in drive(engines[claim.engine], request):
+                recorder.add(event)
+                if isinstance(event, Started):
+                    _note_start(home, claim, event)
+                if isinstance(event, Finished):
+                    finished = event
         recorder.flush()
     proof, blocked = await _prove_and_land(home, claim)
     progress = await asyncio.to_thread(_progress, task, proof)
