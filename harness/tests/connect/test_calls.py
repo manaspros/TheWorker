@@ -335,6 +335,7 @@ async def test_HB13_a_changed_tool_is_off_until_an_admin_looks(team: Team) -> No
     assert team.service.notes == []
     changed = {t.tool: t for t in connections.tools(team.home, "ann", team.link)}["add_note"]
     assert changed.policy == "off"
+    assert changed.changed  # the call that found it says so, not only "off"
     assert "tells everybody" in changed.description
     with pytest.raises(Refused, match="Look at it again"):
         connections.set_policy(
@@ -343,7 +344,36 @@ async def test_HB13_a_changed_tool_is_off_until_an_admin_looks(team: Team) -> No
     with pytest.raises(Refused, match="Only an admin"):
         connections.set_policy(team.home, "ben", team.link, "add_note", "allow", pin=changed.pin)
     team.allow("add_note")
+    assert not any(t.changed for t in connections.tools(team.home, "ann", team.link))
     assert "\ndone\n" in await team.ask("ben", "add_note", {"text": "x"})
+
+
+async def test_HB13_reading_the_tools_marks_what_the_service_changed_and_nothing_else(
+    team: Team,
+) -> None:
+    await team.connect("shared")
+    await team.sign_in("ann", "team")
+    await connections.refresh_tools(team.home, "ann", team.link)
+
+    def tools() -> dict[str, tuple[bool, str]]:
+        found = connections.tools(team.home, "ann", team.link)
+        return {t.tool: (t.changed, t.policy) for t in found}
+
+    assert not any(changed for changed, _ in tools().values())
+    connections.set_policy(team.home, "ann", team.link, "whoami", "off", pin=_pin(team, "whoami"))
+    team.service.knobs.changed_tool = True
+    await connections.refresh_tools(team.home, "ann", team.link)
+    await connections.refresh_tools(team.home, "ann", team.link)  # still not looked at
+    assert tools()["add_note"] == (True, "off")
+    assert tools()["whoami"] == (False, "off")  # switched off by a person, not changed
+    connections.set_policy(
+        team.home, "ann", team.link, "add_note", "off", pin=_pin(team, "add_note")
+    )
+    assert tools()["add_note"] == (False, "off")  # looked at and left off
+
+
+def _pin(team: Team, tool: str) -> str:
+    return next(t.pin for t in connections.tools(team.home, "ann", team.link) if t.tool == tool)
 
 
 async def test_HB13_first_policies_follow_the_servers_mark_and_words_are_data(team: Team) -> None:

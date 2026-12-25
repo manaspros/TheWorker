@@ -1,6 +1,7 @@
 import { useState, type SyntheticEvent } from "react";
 import { toInput, zone } from "./time";
 import { RunsAsYou } from "./ProofPanel";
+import { lookOf, NextTimes, WatchFields, type Watching } from "./WhenFields";
 
 type Kind = "person" | "command" | "file" | "http" | "receipt";
 
@@ -46,6 +47,7 @@ const REPEATS = {
   daily: ["Every day", "FREQ=DAILY"],
   weekdays: ["Every weekday", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"],
   weekly: ["Every week", "FREQ=WEEKLY"],
+  words: ["Other, in words", null],
 } as const;
 
 export function TaskForm({
@@ -53,11 +55,17 @@ export function TaskForm({
   initialGoal,
   onSubmit,
   onCancel,
+  schedule = false,
+  askFolder = null,
 }: {
   hosted: boolean;
   initialGoal: string;
   onSubmit: (body: Record<string, unknown>) => Promise<void>;
   onCancel: () => void;
+  /** From the Schedules page: it repeats. */
+  schedule?: boolean;
+  /** Where it works, if nothing else says so. */
+  askFolder?: string | null;
 }) {
   const [goal, setGoal] = useState(initialGoal);
   const [checks, setChecks] = useState<Draft[]>([
@@ -65,7 +73,17 @@ export function TaskForm({
   ]);
   const [start, setStart] = useState<"now" | "later">("now");
   const [at, setAt] = useState(() => toInput(new Date(Date.now() + 3_600_000).toISOString()));
-  const [repeat, setRepeat] = useState<keyof typeof REPEATS>("once");
+  const [repeat, setRepeat] = useState<keyof typeof REPEATS>(schedule ? "words" : "once");
+  const [every, setEvery] = useState("");
+  const [runs, setRuns] = useState<"agent" | "job">("agent");
+  const [commands, setCommands] = useState("");
+  const [env, setEnv] = useState("");
+  const [tell, setTell] = useState("failure");
+  const [onFail, setOnFail] = useState("tell");
+  const [watching, setWatching] = useState<Watching>("");
+  const [target, setTarget] = useState("");
+  const [onlyOnChange, setOnlyOnChange] = useState(false);
+  const [folder, setFolder] = useState(askFolder ?? "");
   const [access, setAccess] = useState(hosted ? "read_only" : "workspace_write");
   const [attempts, setAttempts] = useState("12");
   const [protect, setProtect] = useState("");
@@ -77,14 +95,29 @@ export function TaskForm({
     setChecks((all) => all.map((c) => (c.key === key ? { ...c, ...patch } : c)));
   };
 
+  const job = runs === "job";
+  const rule = REPEATS[repeat][1];
+
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
     setBusy(true);
     setError(null);
     const rule = REPEATS[repeat][1];
+    const look = repeat === "once" ? null : lookOf(watching, target, splitCommand);
     onSubmit({
       goal,
-      checks: checks.map(toCheck),
+      checks: job ? [] : checks.map(toCheck),
+      ...(job
+        ? {
+            run: commands.split("\n").map((c) => c.trim()).filter(Boolean),
+            env: env.split(/[\s,]+/).filter(Boolean),
+            tell,
+            if_it_fails: onFail,
+          }
+        : {}),
+      ...(repeat === "words" ? { every } : {}),
+      ...(look ? { watch: look, only_on_change: onlyOnChange } : {}),
+      ...(askFolder !== null && folder ? { workspace: folder } : {}),
       protected: protect.split(",").map((p) => p.trim()).filter(Boolean),
       access,
       tz: zone(),
@@ -99,13 +132,62 @@ export function TaskForm({
 
   return (
     <form className="task-form" onSubmit={submit} aria-labelledby="task-form-title">
-      <h2 id="task-form-title">Make it a task</h2>
+      <h2 id="task-form-title">{schedule ? "Add a schedule" : "Make it a task"}</h2>
+      {!hosted && (
+        <label>
+          What runs
+          <select value={runs} onChange={(e) => { setRuns(e.target.value as "agent" | "job"); }}>
+            <option value="agent">An agent</option>
+            <option value="job">A command, with no model (a job)</option>
+          </select>
+        </label>
+      )}
+      {askFolder !== null && (
+        <label>
+          Folder
+          <input className="mono" value={folder} onChange={(e) => { setFolder(e.target.value); }} />
+        </label>
+      )}
       <label>
-        Goal
+        {job ? "Name" : "Goal"}
         <textarea value={goal} onChange={(e) => { setGoal(e.target.value); }} required rows={3} />
       </label>
 
-      <fieldset>
+      {job && (
+        <fieldset>
+          <legend>The commands</legend>
+          <label>
+            One command on each line
+            <textarea className="mono" rows={3} required value={commands} onChange={(e) => { setCommands(e.target.value); }} placeholder="python report.py" />
+          </label>
+          <p className="muted">
+            They run without a shell, in the folder. It is done when each one exits with 0. No model is called.
+          </p>
+          <label>
+            Variables to pass, by name only (optional)
+            <input className="mono" value={env} onChange={(e) => { setEnv(e.target.value); }} placeholder="REPORT_TOKEN" />
+          </label>
+          <div className="inline">
+            <label>
+              Tell me
+              <select value={tell} onChange={(e) => { setTell(e.target.value); }}>
+                <option value="failure">When it fails</option>
+                <option value="change">When the result changes</option>
+                <option value="always">After each run</option>
+              </select>
+            </label>
+            <label>
+              If it fails
+              <select value={onFail} onChange={(e) => { setOnFail(e.target.value); }}>
+                <option value="tell">Tell me</option>
+                <option value="agent">Let an agent look into it</option>
+              </select>
+            </label>
+          </div>
+        </fieldset>
+      )}
+
+      {!job && <fieldset>
         <legend>Checks that prove it is done</legend>
         <p className="muted">The harness runs these itself. An agent saying it is done does not count.</p>
         {checks.map((c, index) => (
@@ -162,7 +244,7 @@ export function TaskForm({
           Files the agent must not change (optional, comma separated)
           <input className="mono" value={protect} onChange={(e) => { setProtect(e.target.value); }} placeholder="tests/**" />
         </label>
-      </fieldset>
+      </fieldset>}
 
       <fieldset>
         <legend>When it runs</legend>
@@ -191,10 +273,38 @@ export function TaskForm({
             </select>
           </label>
         </div>
-        <p className="muted">If a check fails, it continues later by itself. Times are in {zone()}.</p>
+        {repeat === "words" && (
+          <label>
+            How often
+            <input value={every} required onChange={(e) => { setEvery(e.target.value); }} placeholder="weekday 9am, 30m, last friday 5pm" />
+          </label>
+        )}
+        {repeat !== "once" && (
+          <>
+            <NextTimes
+              every={repeat === "words" ? every : ""}
+              rule={rule}
+              tz={zone()}
+              start={start === "later" && at ? new Date(at).toISOString() : null}
+            />
+            <WatchFields
+              hosted={hosted}
+              kind={watching}
+              target={target}
+              onlyOnChange={onlyOnChange}
+              none="It is time, each time"
+              onKind={setWatching}
+              onTarget={setTarget}
+              onOnlyOnChange={setOnlyOnChange}
+            />
+          </>
+        )}
+        <p className="muted">
+          {job ? "" : "If a check fails, it continues later by itself. "}Times are in {zone()}.
+        </p>
       </fieldset>
 
-      <div className="inline">
+      {(!job || onFail === "agent") && <div className="inline">
         {!hosted && (
           <label>
             The agent may
@@ -209,7 +319,7 @@ export function TaskForm({
           Ask me after this many attempts
           <input type="number" min={1} max={1000} value={attempts} onChange={(e) => { setAttempts(e.target.value); }} required />
         </label>
-      </div>
+      </div>}
 
       {!hosted && <RunsAsYou />}
 
@@ -220,7 +330,7 @@ export function TaskForm({
       )}
       <div className="actions">
         <button type="submit" disabled={busy}>
-          Create task
+          {schedule ? "Add the schedule" : "Create task"}
         </button>
         <button type="button" className="quiet" onClick={onCancel}>
           Cancel

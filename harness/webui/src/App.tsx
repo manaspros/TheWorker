@@ -9,6 +9,7 @@ import { go, useLoad, useMedia, useMinute, useRoute } from "./hooks";
 import { Login } from "./Login";
 import { CalendarPage, EnginesPage, SkillsPage } from "./Pages";
 import { ProofPanel } from "./ProofPanel";
+import { SchedulesPage } from "./Schedules";
 import { Sidebar } from "./Sidebar";
 import { SignInsPage } from "./SignIns";
 import { CallbackPage, ConnectPage } from "./SignPages";
@@ -286,6 +287,8 @@ function Shell({
             onChanged={changed}
             onProof={medium && panel ? () => { setProof(true); } : null}
           />
+        ) : section === "schedules" ? (
+          <SchedulesPage me={me} version={stream.version} onChanged={changed} />
         ) : section === "calendar" ? (
           <CalendarPage version={stream.version} />
         ) : section === "engines" ? (

@@ -31,6 +31,7 @@ ASK = "connect.ask."  # + id: a sign-in that no call waits for
 FLOW = "connect.flow."  # + hash of the state: a sign-in that is open in a browser
 ISSUER = "connect.issuer."  # + connection id
 READ = "connect.read."  # + connection id: its tools were read before, so a new one is off
+ALTERED = "connect.altered."  # + connection id: tools the service changed, not looked at since
 _KEEP_REVOKING = timedelta(hours=24)
 
 

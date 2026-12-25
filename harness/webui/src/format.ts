@@ -4,7 +4,9 @@ import { isDue, when } from "./time";
 export const count = (n: number) => n.toLocaleString();
 
 export function tokens(run: Run): string {
-  if (run.usage?.input_tokens === undefined && run.usage?.output_tokens === undefined) return "unknown";
+  if (run.usage?.input_tokens === undefined && run.usage?.output_tokens === undefined) return "not reported";
+  // Zeros from an engine that gave no count are not a measurement.
+  if (run.usage.known === false) return "not reported";
   return `${count(run.usage.input_tokens ?? 0)} in, ${count(run.usage.output_tokens ?? 0)} out`;
 }
 
@@ -29,13 +31,16 @@ const WAITING_ON: Record<string, string> = {
 
 export function state(task: TaskRow): string {
   if (task.status === "running") return "Working now";
+  if (task.not_judged) return "Not judged";
+  if (task.paused) return "Paused";
   if (task.waiting_kind) return WAITING_ON[task.waiting_kind] ?? "Waiting";
   return CLOSED[task.status] ?? "Waiting for its next run";
 }
 
 /** The line that says when the harness picks the task up again, or null when it will not. */
 export function next(task: TaskRow): string | null {
-  if (!task.wake) return null;
+  // A schedule that is paused or only proposed does not come back by itself.
+  if (!task.wake || task.paused || (task.wake.rule && task.waiting_kind === "approval")) return null;
   const verb = task.waiting_kind ? "checks back" : task.wake.kind === "start" ? "starts" : "continues";
   return isDue(task.wake.due_at) ? `${verb} now` : `${verb} ${when(task.wake.due_at)}`;
 }

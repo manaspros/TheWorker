@@ -82,7 +82,10 @@ _TASKS = (
     " EXISTS (SELECT 1 FROM calls c JOIN connections k ON k.id = c.connection_id"
     " LEFT JOIN bot_members m ON m.bot_id = k.bot_id AND m.person = c.actor"
     " WHERE c.task_id = t.id AND c.ended_at IS NULL"
-    " AND (c.mode = 'per_person' OR m.role = 'admin')) AS call_is_mine"
+    " AND (c.mode = 'per_person' OR m.role = 'admin')) AS call_is_mine,"
+    " EXISTS (SELECT 1 FROM approvals a WHERE a.task_id = t.id AND a.action = 'schedule_change'"
+    " AND a.status = 'asked' AND a.expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))"
+    " AS change_asked"
     " FROM tasks t LEFT JOIN wakes w ON w.id = t.next_wake_id"
     " WHERE t.owner = ?"
 )
@@ -102,16 +105,21 @@ def _task_row(conn: sqlite3.Connection, row: sqlite3.Row) -> Row:
             "tz": row["wake_tz"],
             "rule": row["wake_rule"],
         }
+    repeats = wake is not None and wake["rule"] is not None
+    # What holds a schedule: "person" is a pause, which asks nothing of anybody.
+    paused = repeats and row["waiting_kind"] == "person"
+    kind = row["waiting_kind"]
+    if paused:
+        kind = None
+    elif kind == "connection" and row["call_is_mine"]:
+        kind = "person"
+    group = group_of(row["status"], kind)
     return {
         "id": row["id"],
         "title": row["title"],
         "status": row["status"],
-        "group": group_of(
-            row["status"],
-            "person"
-            if row["waiting_kind"] == "connection" and row["call_is_mine"]
-            else row["waiting_kind"],
-        ),
+        "group": "needs_you" if row["change_asked"] else group,
+        "paused": paused,
         "waiting_kind": row["waiting_kind"],
         "waiting_on": row["waiting_on"],
         "wake": wake,

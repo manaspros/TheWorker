@@ -49,12 +49,16 @@ export function timeline(events: StoredEvent[]): { items: Item[]; streaming: str
   let streaming = "";
   let since = 0;
   const tools = new Map<string, Tool>();
+  // Runs that try to answer messages that were kept: what the provider says is shown once, as why.
+  const kept = new Set<string>();
+  const withdrawn = new Set<string>();
+  let failure = -1;
   // Streamed text that no stored message has replaced yet keeps its place in the order.
   const settle = (seq: number) => {
     if (streaming.trim()) items.push({ kind: "message", seq: seq - 0.5, id: `text-${String(seq)}`, role: "agent", text: streaming });
     streaming = "";
   };
-  for (const { seq, type, data } of events) {
+  for (const { seq, type, data, run_id } of events) {
     if (type === "message") {
       const role = data.role === "person" || data.role === "agent" ? data.role : "harness";
       if (role === "agent") {
@@ -82,13 +86,25 @@ export function timeline(events: StoredEvent[]): { items: Item[]; streaming: str
         tool.ok = data.ok === true;
         tool.output = text(data.output);
       }
+    } else if (type === "run.started") {
+      if (Array.isArray(data.answers) && run_id) kept.add(run_id);
+    } else if (type === "chat.waits") {
+      if (failure >= 0) items.splice(failure, 1);
+      failure = -1;
+    } else if (type === "chat.withdrawn") {
+      streaming = "";
+      for (const id of Array.isArray(data.messages) ? data.messages : []) withdrawn.add(text(id));
+      items.push({ kind: "notice", seq, text: "You withdrew what you had written.", bad: false });
     } else if (type === "started") {
       settle(seq);
       since = items.length;
     } else if (type === "finished") {
       settle(seq);
-      if (data.status !== "ok" && data.status !== "cancelled")
+      failure = -1;
+      if (data.status !== "ok" && data.status !== "cancelled" && !(run_id && kept.has(run_id))) {
+        failure = items.length;
         items.push({ kind: "notice", seq, text: text(data.error) || "The run did not finish.", bad: true });
+      }
     } else if (type === "note" || type === "finding") {
       const inner = (type === "note" ? data.data : data) as Record<string, unknown>;
       const findings = Array.isArray(data.findings) ? (data.findings as Finding[]) : [];
@@ -128,5 +144,5 @@ export function timeline(events: StoredEvent[]): { items: Item[]; streaming: str
       });
     }
   }
-  return { items, streaming };
+  return { items: items.filter((i) => i.kind !== "message" || !withdrawn.has(i.id)), streaming };
 }

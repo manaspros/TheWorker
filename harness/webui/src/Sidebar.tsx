@@ -18,6 +18,7 @@ function section(task: TaskRow): Section {
 }
 
 const PAGES = [
+  ["/schedules", "Schedules"],
   ["/bots", "Bots"],
   ["/signins", "My sign-ins"],
   ["/calendar", "Calendar"],

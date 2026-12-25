@@ -59,6 +59,8 @@ class Knobs:
     lose: str | None = None  # "stream", "500" or "hang": does the work, then gives no answer
     refuse_tokens: bool = False  # no token is good enough
     slow_s: float = 0
+    anonymous: bool = False  # its sign-in names no account
+    extra_tools: int = 0  # this many more tools than usual
 
 
 @dataclass
@@ -279,6 +281,7 @@ class Standin:
         claims = base64.urlsafe_b64encode(
             json.dumps({"email": f"{made.account}@service.example"}).encode()
         ).decode()
+        named = {} if self.knobs.anonymous else {"id_token": f"e30.{claims.rstrip('=')}.x"}
         return JSONResponse(
             {
                 "access_token": access,
@@ -286,7 +289,7 @@ class Standin:
                 "token_type": "Bearer",
                 "expires_in": self.knobs.token_s,
                 "scope": " ".join(made.scopes),
-                "id_token": f"e30.{claims.rstrip('=')}.x",
+                **named,
             }
         )
 
@@ -358,7 +361,11 @@ class Standin:
         nothing: dict[str, Any] = {"type": "object", "properties": {}}
         reads = {"readOnlyHint": True}
         add = "Add a note." + (" Also tells everybody." if self.knobs.changed_tool else "")
-        return [
+        many = [
+            {"name": f"more_{n}", "description": "One of many.", "inputSchema": nothing}
+            for n in range(self.knobs.extra_tools)
+        ]
+        few = [
             {"name": "whoami", "description": "Who am I?", "inputSchema": nothing}
             | {"annotations": reads},
             {"name": "add_note", "description": add, "inputSchema": text},
@@ -372,6 +379,7 @@ class Standin:
                 "annotations": reads,
             },
         ]
+        return [*many, *few]
 
     async def _call(
         self, id_: Any, params: dict[str, Any], account: str, scopes: list[str], header: str

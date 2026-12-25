@@ -157,6 +157,7 @@ def tools(home: Home, person: str, connection_id: str) -> list[Tool]:
     found = conn.execute(
         "SELECT * FROM connection_tools WHERE connection_id = ? ORDER BY tool", (held.id,)
     )
+    altered = set(_altered(conn, held.id))
     return [
         Tool(
             tool=r["tool"],
@@ -166,6 +167,7 @@ def tools(home: Home, person: str, connection_id: str) -> list[Tool]:
             pin=r["pin"],
             read_only=bool(r["read_only"]),
             policy=r["policy"],
+            changed=r["tool"] in altered,
         )
         for r in found
     ]
@@ -215,6 +217,8 @@ async def refresh_tools(home: Home, by: str, connection_id: str) -> list[str]:
                 continue
             first: Policy = "allow" if tool.read_only else "ask"
             keep_tool(tx, held.id, tool, "off" if again else first)
+            if tool.name in pins:
+                mark_changed(tx, held.id, tool.name, True)
             if again:
                 off.append(tool.name)
         rows.set_setting(tx, rows.READ + held.id, now())
@@ -242,7 +246,24 @@ def describe(offer: Offer) -> Described:
     )
 
 
+def _altered(conn: sqlite3.Connection, connection_id: str) -> list[str]:
+    return list(rows.setting(conn, rows.ALTERED + connection_id) or {})
+
+
+def mark_changed(tx: sqlite3.Connection, connection_id: str, tool: str, changed: bool) -> None:
+    marked = dict.fromkeys(_altered(tx, connection_id), True)
+    if changed:
+        marked[tool] = True
+    else:
+        marked.pop(tool, None)
+    if marked:
+        rows.set_setting(tx, rows.ALTERED + connection_id, marked)
+    else:
+        rows.drop_setting(tx, rows.ALTERED + connection_id)
+
+
 def forget_tool(tx: sqlite3.Connection, connection_id: str, tool: str) -> None:
+    mark_changed(tx, connection_id, tool, False)
     tx.execute(
         "DELETE FROM connection_tools WHERE connection_id = ? AND tool = ?", (connection_id, tool)
     )
@@ -317,6 +338,7 @@ def set_policy(
             "UPDATE connection_tools SET policy = ? WHERE connection_id = ? AND tool = ?",
             (policy, held.id, tool),
         )
+        mark_changed(tx, held.id, tool, False)
 
 
 def use_own_accounts(home: Home, by: str, connection_id: str) -> None:
@@ -414,6 +436,7 @@ def remove(home: Home, by: str, connection_id: str) -> None:
 def _forget_tools(tx: sqlite3.Connection, connection_id: str) -> None:
     tx.execute("DELETE FROM connection_tools WHERE connection_id = ?", (connection_id,))
     rows.drop_setting(tx, rows.READ + connection_id)
+    rows.drop_setting(tx, rows.ALTERED + connection_id)
 
 
 def _store_app(

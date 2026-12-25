@@ -18,6 +18,31 @@ _REWRITES = [
             rf"Answer to let it ask again, or run `worker cancel {_ID}`\.",
             "Answer to let it ask again, or cancel it.",
         ),
+        # Schedules.
+        (
+            rf"It runs only after `worker approve {_ID}`\.",
+            "It runs only after you say yes on the Schedules page.",
+        ),
+        (
+            rf"`worker schedule resume {_ID}` starts it again\.",
+            "Resume it on the Schedules page to start it again.",
+        ),
+        (rf"A change waits for your yes: `worker approve {_ID}`\.", "A change waits for your yes."),
+        (rf"`worker approve {_ID}` does\.", "Say yes on the Schedules page to start it."),
+        (
+            rf"`worker approve {_ID}` or `worker deny {_ID}` it first\.",
+            "Say yes or no to it first.",
+        ),
+        (rf"Finish it, or `worker cancel {_ID}`\.", "Finish it, or cancel it."),
+        (rf" ?\(?`worker show {_ID}`\)?", ""),
+        (rf" `worker schedule history {_ID}` shows them\.", " Its history shows them."),
+        (r"`worker schedule` lists them\.", "The Schedules page lists them."),
+        (r"`worker doctor` shows how it is set up", "the Engines page shows how it is set up"),
+        (
+            rf"Look at what changed, then `worker accept {_ID}`\. Or put the file back and"
+            rf" `worker wake {_ID}`\.",
+            "Look at what changed, then accept it, or put the file back and press Run now.",
+        ),
         # The person at this computer is called "You".
         (r"\bYou has to sign in", "You have to sign in"),
         (

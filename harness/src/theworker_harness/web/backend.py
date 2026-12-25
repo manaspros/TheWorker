@@ -5,11 +5,13 @@ from __future__ import annotations
 import contextlib
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from .. import ics
+from ..cli.tasks import split_command
+from ..cli.when import WhenError, describe_rule, parse_every
 from ..connect import bots, broker, connections, signin
 from ..connect.model import (
     AuthKind,
@@ -30,11 +32,12 @@ from ..connect.model import (
 )
 from ..connect.model import NotFound as NoSuch
 from ..connect.presets import PRESETS
-from ..core import approvals, chat, contracts, tasks, tick
+from ..core import approvals, chat, clock, contracts, jobs, schedules, tasks, tick, watches
 from ..core.errors import CoreError, NotFound, Refused
+from ..core.schedule import anchored
 from ..home import Home
 from ..skills import registry as skills
-from ..types import Access, Check, Contract, Engine, EngineEvent, Limits
+from ..types import Access, Check, Contract, Engine, EngineEvent, Limits, Look
 from . import auth
 
 __all__ = ["PRESETS", "ConnectError", "CoreError", "NoSuch", "NotFound", "Refused"]
@@ -152,6 +155,168 @@ def send(
     access: Access,
 ) -> AsyncIterator[EngineEvent]:
     return chat.send(home, engines, owner, chat_id, text, access=access)
+
+
+# --- Messages that wait for the provider ----------------------------------------------------------
+
+
+def waiting(home: Home, owner: str, chat_id: str) -> chat.Waiting | None:
+    return chat.waiting(home, owner, chat_id)
+
+
+def withdraw(home: Home, owner: str, chat_id: str, message_id: str | None = None) -> None:
+    chat.withdraw(home, owner, chat_id, message_id)
+
+
+# --- Schedules ------------------------------------------------------------------------------------
+
+
+def rule_of_words(words: str) -> str:
+    try:
+        return parse_every(words)
+    except WhenError as error:
+        raise Refused(str(error)) from error
+
+
+def rule_words(rule: str) -> str:
+    return describe_rule(rule)
+
+
+def preview(rule: str, tz: str, start_at: datetime | None) -> list[datetime]:
+    """The times that a new schedule with this rule would have."""
+    start = start_at or clock.now()
+    fixed = anchored(rule, tz, start)
+    return schedules.upcoming(fixed, tz, 5, start - timedelta(microseconds=1))
+
+
+def schedule_list(home: Home, owner: str) -> list[schedules.Schedule]:
+    return schedules.list_(home, owner)
+
+
+def schedule(home: Home, owner: str, task_id: str) -> schedules.Schedule:
+    return schedules.get(home, owner, task_id)
+
+
+def schedule_history(home: Home, owner: str, task_id: str) -> list[schedules.Entry]:
+    return schedules.history(home, owner, task_id)
+
+
+def pause(home: Home, owner: str, task_id: str, until: datetime | None) -> None:
+    schedules.pause(home, owner, task_id, until)
+
+
+def resume(home: Home, owner: str, task_id: str) -> None:
+    schedules.resume(home, owner, task_id)
+
+
+def run_once(home: Home, owner: str, task_id: str) -> str:
+    return schedules.run_once(home, owner, task_id)
+
+
+def remove_schedule(home: Home, owner: str, task_id: str) -> None:
+    schedules.remove(home, owner, task_id)
+
+
+def edit_schedule(
+    home: Home,
+    owner: str,
+    task_id: str,
+    *,
+    rule: str | None,
+    look: Look | None,
+    only_on_change: bool,
+    every_time: bool,
+) -> None:
+    """`every_time`: watch nothing from now on."""
+    if rule is not None or look is not None or only_on_change:
+        schedules.edit(home, owner, task_id, rule=rule, look=look, only_on_change=only_on_change)
+    if every_time and watches.get(home, owner, task_id) is not None:
+        watches.remove_watch(home, owner, task_id)
+
+
+def set_watch(home: Home, owner: str, task_id: str, look: Look, only_on_change: bool) -> None:
+    """Of a schedule that was just made. If it is refused, the schedule goes too."""
+    try:
+        if only_on_change:
+            watches.set_watch(home, owner, task_id, look, full_every=None)
+        else:
+            watches.set_watch(home, owner, task_id, look)
+    except CoreError:
+        tasks.cancel(home, owner, task_id, "What it should watch was refused.")
+        raise
+
+
+def watch_words(look: Look) -> str:
+    return watches.describe(look)
+
+
+def commands_of(lines: Sequence[str]) -> list[list[str]]:
+    """Command lines split the way this computer does, without a shell."""
+    try:
+        return [split_command(line) for line in lines]
+    except Exception as error:
+        raise Refused(str(error).replace("--check", "A command")) from error
+
+
+def create_job(
+    home: Home,
+    owner: str,
+    title: str,
+    workspace: Path,
+    *,
+    commands: Sequence[Sequence[str]],
+    checks: Sequence[Check],
+    protected: Sequence[str],
+    env: Sequence[str],
+    tell: jobs.Tell,
+    on_fail: jobs.OnFail,
+    write: bool,
+    engine: str,
+    limits: Limits,
+    start_at: datetime | None,
+    rule: str | None,
+    tz: str,
+) -> str:
+    if bad := next((name for name in env if "=" in name or not name), None):
+        raise Refused(f"Give the name of a variable only, not {bad.partition('=')[0]!r}=value.")
+    extra = [c for c in checks if c.kind != "person"]
+    done = jobs.contract(workspace, commands, extra=extra, protect=protected)
+    stored = jobs.settings(
+        len(commands), env=env, tell=tell, on_fail=on_fail, write=write, engine=engine
+    )
+    return jobs.create(
+        home,
+        owner,
+        title,
+        workspace,
+        done,
+        stored,
+        limits=limits,
+        start_at=start_at,
+        rule=rule,
+        tz=tz,
+    )
+
+
+def not_judged_ids(home: Home, owner: str) -> frozenset[str]:
+    return schedules.not_judged_ids(home, owner)
+
+
+def describe_proposal(action: str, payload: str | dict[str, Any]) -> list[str] | None:
+    """What a person is shown before they say yes to a schedule. None for any other request."""
+    if action not in schedules.ACTIONS:
+        return None
+    given = json.loads(payload) if isinstance(payload, str) else payload
+    return schedules.describe_proposal(action, given)
+
+
+def schedule_requests(home: Home, owner: str, task_id: str) -> list[approvals.Approval]:
+    """The requests about this schedule that wait for an answer."""
+    return [
+        a
+        for a in approvals.pending(home, owner)
+        if a.task_id == task_id and a.action in schedules.ACTIONS
+    ]
 
 
 async def serve_ticks(home: Home, engines: Mapping[str, Engine], stop: Any) -> None:
@@ -294,6 +459,23 @@ def remove_member(home: Home, by: str, bot_id: str, person: str) -> None:
 
 def connection_list(home: Home, person: str, bot_id: str) -> list[Connection]:
     return connections.list_(home, person, bot_id)
+
+
+def change_connection(
+    home: Home,
+    by: str,
+    connection_id: str,
+    *,
+    url: str,
+    scopes: Sequence[str],
+    issuer: str | None,
+    client_id: str | None,
+    client_secret: str | None,
+) -> None:
+    client = ClientApp(client_id, client_secret) if client_id else None
+    connections.change(
+        home, by, connection_id, url=url, scopes=scopes, issuer=issuer, client=client
+    )
 
 
 def connection(home: Home, person: str, connection_id: str) -> Connection:

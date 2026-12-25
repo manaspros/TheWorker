@@ -944,6 +944,21 @@ label.choice span {
 .facts {
   margin-bottom: 0.75rem;
 }
+.clip {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.times {
+  margin: 0 0 0.5rem;
+  padding-left: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+.history {
+  list-style: none;
+  padding: 0;
+}
 .facts dd {
   overflow-wrap: anywhere;
 }

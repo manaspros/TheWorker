@@ -326,6 +326,7 @@ function ConnectionCard({
 }) {
   const admin = data.bot.role === "admin";
   const [ending, setEnding] = useState<Ending | null>(null);
+  const [editing, setEditing] = useState(false);
   const [note, setNote] = useState("");
   const { send, busy, error } = useSend(onChanged);
   const path = `/api/connections/${connection.id}`;
@@ -410,6 +411,9 @@ function ConnectionCard({
             <button type="button" className="secondary" disabled={busy} onClick={() => { void send(() => post(`${path}/turn`, { on: !connection.enabled })); }}>
               {connection.enabled ? "Turn off" : "Turn on"}
             </button>
+            <button type="button" className="secondary" aria-expanded={editing} onClick={() => { setEditing(!editing); }}>
+              Change address or scopes
+            </button>
             <button type="button" className="quiet danger" disabled={busy} onClick={() => { setEnding({ kind: "remove" }); }}>
               Remove
             </button>
@@ -418,6 +422,9 @@ function ConnectionCard({
       </div>
       <p role="status">{note}</p>
       <Problem text={error} />
+      {admin && editing && (
+        <EditConnection botId={data.bot.id} connection={connection} onClose={() => { setEditing(false); }} onChanged={onChanged} />
+      )}
       <Tools connection={connection} admin={admin} onChanged={onChanged} />
       {ending && (
         <ConfirmEnding
@@ -429,6 +436,90 @@ function ConnectionCard({
         />
       )}
     </article>
+  );
+}
+
+/** A new address is looked at first, so that the admin sees where people will sign in. */
+function EditConnection({
+  botId,
+  connection,
+  onClose,
+  onChanged,
+}: {
+  botId: string;
+  connection: Connection;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const [url, setUrl] = useState(connection.url);
+  const [scopes, setScopes] = useState(connection.scopes.join(" "));
+  const [clientId, setClientId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [found, setFound] = useState<Found | null>(null);
+  const { send, busy, error } = useSend(onChanged);
+  const moved = url.trim() !== connection.url;
+  const app = connection.client_id !== null || (found !== null && found.auth === "oauth" && !found.self_register);
+  const save = (event: SyntheticEvent) => {
+    event.preventDefault();
+    if (moved && !found) {
+      void send(() => post<Found>(`/api/bots/${botId}/look`, { url })).then((answer) => {
+        if (answer) setFound(answer);
+      });
+      return;
+    }
+    const body = {
+      url: found?.url ?? connection.url,
+      scopes: scopes.split(/\s+/).filter(Boolean),
+      issuer: found?.issuer ?? null,
+      ...(clientId ? { client_id: clientId, client_secret: secret } : {}),
+    };
+    void send(() => post(`/api/connections/${connection.id}/edit`, body)).then((made) => {
+      if (made) onClose();
+    });
+  };
+  return (
+    <form className="task-form" aria-label={`Change ${connection.name}`} onSubmit={save}>
+      <label>
+        MCP server address
+        <input type="url" className="mono" value={url} required onChange={(e) => { setUrl(e.target.value); setFound(null); }} />
+      </label>
+      {connection.auth === "oauth" && (
+        <label>
+          Scopes to ask for, separated by spaces
+          <input className="mono" value={scopes} onChange={(e) => { setScopes(e.target.value); }} />
+        </label>
+      )}
+      {found?.auth === "oauth" && (
+        <p role="status">
+          People will sign in at <strong>{found.issuer}</strong>. Go on only if that is the service you mean.
+        </p>
+      )}
+      {moved && app && (
+        <>
+          <label>
+            Client id of the app for this address
+            <input value={clientId} onChange={(e) => { setClientId(e.target.value); }} />
+          </label>
+          <label>
+            Client secret of the app
+            <input type="password" autoComplete="off" value={secret} onChange={(e) => { setSecret(e.target.value); }} />
+          </label>
+        </>
+      )}
+      <p className="muted">
+        Saving a change ends the sign-ins that only this connection uses, and calls that wait are not made.
+        {moved ? " The tools of the new address are read again." : ""}
+      </p>
+      <Problem text={error} />
+      <div className="actions">
+        <button type="submit" disabled={busy || !url.trim()}>
+          {moved && !found ? "Check the address" : "Save"}
+        </button>
+        <button type="button" className="secondary" onClick={onClose}>
+          Keep it as it is
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -444,10 +535,12 @@ function Tools({ connection, admin, onChanged }: { connection: Connection; admin
       </p>
     );
   const off = connection.tools.filter((t) => t.policy === "off").length;
+  const changed = connection.tools.filter((t) => t.changed).length;
   return (
     <details className="tools" open={off > 0}>
       <summary>
         {connection.tools.length} tools{off > 0 ? `, ${String(off)} off` : ""}
+        {changed > 0 ? `, ${String(changed)} changed by the service` : ""}
       </summary>
       <p className="muted">
         A tool that is new or was changed by the service arrives off. Read what it does before you turn it on.
@@ -459,6 +552,7 @@ function Tools({ connection, admin, onChanged }: { connection: Connection; admin
             <div>
               <code>{t.tool}</code>
               {t.read_only && <span className="tag">Says it only reads</span>}
+              {t.changed && <span className="tag fail">Changed by the service</span>}
               <p className="muted">{t.description}</p>
             </div>
             <label>

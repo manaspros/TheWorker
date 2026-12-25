@@ -65,6 +65,14 @@ class NewConnection(Body):
     client_secret: Annotated[str, Field(max_length=2000)] | None = None
 
 
+class ConnectionChange(Body):
+    url: Address
+    scopes: Annotated[list[Short], Field(max_length=100)] = Field(default_factory=list)
+    issuer: Address | None = None
+    client_id: Annotated[str, Field(max_length=500)] | None = None
+    client_secret: Annotated[str, Field(max_length=2000)] | None = None
+
+
 class ModeChange(Body):
     mode: Mode
 
@@ -314,6 +322,14 @@ def _connection_routes(app: FastAPI) -> None:
     @app.post("/api/connections/{connection_id}/tools")
     def tool(connection_id: str, body: ToolChange, owner: Owner, state: Ctx) -> dict[str, bool]:
         backend.set_policy(state.home, owner, connection_id, body.tool, body.policy, body.pin)
+        return {"ok": True}
+
+    @app.post("/api/connections/{connection_id}/edit")
+    async def edit(
+        connection_id: str, body: ConnectionChange, request: Request, owner: Owner, state: Ctx
+    ) -> dict[str, bool]:
+        backend.change_connection(state.home, owner, connection_id, **body.model_dump())
+        later(request.app, backend.revoke_ended(state.home))
         return {"ok": True}
 
     @app.post("/api/connections/{connection_id}/turn")

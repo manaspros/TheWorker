@@ -39,20 +39,44 @@ function exact(payload: string): string {
   }
 }
 
+export const scheduleAsks = (action: string) =>
+  action === "schedule" ? "An agent asks to start a schedule" : "An agent asks to change a schedule";
+
+/** The goal, the times, the engine, the access, the checks and what a run used, before the yes. */
+export function Proposal({ lines }: { lines: string[] }) {
+  return (
+    <pre tabIndex={0} aria-label="What you are asked to allow">
+      {lines.join("\n")}
+    </pre>
+  );
+}
+
 export function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: () => void }) {
   const { run, busy, error } = useAction(onDone);
   const open = approval.status === "asked" && !approval.expired;
   return (
     <div className={open ? "approval open" : "approval"}>
       <p>
-        <strong>{approval.action}</strong>{" "}
+        <strong>{approval.lines ? scheduleAsks(approval.action) : approval.action}</strong>{" "}
         <span className="muted">
           {open ? `expires ${when(approval.expires_at)}` : approval.expired ? "expired" : approval.status}
         </span>
       </p>
-      <pre tabIndex={0} aria-label={`Exact payload of ${approval.action}`}>
-        {exact(approval.payload)}
-      </pre>
+      {approval.lines ? (
+        <>
+          <Proposal lines={approval.lines} />
+          <details>
+            <summary>Exact payload</summary>
+            <pre tabIndex={0} aria-label={`Exact payload of ${approval.action}`}>
+              {exact(approval.payload)}
+            </pre>
+          </details>
+        </>
+      ) : (
+        <pre tabIndex={0} aria-label={`Exact payload of ${approval.action}`}>
+          {exact(approval.payload)}
+        </pre>
+      )}
       {open && (
         <div className="actions">
           <button type="button" disabled={busy} onClick={() => { run(`/api/approvals/${approval.id}`, { yes: true }); }}>

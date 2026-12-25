@@ -128,6 +128,7 @@ class Tool:
     pin: str
     read_only: bool
     policy: Policy
+    changed: bool = False  # by the service, and no admin has set its policy since
 
 
 @dataclass(frozen=True)

@@ -18,6 +18,10 @@ export interface TaskRow {
   checks_passed: number;
   checks_total: number;
   updated_at: string;
+  /** A schedule that a person paused. */
+  paused: boolean;
+  /** A run that a newer one replaced before anybody judged it. */
+  not_judged: boolean;
 }
 export interface ChatRow {
   id: string;
@@ -53,7 +57,7 @@ export interface Run {
   status: string;
   exit_code: number | null;
   summary: string | null;
-  usage: { input_tokens?: number; cached_tokens?: number; output_tokens?: number } | null;
+  usage: { input_tokens?: number; cached_tokens?: number; output_tokens?: number; known?: boolean } | null;
   cost_microusd: number | null;
   started_at: string;
   ended_at: string | null;
@@ -73,6 +77,8 @@ export interface Approval {
   asked_at: string;
   expires_at: string;
   expired: boolean;
+  /** For a schedule: what the person is asked to say yes to, one line each. */
+  lines: string[] | null;
 }
 /** A protected file: name, hash on record, hash now. */
 export type FileChange = [string, string | null, string | null];
@@ -116,8 +122,61 @@ export interface ChatDetail {
   events: StoredEvent[];
   runs: Run[];
   busy: boolean;
+  waiting: KeptMessages | null;
   bot: BotRef | null;
   waiting_calls: WaitingCall[];
+}
+/** Messages that wait because the engine's provider does not answer. */
+export interface KeptMessages {
+  messages: string[];
+  why: "down" | "limited" | "money" | "key";
+  text: string;
+  since: string;
+  until: string;
+  next_try: string | null;
+  answering: boolean;
+}
+export interface ScheduleRequest {
+  id: string;
+  action: string;
+  expires_at: string;
+  lines: string[];
+}
+export interface ScheduleEntry {
+  at: string;
+  kind: "run" | "skipped" | "quiet" | "missed" | "paused" | "resumed" | "edited";
+  text: string;
+  occurrence_id: string | null;
+  proven: boolean | null;
+  tokens: number | null;
+  judgement: "" | "awaited" | "not judged";
+  unreported: number;
+}
+export interface ScheduleRow {
+  id: string;
+  title: string;
+  goal: string;
+  kind: "job" | "watch" | "agent";
+  state: "on" | "paused" | "proposed" | "ended";
+  when: string;
+  tz: string;
+  watch: string | null;
+  only_on_change: boolean;
+  next: string[];
+  last: ScheduleEntry | null;
+  tokens_7d: number | null;
+  unreported_7d: number;
+  wrong: string[];
+  change: string | null;
+  not_judged: number;
+  awaiting: string | null;
+  folder: string | null;
+  requests: ScheduleRequest[];
+}
+export interface Preview {
+  when: string;
+  tz: string;
+  next: string[];
 }
 export interface WaitingCall {
   id: string;
@@ -158,6 +217,8 @@ export interface ConnectionTool {
   pin: string;
   read_only: boolean;
   policy: Policy;
+  /** The service changed it, and no admin has set its policy since. */
+  changed: boolean;
 }
 export interface Connection {
   id: string;
@@ -168,6 +229,9 @@ export interface Connection {
   enabled: boolean;
   signed_in: boolean;
   account: string | null;
+  scopes: string[];
+  client_id: string | null;
+  issuer: string | null;
   warnings: string[];
   tools: ConnectionTool[];
 }

@@ -3,6 +3,7 @@ import {
   get,
   post,
   type ChatDetail,
+  type KeptMessages,
   type EngineRow,
   type Me,
   type StoredEvent,
@@ -12,6 +13,7 @@ import {
   type Card,
 } from "./api";
 import { timeline, type Item, type Kept, type Tool } from "./events";
+import { when } from "./time";
 import { count, next, state } from "./format";
 import { go, useLoad } from "./hooks";
 import { Markdown } from "./Markdown";
@@ -86,7 +88,7 @@ function KeptMarker({ kept }: { kept: Kept }) {
 
 const SPEAKER = { person: "You", agent: "Agent", harness: "TheWorker" };
 
-function Entry({ item }: { item: Item }) {
+function Entry({ item, unanswered }: { item: Item; unanswered: string[] }) {
   if (item.kind === "tools") return <Activity tools={item.tools} />;
   if (item.kind === "kept") return <KeptMarker kept={item.kept} />;
   if (item.kind === "notice") return <p className={item.bad ? "error" : "muted"}>{item.text}</p>;
@@ -94,6 +96,7 @@ function Entry({ item }: { item: Item }) {
     <article className="message" data-role={item.role}>
       <p className={item.role === "person" ? "sr-only" : "speaker"}>{SPEAKER[item.role]}</p>
       {item.role === "person" ? item.text : <Markdown text={item.text} />}
+      {unanswered.includes(item.id) && <span className="tag">Kept, not answered yet</span>}
     </article>
   );
 }
@@ -113,13 +116,26 @@ function useFollow(length: number) {
   return { ref, onScroll };
 }
 
-function Stream({ events, extra }: { events: StoredEvent[]; extra?: Item[] }) {
+function Stream({
+  events,
+  extra,
+  waiting = null,
+}: {
+  events: StoredEvent[];
+  extra?: Item[];
+  waiting?: KeptMessages | null;
+}) {
   const { items, streaming } = timeline(events);
-  const all = [...(extra ?? []), ...items];
+  // The box under the conversation says why they are kept, so that is not said twice.
+  // Also the notice from when fewer messages were kept: it begins with the same sentence.
+  const reason = waiting?.text.split(". ")[0];
+  const all = [...(extra ?? []), ...items].filter(
+    (i) => !(reason && i.kind === "message" && i.role === "harness" && i.text.startsWith(reason)),
+  );
   return (
     <>
       {all.map((item) => (
-        <Entry key={`${item.kind}-${item.seq}`} item={item} />
+        <Entry key={`${item.kind}-${item.seq}`} item={item} unanswered={waiting?.messages ?? []} />
       ))}
       {streaming && (
         <article className="message" data-role="agent">
@@ -128,6 +144,53 @@ function Stream({ events, extra }: { events: StoredEvent[]; extra?: Item[] }) {
         </article>
       )}
     </>
+  );
+}
+
+/** What is kept, why, when it is tried again, and the way to take it back. */
+function KeptBox({ chat, onChanged }: { chat: ChatDetail; onChanged: () => void }) {
+  const { run, busy, error } = useAction(onChanged);
+  const kept = chat.waiting;
+  if (!kept) return null;
+  const many = kept.messages.length > 1;
+  const said = (id: string) => chat.messages.find((m) => m.id === id)?.text ?? "";
+  const withdraw = (message: string | null) => {
+    run(`/api/chats/${chat.id}/withdraw`, { message });
+  };
+  const title = many ? `${String(kept.messages.length)} messages are kept` : "Your message is kept";
+  return (
+    <section className="approval open" aria-label="Kept messages">
+      <h2>{title}</h2>
+      <p>{kept.text}</p>
+      <p>
+        {kept.answering
+          ? "It is being tried now."
+          : kept.next_try
+            ? `It is tried again ${when(kept.next_try)}.`
+            : "It is tried again shortly."}{" "}
+        <span className="muted">Not answered by itself after {when(kept.until)}.</span>
+      </p>
+      {many && (
+        <ul className="records">
+          {kept.messages.map((id) => (
+            <li key={id}>
+              <p className="clip">{said(id)}</p>
+              <button type="button" className="secondary" disabled={busy} onClick={() => { withdraw(id); }}>
+                Withdraw <span className="sr-only">{said(id)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="button" className="secondary" disabled={busy} onClick={() => { withdraw(null); }}>
+        {many ? "Withdraw all" : "Withdraw it"}
+      </button>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -277,7 +340,10 @@ export function ChatView({
   const events = merged(chat?.events ?? [], id ? live.filter((e) => e.chat_id === id) : []);
   const [form, setForm] = useState<{ goal: string; engine: string; workspace: string; bot: string } | null>(null);
   const { ref: flow, onScroll } = useFollow(events.length);
-  const busy = chat?.busy ?? false;
+  // An answer to kept messages runs in the background, so the server's "busy" does not cover it.
+  const busy = (chat?.busy ?? false) || (chat?.waiting?.answering ?? false);
+  const last = events.findLast((e) => e.type === "finished" || e.data.kind === "provider_paused");
+  const slow = busy && last?.data.kind === "provider_paused";
   // Messages stored before events were kept still show.
   const inEvents = new Set(events.filter((e) => e.type === "message").map((e) => e.data.id));
   const older: Item[] = (chat?.messages ?? [])
@@ -332,11 +398,12 @@ export function ChatView({
               </p>
             </div>
           )}
-          <Stream events={events} extra={older} />
+          <Stream events={events} extra={older} waiting={chat?.waiting ?? null} />
+          {chat && <KeptBox chat={chat} onChanged={onChanged} />}
           <Waiting cards={cards} calls={chat?.waiting_calls ?? []} scope={id} onChanged={onChanged} />
           {busy && !timeline(events).streaming && (
             <p className="thinking" role="status">
-              Working…
+              {slow ? "It did not answer a moment ago. Trying now…" : "Working…"}
             </p>
           )}
           {form && (
@@ -510,7 +577,14 @@ export function TaskView({
             <p className="sr-only">Goal</p>
             {task.goal}
           </article>
-          {events.length === 0 && <p className="muted">Nothing has run yet. What the agent does shows here.</p>}
+          {task.wake?.rule && (
+            <p className="muted">
+              This is a schedule. Each time it is due makes its own run. <a href="#/schedules">Pause, change or run it</a>.
+            </p>
+          )}
+          {events.length === 0 && !task.wake?.rule && (
+            <p className="muted">Nothing has run yet. What the agent does shows here.</p>
+          )}
           <Stream events={events} />
           <Waiting cards={cards} calls={task.waiting_calls} scope={task.id} onChanged={onChanged} />
           {/* Beside the panel they would appear twice. */}
@@ -519,7 +593,8 @@ export function TaskView({
           ))}
         </div>
       </div>
-      {!closed && (
+      {/* A schedule takes no message: its runs do. */}
+      {!closed && !task.wake?.rule && (
         <div className="composer">
           <div className="column">
             {asksPerson && (

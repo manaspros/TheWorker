@@ -115,6 +115,8 @@ def test_HB15_blocked_closed_declined_and_a_second_tab(
 ) -> None:
     a_bot_ready(server.home, service)
     page = _open(browser, server, problems)
+    missing: list[str] = []  # any window, the opened ones too
+    page.context.on("response", lambda r: missing.append(r.url) if r.status == 404 else None)
     say(page, "Release bot", "Who am I there?")
     dialog = page.get_by_role("dialog", name="Sign in to notes")
     expect(dialog).to_be_visible(timeout=15_000)
@@ -127,7 +129,9 @@ def test_HB15_blocked_closed_declined_and_a_second_tab(
     expect(dialog.get_by_text("Your browser blocked the new window.")).to_be_visible()
     link = dialog.get_by_role("link", name="Open the sign-in in a new tab")
     assert (link.get_attribute("href") or "").startswith("/connect/")
-    page.evaluate("window.open = window.realOpen")
+    # A function body: Playwright calls whatever function an expression gives, and a bare
+    # assignment gives window.open, which opened a stray window at /null.
+    page.evaluate("() => { window.open = window.realOpen }")
 
     with page.expect_popup() as opened:
         dialog.get_by_role("button", name="Open the sign-in again").click()
@@ -153,6 +157,7 @@ def test_HB15_blocked_closed_declined_and_a_second_tab(
         expect(tab.get_by_role("dialog")).to_have_count(0, timeout=15_000)
         expect(tab.get_by_text("The call ended.")).to_be_visible(timeout=20_000)
     assert [c["account"] for c in service.calls] == ["bea"]
+    assert missing == []
     assert problems == []
 
 

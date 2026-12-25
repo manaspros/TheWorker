@@ -547,6 +547,7 @@ def _unchanged(home: Home, held: Link, call: sqlite3.Row, offer: Offer | None) -
             why = f"The service changed the tool {call['tool']}. An admin has to look at it first."
             if row is not None:
                 connections.keep_tool(tx, held.id, now_is, "off")
+                connections.mark_changed(tx, held.id, now_is.name, True)
         rows.end_call(tx, call, "cancelled", why, f"This call was not made. {why}")
         return False
 

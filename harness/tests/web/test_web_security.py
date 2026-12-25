@@ -209,6 +209,13 @@ BODIES: dict[str, dict[str, Any]] = {
     "/api/connections/{connection_id}/refresh": {},
     "/api/connections/{connection_id}/tools": {"tool": "add_note", "policy": "allow", "pin": "p"},
     "/api/connections/{connection_id}/turn": {"on": False},
+    "/api/connections/{connection_id}/edit": {"url": "https://mcp.example.com/other"},
+    "/api/chats/{chat_id}/withdraw": {},
+    "/api/schedules/{task_id}/pause": {},
+    "/api/schedules/{task_id}/resume": {},
+    "/api/schedules/{task_id}/run": {},
+    "/api/schedules/{task_id}/remove": {},
+    "/api/schedules/{task_id}/edit": {"every": "day 9am"},
     "/api/connections/{connection_id}/remove": {},
     "/api/cards/{card_id}/start": {},
     "/api/cards/{card_id}/allow": {"sign_in_id": "x"},
@@ -228,6 +235,8 @@ CHECKED_POSTS = {
     "/api/chats",
     "/api/tasks",
     "/api/calendar/rotate",
+    # Says what a rule means. It reads and stores nothing of anybody.
+    "/api/schedules/preview",
     # Makes a bot of one's own, and only for who is an admin already.
     "/api/bots",
     # Ends only a sign-in that this person started in this browser (test_web_connect.py, HB04).
