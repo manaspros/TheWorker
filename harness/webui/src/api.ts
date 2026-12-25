@@ -1,0 +1,188 @@
+export type Group = "needs_you" | "working" | "waiting" | "done";
+
+export interface Wake {
+  due_at: string;
+  reason: string;
+  kind: string;
+  tz: string;
+  rule: string | null;
+}
+export interface TaskRow {
+  id: string;
+  title: string;
+  status: string;
+  group: Group;
+  waiting_kind: string | null;
+  waiting_on: string | null;
+  wake: Wake | null;
+  checks_passed: number;
+  checks_total: number;
+  updated_at: string;
+}
+export interface ChatRow {
+  id: string;
+  title: string;
+  engine: string;
+  updated_at: string;
+}
+export interface Overview {
+  seq: number;
+  chats: ChatRow[];
+  tasks: TaskRow[];
+}
+export interface Message {
+  id: string;
+  role: "person" | "agent" | "harness";
+  text: string;
+  at: string;
+}
+export interface StoredEvent {
+  seq: number;
+  at: string;
+  type: string;
+  data: Record<string, unknown>;
+  task_id: string | null;
+  chat_id: string | null;
+  run_id: string | null;
+}
+export interface Run {
+  id: string;
+  engine: string;
+  engine_version: string | null;
+  model: string | null;
+  status: string;
+  exit_code: number | null;
+  summary: string | null;
+  usage: { input_tokens?: number; cached_tokens?: number; output_tokens?: number } | null;
+  cost_microusd: number | null;
+  started_at: string;
+  ended_at: string | null;
+}
+export interface Check {
+  kind: string;
+  label: string;
+  target: string;
+  status: "pass" | "fail" | "error" | "needs_person" | "tampered" | null;
+  detail: string | null;
+}
+export interface Approval {
+  id: string;
+  action: string;
+  payload: string;
+  status: string;
+  asked_at: string;
+  expires_at: string;
+  expired: boolean;
+}
+export interface TaskDetail extends TaskRow {
+  goal: string;
+  engine: string;
+  model: string | null;
+  access: string;
+  workspace: string | null;
+  attempts: number;
+  no_progress: number;
+  limits: {
+    max_attempts: number;
+    max_no_progress: number;
+    max_tokens: number | null;
+    max_microusd: number | null;
+    expires_at: string | null;
+  };
+  checks: Check[];
+  protected: string[];
+  proof: { passed: boolean; created_at: string } | null;
+  runs: Run[];
+  approvals: Approval[];
+  messages: Message[];
+  events: StoredEvent[];
+}
+export interface ChatDetail {
+  id: string;
+  title: string;
+  engine: string;
+  model: string | null;
+  workspace: string | null;
+  messages: Message[];
+  events: StoredEvent[];
+  runs: Run[];
+  busy: boolean;
+}
+export interface Me {
+  signed_in: boolean;
+  hosted: boolean;
+  name?: string;
+  default_workspace?: string | null;
+}
+export interface ArmCount {
+  task_class: string;
+  arm_kind: string;
+  arm: string;
+  passed: number;
+  failed: number;
+  known_cost_microusd: number;
+  unknown_cost_runs: number;
+  tokens: number;
+}
+export interface EngineRow {
+  name: string;
+  available: boolean;
+  version: string | null;
+  detail: string;
+  resume: boolean;
+  tools: boolean;
+  local_only: boolean;
+  counts: ArmCount[];
+}
+export interface Skill {
+  digest: string;
+  name: string;
+  version: string;
+  description: string;
+  status: string;
+  status_reason: string | null;
+  approved: boolean;
+  active: boolean;
+  origin: string | null;
+  passed: number | null;
+  failed: number | null;
+  findings: { severity: string; code: string; path: string; line: number; message: string }[];
+}
+export interface Calendar {
+  path: string;
+  wakes: { task_id: string; title: string; due_at: string; reason: string; waiting_kind: string | null }[];
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, init);
+  } catch {
+    throw new ApiError("The harness did not answer. Check that it is still running.", 0);
+  }
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    const detail = typeof body?.detail === "string" ? body.detail : `Request failed (${response.status}).`;
+    if (response.status === 401 && path !== "/api/login") window.dispatchEvent(new Event("signed-out"));
+    throw new ApiError(detail, response.status);
+  }
+  return (await response.json()) as T;
+}
+
+export const get = <T>(path: string) => request<T>(path, {});
+
+export const post = <T = { ok: boolean }>(path: string, body: unknown = {}) =>
+  request<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Worker": "1" },
+    body: JSON.stringify(body),
+  });

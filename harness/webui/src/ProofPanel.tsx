@@ -1,0 +1,250 @@
+import { useState } from "react";
+import { post, type Approval, type Check, type TaskDetail } from "./api";
+import { cost, count, next, state, tokens } from "./format";
+import { toInput, when } from "./time";
+
+const RESULT: Record<NonNullable<Check["status"]>, string> = {
+  pass: "Passed",
+  fail: "Failed",
+  error: "Could not run",
+  needs_person: "Waits for you",
+  tampered: "Protected file changed",
+};
+
+export function useAction(done: () => void) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = (path: string, body: unknown = {}) => {
+    setBusy(true);
+    setError(null);
+    post(path, body)
+      .then(done)
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : "That did not work. Try again.");
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  };
+  return { run, busy, error };
+}
+
+/** The exact bytes being approved, indented for reading. Nothing is left out or summarised. */
+function exact(payload: string): string {
+  try {
+    return JSON.stringify(JSON.parse(payload), null, 2);
+  } catch {
+    return payload;
+  }
+}
+
+export function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: () => void }) {
+  const { run, busy, error } = useAction(onDone);
+  const open = approval.status === "asked" && !approval.expired;
+  return (
+    <div className={open ? "approval open" : "approval"}>
+      <p>
+        <strong>{approval.action}</strong>{" "}
+        <span className="muted">
+          {open ? `expires ${when(approval.expires_at)}` : approval.expired ? "expired" : approval.status}
+        </span>
+      </p>
+      <pre tabIndex={0} aria-label={`Exact payload of ${approval.action}`}>
+        {exact(approval.payload)}
+      </pre>
+      {open && (
+        <div className="actions">
+          <button type="button" disabled={busy} onClick={() => { run(`/api/approvals/${approval.id}`, { yes: true }); }}>
+            Approve exactly this
+          </button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => { run(`/api/approvals/${approval.id}`, { yes: false }); }}>
+            Deny
+          </button>
+        </div>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function NextWake({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
+  const { run, busy, error } = useAction(onDone);
+  const [editing, setEditing] = useState(false);
+  const [at, setAt] = useState("");
+  const time = next(task);
+  const closed = ["done", "failed", "cancelled", "expired"].includes(task.status);
+  return (
+    <section aria-labelledby="h-next">
+      <h2 id="h-next">{closed ? "Outcome" : "Next run"}</h2>
+      <p className="big" data-testid="next-wake">
+        {time ? <mark>{time}</mark> : state(task)}
+      </p>
+      {task.wake && task.wake.reason !== task.checks[0]?.target && <p className="muted">{task.wake.reason}</p>}
+      {task.wake?.rule && <p className="muted">Repeats in {task.wake.tz}.</p>}
+      {task.wake && !editing && (
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setAt(toInput(task.wake?.due_at ?? new Date().toISOString()));
+              setEditing(true);
+            }}
+          >
+            Change time
+          </button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => { run(`/api/tasks/${task.id}/wake`); }}>
+            Run now
+          </button>
+        </div>
+      )}
+      {editing && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            run(`/api/tasks/${task.id}/schedule`, { at: new Date(at).toISOString() });
+            setEditing(false);
+          }}
+        >
+          <label>
+            Next run at
+            <input type="datetime-local" value={at} onChange={(e) => { setAt(e.target.value); }} required />
+          </label>
+          <div className="actions">
+            <button type="submit" disabled={busy}>
+              Save time
+            </button>
+            <button type="button" className="quiet" onClick={() => { setEditing(false); }}>
+              Keep the old time
+            </button>
+          </div>
+        </form>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function ProofPanel({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
+  const { run, busy, error } = useAction(onDone);
+  const closed = ["done", "failed", "cancelled", "expired"].includes(task.status);
+  const { limits } = task;
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <div className="proof-panel">
+      <NextWake task={task} onDone={onDone} />
+
+      <section aria-labelledby="h-proof">
+        <h2 id="h-proof">Proof</h2>
+        <p className="muted">
+          {task.proof
+            ? `${task.proof.passed ? "Passed" : "Not passed"}, checked ${when(task.proof.created_at)}.`
+            : "Not checked yet. The checks run after each attempt."}
+        </p>
+        <ul className="checks">
+          {task.checks.map((c, i) => (
+            <li key={i} data-status={c.status ?? "none"}>
+              <div className="check-head">
+                <span>{c.label}</span>
+                <span className="result">{c.status ? RESULT[c.status] : "Not run"}</span>
+              </div>
+              <code>{c.target}</code>
+              {c.detail && c.status !== "pass" && c.detail !== c.target && <p className="muted">{c.detail}</p>}
+            </li>
+          ))}
+        </ul>
+        {task.protected.length > 0 && (
+          <p className="muted">
+            Protected: <code>{task.protected.join(", ")}</code>
+          </p>
+        )}
+      </section>
+
+      {task.approvals.length > 0 && (
+        <section aria-labelledby="h-approvals">
+          <h2 id="h-approvals">Approvals</h2>
+          {task.approvals.map((a) => (
+            <ApprovalCard key={a.id} approval={a} onDone={onDone} />
+          ))}
+        </section>
+      )}
+
+      <section aria-labelledby="h-limits">
+        <h2 id="h-limits">Limits</h2>
+        <dl>
+          <dt>Attempts</dt>
+          <dd>
+            {task.attempts} of {limits.max_attempts}
+          </dd>
+          <dt>Runs without progress</dt>
+          <dd>
+            {task.no_progress} of {limits.max_no_progress}
+          </dd>
+          <dt>Tokens</dt>
+          <dd>{limits.max_tokens === null ? "no limit" : count(limits.max_tokens)}</dd>
+          <dt>Money</dt>
+          <dd>{limits.max_microusd === null ? "no limit" : cost(limits.max_microusd)}</dd>
+          <dt>Expires</dt>
+          <dd>{limits.expires_at ? when(limits.expires_at) : "never"}</dd>
+          <dt>May</dt>
+          <dd>{task.access === "read_only" ? "read files" : task.access === "workspace_write" ? "change files" : "do anything, once approved"}</dd>
+        </dl>
+      </section>
+
+      <section aria-labelledby="h-runs">
+        <h2 id="h-runs">Runs</h2>
+        {task.runs.length === 0 && <p className="muted">No run yet.</p>}
+        <ul className="runs">
+          {task.runs.map((r) => (
+            <li key={r.id}>
+              <p>
+                <strong>{r.engine}</strong> {r.model ?? "model unknown"}
+                <span className="muted"> {r.status}</span>
+              </p>
+              <p className="muted">
+                {when(r.started_at)}
+                {r.engine_version ? `, version ${r.engine_version}` : ""}
+                {r.exit_code !== null ? `, exit ${r.exit_code}` : ""}
+              </p>
+              <p className="muted">Tokens: {tokens(r)}</p>
+              <p className="muted">Cost: {cost(r.cost_microusd)}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {!closed && (
+        <section>
+          {!confirming ? (
+            <button type="button" className="quiet danger" onClick={() => { setConfirming(true); }}>
+              Cancel task
+            </button>
+          ) : (
+            <div className="actions">
+              <button type="button" className="secondary danger" disabled={busy} onClick={() => { run(`/api/tasks/${task.id}/cancel`); }}>
+                Yes, cancel this task
+              </button>
+              <button type="button" className="quiet" onClick={() => { setConfirming(false); }}>
+                Keep it
+              </button>
+            </div>
+          )}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

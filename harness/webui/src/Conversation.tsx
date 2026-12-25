@@ -1,0 +1,506 @@
+import { useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { get, post, type ChatDetail, type EngineRow, type Me, type StoredEvent, type TaskDetail } from "./api";
+import { timeline, type Item, type Kept, type Tool } from "./events";
+import { count, next, state } from "./format";
+import { go, useLoad } from "./hooks";
+import { Markdown } from "./Markdown";
+import { ApprovalCard, useAction } from "./ProofPanel";
+import { TaskForm } from "./TaskForm";
+
+/** Stored events from the last load, plus those that arrived on the stream since. */
+export function merged(stored: StoredEvent[], live: StoredEvent[]): StoredEvent[] {
+  const last = stored.at(-1)?.seq ?? 0;
+  return [...stored, ...live.filter((e) => e.seq > last)];
+}
+
+function Activity({ tools }: { tools: Tool[] }) {
+  const running = tools.find((t) => t.ok === null);
+  const failed = tools.filter((t) => t.ok === false).length;
+  return (
+    <details className="activity">
+      <summary>
+        {running
+          ? `Running ${running.name} ${running.input}`
+          : `${tools.length} tool ${tools.length === 1 ? "call" : "calls"}${failed ? `, ${failed} failed` : ""}: ${[...new Set(tools.map((t) => t.name))].join(", ")}`}
+      </summary>
+      <ul>
+        {tools.map((t) => (
+          <li key={t.id}>
+            <code>
+              {t.name} {t.input}
+            </code>
+            {t.ok === false && <span className="error"> failed: {t.output.slice(0, 200)}</span>}
+            {t.ok === null && <span> running</span>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** What is left of a search: the finding and its quotes, and what was taken out of the conversation. */
+function KeptMarker({ kept }: { kept: Kept }) {
+  const looks = kept.findings.reduce((sum, f) => sum + f.looks, 0);
+  const n = kept.findings.length;
+  const parts = [
+    looks ? `Searched and read ${count(looks)} ${looks === 1 ? "time" : "times"}` : "Searched",
+    `kept ${count(n)} ${n === 1 ? "finding" : "findings"}`,
+    kept.removed === null ? "" : `removed about ${count(kept.removed)} tokens`,
+  ].filter(Boolean);
+  return (
+    <details className="cut">
+      <summary>{parts.join(", ")}</summary>
+      {kept.findings.map((f, i) => (
+        <div key={i}>
+          <p>
+            <strong>{f.question}</strong>
+          </p>
+          <p>{f.answer}</p>
+          {f.status === "absent" && <p className="muted">Not present in the files searched.</p>}
+          {f.quotes.map((q, at) => (
+            <blockquote key={at}>
+              <code>
+                {q.path} line {q.start}
+              </code>
+              <pre tabIndex={0}>{q.quote}</pre>
+            </blockquote>
+          ))}
+        </div>
+      ))}
+    </details>
+  );
+}
+
+const SPEAKER = { person: "You", agent: "Agent", harness: "TheWorker" };
+
+function Entry({ item }: { item: Item }) {
+  if (item.kind === "tools") return <Activity tools={item.tools} />;
+  if (item.kind === "kept") return <KeptMarker kept={item.kept} />;
+  if (item.kind === "notice") return <p className={item.bad ? "error" : "muted"}>{item.text}</p>;
+  return (
+    <article className="message" data-role={item.role}>
+      <p className={item.role === "person" ? "sr-only" : "speaker"}>{SPEAKER[item.role]}</p>
+      {item.role === "person" ? item.text : <Markdown text={item.text} />}
+    </article>
+  );
+}
+
+/** Keeps the newest text in view unless the reader has scrolled up. */
+function useFollow(length: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [length]);
+  const onScroll = () => {
+    const el = ref.current;
+    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+  return { ref, onScroll };
+}
+
+function Stream({ events, extra }: { events: StoredEvent[]; extra?: Item[] }) {
+  const { items, streaming } = timeline(events);
+  const all = [...(extra ?? []), ...items];
+  return (
+    <>
+      {all.map((item) => (
+        <Entry key={`${item.kind}-${item.seq}`} item={item} />
+      ))}
+      {streaming && (
+        <article className="message" data-role="agent">
+          <p className="speaker">Agent</p>
+          <Markdown text={streaming} />
+        </article>
+      )}
+    </>
+  );
+}
+
+function Composer({
+  me,
+  chat,
+  initialGoalSetter,
+  onSend,
+  busy,
+  onStop,
+}: {
+  me: Me;
+  chat: ChatDetail | null;
+  initialGoalSetter: (draft: string, engine: string, workspace: string) => void;
+  onSend: (text: string, engine: string, workspace: string) => Promise<void>;
+  busy: boolean;
+  onStop: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [engine, setEngine] = useState("auto");
+  const [workspace, setWorkspace] = useState(me.default_workspace ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const engines = useLoad("composer-engines", () => get<EngineRow[]>("/api/engines"));
+
+  const submit = (event?: SyntheticEvent) => {
+    event?.preventDefault();
+    if (!text.trim() || busy || sending) return;
+    setSending(true);
+    setError(null);
+    onSend(text, engine, workspace)
+      .then(() => {
+        setText("");
+      })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : "The message was not sent. Try again.");
+      })
+      .finally(() => {
+        setSending(false);
+      });
+  };
+
+  return (
+    <form className="composer" onSubmit={submit}>
+      <div className="column">
+        {!chat && (
+          <div className="inline">
+            <label>
+              Engine
+              <select value={engine} onChange={(e) => { setEngine(e.target.value); }}>
+                <option value="auto">auto</option>
+                {engines.data?.map((e) => (
+                  <option key={e.name} value={e.name} disabled={!e.available}>
+                    {e.name}
+                    {e.available ? "" : " (not available)"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {!me.hosted && (
+              <label>
+                Folder
+                <input className="mono" value={workspace} onChange={(e) => { setWorkspace(e.target.value); }} />
+              </label>
+            )}
+          </div>
+        )}
+        <label className="sr-only" htmlFor="message">
+          Message
+        </label>
+        <textarea
+          id="message"
+          rows={2}
+          value={text}
+          placeholder="Ask, or say what should get done"
+          onChange={(e) => { setText(e.target.value); }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+        />
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="actions">
+          <button type="button" className="secondary" onClick={() => { initialGoalSetter(text, engine, workspace); }}>
+            Make it a task
+          </button>
+          {busy ? (
+            <button type="button" onClick={onStop}>
+              Stop
+            </button>
+          ) : (
+            <button type="submit" disabled={sending || !text.trim()}>
+              Send
+            </button>
+          )}
+        </div>
+      </div>
+    </form>
+  );
+}
+
+export function ChatView({
+  me,
+  id,
+  version,
+  live,
+  onChanged,
+}: {
+  me: Me;
+  id: string | null;
+  version: number;
+  live: StoredEvent[];
+  onChanged: () => void;
+}) {
+  const loaded = useLoad(
+    `chat:${id ?? "new"}`,
+    () => (id ? get<ChatDetail>(`/api/chats/${id}`) : Promise.resolve(null)),
+    version,
+  );
+  const chat = loaded.data;
+  // A task's events have no chat id, so a new chat must not match on null.
+  const events = merged(chat?.events ?? [], id ? live.filter((e) => e.chat_id === id) : []);
+  const [form, setForm] = useState<{ goal: string; engine: string; workspace: string } | null>(null);
+  const { ref: flow, onScroll } = useFollow(events.length);
+  const busy = chat?.busy ?? false;
+  // Messages stored before events were kept still show.
+  const inEvents = new Set(events.filter((e) => e.type === "message").map((e) => e.data.id));
+  const older: Item[] = (chat?.messages ?? [])
+    .filter((m) => !inEvents.has(m.id))
+    .map((m, i) => ({ kind: "message", seq: -1000 + i, id: m.id, role: m.role, text: m.text }));
+
+  const create = async (text: string, engine: string, workspace: string) => {
+    const made = await post<{ id: string }>("/api/chats", {
+      engine,
+      title: text.trim().split("\n")[0]?.slice(0, 60) ?? "",
+      ...(me.hosted || !workspace ? {} : { workspace }),
+    });
+    return made.id;
+  };
+  const send = async (text: string, engine: string, workspace: string) => {
+    const target = id ?? (await create(text, engine, workspace));
+    await post(`/api/chats/${target}/messages`, { text });
+    if (!id) go(`/chat/${target}`);
+    onChanged();
+  };
+
+  return (
+    <>
+      <header className="head">
+        <h1>{chat?.title ?? (id ? "Chat" : "New chat")}</h1>
+        {chat && (
+          <p className="muted">
+            {chat.engine}
+            {chat.workspace ? ` in ${chat.workspace}` : ""}
+          </p>
+        )}
+      </header>
+      <div className="flow" ref={flow} onScroll={onScroll} tabIndex={0} role="region" aria-label="Conversation">
+        <div className="column">
+          {loaded.error && (
+            <div role="alert">
+              <p className="error">{loaded.error}</p>
+              <button type="button" className="secondary" onClick={loaded.reload}>
+                Try again
+              </button>
+            </div>
+          )}
+          {id && !chat && !loaded.error && <p className="muted">Loading the chat…</p>}
+          {!id && !form && (
+            <div className="start">
+              <h2>What should get done?</h2>
+              <p>
+                Chat to work something out. Make it a task when it should keep going by itself until checks you
+                choose have passed.
+              </p>
+            </div>
+          )}
+          <Stream events={events} extra={older} />
+          {busy && !timeline(events).streaming && (
+            <p className="thinking" role="status">
+              Working…
+            </p>
+          )}
+          {form && (
+            <TaskForm
+              hosted={me.hosted}
+              initialGoal={form.goal}
+              onCancel={() => { setForm(null); }}
+              onSubmit={async (body) => {
+                const made = id
+                  ? await post<{ id: string }>(`/api/chats/${id}/task`, body)
+                  : await post<{ id: string }>("/api/tasks", {
+                      ...body,
+                      engine: form.engine,
+                      ...(me.hosted || !form.workspace ? {} : { workspace: form.workspace }),
+                    });
+                onChanged();
+                go(`/task/${made.id}`);
+              }}
+            />
+          )}
+        </div>
+      </div>
+      {!form && (
+        <Composer
+          me={me}
+          chat={chat}
+          busy={busy}
+          onSend={send}
+          onStop={() => {
+            if (id) void post(`/api/chats/${id}/stop`).then(onChanged, onChanged);
+          }}
+          initialGoalSetter={(goal, engine, workspace) => {
+            const lastAsked = chat?.messages.findLast((m) => m.role === "person")?.text ?? "";
+            setForm({ goal: goal || lastAsked, engine, workspace });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+const RUN: Record<string, string> = {
+  running: "working",
+  ok: "finished",
+  error: "failed",
+  cancelled: "cancelled",
+  timeout: "timed out",
+  lost: "interrupted",
+};
+
+function RunLine({ task }: { task: TaskDetail }) {
+  const runs = [...task.runs].reverse();
+  const shown = runs.slice(-6);
+  const time = next(task);
+  return (
+    <ol className="runline" aria-label="Attempts, next run and proof">
+      {runs.length > shown.length && <li>{runs.length - shown.length} earlier</li>}
+      {shown.map((r, i) => (
+        <li key={r.id}>
+          <span className="stop" data-status={r.status}>
+            Run {runs.length - shown.length + i + 1} {RUN[r.status] ?? r.status}
+          </span>
+        </li>
+      ))}
+      {time && (
+        <li>
+          <mark>{time}</mark>
+        </li>
+      )}
+      <li>
+        <span className="gate-mark" data-passed={task.proof?.passed ?? false}>
+          Proof {task.checks_passed} of {task.checks_total}
+        </span>
+      </li>
+    </ol>
+  );
+}
+
+export function TaskView({
+  task,
+  live,
+  error,
+  onChanged,
+  onProof,
+}: {
+  task: TaskDetail | null;
+  live: StoredEvent[];
+  error: string | null;
+  onChanged: () => void;
+  onProof: (() => void) | null;
+}) {
+  const [answer, setAnswer] = useState("");
+  const [note, setNote] = useState("");
+  const action = useAction(() => {
+    setAnswer("");
+    onChanged();
+  });
+  const events = task ? merged(task.events, live.filter((e) => e.task_id === task.id)) : [];
+  const { ref: flow, onScroll } = useFollow(events.length);
+  if (!task)
+    return (
+      <div className="page">
+        {error ? (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        ) : (
+          <p className="muted">Loading the task…</p>
+        )}
+      </div>
+    );
+  const closed = task.group === "done";
+  const asksPerson = task.checks.some((c) => c.status === "needs_person");
+  const openApprovals = task.approvals.filter((a) => a.status === "asked" && !a.expired);
+  const answerForm = (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (answer.trim()) action.run(`/api/tasks/${task.id}/answer`, { text: answer });
+      }}
+    >
+      <label>
+        {task.waiting_kind === "person" && task.waiting_on && !asksPerson ? task.waiting_on : "Message to the task"}
+        <textarea rows={2} value={answer} onChange={(e) => { setAnswer(e.target.value); }} />
+      </label>
+      {action.error && (
+        <p className="error" role="alert">
+          {action.error}
+        </p>
+      )}
+      <div className="actions">
+        <span />
+        <button type="submit" disabled={action.busy || !answer.trim()}>
+          Send to task
+        </button>
+      </div>
+    </form>
+  );
+  return (
+    <>
+      <header className="head">
+        <div className="head-row">
+          <h1>{task.title}</h1>
+          {onProof && (
+            <button type="button" className="secondary" onClick={onProof}>
+              Proof and limits
+            </button>
+          )}
+        </div>
+        <p className="muted">{state(task)}</p>
+        <RunLine task={task} />
+      </header>
+      <div className="flow" ref={flow} onScroll={onScroll} tabIndex={0} role="region" aria-label="Task activity">
+        <div className="column">
+          <article className="message" data-role="person">
+            <p className="sr-only">Goal</p>
+            {task.goal}
+          </article>
+          {events.length === 0 && <p className="muted">Nothing has run yet. What the agent does shows here.</p>}
+          <Stream events={events} />
+          {/* Beside the panel they would appear twice. */}
+          {onProof && openApprovals.map((a) => (
+            <ApprovalCard key={a.id} approval={a} onDone={onChanged} />
+          ))}
+        </div>
+      </div>
+      {!closed && (
+        <div className="composer">
+          <div className="column">
+            {asksPerson && (
+              <div className="confirm">
+                <p>
+                  <strong>{task.checks.find((c) => c.status === "needs_person")?.target}</strong>
+                </p>
+                <label>
+                  Note for the next run (used if you say not yet)
+                  <input value={note} onChange={(e) => { setNote(e.target.value); }} />
+                </label>
+                <div className="actions start-actions">
+                  <button type="button" disabled={action.busy} onClick={() => { action.run(`/api/tasks/${task.id}/confirm`, { yes: true, note }); }}>
+                    Yes, it is done
+                  </button>
+                  <button type="button" className="secondary" disabled={action.busy} onClick={() => { action.run(`/api/tasks/${task.id}/confirm`, { yes: false, note }); }}>
+                    Not yet
+                  </button>
+                </div>
+              </div>
+            )}
+            {asksPerson ? (
+              <details>
+                <summary>Tell the task something else</summary>
+                {answerForm}
+              </details>
+            ) : (
+              answerForm
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

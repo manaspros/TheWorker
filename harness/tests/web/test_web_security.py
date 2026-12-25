@@ -1,0 +1,413 @@
+"""HW02, HW03, HW04: who may ask, and what hosted mode refuses."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+from starlette.routing import Mount
+
+from theworker_harness.core import approvals
+from theworker_harness.home import Home
+from theworker_harness.types import Engine, Finished, RunRequest
+from theworker_harness.web import auth, views
+from theworker_harness.web.app import create_app
+from theworker_harness.web.hosted import HostedLimits, Metered
+from theworker_harness.web.security import CSP
+
+from .conftest import CHANGE, PORT, FakeEngine, wait_for
+
+People = Callable[[str], TestClient]
+
+# --- HW04: local mode ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Host": "evil.example"},
+        {"Host": "127.0.0.1.evil.example"},
+        {"Host": "localhost.evil.example:8765"},
+        {"Origin": "http://evil.example"},
+        {"Origin": "http://127.0.0.1:3000"},  # another program on this computer
+        {"Origin": "null"},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+    ],
+)
+def test_HW04_requests_from_another_site_or_host_are_refused(
+    local: TestClient, headers: dict[str, str]
+) -> None:
+    for method, path, body in (
+        ("GET", "/api/overview", None),
+        ("POST", "/api/chats", {"engine": "fake"}),
+    ):
+        answer = local.request(method, path, json=body, headers={**CHANGE, **headers})
+        assert answer.status_code in (403, 421), (path, headers, answer.text)
+    assert local.get("/api/overview").json()["chats"] == []
+
+
+def test_HW04_a_change_needs_the_worker_header(local: TestClient) -> None:
+    answer = local.post("/api/chats", json={"engine": "fake"})
+    assert answer.status_code == 403
+    assert "X-Worker" in answer.json()["detail"]
+
+
+def test_HW04_the_start_token_is_needed_and_the_cookie_is_strict(local_app: FastAPI) -> None:
+    with TestClient(local_app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        assert client.get("/api/overview").status_code == 401
+        wrong = client.post("/api/login", json={"token": "guess"}, headers=CHANGE)
+        assert wrong.status_code == 401
+        good = client.post("/api/login", json={"token": "start-token"}, headers=CHANGE)
+        cookie = good.headers["set-cookie"].lower()
+        assert "httponly" in cookie
+        assert "samesite=strict" in cookie
+        assert client.get("/api/overview").status_code == 200
+        client.post("/api/logout", headers=CHANGE)
+        assert client.get("/api/overview").status_code == 401
+
+
+def test_HW04_a_restart_ends_local_sessions(
+    home: Home, engines: dict[str, Engine], workspace: Path, local: TestClient
+) -> None:
+    again = create_app(home, engines, default_workspace=workspace)
+    assert again.state.web.token != "start-token"
+    with TestClient(again, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.cookies.update(local.cookies)
+        assert client.get("/api/overview").status_code == 401
+
+
+def test_HW04_the_page_allows_no_inline_script(local: TestClient) -> None:
+    page = local.get("/")
+    assert page.status_code == 200
+    assert page.headers["content-security-policy"] == CSP
+    assert "script-src 'self'" in CSP
+    scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", page.text, re.S)
+    assert scripts
+    assert all("src=" in attributes and not body.strip() for attributes, body in scripts)
+
+
+def test_a_large_body_is_refused(local: TestClient) -> None:
+    answer = local.post("/api/tasks", content=b"x" * 300_000, headers=CHANGE)
+    assert answer.status_code == 413
+
+
+def test_an_invalid_request_does_not_echo_what_was_sent(local: TestClient) -> None:
+    answer = local.post("/api/login", json={"password": "hunter2-secret" * 40}, headers=CHANGE)
+    assert answer.status_code == 422
+    assert "hunter2" not in answer.text
+
+
+# --- HW02: hosted accounts and owners -----------------------------------------------------------
+
+
+def test_HW02_signup_needs_an_invite_and_each_invite_works_once(
+    home: Home, hosted_app: FastAPI
+) -> None:
+    code = auth.create_invite(home)
+    with TestClient(hosted_app, base_url="https://testserver") as client:
+        body = {"invite": "made-up", "name": "mallory", "password": "long enough pw"}
+        assert client.post("/api/signup", json=body, headers=CHANGE).status_code == 403
+        body["invite"] = code
+        answer = client.post("/api/signup", json=body, headers=CHANGE)
+        assert answer.status_code == 200
+        cookie = answer.headers["set-cookie"]
+        assert cookie.startswith("__Host-worker=")
+        assert {"secure", "httponly", "samesite=strict"} <= {
+            part.strip().lower() for part in cookie.split(";")
+        }
+        again = client.post("/api/signup", json={**body, "name": "other"}, headers=CHANGE)
+        assert again.status_code == 403
+    dump = "\n".join(home.db.read().iterdump())
+    for secret in ("long enough pw", code, cookie.split("=", 1)[1].split(";")[0]):
+        assert secret not in dump
+
+
+def test_HW02_sessions_expire_and_logout_ends_them(person: People, home: Home) -> None:
+    asha = person("asha")
+    token = asha.cookies["__Host-worker"]
+    assert asha.get("/api/overview").status_code == 200
+    asha.post("/api/logout", headers=CHANGE)
+    asha.cookies.set("__Host-worker", token)
+    assert asha.get("/api/overview").status_code == 401
+    owner = str(home.db.read().execute("SELECT id FROM people WHERE name = 'asha'").fetchone()[0])
+    expired = auth.open_session(home, owner, days=-1)
+    assert auth.session_owner(home, expired) is None
+
+
+def test_HW02_failed_sign_ins_are_limited(person: People, hosted_app: FastAPI) -> None:
+    person("asha")
+    with TestClient(hosted_app, base_url="https://testserver") as client:
+        body = {"name": "asha", "password": "wrong password"}
+        codes = [client.post("/api/login", json=body, headers=CHANGE) for _ in range(6)]
+        assert [c.status_code for c in codes] == [401] * 5 + [429]
+        right = {"name": "asha", "password": "asha-password"}
+        assert client.post("/api/login", json=right, headers=CHANGE).status_code == 429
+
+
+def test_HW02_the_hosted_page_never_offers_a_model_account_login(hosted_app: FastAPI) -> None:
+    """R11. The only sign-in is the harness's own name and password."""
+    paths = {r.path for r in hosted_app.routes if isinstance(r, APIRoute)}
+    assert not [p for p in paths if re.search("oauth|claude|chatgpt|openai|anthropic", p, re.I)]
+    built = Path(views.__file__).parent / "static" / "assets"
+    text = "".join(p.read_text("utf-8") for p in built.glob("*.js"))
+    assert not re.search(r"claude\.ai|chatgpt|oauth", text, re.I)
+
+
+SECRET = "victim-zebra-7731"
+# The body each changing route needs, so that a refusal is about ownership and not a bad request.
+BODIES: dict[str, dict[str, Any]] = {
+    "/api/chats/{chat_id}/messages": {"text": "hello"},
+    "/api/chats/{chat_id}/stop": {},
+    "/api/chats/{chat_id}/task": {"goal": "take over"},
+    "/api/tasks/{task_id}/wake": {},
+    "/api/tasks/{task_id}/cancel": {},
+    "/api/tasks/{task_id}/answer": {"text": "yes"},
+    "/api/tasks/{task_id}/confirm": {"yes": True},
+    "/api/tasks/{task_id}/schedule": {"at": "2031-01-01T09:00:00Z"},
+    "/api/approvals/{approval_id}": {"yes": True},
+    "/api/skills/{digest}/approve": {},
+    "/api/skills/{digest}/suspend": {},
+    "/api/skills/{digest}/rollback": {},
+}
+# Changing routes without an id in the path. A new one must be added here after a person has
+# checked that it cannot touch anybody else's data.
+CHECKED_POSTS = {
+    "/api/login",
+    "/api/logout",
+    "/api/signup",
+    "/api/chats",
+    "/api/tasks",
+    "/api/calendar/rotate",
+}
+OPEN_TO_ALL = {"/api/me", "/api/login", "/api/logout", "/api/signup"}
+
+
+def _victim(person: People, home: Home, app: FastAPI) -> tuple[TestClient, dict[str, str]]:
+    victim = person("victim")
+    chat = victim.post("/api/chats", json={"engine": "native"}, headers=CHANGE).json()["id"]
+    victim.post(f"/api/chats/{chat}/messages", json={"text": SECRET}, headers=CHANGE)
+    wait_for(lambda: not victim.get(f"/api/chats/{chat}").json()["busy"])
+    form = {"goal": SECRET, "title": SECRET}
+    task = victim.post("/api/tasks", json=form, headers=CHANGE).json()["id"]
+    approval = approvals.ask(home, task, "send", {"to": SECRET})
+    secret = victim.get("/api/calendar").json()["path"].split("/")[-1].removesuffix(".ics")
+    ids = {"chat_id": chat, "task_id": task, "approval_id": approval, "secret": secret}
+    return victim, ids
+
+
+def _walk(app: FastAPI) -> list[tuple[str, str]]:
+    found = []
+    for route in app.routes:
+        if isinstance(route, Mount):
+            assert route.path == "/assets", f"a new mount needs an owner check: {route.path}"
+            continue
+        assert isinstance(route, APIRoute), f"a new kind of route needs a check: {route!r}"
+        assert route.methods
+        found += [(method, route.path) for method in route.methods]
+    return found
+
+
+def test_HW02_nobody_reads_streams_or_changes_anothers_work(
+    person: People, home: Home, hosted_app: FastAPI
+) -> None:
+    victim, ids = _victim(person, home, hosted_app)
+    intruder = person("intruder")
+    before = victim.get(f"/api/tasks/{ids['task_id']}").json()
+    leaks = [SECRET, ids["chat_id"], ids["task_id"], ids["approval_id"], ids["secret"]]
+    walked = _walk(hosted_app)
+    assert len(walked) > 25
+
+    for method, path in walked:
+        names = re.findall(r"{(\w+)}", path)
+        if names == ["secret"]:
+            # The secret is the whole credential of the feed, so only a wrong one is tried.
+            assert intruder.get(path.replace("{secret}", "wrong")).status_code == 404
+            continue
+        if names:
+            assert set(names) <= {*ids, "digest"}, f"{path}: say whose this id is"
+            url = path.format(**{**ids, "digest": "sha256:" + "0" * 64})
+            unknown = path.format(**{name: "nothing_here" for name in names})
+            body = BODIES.get(path) if method == "POST" else None
+            assert method == "GET" or body is not None, f"{method} {path}: give its body here"
+            answer = intruder.request(method, url, json=body, headers=CHANGE)
+            other = intruder.request(method, unknown, json=body, headers=CHANGE)
+            expected = 403 if names == ["digest"] else 404
+            assert answer.status_code == expected, (method, path, answer.text)
+            assert answer.json() == other.json(), "unknown and not yours must look the same"
+            continue
+        if method == "GET":
+            answer = intruder.get(path)
+            assert not [x for x in leaks if x in answer.text], (path, answer.text[:500])
+        else:
+            assert path in CHECKED_POSTS, f"{method} {path}: not yet checked for owners"
+
+    for query in (f"task={ids['task_id']}", f"chat={ids['chat_id']}"):
+        assert intruder.get(f"/api/events?{query}").status_code == 404
+    mine = victim.get("/api/events?after=0").text
+    assert SECRET in mine, "the stream works for its owner, so an empty one means something"
+    assert SECRET not in intruder.get("/api/events?after=0").text
+    assert victim.get(f"/api/tasks/{ids['task_id']}").json() == before
+
+
+def test_HW02_without_a_login_there_is_no_data(
+    person: People, home: Home, hosted_app: FastAPI
+) -> None:
+    _, ids = _victim(person, home, hosted_app)
+    with TestClient(hosted_app, base_url="https://testserver") as nobody:
+        for method, path in _walk(hosted_app):
+            if not path.startswith("/api") or path in OPEN_TO_ALL:
+                continue
+            url = path.format(**{**ids, "digest": "d"})
+            body = BODIES.get(path) if method == "POST" else None
+            if method == "POST" and body is None:
+                body = {"goal": "x"} if path == "/api/tasks" else {}
+            answer = nobody.request(method, url, json=body, headers=CHANGE)
+            assert answer.status_code == 401, (method, path, answer.text)
+        assert nobody.get("/api/me").json() == {"signed_in": False, "hosted": True}
+
+
+def test_HW02_open_live_views_are_limited(home: Home, engines: dict[str, Engine]) -> None:
+    app = create_app(home, engines, token="t", max_streams=0)
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.post("/api/login", json={"token": "t"}, headers=CHANGE)
+        assert client.get("/api/events").status_code == 429
+
+
+# --- HW03: hosted runs nothing on the server ----------------------------------------------------
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex", "shell", "made-up"])
+def test_HW03_hosted_refuses_local_engines(person: People, engine: str) -> None:
+    asha = person("asha")
+    for path, body in (
+        ("/api/chats", {"engine": engine}),
+        ("/api/tasks", {"engine": engine, "goal": "g"}),
+    ):
+        assert asha.post(path, json=body, headers=CHANGE).status_code == 403
+    assert [e["name"] for e in asha.get("/api/engines").json()] == ["native"]
+
+
+def test_HW03_a_chat_with_a_local_engine_cannot_be_used_hosted(
+    person: People, home: Home, hosted_app: FastAPI
+) -> None:
+    """For example one made by the command line on the same data folder."""
+    asha = person("asha")
+    chat = asha.post("/api/chats", json={"engine": "native"}, headers=CHANGE).json()["id"]
+    with home.db.tx() as tx:
+        tx.execute("UPDATE chats SET engine = 'claude' WHERE id = ?", (chat,))
+    answer = asha.post(f"/api/chats/{chat}/messages", json={"text": "hi"}, headers=CHANGE)
+    assert answer.status_code == 403
+    assert hosted_app.state.web.engines.keys() == {"native"}
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        {"checks": [{"kind": "command", "argv": ["whoami"]}]},
+        {"checks": [{"kind": "http", "url": "http://169.254.169.254/"}]},
+        {"checks": [{"kind": "file", "path": "/etc/passwd"}]},
+        {"checks": [{"kind": "file", "path": "../../worker.db"}]},
+        {"checks": [{"kind": "file", "path": "C:\\Windows\\win.ini"}]},
+        {"checks": [{"kind": "receipt", "path": "\\\\host\\share", "public_key": "k"}]},
+        {"protected": ["../*"]},
+        {"access": "workspace_write"},
+        {"access": "full"},
+    ],
+)
+def test_HW03_hosted_refuses_checks_and_access_that_run_or_reach_out(
+    person: People, form: dict[str, Any]
+) -> None:
+    asha = person("asha")
+    answer = asha.post("/api/tasks", json={"goal": "g", **form}, headers=CHANGE)
+    assert answer.status_code == 403, answer.text
+    assert asha.get("/api/tasks").json() == []
+
+
+def test_HW03_hosted_takes_no_folder_path_and_shows_none(person: People, home: Home) -> None:
+    asha = person("asha")
+    body = {"engine": "native", "workspace": str(home.path)}
+    assert asha.post("/api/chats", json=body, headers=CHANGE).status_code == 400
+    task = asha.post("/api/tasks", json={"goal": "g"}, headers=CHANGE).json()["id"]
+    detail = asha.get(f"/api/tasks/{task}")
+    assert detail.json()["workspace"] is None
+    assert str(home.path) not in json.dumps(detail.json())
+    stored = home.db.read().execute("SELECT workspace FROM tasks WHERE id = ?", (task,))
+    assert Path(stored.fetchone()[0]).parent == home.path / "workspaces"
+
+
+def test_HW03_hosted_runs_are_read_only(person: People, hosted_app: FastAPI) -> None:
+    asha = person("asha")
+    chat = asha.post("/api/chats", json={"engine": "native"}, headers=CHANGE).json()["id"]
+    asha.post(f"/api/chats/{chat}/messages", json={"text": "hi"}, headers=CHANGE)
+    wait_for(lambda: not asha.get(f"/api/chats/{chat}").json()["busy"])
+    metered = hosted_app.state.web.engines["native"]
+    assert [r.access for r in metered.engine.requests] == ["read_only"]
+
+
+async def test_hosted_engines_refuse_a_run_without_an_owner_or_over_the_daily_limit(
+    home: Home, tmp_path: Path
+) -> None:
+    inner = FakeEngine()
+    metered = Metered(inner, home, HostedLimits(daily_tokens=10))
+    request = RunRequest(run_id="run_unknown", prompt="p", cwd=tmp_path, access="full")
+    events = [e async for e in metered.run(request)]
+    assert len(events) == 1
+    assert isinstance(events[0], Finished)
+    assert events[0].status == "error"
+    assert inner.requests == []
+
+
+def test_hosted_stops_at_the_daily_token_limit_and_the_open_task_limit(home: Home) -> None:
+    app = create_app(
+        home,
+        {"native": FakeEngine("native")},
+        hosted=True,
+        allowed_hosts=["testserver"],
+        hosted_limits=HostedLimits(max_open_tasks=1, daily_tokens=1000),
+    )
+    with TestClient(app, base_url="https://testserver") as client:
+        body = {"invite": auth.create_invite(home), "name": "asha", "password": "asha-password"}
+        client.post("/api/signup", json=body, headers=CHANGE)
+        chat = client.post("/api/chats", json={"engine": "native"}, headers=CHANGE).json()["id"]
+        say = f"/api/chats/{chat}/messages"
+        assert client.post(say, json={"text": "one"}, headers=CHANGE).status_code == 202
+        wait_for(lambda: not client.get(f"/api/chats/{chat}").json()["busy"])
+        over = client.post(say, json={"text": "two"}, headers=CHANGE)
+        assert over.status_code == 429
+        assert "token limit" in over.json()["detail"]
+        assert client.post("/api/tasks", json={"goal": "a"}, headers=CHANGE).status_code == 200
+        second = client.post("/api/tasks", json={"goal": "b"}, headers=CHANGE)
+        assert second.status_code == 429
+
+
+def test_hosted_people_see_skills_but_cannot_change_them(
+    person: People, home: Home, tmp_path: Path
+) -> None:
+    from theworker_harness.skills import registry
+
+    folder = tmp_path / "tidy-notes"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(
+        "---\nname: tidy-notes\ndescription: Keeps notes short.\n---\n\nBe brief.\n", "utf-8"
+    )
+    digest = registry.add(home, folder, origin=str(folder))
+    before = registry.show(home, digest)
+    asha = person("asha")
+    listed = asha.get("/api/skills").json()
+    assert listed["can_change"] is False
+    assert [s["name"] for s in listed["skills"]] == ["tidy-notes"]
+    assert str(tmp_path) not in json.dumps(listed)
+    for action in ("approve", "suspend", "rollback"):
+        answer = asha.post(f"/api/skills/{digest}/{action}", json={}, headers=CHANGE)
+        assert answer.status_code == 403
+        assert "operator" in answer.json()["detail"]
+    after = registry.show(home, digest)
+    assert (after.status, after.approved) == (before.status, False)
