@@ -9,7 +9,7 @@ import re
 import threading
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import aclosing
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from importlib.metadata import version
 from typing import Any, Literal, cast, get_args
 
@@ -19,8 +19,10 @@ from ..context.findings import Findings, render
 from ..context.ledger import Session, session_path
 from ..context.look import describe, look_tools, outcome, text_arg
 from ..context.messages import Message, ToolCall, ToolResult
+from ..context.rewind import make_room
 from ..context.scout import Spent, metered
 from ..context.tools import context_tools, report_spec
+from ..context.workspace import read_text
 from ..engines.redact import redacted
 from ..home import Home
 from ..store.db import new_id
@@ -38,12 +40,12 @@ from ..types import (
     ToolSpec,
     ToolStarted,
 )
-from .config import load_cut_over, load_model, load_scout
+from .config import load_cut_over, load_limit, load_model, load_scout
 from .files import file_tools
 from .http import ModelError
 from .models import ChatModel, Reply
 
-Search = Literal["find", "cut", "both", "after", "keep"]
+Search = Literal["auto", "find", "cut", "keep"]
 
 RESULT_CHARS = 18_000  # a longer result is stored, and only its two ends are sent
 _ENDS = (4_000, 2_000)
@@ -83,6 +85,8 @@ class _Run:
     tools: dict[str, ToolSpec]
     deadline: float
     cut_over: int
+    limit: int
+    window: int | None
     spent: Spent = field(default_factory=Spent)
     # Reports accepted since the mark. They go back into the conversation at the cut.
     pending: dict[str, str] = field(default_factory=dict)
@@ -99,14 +103,14 @@ class NativeEngine:
 
     `search` decides how the model learns from files:
 
+    - "auto", the default: as "keep" until the conversation reaches its limit (`load_limit`).
+      Then code takes the bulk of old searches and reads out of it, and leaves the lines that were
+      used. The model is not asked, and a long run of one message is covered too. In the benchmark
+      it did better than blanking old results or summarising, and worse than having the room to
+      keep everything (bench/README.md).
     - "find": a scout searches in a conversation of its own.
     - "cut": the model searches and reports, then its search is cut from the conversation.
-    - "both": it has the tools of both.
-    - "after": as "keep" until a message of the person is answered. Then the text of a large
-      search for it is removed, without asking the model. A long run of one single message has no
-      such moment, so nothing is ever removed from it.
-    - "keep": nothing is removed. This is the default: in the benchmark "cut" and "after" sent far
-      fewer tokens in long sessions, but both gave more wrong answers (bench/README.md).
+    - "keep": nothing is removed. A conversation that outgrows the model's window fails.
 
     `commands` allows run_command in runs that may write, and marks the engine as local.
     `files=False` leaves out every tool that touches the workspace directly. `tools` replaces
@@ -122,13 +126,13 @@ class NativeEngine:
         tools: Sequence[ToolSpec] | None = None,
         *,
         extra_tools: Sequence[ToolSpec] = (),
-        search: Search = "keep",  # by the rule of bench/PROTOCOL-3.md
+        search: Search = "auto",  # by the rule of bench/PROTOCOL-4.md
         commands: bool = False,
         files: bool = True,
         max_tokens: int | None = None,
     ) -> None:
         if search not in get_args(Search):
-            raise ValueError(f"search must be find, cut, both, after or keep, not {search!r}")
+            raise ValueError(f"search must be auto, find, cut or keep, not {search!r}")
         for setting, value in (("commands", commands), ("files", files)):
             # A config that says "false", in quotes, must not switch commands on.
             if not isinstance(value, bool):
@@ -175,7 +179,7 @@ class NativeEngine:
                     f"This task has a money limit, but {model.name} has no price in the config."
                     " Add its price, or remove the limit."
                 )
-            cut_over = load_cut_over(self._home)
+            limits = load_cut_over(self._home), load_limit(self._home, model)
             session_id = request.session_id or new_id("s")
             session = self._open(session_id, resume=request.session_id is not None)
         except ModelError as error:
@@ -185,7 +189,7 @@ class NativeEngine:
         finished = False
         try:
             yield Started(session_id, model.name)
-            loop = self._loop(request, model, session, cut_over, stop)
+            loop = self._loop(request, model, session, limits, stop)
             async with aclosing(redacted(loop, clean.redactor())) as events:
                 async for event in events:
                     finished = isinstance(event, Finished)
@@ -218,7 +222,7 @@ class NativeEngine:
         request: RunRequest,
         model: ChatModel,
         session: Session,
-        cut_over: int,
+        limits: tuple[int, int],
         stop: threading.Event,
     ) -> AsyncGenerator[EngineEvent, None]:
         ctx = self._context(request)
@@ -231,7 +235,8 @@ class NativeEngine:
             session,
             {tool.name: tool for tool in tools},
             asyncio.get_running_loop().time() + request.timeout_s,
-            cut_over,
+            *limits,
+            getattr(model, "window", None),
         )
         system = clean.text(self._system(run))
         setup = {"model": model.name, "system": system, "tools": _digest(tools), "owner": ctx.owner}
@@ -250,6 +255,10 @@ class NativeEngine:
                 if problem := self._over_limit(run):
                     yield self._finished(run, "error", answer, problem)
                     return
+                if self._search == "auto" and (
+                    note := await asyncio.to_thread(self._make_room, run)
+                ):
+                    yield note
                 reply: Reply | None = None
                 async with aclosing(model.stream(system, session.view, tools)) as stream:
                     while True:
@@ -264,6 +273,8 @@ class NativeEngine:
                 if reply is None:
                     raise ModelError("The model gave no answer. Run it again.")
                 run.spent.add(reply.usage, reply.cost_microusd)
+                if self._search == "auto" and reply.measured:
+                    session.measured(reply.usage.input_tokens)
                 if not reply.measured:
                     yield Note("usage_estimated", {"model": model.name})
                 message = reply.message
@@ -282,10 +293,6 @@ class NativeEngine:
                     continue
                 stumbles = 0
                 if not message.calls:
-                    if self._search == "after" and (cut := self._shorten(run)):
-                        yield cut
-                        # Its signed thinking was made with the text that is now gone.
-                        message = replace(message, original=None)
                     session.add(message)
                     yield self._finished(run, "ok", message.text.strip())
                     return
@@ -334,14 +341,14 @@ class NativeEngine:
         if given is None:
             given = context_tools(self._home, load_scout(self._home) or model)
         tools = {tool.name: tool for tool in given}
-        if self._search in ("cut", "after", "keep"):
+        if self._search != "find":
             tools.pop("find", None)
         if self._files:
             for tool in file_tools(request.access, commands=self._commands, stop=stop):
                 tools.setdefault(tool.name, tool)
             if self._search == "find" and "find" in tools:
                 tools.pop("search_text")
-            if self._search in ("cut", "both"):
+            if self._search == "cut":
                 tools["report"] = report_spec()
                 if "recall" not in tools:
                     recall = next(t for t in context_tools(self._home) if t.name == "recall")
@@ -428,26 +435,22 @@ class NativeEngine:
             results[-1] = ToolResult(last.call_id, text, last.ok)
         session.add(Message("tools", results=tuple(results)), cuttable=cuttable)
 
-    def _shorten(self, run: _Run) -> Note | None:
-        """The question is answered: leave one line for each look in place of its text.
+    def _make_room(self, run: _Run) -> Note | None:
+        """At the limit, also inside a long turn: old bulk goes, the lines used stay."""
+        ctx = run.ctx
 
-        It says what was done and where the text is, and nothing about the answer. That the looks
-        were enough, or that the lines prove it, is not known here.
-        """
-        session, ctx = run.session, run.ctx
-        if session.span_tokens() < run.cut_over:
-            return None
-        removed = "Its text was removed from this conversation after the question was answered."
-        left = []
-        for call, result in session.span():
-            if len(result.text) > _BRIEF_CHARS:  # a shorter one costs no more than its line
-                blob = self._blobs.put(ctx.owner, ctx.scope, call.name, call.input, result.text)
-                where = f" or recall with id {short(blob)}" if "recall" in run.tools else ""
-                line = outcome(call.name, call.input, result.text, result.ok)
-                text = f"({line}. {removed} If it is needed: the files{where}.)"
-                result = replace(result, text=text)
-            left.append(result)
-        cut = session.shorten(left)
+        def store(call: ToolCall, text: str) -> str | None:
+            if "recall" not in run.tools:
+                return None
+            return short(self._blobs.put(ctx.owner, ctx.scope, call.name, call.input, text))
+
+        def now(path: str) -> Sequence[str] | None:
+            try:
+                return read_text(ctx.workspace, path).lines
+            except (ToolError, OSError):
+                return None
+
+        cut = make_room(run.session, run.limit, store, now, run.window)
         if cut is None:
             return None
         return Note(
@@ -460,8 +463,6 @@ class NativeEngine:
         return tool is None or tool.effect == "read"
 
     def _may_cut(self, run: _Run, call: ToolCall) -> bool:
-        if self._search == "after":  # it leaves no findings behind that would have to stay
-            return self._is_read(run, call)
         return call.name == "report" or (self._is_read(run, call) and call.name not in _KEPT)
 
     async def _call(self, run: _Run, call: ToolCall) -> ToolResult:

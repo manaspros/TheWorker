@@ -50,7 +50,7 @@ RS_PER_MILLION = {"fresh": 10.0, "cached": 0.25, "output": 25.0}  # docs/researc
 SECONDS_BETWEEN_CALLS = 1.05  # 60 a minute
 
 ARMS: dict[str, Search] = {"keep": "keep", "clear": "keep", "find": "find", "cut": "cut"}
-MODES: dict[str, Search] = {**ARMS, "after": "after"}  # with the arm of round 3
+SHOWN = (*ARMS, "after")  # with the arm of round 3, which the engine no longer has
 KEEP_RESULTS = 3  # for the `clear` arm
 MAX_TURNS = 14
 OFFERED: dict[str, Sequence[str]] = {"find": ("find", "recall"), "cut": ("recall",)}
@@ -252,7 +252,7 @@ async def play(
         first_failure = len(meter.failures)
         model: ChatModel = ClearOld(meter) if arm == "clear" else meter
         tools = [t for t in context_tools(home, meter) if t.name in offered.get(arm, ())]
-        engine = NativeEngine(home, model, tools, search=MODES[arm])
+        engine = NativeEngine(home, model, tools, search=ARMS[arm])
         request = RunRequest(
             f"{label}/{number}",
             stage.question,
@@ -425,7 +425,7 @@ def _keep_ledgers(home: Home, name: Path) -> None:
 
 def table(rows: Sequence[Row]) -> str:
     """Raw counts for each task and arm, then the totals."""
-    arms = [arm for arm in MODES if any(r.arm == arm for r in rows)]
+    arms = [arm for arm in SHOWN if any(r.arm == arm for r in rows)]
     names = list(dict.fromkeys(r.task for r in sorted(rows, key=lambda r: r.task)))
     lines = [
         "| Task | Arm | Correct | Calls | Input tokens | of which cached | Output | Largest call"

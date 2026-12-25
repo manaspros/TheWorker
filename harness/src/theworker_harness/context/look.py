@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ..types import ToolContext, ToolError, ToolSpec
-from .search import grep, matches_glob
+from .search import close, grep, matches_glob
 from .workspace import list_paths, read_text
 
 MAX_CHARS = 16_000
@@ -18,10 +18,13 @@ def look_tools() -> list[ToolSpec]:
     return [
         ToolSpec(
             "search_text",
-            "Search file contents with a regular expression. Returns path, line number and line.",
+            "Search file contents with a regular expression. Returns path, line number and line."
+            " A pattern without capital letters matches any case.",
             schema(
                 ["pattern"],
                 pattern={"type": "string", "description": "Python regular expression"},
+                # Without `path`, models put the folder they had in mind into the pattern.
+                path={"type": "string", "description": "Only in this file or folder"},
                 glob={"type": "string", "description": "Only these files, for example *.py"},
                 ignore_case={"type": "boolean"},
             ),
@@ -53,8 +56,7 @@ def look_tools() -> list[ToolSpec]:
 def describe(name: str, args: Mapping[str, Any]) -> str:
     """One look, in words, for the record of what was searched."""
     if name == "search_text":
-        where = f" in {args['glob']}" if args.get("glob") else ""
-        return f"text {args.get('pattern', '')!r}{where}"
+        return f"text {args.get('pattern', '')!r}{_where(args)}"
     if name == "read_file":
         return f"file {args.get('path', '')}"
     return f"file names {args.get('glob') or '*'}"
@@ -63,7 +65,7 @@ def describe(name: str, args: Mapping[str, Any]) -> str:
 def outcome(name: str, args: Mapping[str, Any], text: str, ok: bool) -> str:
     """One finished look in a line: the tool, what it looked at, and how much came back."""
     if name == "search_text":
-        what = f" {args.get('pattern', '')!r}" + (f" in {args['glob']}" if args.get("glob") else "")
+        what = f" {args.get('pattern', '')!r}{_where(args)}"
         cut_short = re.search(r"^\(\d+ of (\d+) matching lines\.", text, re.M)
         count = int(cut_short[1]) if cut_short else len(re.findall(r"^\d+\t", text, re.M))
         got = _count(count, "match", "matches")
@@ -81,6 +83,10 @@ def outcome(name: str, args: Mapping[str, Any], text: str, ok: bool) -> str:
     else:
         what, got = "", "done"
     return f"{name}{what}: {got if ok else 'it failed'}"
+
+
+def _where(args: Mapping[str, Any]) -> str:
+    return "".join(f" in {args[name]}" for name in ("path", "glob") if args.get(name))
 
 
 def _count(number: int, one: str, many: str) -> str:
@@ -116,11 +122,14 @@ def schema(required: list[str], **properties: Any) -> dict[str, Any]:
 
 def _search(ctx: ToolContext, args: Mapping[str, Any]) -> str:
     pattern = text_arg(args, "pattern")
-    hits, count = grep(
-        ctx.workspace, pattern, args.get("glob") or None, ignore_case=bool(args.get("ignore_case"))
-    )
+    glob, path = (text_arg(args, name) if args.get(name) else None for name in ("glob", "path"))
+    exact = args.get("ignore_case")
+    ignore_case = None if exact is None else bool(exact)
+    hits, count = grep(ctx.workspace, pattern, glob, path=path, ignore_case=ignore_case)
     if not hits:
-        return "No line matches."
+        near = close(ctx.workspace, pattern, glob, path=path)
+        lines = [f"{hit.path}:{hit.line}: {hit.text}" for hit in near]
+        return "\n".join(["No line matches." + (" These came close:" if near else ""), *lines])
     out: list[str] = []
     size = shown = 0
     last = ""

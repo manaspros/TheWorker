@@ -1,38 +1,24 @@
 """Round 3, the last: `keep` against `after`. The plan and the rule are in PROTOCOL-3.md.
 
-uv run python -m bench.round3           offline, scripted, free
-uv run python -m bench.round3 --live    Sarvam 105B, under round 3's own spending cap
-uv run python -m bench.round3 --pilot   one dependent session on a seed that is not counted
 uv run python -m bench.round3 --report  tables and the default, from the recorded rows
+
+The engine no longer has `after`. To play the round again, take the code of commit 9bf5cb0.
 """
 
 from __future__ import annotations
 
 import argparse
-import asyncio
-import json
-import tempfile
-from collections.abc import Callable, Sequence
-from dataclasses import asdict
+from collections.abc import Sequence
 from pathlib import Path
 
-from theworker_harness.native.models import ChatModel
-
 from .compare import differences, interval, load
-from .round2 import LONG, SHORT, Verdict, effects
-from .run import HERE, Maker, Purse, Row, bench, key_from_dotenv, sarvam, scripted, table
+from .round2 import LONG, Verdict, effects
+from .run import HERE, Row, table
 
-CAP_RS = 21.0  # before tax; Rs 24.78 with 18% GST, under the Rs 25 limit
-SPEND_FILE = HERE / "spend-3.jsonl"
 ROWS = HERE / "results" / "round-3.jsonl"
 LEDGERS = HERE / "results" / "round-3-ledgers"
 ARMS = ("keep", "after")
 DEPENDENT = "long-dependent"
-SEEDS = tuple(range(201, 209))
-SHORT_SEEDS = SEEDS[:6]
-PILOT_SEED = 200
-# Both arms get what the product offers with either setting, so their prompts are the same.
-OFFERED = dict.fromkeys(ARMS, ("recall", "note"))
 
 FEWER_RIGHT = 0.03  # of the questions of a group
 LEAST_SESSIONS = 6  # of each long kind, finished in both arms
@@ -145,73 +131,11 @@ def _cost(row: Row, price: tuple[float, float, float]) -> float:
     ) / 1_000_000
 
 
-async def play_all(
-    make: Maker,
-    purse: Purse | None,
-    ledgers: Path,
-    on_rows: Callable[[list[Row]], None],
-    seeds: Sequence[int] = SEEDS,
-    only: Sequence[str] | None = None,
-) -> tuple[list[Row], str | None]:
-    """Seed after seed, so that a stop by the cap leaves whole seeds behind."""
-    rows: list[Row] = []
-    for seed in seeds:
-        done, stopped = await bench(
-            [seed],
-            make,
-            purse,
-            together=3 if purse else 1,
-            arms=ARMS,
-            only=only or [LONG, DEPENDENT, *(SHORT if seed in SHORT_SEEDS else ())],
-            plain=True,
-            dependent=True,
-            offered=OFFERED,
-            ledgers=ledgers,
-            on_rows=on_rows,
-        )
-        if stopped:
-            return rows, stopped
-        rows += done
-    return rows, None
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("--live", "--pilot", "--report"):
-        parser.add_argument(name, action="store_true")
-    args = parser.parse_args()
-    if args.report:
-        print(report(load(ROWS), LEDGERS))
-        return
-    with tempfile.TemporaryDirectory() as folder:
-        if not args.live and not args.pilot:
-            rows, _ = asyncio.run(play_all(scripted, None, Path(folder), lambda _: None, SEEDS[:1]))
-            print(report(rows, Path(folder)))
-            return
-        if args.live and ROWS.exists():
-            parser.error(f"{ROWS} exists. A live run is not repeated over its own results.")
-        key_from_dotenv()
-        purse, model = Purse(SPEND_FILE, CAP_RS), sarvam(1_500)
-
-        def make(_arm: str, _stage: object) -> ChatModel:
-            return model
-
-        def keep(rows: list[Row]) -> None:
-            with ROWS.open("a", encoding="utf-8", newline="\n") as file:
-                for row in rows:
-                    file.write(json.dumps(asdict(row), ensure_ascii=False) + "\n")
-
-        if args.pilot:
-            rows, stopped = asyncio.run(
-                play_all(make, purse, Path(folder), lambda _: None, [PILOT_SEED], [DEPENDENT])
-            )
-            print(report(rows, Path(folder)))
-        else:
-            rows, stopped = asyncio.run(play_all(make, purse, LEDGERS, keep))
-            print(report(rows, LEDGERS))
-    if stopped:
-        print(f"\nStopped by the spending cap in {stopped}. That seed is left out.")
-    print(f"\nSpent on every live call of round 3: Rs {purse.spent:.3f} of Rs {CAP_RS} before tax")
+    parser.add_argument("--report", action="store_true", required=True)
+    parser.parse_args()
+    print(report(load(ROWS), LEDGERS))
 
 
 if __name__ == "__main__":

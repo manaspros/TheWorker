@@ -1,7 +1,7 @@
 """The conversation. The ledger keeps everything; the view is what the model is sent.
 
-The view only grows, or loses its tail. Nothing before a cut is ever touched, so a provider's
-cache and signed thinking for that part stay valid.
+The view grows, loses its tail, or has old results replaced in place. Nothing before the first
+change is ever touched, so a provider's cache and signed thinking for that part stay valid.
 """
 
 from __future__ import annotations
@@ -17,6 +17,10 @@ from typing import IO, Any
 
 from . import clean
 from .messages import Message, ToolCall, ToolResult, from_json, message_tokens, to_json
+
+# How many real tokens there are to one of our estimated ones, until a provider has counted. On
+# source code it was 1.46 (benchmark round 3).
+_RATIO = 1.5
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,7 @@ class Session:
     def __init__(self, path: Path | None = None) -> None:
         self.view: list[Message] = []
         self.setup: Mapping[str, Any] = {}
+        self.ratio = _RATIO
         self._mark: int | None = None
         self._ledger: list[dict[str, Any]] = []
         self._removed: dict[str, ToolResult] = {}
@@ -69,6 +74,27 @@ class Session:
         """
         message = clean.message(message)
         self._write({"type": "message", "message": to_json(message), "cuttable": cuttable})
+
+    def measured(self, input_tokens: int) -> None:
+        """What the provider counted for the view as it is now, with the system prompt and tools."""
+        self._write({"type": "measured", "input_tokens": input_tokens})
+
+    def size(self) -> float:
+        """About how many tokens the view is for the provider."""
+        return self.ratio * sum(map(message_tokens, self.view))
+
+    def rewrite(self, texts: Mapping[tuple[int, int], str]) -> Cut | None:
+        """Give results a new text, each named by its message and its place in that message.
+
+        Every call keeps its result. Thinking that was signed over an old text is left out, as
+        its provider asks for when history changes; the ledger still has it.
+        """
+        before = sum(map(message_tokens, self.view))
+        if not texts:
+            return None
+        changes = [[i, j, clean.text(text)] for (i, j), text in sorted(texts.items())]
+        self._write({"type": "rewrite", "results": changes})
+        return Cut(len(changes), before - sum(map(message_tokens, self.view)), ())
 
     def open_calls(self) -> tuple[ToolCall, ...]:
         """Calls of the last message that have no result yet."""
@@ -104,38 +130,16 @@ class Session:
             return None
         calls = tuple(ToolCall(f"call_{i}", tool, {"id": i}) for i in findings)
         results = tuple(ToolResult(f"call_{i}", text) for i, text in findings.items())
-        return self._put_instead(calls, results, tuple(findings))
-
-    def shorten(self, results: Sequence[ToolResult]) -> Cut | None:
-        """Replace the open run of searches by the same calls with `results`, one for each call of
-        `span()` in order. For the end of a turn: what was done stays visible, its text goes.
-        """
-        # New IDs: some servers use the same ones in every message, and here they share one.
-        at = len(self._ledger)
-        done = [
-            (replace(call, id=f"call_{at}_{n}"), replace(result, call_id=f"call_{at}_{n}"))
-            for n, ((call, _), result) in enumerate(zip(self.span(), results, strict=True))
-        ]
-        if not done:
-            return None
-        return self._put_instead(tuple(c for c, _ in done), tuple(r for _, r in done), ())
-
-    def _put_instead(
-        self,
-        calls: tuple[ToolCall, ...],
-        results: tuple[ToolResult, ...],
-        findings: tuple[str, ...],
-    ) -> Cut | None:
         pair = (Message("agent", calls=calls), Message("tools", results=results))
         saved = self.span_tokens() - sum(map(message_tokens, pair))
         if saved <= 0:
             return None
-        mark = len(self.view) if self._mark is None else self._mark
+        mark = self._mark
         removed = len(self.view) - mark
         self._write({"type": "cut", "to": mark, "findings": list(findings)})
         for message in pair:
             self.add(message)
-        return Cut(removed, saved, findings)
+        return Cut(removed, saved, tuple(findings))
 
     def close(self) -> None:
         if self._file is not None:
@@ -162,6 +166,20 @@ class Session:
                 elif self._mark is None:
                     self._mark = len(self.view)
                 self.view.append(from_json(entry["message"]))
+            case "measured":
+                estimate = sum(map(message_tokens, self.view))
+                # In a short view the system prompt and tools are most of what was counted.
+                self.ratio = min(max(entry["input_tokens"] / max(estimate, 1), 0.75), 2.0)
+            case "rewrite":
+                for i, j, text in entry["results"]:
+                    results = list(self.view[i].results)
+                    results[j] = replace(results[j], text=text)
+                    self.view[i] = replace(self.view[i], results=tuple(results))
+                first = min(i for i, _, _ in entry["results"])
+                self.view[first:] = [
+                    replace(m, original=None) if m.original and m.original.bound else m
+                    for m in self.view[first:]
+                ]
             case "cut":
                 gone = _pairs(self.view[entry["to"] :])
                 self._removed |= {_same(call): result for call, result in gone}

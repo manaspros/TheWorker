@@ -32,6 +32,7 @@ class Original:
 
     provider: str
     content: Any
+    bound: bool = True  # valid only behind the exact messages it was made with
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,7 @@ def to_json(message: Message) -> dict[str, Any]:
         out["original"] = {
             "provider": message.original.provider,
             "content": message.original.content,
+            "bound": message.original.bound,
         }
     return out
 

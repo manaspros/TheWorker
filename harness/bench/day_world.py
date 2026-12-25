@@ -14,6 +14,8 @@ from pathlib import Path
 from random import Random
 from typing import Any, Literal
 
+from theworker_harness.types import ChecksLook, FilesLook, Look
+
 HOUR = 3600.0
 DAY = 24 * HOUR
 DOWN = (11 * HOUR, 14 * HOUR)  # the provider cannot be reached
@@ -53,6 +55,7 @@ class Job:
     play: Plays
     rule: str | None = None
     at: float = 0.0
+    look: Look | None = None  # what code looks at, at each time of the rule
 
 
 @dataclass
@@ -337,6 +340,7 @@ def jobs() -> list[Job]:
             "open: 0",
             _mailbox,
             rule="FREQ=MINUTELY;INTERVAL=30",
+            look=ChecksLook(),
         ),
         Job(
             "price page",
@@ -346,6 +350,7 @@ def jobs() -> list[Job]:
             None,
             _price_page,
             rule="FREQ=HOURLY;BYMINUTE=10",
+            look=FilesLook(patterns=["page.md"], lines=r"KB-\d+ \|"),
         ),
         Job(
             "service status",
@@ -354,7 +359,8 @@ def jobs() -> list[Job]:
             "alerts.md",
             None,
             _service_status,
-            rule="FREQ=HOURLY;BYMINUTE=15,45",
+            rule="FREQ=MINUTELY",
+            look=FilesLook(patterns=["status.md"]),
         ),
         Job(
             "daily report",

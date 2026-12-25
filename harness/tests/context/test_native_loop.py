@@ -146,12 +146,11 @@ async def test_HX04_a_cut_stops_at_an_approval_and_at_an_earlier_finding(
 ) -> None:
     filler(repo)
     ask = ToolSpec("ask_approval", "", {"type": "object"}, "control", lambda _c, _a: "approved")
-    scout = Scripted([report()])
-    find = ToolCall("f", "find", {"question": ASK})
-    for barrier in (ToolCall("p", "ask_approval", {}), find):
+    earlier = ToolCall("f", "recall", {"id": "f_" + "0" * 20})
+    for barrier in (ToolCall("p", "ask_approval", {}), earlier):
         model = Scripted([GREP, barrier, replace(GREP, id="r3"), report(), "done"])
-        tools = [*context_tools(home, scout), ask]
-        await play(NativeEngine(home, model, tools, search="both"), request(repo))
+        tools = [*context_tools(home), ask]
+        await play(NativeEngine(home, model, tools, search="cut"), request(repo))
         names = [c.name for m in model.requests[-1] for c in m.calls]
         assert names == ["search_text", barrier.name, "recall"]
 
@@ -228,7 +227,7 @@ async def test_HX05_a_run_that_died_in_the_middle_can_go_on(home: Home, repo: Pa
         json.loads(line)
 
 
-@pytest.mark.parametrize("search", ["find", "cut", "both", "after", "keep"])
+@pytest.mark.parametrize("search", ["auto", "find", "cut", "keep"])
 async def test_every_kind_of_search_offers_what_it_describes(
     home: Home, repo: Path, search: Search
 ) -> None:
@@ -241,8 +240,8 @@ async def test_every_kind_of_search_offers_what_it_describes(
         return "ok"
 
     await play(NativeEngine(home, Scripted([look]), search=search), request(repo))
-    assert ("find" in seen[0]) == (search in ("find", "both"))
-    assert ("report" in seen[0]) == (search in ("cut", "both"))
+    assert ("find" in seen[0]) == (search == "find")
+    assert ("report" in seen[0]) == (search == "cut")
     assert ("search_text" in seen[0]) == (search != "find")
     assert "run_command" not in seen[0]
 
@@ -293,7 +292,7 @@ def test_an_extra_tool_may_not_take_a_name_in_use(home: Home, name: str) -> None
 
 
 @pytest.mark.parametrize("access", ["read_only", "workspace_write", "full"])
-@pytest.mark.parametrize("search", ["find", "cut", "both", "after", "keep"])
+@pytest.mark.parametrize("search", ["auto", "find", "cut", "keep"])
 async def test_no_access_brings_back_commands(
     home: Home, repo: Path, access: Access, search: Search
 ) -> None:

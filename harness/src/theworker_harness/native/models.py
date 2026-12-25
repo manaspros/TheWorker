@@ -80,7 +80,9 @@ class OpenAICompatible:
         max_tokens: int = 4096,
         extra: Mapping[str, Any] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        window: int | None = None,
     ) -> None:
+        self.window = window
         self.name = model
         self.price = price
         self.key = Key(key_env) if key_env else None
@@ -181,7 +183,9 @@ class OpenAICompatible:
         original: dict[str, Any] = {"role": "assistant", "content": text or None}
         if raw_calls:
             original["tool_calls"] = raw_calls
-        message = Message("agent", text, calls, original=Original(self._provider, original))
+        message = Message(
+            "agent", text, calls, original=Original(self._provider, original, bound=False)
+        )
         stop: Stop = "tools" if calls else "end"
         if finish == "length":
             stop = "length"
@@ -269,7 +273,9 @@ class Anthropic:
         max_tokens: int = 32_000,
         extra: Mapping[str, Any] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        window: int | None = None,
     ) -> None:
+        self.window = window
         self.name = model
         self.price = price
         self.key = Key(key_env)

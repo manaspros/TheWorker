@@ -16,13 +16,15 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from ..types import ToolError
-from .workspace import TextFile, list_paths, read_listed
+from .workspace import TextFile, list_paths, locate, read_listed
 
 PATTERN_SECONDS = 20
 _PATTERN_CHARS = 4_000
 # No repeats, groups or sets: every part matches one character at most, so the time is bounded.
 _SIMPLE = re.compile(r"(?:[^\\*+?{}\[\]()]|\\[^\w]|\\[bBdDsSwW])*")
 _LINE_CHARS = 300
+_CLOSE = 5
+_CLOSE_CHARS = 4  # a shorter word is close to too much
 _PASSAGE_LINES = 3
 _KEPT_WORKSPACES = 4
 
@@ -35,7 +37,7 @@ their then there these this those to use used uses was what when where which who
 file files value set find name called
 का की के को में से है हैं और या क्या कौन कितना कितने कितनी पर यह वह
 """
-_COMMON = frozenset(_COMMON_WORDS.split())
+COMMON = frozenset(_COMMON_WORDS.split())
 
 
 @dataclass(frozen=True)
@@ -57,13 +59,20 @@ def grep(
     pattern: str,
     glob: str | None = None,
     *,
-    ignore_case: bool = False,
+    path: str | None = None,
+    ignore_case: bool | None = None,
     limit: int = 100,
 ) -> tuple[list[Hit], int]:
-    """Matching lines, at most `limit`, and how many there are in all."""
+    """Matching lines, at most `limit`, and how many there are in all.
+
+    `path` is one file or folder. Unless `ignore_case` says otherwise, a pattern without a capital
+    letter matches any case.
+    """
     if len(pattern) > _PATTERN_CHARS:
         raise ToolError(f"The pattern is too long. Use at most {_PATTERN_CHARS:,} characters.")
-    files = list(_files(workspace, glob))
+    if ignore_case is None:
+        ignore_case = not re.search(r"[^\W\d_a-z]", _LETTERS_OF_SYNTAX.sub("", pattern))
+    files = list(_files(workspace, glob, path))
     # Compiling or matching a pattern can take longer than anyone will wait, and Python cannot
     # interrupt either. In its own process it can be stopped.
     simple = _SIMPLE.fullmatch(pattern)
@@ -73,6 +82,43 @@ def grep(
         for f, line, at in places[:limit]
     ]
     return hits, len(places)
+
+
+def close(
+    workspace: Path, pattern: str, glob: str | None = None, *, path: str | None = None
+) -> list[Hit]:
+    """Lines that match but for capitals, `_`, `-` and spaces. For a pattern that found nothing."""
+    wanted = []
+    for option in _LETTERS_OF_SYNTAX.sub(" ", pattern).split("|"):
+        # The `_` in `max_tries` joins one word, and so may the space in `max tries`.
+        words = re.findall(r"\w+", _joined(option))
+        if sum(map(len, words)) >= _CLOSE_CHARS and not re.search(r"[\[{]", option):
+            wanted.append(words)
+    hits: list[Hit] = []
+    for file in _files(workspace, glob, path) if wanted else ():
+        for number, line in enumerate(file.lines, 1):
+            if any(_in_order(words, _joined(line)) for words in wanted):
+                hits.append(Hit(file.path, number, _around(line.strip(), 0)))
+                if len(hits) == _CLOSE:
+                    return hits
+    return hits
+
+
+# `\S`, `\B` and `(?P<name>` hold letters that are not text to look for.
+_LETTERS_OF_SYNTAX = re.compile(r"\\.|\(\?P")
+
+
+def _joined(text: str) -> str:
+    return re.sub(r"[_\- ]", "", text.casefold())
+
+
+def _in_order(words: list[str], line: str) -> bool:
+    at = 0
+    for word in words:
+        at = line.find(word, at) + len(word)
+        if at < len(word):
+            return False
+    return True
 
 
 def _match(files: list[TextFile], pattern: str, ignore_case: bool) -> list[tuple[int, int, int]]:
@@ -126,8 +172,13 @@ def _match_alone(
     return [(f, line, at) for f, line, at in found]
 
 
-def _files(workspace: Path, glob: str | None) -> Iterator[TextFile]:
+def _files(workspace: Path, glob: str | None, path: str | None) -> Iterator[TextFile]:
+    root = "." if path is None else locate(workspace, path)[1]
+    if path is not None and not (workspace / root).exists():
+        raise ToolError(f"There is no file or folder {path!r}.")
     for relative, _ in list_paths(workspace):
+        if root not in (".", relative) and not relative.startswith(f"{root}/"):
+            continue
         if glob is None or matches_glob(relative, glob):
             file = read_listed(workspace, relative)
             if file is not None:
@@ -135,8 +186,10 @@ def _files(workspace: Path, glob: str | None) -> Iterator[TextFile]:
 
 
 def matches_glob(relative: str, glob: str) -> bool:
-    """`*.py` matches in any folder; `src/**` and `src/*` match everything below `src`."""
+    """`*.py` matches in any folder; `src`, `src/**` and `src/*` match everything below `src`."""
     glob = glob.replace("\\", "/").removeprefix("./")
+    if relative.startswith(f"{glob.rstrip('/')}/"):
+        return True
     if "/" not in glob:
         return fnmatch(relative.rsplit("/", 1)[-1], glob)
     return fnmatch(relative, glob) or fnmatch(relative, glob.replace("**/", ""))
@@ -242,7 +295,7 @@ def words(question: str) -> list[str]:
     """The words worth searching for. Marks stay with their letters."""
     text = unicodedata.normalize("NFC", question)
     runs = "".join(c if unicodedata.category(c)[0] in "LNM" or c == "_" else " " for c in text)
-    seen = dict.fromkeys(w for w in runs.split() if w.casefold() not in _COMMON)
+    seen = dict.fromkeys(w for w in runs.split() if w.casefold() not in COMMON)
     return list(seen)[:24]
 
 

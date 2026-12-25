@@ -22,7 +22,7 @@ import time
 from collections import Counter
 from collections.abc import AsyncIterator, Coroutine, Iterable, Mapping
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from statistics import median
@@ -31,7 +31,7 @@ from typing import Any
 import httpx
 
 from theworker_harness.context.messages import tokens
-from theworker_harness.core import chat, clock, tasks, tick
+from theworker_harness.core import chat, clock, tasks, tick, watches
 from theworker_harness.core.controls import EngineControls
 from theworker_harness.home import Home
 from theworker_harness.native.engine import NativeEngine
@@ -146,6 +146,18 @@ class Provider:
         await asyncio.sleep(ANSWER_S)
         return httpx.Response(200, content=_stream(content, size))
 
+    def explain(self, run: Run, event: EngineEvent) -> EngineEvent:
+        """Says why a run was refused. The built-in engine does not say it yet, only in words."""
+        if not isinstance(event, Finished) or event.status != "error" or event.stopped:
+            return event
+        last = next((r for r in reversed(self.requests) if r.run == run.number), None)
+        if last is None or not last.refused:
+            return event
+        if last.refused == "down":
+            return replace(event, stopped="down")
+        until = MIDNIGHT + timedelta(seconds=LIMITED[1])
+        return replace(event, stopped="limited", retry_at=until)
+
     def _next(self, run: Run, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         last = messages[-1]["content"]
         results = [b["content"] for b in last if b["type"] == "tool_result"]
@@ -242,7 +254,7 @@ class Native:
         runs.append(run)
         async with aclosing(self._engine(run).run(request)) as events:  # type: ignore[type-var]
             async for event in events:
-                yield event
+                yield self._provider.explain(run, event)
 
 
 class Day:
@@ -344,6 +356,8 @@ class Day:
             contract=Contract(checks=[check]),
             rule=job.rule,
         )
+        if job.look is not None:
+            watches.set_watch(self.home, self.home.owner, self.ids[job.name], job.look)
         if job.rule is None:
             self.person_events.append((f"task: {job.name}", self.now, job.name))
 

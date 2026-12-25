@@ -137,7 +137,7 @@ _VERBS = "load check merge sort filter pack send store count close".split()  # n
 _NOUNS = "order parcel label record batch ticket slot line entry page".split()  # noqa: SIM905
 
 
-def _write_service(folder: Path, s: _Service, rng: random.Random) -> None:
+def _write_service(folder: Path, s: _Service, rng: random.Random, functions: int = 26) -> None:
     folder.mkdir(parents=True)
     config = f'''"""Settings of the {s.name} service."""
 
@@ -162,13 +162,13 @@ PAGE_SIZE = {s.page}
 UPLOAD_ROWS = LIMITS["bulk"]
 '''
     (folder / "config.py").write_text(config, "utf-8")
-    (folder / "handlers.py").write_text(_handlers(s, rng), "utf-8")
+    (folder / "handlers.py").write_text(_handlers(s, rng, functions), "utf-8")
     (folder / "store.py").write_text(_code(f"Storage for {s.name}.", rng, 22), "utf-8")
     (folder / "test_handlers.py").write_text(_code(f"Tests for {s.name}.", rng, 14), "utf-8")
 
 
-def _handlers(s: _Service, rng: random.Random) -> str:
-    body = _code(f"The {s.name} service handles {s.job}.", rng, 26)
+def _handlers(s: _Service, rng: random.Random, functions: int) -> str:
+    body = _code(f"The {s.name} service handles {s.job}.", rng, functions)
     parts = body.split("\n\n\n")
     special = f'''def reject_{s.name}(entry, reason):
     """Refuse an entry whose signature does not match."""

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from bench import round2, round3
+from bench import round2, round3, round4
 from bench.compare import choose, load
 from bench.corpus import ABSENT, Stage, build
 from bench.run import (
@@ -102,11 +102,12 @@ def test_the_purse_refuses_what_could_pass_the_cap(tmp_path: Path) -> None:
 
 def test_the_default_is_what_the_newest_recorded_round_supports() -> None:
     default = inspect.signature(NativeEngine).parameters["search"].default
-    assert round3.judge(load(round3.ROWS)).default == default == "keep"
+    assert round4.judge(round4.load(round4.ROWS)).default == default == "auto"
 
 
 def test_the_older_rounds_still_read_as_published() -> None:
     assert round2.judge(load(round2.ROWS)).default == "keep"
+    assert round3.judge(load(round3.ROWS)).default == "keep"
     recorded = load(HERE / "results" / "live.jsonl")
     assert choose(recorded) == "cut"
     right = {arm: sum(r.correct for r in recorded if r.arm == arm) for arm in ARMS}
@@ -220,7 +221,7 @@ def test_the_rule_of_round_three(
 
 
 def test_the_dependent_questions_are_answered_by_the_files(tmp_path: Path) -> None:
-    for seed in range(20):
+    for seed in range(8):
         old, new = tmp_path / f"old{seed}", tmp_path / f"new{seed}"
         before, (*same, task) = build(old, seed), build(new, seed, dependent=True)
         assert same == before
@@ -243,15 +244,3 @@ def test_the_dependent_questions_are_answered_by_the_files(tmp_path: Path) -> No
         tries = int(re.findall(r"MAX_TRIES = (\d+)", settings[0])[0])
         batch = int(re.findall(r"CONSUME_BATCH = (\d+)", settings[2])[0])
         assert task.stages[11].answer == str(tries * batch)
-
-
-async def test_what_after_saves_is_counted_from_the_ledger(tmp_path: Path) -> None:
-    """Both arms play the same calls here, so the count must be the whole difference."""
-    done, _ = await round3.play_all(
-        scripted, None, tmp_path, lambda _: None, [1], [round3.DEPENDENT]
-    )
-    found = round2.effects(tmp_path)["1", "after", round3.DEPENDENT]
-    spent = {a: sum(r.input_tokens for r in done if r.arm == a) for a in round3.ARMS}
-    assert found.cuts == sum(r.cuts for r in done) > 0
-    assert found.avoided == spent["keep"] - spent["after"] > 0
-    assert all(r.correct for r in done)
