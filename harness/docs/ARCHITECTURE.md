@@ -28,7 +28,7 @@ Synchronous unless marked. `Db` comes from `store/db.py`.
 | `core/reward.py` | core | `record(conn, proof, ...)`, `counts(db, task_class, arm_kind)`, `choose(home, task_class, candidates) -> Choice` |
 | `core/orchestrate.py` | core | subtasks, git worktrees, merge after proof |
 | `core/chat.py` | core | `create_chat`, `async send(home, engines, owner, chat_id, text)` yields `EngineEvent`, stores messages and events; `to_task(...)` |
-| `context/` | context | `ledger.py` (`Session`: append-only ledger, view, marks, cut), `scout.py` (`async find(...) -> Finding`), `verify.py` (`check(evidence, workspace)`), `findings.py` (store, reuse, stale), `blobs.py`, `search.py` (ripgrep if present, else Python; FTS5), `tools.py` (`context_tools(home) -> list[ToolSpec]`) |
+| `context/` | context | `ledger.py` (`Session`: append-only ledger, view), `rewind.py` (makes room at the limit), `scout.py` (`async find(...) -> Finding`), `verify.py` (`check(evidence, workspace)`), `findings.py` (store, reuse, stale), `blobs.py`, `search.py` (ripgrep if present, else Python; FTS5), `tools.py` (`context_tools(home) -> list[ToolSpec]`) |
 | `native/` | context | `engine.py` (`NativeEngine`), `models.py` (`ChatModel` protocol, `OpenAICompatible`, `Anthropic`, `Scripted`), `files.py` (read, list, write, edit, run-command tools) |
 | `toolbox.py` | engines | `toolbox(home) -> list[ToolSpec]`: joins context, skill and control tools (`propose_next`, `ask_person`, `request_done`, `add_subtask`) |
 | `engines/` | engines | `registry.py` (`load(home) -> dict[str, Engine]`), `claude.py`, `codex.py`, `command.py`, `process.py` (process tree, Job Object on Windows, clean environment) |

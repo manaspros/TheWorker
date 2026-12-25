@@ -17,18 +17,14 @@ from theworker_harness.native import http
 from theworker_harness.native.engine import NativeEngine
 from theworker_harness.native.http import ModelError
 from theworker_harness.native.models import Anthropic, OpenAICompatible, Price, Reply
-from theworker_harness.types import Finished, Note, RunRequest, TextDelta
+from theworker_harness.types import Finished, Note, RunRequest, TextDelta, ToolSpec
 
 KEY = "sk-very-secret"
-EVIDENCE = [{"path": "src/net.py", "line": 5, "quote": "TIMEOUT_SECONDS = 41"}]
-CLAIM = {"question": "q", "status": "found", "answer": "41", "evidence": EVIDENCE}
 STEPS: list[tuple[str, dict[str, Any]] | str] = [
-    ("search_text", {"pattern": "zebra"}),
     ("read_file", {"path": "docs/long.md"}),
-    ("report", CLAIM),
-    ("write_file", {"path": "out.txt", "text": "41"}),
     ("read_file", {"path": "docs/long.md", "start": 2}),
-    ("report", {**CLAIM, "question": "q2"}),
+    ("write_file", {"path": "out.txt", "text": "41"}),
+    ("read_file", {"path": "docs/long.md", "start": 3}),
     "All done.",
 ]
 
@@ -174,14 +170,15 @@ class StrictOpenAI:
 
 
 async def run(home: Home, repo: Path, model: Any) -> tuple[Finished, int]:
-    engine = NativeEngine(home, model, search="cut")
+    home.config_file.write_text("[context]\nlimit_tokens = 4000\n", "utf-8")
+    engine = NativeEngine(home, model)
     events = [e async for e in engine.run(RunRequest("r", "Find it", repo, "workspace_write"))]
     last = events[-1]
     assert isinstance(last, Finished)
     return last, sum(isinstance(e, Note) and e.kind == "cut" for e in events)
 
 
-async def test_HX05_anthropic_accepts_the_conversation_after_each_cut(
+async def test_HX05_anthropic_accepts_the_conversation_after_each_rewind(
     home: Home, repo: Path
 ) -> None:
     server = StrictAnthropic()
@@ -190,18 +187,15 @@ async def test_HX05_anthropic_accepts_the_conversation_after_each_cut(
     assert finished.error is None
     assert (finished.text, cuts) == ("All done.", 2)
 
-    # The request after a cut starts with the same bytes as the request before the search.
-    for before, after in ((0, 3), (4, 6)):
-        kept = len(server.bodies[before]["messages"])
-        start = server.raw[before][: server.raw[before].rindex(b"]")]
-        assert hashlib.sha256(server.raw[after][: len(start)]).digest() == (
-            hashlib.sha256(start).digest()
-        )
-        assert len(server.bodies[after]["messages"]) == kept + 2
-    assert "zebra" in json.dumps(server.bodies[2]["messages"])
-    assert "zebra line" not in json.dumps(server.bodies[6]["messages"])
-    # Thinking that is still valid is still sent.
-    assert any(b["type"] == "thinking" for m in server.bodies[6]["messages"] for b in m["content"])
+    # Before the first result that changed, the bytes are the same, and so is the signed thinking.
+    first = server.bodies[1]["messages"][:2]
+    assert all(body["messages"][:2] == first for body in server.bodies[1:])
+    assert first[1]["content"][0]["type"] == "thinking"
+    start = server.raw[0][: server.raw[0].rindex(b"]")]
+    assert all(raw.startswith(start) for raw in server.raw)
+    assert "zebra line 150" in json.dumps(server.bodies[1]["messages"])
+    assert "zebra line 150" not in json.dumps(server.bodies[2]["messages"][:3])
+    assert [len(body["messages"]) for body in server.bodies] == [1, 3, 5, 7, 9]
 
     calls = len(STEPS)
     assert finished.usage.input_tokens == calls * 1053
@@ -221,7 +215,7 @@ async def test_the_strict_server_does_refuse_a_changed_history() -> None:
     assert "bound to a different" in str(server.problem(body))
 
 
-async def test_HX05_openai_style_servers_accept_the_conversation_after_each_cut(
+async def test_HX05_openai_style_servers_accept_the_conversation_after_each_rewind(
     home: Home, repo: Path
 ) -> None:
     server = StrictOpenAI()
@@ -229,8 +223,8 @@ async def test_HX05_openai_style_servers_accept_the_conversation_after_each_cut(
     finished, cuts = await run(home, repo, model)
     assert finished.error is None
     assert (finished.text, cuts) == ("All done.", 2)
-    assert server.bodies[3]["messages"][:2] == server.bodies[0]["messages"]
-    assert "zebra line" not in json.dumps(server.bodies[6]["messages"])
+    assert server.bodies[4]["messages"][:2] == server.bodies[0]["messages"]
+    assert "zebra line 150" not in json.dumps(server.bodies[2]["messages"][:4])
     # What the server attached to a call comes back to it.
     assert "keep-me" in json.dumps(server.bodies[1]["messages"])
     assert server.bodies[0]["max_completion_tokens"] == 4096
@@ -240,8 +234,9 @@ async def test_HX05_openai_style_servers_accept_the_conversation_after_each_cut(
 async def test_changed_tools_drop_old_thinking_on_resume(home: Home, repo: Path) -> None:
     server = StrictAnthropic()
     model = Anthropic(transport=httpx.MockTransport(server))
+    ping = ToolSpec("ping", "", {"type": "object"}, "read", lambda _c, _a: "pong")
     asked = RunRequest("r", "Find it", repo, "workspace_write", max_turns=2)
-    events = [e async for e in NativeEngine(home, model, search="cut").run(asked)]
+    events = [e async for e in NativeEngine(home, model, extra_tools=[ping]).run(asked)]
     session_id = events[0].session_id  # type: ignore[union-attr]
     again = RunRequest("r", "Go on", repo, "read_only", session_id=session_id, max_turns=1)
     events = [e async for e in NativeEngine(home, model, search="keep").run(again)]

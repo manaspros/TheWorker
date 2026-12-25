@@ -228,6 +228,7 @@ class RunRequest:
     max_turns: int = 60
     timeout_s: float = 1800
     max_microusd: int | None = None
+    max_tokens: int | None = None  # input and output together; the built-in loop keeps it
     # Commands of the done contract. An engine that may write may also run exactly these.
     allow_commands: tuple[tuple[str, ...], ...] = ()
     # Set for engines that reach harness tools through `worker mcp`.

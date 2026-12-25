@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 import re
 from collections.abc import Sequence
 from itertools import pairwise
@@ -11,6 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
+from bench import round2
 from theworker_harness.context import rewind
 from theworker_harness.context.ledger import Session, session_path
 from theworker_harness.context.messages import Message, ToolCall, ToolResult, message_tokens
@@ -384,26 +387,33 @@ class Priced:
         self.price, self.window = price, window
 
 
-def test_the_limit_follows_the_price_of_cached_text_and_the_window(home: Home) -> None:
+def test_the_limit_is_three_quarters_of_the_window_whatever_the_price(home: Home) -> None:
     def chosen(*args: Any) -> int:
         return config.load_limit(home, Priced(*args))  # type: ignore[arg-type]
 
-    sarvam = Price(0.11, 0.00275, 0.28)
-    assert chosen() == config.UNKNOWN_WINDOW_LIMIT
-    assert chosen(None, 200_000) == 150_000
-    assert chosen(Price(1, 0, 1), 200_000) == 150_000  # free to keep
-    at_40, at_10 = chosen(sarvam, 128_000), chosen(Price(1, 0.1, 1), 128_000)
-    assert config.LEAST_LIMIT <= at_10 < at_40 < 96_000
-    assert chosen(sarvam, 32_000) == 24_000  # the window comes first
-    # The cost for each call that load_limit explains is least there.
-    k, g, again, r = config._KEPT, config._ADDED, config._READ_AGAIN, 1 / 40
+    for price in (None, Price(0.11, 0.00275, 0.28), Price(1, 0.1, 1)):
+        assert chosen(price, 200_000) == 150_000
+        assert chosen(price, 32_000) == 24_000
+        assert chosen(price, 1_000_000) == 200_000  # at most: each call sends it all again
+        assert chosen(price, None) == 100_000
+    # A setting of the removed `cut` does not break a config that still has it.
+    home.config_file.write_text("[context]\ncut_over_tokens = 2000\nlimit_tokens = 7000\n", "utf-8")
+    assert chosen(None, 200_000) == 7_000
 
-    def cost(size: float) -> float:
-        return (k * (1 - r) + again) * g / (size - k) + r * (k + size) / 2
 
-    assert cost(at_40) < min(cost(at_40 * 0.9), cost(at_40 * 1.1))
-    limit(home, 7_000)
-    assert chosen(sarvam, 32_000) == 7_000
+def test_a_conversation_of_an_older_version_reads_back_as_it_was(tmp_path: Path) -> None:
+    """`cut` is gone, and conversations that it cut are still on disk."""
+    packed = Path(round2.LEDGERS) / "101-cut-long-session.jsonl.gz"
+    path = tmp_path / "s.jsonl"
+    path.write_bytes(gzip.decompress(packed.read_bytes()))
+    entries = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+    assert any(e["type"] == "cut" for e in entries)
+    session = Session(path)
+    session.close()
+    calls = [c.id for m in session.view for c in m.calls]
+    assert calls == [r.call_id for m in session.view for r in m.results]
+    said = [e["message"]["text"] for e in entries if e.get("message", {}).get("role") == "person"]
+    assert [m.text for m in session.view if m.role == "person"] == said
 
 
 @pytest.mark.parametrize("value", ["0", "-5", '"many"', "true", "1.5"])

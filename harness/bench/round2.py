@@ -1,57 +1,29 @@
 """Round 2: `keep` against the repaired `cut`. The plan and the rule are in PROTOCOL-2.md.
 
-uv run python -m bench.round2           offline, scripted, free
-uv run python -m bench.round2 --live    Sarvam 105B, under round 2's own spending cap
 uv run python -m bench.round2 --report  tables and the default, from the recorded rows
+
+The engine no longer has `cut`. To play the round again, take the code of commit 9bf5cb0.
 """
 
 from __future__ import annotations
 
 import argparse
-import asyncio
 import gzip
 import json
-import tempfile
-from collections.abc import Callable, Sequence
-from dataclasses import asdict
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
 from theworker_harness.context.ledger import Session
 from theworker_harness.context.messages import from_json, message_tokens, tokens
-from theworker_harness.native.models import ChatModel
 
 from .compare import differences, interval, load
-from .run import (
-    HERE,
-    Maker,
-    Purse,
-    Row,
-    bench,
-    key_from_dotenv,
-    sarvam,
-    scripted,
-    table,
-)
+from .run import HERE, Row, table
 
-CAP_RS = 21.0  # before tax; Rs 24.78 with 18% GST, under the Rs 25 limit
-SPEND_FILE = HERE / "spend-2.jsonl"
 ROWS = HERE / "results" / "round-2.jsonl"
 LEDGERS = HERE / "results" / "round-2-ledgers"
 ARMS = ("keep", "cut")
 LONG = "long-session"
-SHORT = (
-    "one-setting",
-    "one-followed",
-    "one-joined",
-    "one-hindi",
-    "one-absent",
-    "chain-queue",
-    "chain-error",
-    "chain-compare",
-)
-SEEDS = tuple(range(101, 109))
-SHORT_SEEDS = SEEDS[:6]
 
 FEWER_RIGHT = 0.03  # of the questions
 SHORT_COST = 1.10
@@ -198,65 +170,11 @@ def report(rows: Sequence[Row], ledgers: Path) -> str:
     return "\n".join(out)
 
 
-async def play_all(
-    make: Maker,
-    purse: Purse | None,
-    ledgers: Path,
-    on_rows: Callable[[list[Row]], None],
-    seeds: Sequence[int] = SEEDS,
-) -> tuple[list[Row], str | None]:
-    """Seed after seed, so that a stop by the cap leaves whole seeds behind."""
-    rows: list[Row] = []
-    for seed in seeds:
-        done, stopped = await bench(
-            [seed],
-            make,
-            purse,
-            together=3 if purse else 1,
-            arms=ARMS,
-            only=[LONG, *SHORT] if seed in SHORT_SEEDS else [LONG],
-            plain=True,
-            ledgers=ledgers,
-            on_rows=on_rows,
-        )
-        if stopped:
-            return rows, stopped
-        rows += done
-    return rows, None
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live", action="store_true")
-    parser.add_argument("--report", action="store_true")
-    args = parser.parse_args()
-    if args.report:
-        print(report(load(ROWS), LEDGERS))
-        return
-    if not args.live:
-        with tempfile.TemporaryDirectory() as folder:
-            ledgers = Path(folder)
-            rows, _ = asyncio.run(play_all(scripted, None, ledgers, lambda _: None, SEEDS[:1]))
-            print(report(rows, ledgers))
-        return
-    if ROWS.exists():
-        parser.error(f"{ROWS} exists. A live run is not repeated over its own results.")
-    key_from_dotenv()
-    purse, model = Purse(SPEND_FILE, CAP_RS), sarvam(1_500)
-
-    def make(_arm: str, _stage: object) -> ChatModel:
-        return model
-
-    def keep(rows: list[Row]) -> None:
-        with ROWS.open("a", encoding="utf-8", newline="\n") as file:
-            for row in rows:
-                file.write(json.dumps(asdict(row), ensure_ascii=False) + "\n")
-
-    rows, stopped = asyncio.run(play_all(make, purse, LEDGERS, keep))
-    print(report(rows, LEDGERS))
-    if stopped:
-        print(f"\nStopped by the spending cap in {stopped}. That seed is left out.")
-    print(f"\nSpent on every live call of round 2: Rs {purse.spent:.3f} of Rs {CAP_RS} before tax")
+    parser.add_argument("--report", action="store_true", required=True)
+    parser.parse_args()
+    print(report(load(ROWS), LEDGERS))
 
 
 if __name__ == "__main__":

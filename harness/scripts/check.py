@@ -125,7 +125,9 @@ def _show(output: str) -> None:
 
 def _report(done: list[lanes.Lane]) -> None:
     cases = sorted((c for lane in done for c in lane.cases), key=lambda c: -c.seconds)
-    totals = {o: sum(c.outcome == o for c in cases) for o in ("passed", "failed", "skipped")}
+    totals = {
+        o: sum(c.outcome == o for c in cases) for o in ("passed", "failed", "xfailed", "skipped")
+    }
     print("tests " + ", ".join(f"{n} {o}" for o, n in totals.items()))
     print("slowest tests:")
     for case in cases[:10]:

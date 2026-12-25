@@ -220,11 +220,19 @@ async def recover(kind: str, arms: Sequence[str]) -> tuple[list[Row], Billed]:
 
         if record.problem:
             raise RuntimeError(f"{kind}: {record.problem}")
-        if [e for e in again if e["type"] != "setup"] != [
-            e for e in ledger if e["type"] != "setup"
-        ]:
+        if _said(again) != _said(ledger):
             raise RuntimeError(f"{kind}, {arm}: played again, the ledger is not the saved one")
     return rows, billed
+
+
+def _said(ledger: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Without the tools and prompt of each run, and without `cuttable`, a mark for `cut` that the
+    engine no longer writes."""
+    return [
+        {name: value for name, value in entry.items() if name != "cuttable"}
+        for entry in ledger
+        if entry["type"] != "setup"
+    ]
 
 
 async def recovered() -> tuple[list[Row], Billed]:

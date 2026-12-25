@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -11,8 +12,12 @@ from typing import Any
 from ..store.db import Db, canonical, now
 from ..types import ToolError
 from . import clean
+from .look import look_tools
 
 _SHORT = 16
+# What these return is in the workspace's files. Any other text, such as an answer from a connected
+# service or a note, belongs to the chat or task that got it.
+_FROM_FILES = (*(tool.name for tool in look_tools()), "find")
 
 
 @dataclass(frozen=True)
@@ -43,8 +48,8 @@ class Blobs:
             )
         return blob_id
 
-    def get(self, owner: str, blob_id: str) -> Blob:
-        """Accepts the short form. Only the owner's own text is found."""
+    def get(self, owner: str, scope: str, blob_id: str) -> Blob:
+        """Accepts the short form. Finds the owner's texts from files, and those of this scope."""
         wanted = blob_id.lower()
         if not re.fullmatch(r"[0-9a-f]{12,64}", wanted):
             raise ToolError(f"{blob_id!r} is not the ID of a stored text.")
@@ -53,8 +58,9 @@ class Blobs:
             .execute(
                 "SELECT DISTINCT b.id, b.text, b.created_at FROM blobs b"
                 " JOIN blob_refs r ON r.blob_id = b.id"
-                " WHERE r.owner = ? AND b.id >= ? AND b.id < ? LIMIT 2",
-                (owner, wanted, wanted + "g"),
+                " WHERE r.owner = ? AND b.id >= ? AND b.id < ?"
+                " AND (r.scope = ? OR r.tool IN (SELECT value FROM json_each(?))) LIMIT 2",
+                (owner, wanted, wanted + "g", scope, json.dumps(_FROM_FILES)),
             )
             .fetchall()
         )

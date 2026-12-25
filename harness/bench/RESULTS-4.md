@@ -105,8 +105,8 @@ four calls. The product's own limit makes that rarer but does not rule it out.
   it counts each call at the most it could cost. `keep` had not finished. `auto`, `clear` and `summary` had, with
   16 of 16 each, so leaving it out changes no comparison between them.
 
-- **The code has changed since.** After the run `after` and `both` were taken out of the engine, so some files
-  no longer have the hashes in the plan. `uv run python -m bench.recover4` still plays eleven recorded
+- **The code has changed since.** After the run `after`, `both` and `cut` were taken out of the engine and the limit
+  got another rule, so some files no longer have the hashes in the plan. `uv run python -m bench.recover4` still plays eleven recorded
   conversations through `keep` and `auto` and gets the same ledgers.
 
 ## Money
@@ -118,9 +118,11 @@ call.
 ## What this means for the setting
 
 - `auto` is the default. Until its limit it is `keep`, byte for byte.
-- The limit is chosen by cost alone: about 50,000 tokens at Sarvam's price, and at most three quarters of the
-  window. This round shows that a rebuild can also cost the task. The arithmetic does not count that. A limit
-  at three quarters of the window for every model would rebuild later, and at this price it would add at
-  most about Rs 0.01 to a call. We think that is the better choice, but it was not measured, so it is not made here.
-  `limit_tokens` under `[context]` in config.toml sets it by hand.
+- The limit is three quarters of the model's window and at most 200,000 tokens, or 100,000 when the window is
+  not known.
+  **This was decided after the run and is not measured.** Before, the limit was where a call is cheapest: about
+  50,000 tokens at Sarvam's price. This round shows that a rebuild can also cost the task, and that arithmetic
+  did not count it. By our estimate the later rebuild adds at most about Rs 0.01 to a call at Sarvam's price.
+  Where cached text is dearer, or the window much larger, it adds more.
+  `limit_tokens` under `[context]` in config.toml sets the limit by hand.
 - For a long task, a model with a larger window is worth more than any of these remedies.

@@ -14,7 +14,7 @@ from ..store.events import emit
 from ..types import Finding, Finished, ToolContext, ToolError, ToolSpec, Usage
 from . import scout
 from .blobs import Blobs, short
-from .findings import CLAIM, Findings, render
+from .findings import Findings, render
 from .look import int_arg, schema, text_arg
 
 if TYPE_CHECKING:
@@ -54,7 +54,7 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
             if finding is None:
                 raise ToolError(f"There is no finding {wanted!r}.")
             return render(finding)
-        blob = blobs.get(ctx.owner, wanted)
+        blob = blobs.get(ctx.owner, ctx.scope, wanted)
         start = max(0, int_arg(args, "start", 0))
         end = min(len(blob.text), start + _PAGE_CHARS)
         head = f"Stored text {short(blob.id)} as it was at {blob.created_at[:19]}Z"
@@ -107,24 +107,6 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
             note,
         ),
     ]
-
-
-def report_spec() -> ToolSpec:
-    """For an engine that can cut its own conversation. The engine runs it, not this handler."""
-
-    def handler(_ctx: ToolContext, _args: Mapping[str, Any]) -> str:
-        raise ToolError("This engine cannot cut its conversation. Use find.")
-
-    return ToolSpec(
-        "report",
-        "Call this when a tool result says that your search has become large and it has answered a"
-        " question. The answer is stored, and everything you searched and read for it is removed"
-        " from this conversation: only what you report here stays. So include every name and value"
-        " you will need. A small search needs no report.",
-        schema(["question", "status", "answer", "evidence"], question={"type": "string"}, **CLAIM),
-        "control",
-        handler,
-    )
 
 
 def notes(home: Home, owner: str, scope: str, limit: int = 20) -> list[str]:

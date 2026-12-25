@@ -12,8 +12,7 @@ import pytest
 from theworker_harness.context import clean, search, verify
 from theworker_harness.context.blobs import Blobs
 from theworker_harness.context.findings import Findings
-from theworker_harness.context.ledger import Session
-from theworker_harness.context.messages import Message, Original, ToolCall, ToolResult
+from theworker_harness.context.messages import Message, Original, ToolCall
 from theworker_harness.context.tools import context_tools, notes
 from theworker_harness.home import Home
 from theworker_harness.native.engine import NativeEngine
@@ -77,18 +76,14 @@ async def play(home: Home, repo: Path, model: Scripted, **more: Any) -> list[Eng
 
 
 async def test_R12_no_key_from_a_file_reaches_the_model_or_the_disk(home: Home, repo: Path) -> None:
-    quotes = [{"path": "settings.py", "line": 3, "quote": 'API_KEY = "[hidden]"  # rotate in May'}]
-    report = {"question": "When?", "status": "found", "answer": "In May", "evidence": quotes}
     model = Scripted(
         [
             ToolCall("a", "read_file", {"path": "settings.py"}),
             ToolCall("b", "search_text", {"pattern": "KEY|PASSWORD|MII"}),
-            ToolCall("c", "report", report),
             f"The password is {OWN} and the key {SHAPED}.",
         ]
     )
-    home.config_file.write_text("[context]\ncut_over_tokens = 0\n", "utf-8")
-    events = await play(home, repo, model, search="cut")
+    events = await play(home, repo, model)
     finished = events[-1]
     assert isinstance(finished, Finished)
     assert finished.status == "ok"
@@ -99,9 +94,6 @@ async def test_R12_no_key_from_a_file_reaches_the_model_or_the_disk(home: Home, 
     assert none_of_them(seen)
     assert none_of_them(str(events))
     assert none_of_them(stored(home))
-    # The true finding was accepted and still holds.
-    (found,) = Findings(home.db).current(home.owner, repo)
-    assert found.evidence[0].start == 3
 
 
 async def test_R12_what_a_command_prints_is_cleaned(home: Home, repo: Path) -> None:
@@ -124,16 +116,6 @@ async def test_R12_a_key_is_not_left_in_half_where_a_long_result_is_shortened(
         model = Scripted([ToolCall("a", "long", {}), "done"])
         events = await play(home, repo, model, extra_tools=[long])
         assert SHAPED[:8] not in str(model.requests) + str(events)
-
-
-def test_a_look_for_a_key_is_known_again_after_a_cut() -> None:
-    session = Session()
-    look = ToolCall("a", "search_text", {"pattern": SHAPED})
-    session.add(Message("person", "Where?"))
-    session.add(Message("agent", calls=(look,)), cuttable=True)
-    session.add(Message("tools", results=(ToolResult("a", "x " * 2_000),)), cuttable=True)
-    assert session.cut({"f_1": "found"}, "recall")
-    assert session.removed_look(look) is not None
 
 
 def _long(ctx: ToolContext, _args: Any) -> str:

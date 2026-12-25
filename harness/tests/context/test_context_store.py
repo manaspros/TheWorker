@@ -129,6 +129,29 @@ def test_HX06_recall_returns_the_original_text_to_its_owner_only(
         recall(ctx, {"id": "%"})
 
 
+def test_text_that_is_not_from_files_stays_in_its_chat_or_task(
+    home: Home, ctx: ToolContext
+) -> None:
+    """docs/CONNECTIONS.md, point 7: what a connected service answered goes nowhere else."""
+    blobs = Blobs(home.db)
+    recall = by_name(context_tools(home))["recall"].handler
+    other = replace(ctx, task_id="t2")
+    for tool in ("crm__find_customer", "ping", "recall", "note"):
+        blob_id = blobs.put(ctx.owner, ctx.scope, tool, {}, f"Customer 7 owes 300, says {tool}.")
+        for wanted in (blob_id, blob_id[:16]):
+            assert "owes 300" in recall(ctx, {"id": wanted})
+            with pytest.raises(ToolError, match="no stored text"):
+                recall(other, {"id": wanted})
+    assert "owes 300" not in recall(other, {})
+
+    # The same words, read from a file by one task, are that file's and open to the owner.
+    text = "Customer 7 owes 300, says crm__find_customer."
+    blob_id = blobs.put(ctx.owner, "t3", "read_file", {"path": "a.txt"}, text)
+    assert text in recall(other, {"id": blob_id})
+    with pytest.raises(ToolError):
+        recall(replace(other, owner="someone-else"), {"id": blob_id})
+
+
 def test_notes_outlast_the_conversation(home: Home, ctx: ToolContext) -> None:
     tools = by_name(context_tools(home))
     tools["note"].handler(ctx, {"text": "We keep port 81 because of the old printer."})

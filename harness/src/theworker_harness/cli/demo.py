@@ -1,7 +1,7 @@
 """`worker demo`: the whole loop in a temporary folder, with no key and no network.
 
 The model's answers are written in advance. Everything else is the real harness:
-storage, the built-in loop, its file tools, the cut, the check and the schedule.
+storage, the built-in loop, its file tools, the rewind, the check and the schedule.
 """
 
 from __future__ import annotations
@@ -16,7 +16,8 @@ from .output import ERROR, OK, say, style
 from .parse import Commands, add
 
 if TYPE_CHECKING:
-    from ..native.engine import NativeEngine
+    from ..home import Home
+    from ..native.models import Scripted
 
 RATE_LINE = "Books are taxed at 5 percent. Everything else is taxed at 20 percent."
 
@@ -24,6 +25,9 @@ SHOP = """def total(items):
     \"\"\"items is a list of (kind, price) pairs.\"\"\"
     return round(sum(price * 1.20 for kind, price in items), 2)
 """
+
+# A real conversation has to make room at three quarters of its model's window. This one is short.
+LIMIT = 2_500
 
 CHECK = """from shop import total
 
@@ -49,7 +53,7 @@ def demo(args: argparse.Namespace) -> int:
         return _story(Path(folder))
 
 
-def _handbook() -> tuple[str, int]:
+def _handbook() -> str:
     lines = ["# Shop handbook", ""]
     lines += [
         f"{n}. Shift note {n}: count the till, lock the back door and write down what ran out."
@@ -57,18 +61,12 @@ def _handbook() -> tuple[str, int]:
     ]
     lines += ["", "## Tax", RATE_LINE, ""]
     lines += [f"Closing note {n}: cover the shelves and check the lights." for n in range(1, 31)]
-    return "\n".join(lines) + "\n", lines.index(RATE_LINE) + 1
+    return "\n".join(lines) + "\n"
 
 
-def _script(line: int) -> Sequence[Any]:
+def _script() -> Sequence[Any]:
     from ..context.messages import ToolCall
 
-    claim = {
-        "question": "What tax rate applies to books?",
-        "status": "found",
-        "answer": "Books are taxed at 5 percent, everything else at 20 percent.",
-        "evidence": [{"path": "handbook.md", "line": line, "quote": RATE_LINE}],
-    }
     fix = {
         "path": "shop.py",
         "old": "price * 1.20",
@@ -77,7 +75,7 @@ def _script(line: int) -> Sequence[Any]:
     return [
         # Attempt 1: looks the rate up, then claims success without changing anything.
         ToolCall("c1", "read_file", {"path": "handbook.md"}),
-        ToolCall("c2", "report", claim),
+        ToolCall("c2", "read_file", {"path": "shop.py"}),
         "Done. Books are now taxed at 5 percent.\n",
         # Attempt 2: given the failed check, it makes the change.
         ToolCall("c3", "read_file", {"path": "shop.py"}),
@@ -86,33 +84,25 @@ def _script(line: int) -> Sequence[Any]:
     ]
 
 
-def _engine(home: Any, line: int) -> NativeEngine:
-    from ..native.engine import NativeEngine
-    from ..native.models import Scripted
-
-    return NativeEngine(home, model=Scripted(_script(line)), search="cut")
-
-
-def _context_note(home: Any, task_id: str) -> str:
-    """The token counts of the cut, from the stored events."""
-    from ..context.messages import tokens
+def _say_rewind(home: Home, task_id: str, model: Scripted) -> bool:
+    """What left the conversation, from the stored events, and what the model was sent after it."""
     from ..store import events
 
     found = events.after(home.db, home.owner, task_id=task_id)
-    removed = sum(
+    removed = [
         e.data["data"]["tokens_removed"]
         for e in found
         if e.type == "note" and e.data["kind"] == "cut"
-    )
-    kept = sum(
-        tokens(e.data["output"])
-        for e in found
-        if e.type == "tool_finished" and e.data["id"] == "c2"
-    )
-    return (
-        f"The search: about {removed:,} tokens left the conversation; the finding that stayed "
-        f"is about {kept:,} tokens."
-    )
+    ]
+    if not removed:
+        return False
+    say(f"The conversation reached its limit, {LIMIT:,} tokens. That is small, for this demo only:")
+    say("the usual limit is three quarters of what the model can read at once.")
+    say(f"So about {sum(removed):,} tokens left the conversation. Of the handbook this stayed:")
+    kept = next(r.text for m in model.requests[-1] for r in m.results if r.call_id == "c1")
+    for line in kept.splitlines():
+        say(f"  {line}")
+    return True
 
 
 def _story(root: Path) -> int:
@@ -120,20 +110,22 @@ def _story(root: Path) -> int:
 
     from ..core import contracts, tasks
     from ..home import Home
+    from ..native.engine import NativeEngine
+    from ..native.models import Scripted
     from ..types import CommandCheck
     from . import render, runner
 
     home = Home.open(root / "data")
     work = root / "shop"
     work.mkdir()
-    handbook, line = _handbook()
-    (work / "handbook.md").write_text(handbook, encoding="utf-8")
+    home.config_file.write_text(f"[context]\nlimit_tokens = {LIMIT}\n", encoding="utf-8")
+    (work / "handbook.md").write_text(_handbook(), encoding="utf-8")
     (work / "shop.py").write_text(SHOP, encoding="utf-8")
     (work / "check.py").write_text(CHECK, encoding="utf-8")
 
     say(style("SCRIPTED DEMO", "bold"))
-    say("The model's answers are written in advance. The files, the check, the cut and the")
-    say("schedule are real. No key, no network, nothing outside a temporary folder.")
+    say("The model's answers are written in advance. The files, the check, the rewind and")
+    say("the schedule are real. No key, no network, nothing outside a temporary folder.")
     say()
     say("A shop taxes books like everything else. The task:")
     say('  worker do "Tax books at the rate in the handbook" --check "python check.py"')
@@ -151,7 +143,8 @@ def _story(root: Path) -> int:
         access="workspace_write",
         contract=contract,
     )
-    engines = {"scripted": _engine(home, line)}
+    model = Scripted(_script())
+    engines = {"scripted": NativeEngine(home, model=model)}
 
     say()
     say(style("Attempt 1", "bold"))
@@ -162,7 +155,10 @@ def _story(root: Path) -> int:
         say(style("The demo did not go as written: attempt 1 should have failed.", "red"))
         return ERROR
     say()
-    say(_context_note(home, task_id))
+    if not _say_rewind(home, task_id, model):
+        say(style("The demo did not go as written: attempt 1 should have made room.", "red"))
+        return ERROR
+    say()
     say(style("The engine said done. The check says no, so it is not done.", "yellow"))
     render.say_checks(proofs[-1].results)
     say(f"Next attempt: {render.clock(task.wake.due_at)}, {render.away(task.wake.due_at)}.")

@@ -5,8 +5,7 @@ model = "sarvam"        # one of the models below
 
 [context]
 scout = "sarvam"        # reads files for `find`; leave it out to search without a model
-cut_over_tokens = 2000  # a search smaller than this is never cut from the conversation
-limit_tokens = 50000    # at this size, old search and read results are shortened; see load_limit
+limit_tokens = 60000    # when a conversation has to make room; see load_limit
 
 [models.sarvam]
 api = "openai"          # any server that speaks Chat Completions; or "anthropic"
@@ -21,7 +20,6 @@ price = { input = 0.11, cached = 0.003, output = 0.28 }  # US dollars per millio
 
 from __future__ import annotations
 
-import math
 import tomllib
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -33,17 +31,9 @@ from ..types import Model
 from .http import ModelError
 from .models import Anthropic, ChatModel, OpenAICompatible, Price
 
-# Round 1 of the benchmark cut searches of up to 1,210 tokens and of 3,325 and more, with nothing
-# in between. The small cuts could not pay for the call that reports them (bench/PROTOCOL-2.md).
-CUT_OVER_TOKENS = 2_000
-
 WINDOW_SHARE = 0.75
+MOST_LIMIT = 200_000  # every call sends the whole conversation again; chosen, not measured
 UNKNOWN_WINDOW_LIMIT = 100_000
-# In rounds 2 and 3 no conversation passed 33,000 tokens, and `keep` lost nothing by keeping all.
-LEAST_LIMIT = 32_000
-# K, G and R of `load_limit`, in the provider's tokens: rounded from replays of the ledgers of
-# rounds 2 and 3. They count money only. A rebuild can also cost the task (bench/RESULTS-4.md).
-_KEPT, _ADDED, _READ_AGAIN = 12_000, 1_200, 3_000
 
 
 class PriceConfig(Model):
@@ -69,7 +59,6 @@ class _Chosen:
     native: str | None
     scout: str | None
     models: dict[str, ModelConfig]
-    cut_over_tokens: int = CUT_OVER_TOKENS
     limit_tokens: int | None = None
 
 
@@ -81,12 +70,6 @@ def _read(home: Home) -> _Chosen:
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         raise ModelError(f"{home.config_file} could not be read: {error}") from None
     try:
-        cut_over = raw.get("context", {}).get("cut_over_tokens", CUT_OVER_TOKENS)
-        if type(cut_over) is not int or cut_over < 0:
-            raise ModelError(
-                f"{home.config_file}: cut_over_tokens under [context] must be a whole number,"
-                f" 0 or more. It is {cut_over!r}."
-            )
         limit = raw.get("context", {}).get("limit_tokens")
         if limit is not None and (type(limit) is not int or limit < 1):
             raise ModelError(
@@ -98,7 +81,6 @@ def _read(home: Home) -> _Chosen:
             raw.get("engines", {}).get("native", {}).get("model"),
             raw.get("context", {}).get("scout"),
             models,
-            cut_over,
             limit,
         )
     except ValidationError as error:
@@ -133,40 +115,17 @@ def load_scout(home: Home) -> ChatModel | None:
     return model if key is None or key.is_set else None
 
 
-def load_cut_over(home: Home) -> int:
-    """How large a search must be, in estimated tokens, before it is cut out."""
-    return _read(home).cut_over_tokens
-
-
 def load_limit(home: Home, model: ChatModel) -> int:
-    """How many tokens a conversation may reach before it is rebuilt with less in it.
+    """How many tokens a conversation may reach before it has to make room.
 
-    `limit_tokens` in the config decides. Without it, the limit is where the average call is
-    cheapest, but never above three quarters of the window and never so low that text goes which
-    costs nothing to keep.
-
-    With K tokens left by a rebuild and G added by each call, a rebuild comes every (L - K) / G
-    calls. It makes the provider read K again at the price of new text instead of cached text,
-    and the model read R again. In between, each call carries (K + L) / 2 cached tokens. With r
-    for the price of cached text over that of new text, the cost for each call is
-
-        (K (1 - r) + R) G / (L - K)  +  r (K + L) / 2
-
-    which is least at L = K + sqrt(2 G (K (1 - r) + R) / r). Cheap cached text, a small r, moves
-    the limit up: at Sarvam's 1/40 it is about 50,000 tokens. At 1/10 it would be about 30,000,
-    where LEAST_LIMIT takes over.
+    `limit_tokens` in the config, or else three quarters of the model's window. Making room can
+    cost the task (bench/RESULTS-4.md), so it waits until it is needed. The last quarter is for
+    the next results and the answer.
     """
     if chosen := _read(home).limit_tokens:
         return chosen
-    window, price = getattr(model, "window", None), getattr(model, "price", None)
-    most = int(window * WINDOW_SHARE) if window else UNKNOWN_WINDOW_LIMIT
-    if price is None or not price.input or not price.cached:
-        return most
-    fresh = price.input if price.cache_write is None else price.cache_write
-    r = price.cached / price.input
-    again = _KEPT * (fresh / price.input - r) + _READ_AGAIN
-    best = _KEPT + math.sqrt(2 * _ADDED * again / r)
-    return min(most, max(LEAST_LIMIT, int(best)))
+    window = getattr(model, "window", None)
+    return min(int(window * WINDOW_SHARE), MOST_LIMIT) if window else UNKNOWN_WINDOW_LIMIT
 
 
 def key_names(home: Home) -> list[str]:

@@ -1,4 +1,4 @@
-"""The benchmark's plumbing, with a scripted model: judging, counting, the spending cap."""
+"""The benchmark: judging, counting, the spending cap, and the rounds as recorded."""
 
 from __future__ import annotations
 
@@ -12,57 +12,42 @@ import pytest
 
 from bench import round2, round3, round4
 from bench.compare import choose, load
-from bench.corpus import ABSENT, Stage, build
+from bench.corpus import ABSENT, build
 from bench.run import (
-    ARMS,
     HERE,
     CapReached,
     Purse,
     Row,
     answer_of,
-    bench,
     rupees,
     same,
-    scripted,
     table,
 )
+from theworker_harness.context.messages import (
+    Message,
+    ToolCall,
+    ToolResult,
+    message_tokens,
+    to_json,
+)
 from theworker_harness.native.engine import NativeEngine
-from theworker_harness.native.models import ChatModel
 from theworker_harness.types import Usage
 
-SOME = ("chain-error", "one-hindi")
 
-
-async def test_HX08_every_arm_reports_raw_counts() -> None:
-    rows, stopped = await bench([1], scripted, None, only=SOME)
-    assert stopped is None
-    assert len(rows) == len(ARMS) * 6
-    assert all(r.correct for r in rows)
-    totals = {arm: sum(r.input_tokens for r in rows if r.arm == arm) for arm in ARMS}
-    assert totals["cut"] < totals["keep"]
-    assert totals["find"] < totals["keep"]
-    assert sum(r.cuts for r in rows if r.arm == "cut") >= 4
-    assert sum(r.cuts for r in rows if r.arm != "cut") == 0
-    # The scout's calls are in the count: four calls a question, two of them the scout's.
-    assert all(r.calls == 4 for r in rows if r.arm == "find")
-
-    shown = table(rows)
-    for name in (*SOME, "**all**"):
-        for arm in ARMS:
-            assert f"| {name} | {arm} |" in shown
-    # Where an arm loses it is in the table too: one short question costs more with a scout.
-    one = {r.arm: r.input_tokens for r in rows if r.task == "one-hindi"}
-    assert one["find"] > one["keep"]
-    assert f"{one['find']:,}" in shown
-
-
-async def test_HX08_a_wrong_answer_counts_as_wrong() -> None:
-    def wrong(arm: str, _stage: Stage) -> ChatModel:
-        return scripted(arm, Stage("q", "banana"))
-
-    rows, _ = await bench([1], wrong, None, arms=["keep"], only=["one-hindi"])
-    assert [r.correct for r in rows] == [False]
-    assert "| 0/1 |" in table(rows)
+def test_HX08_the_table_has_the_raw_counts_of_every_arm() -> None:
+    recorded = load(HERE / "results" / "live.jsonl")
+    shown = table(recorded)
+    arms = ("keep", "clear", "find", "cut")
+    for name in {r.task for r in recorded}:
+        for arm in arms:
+            some = [r for r in recorded if (r.task, r.arm) == (name, arm)]
+            (line,) = [n for n in shown.splitlines() if n.startswith(f"| {name} | {arm} |")]
+            cells = [cell.strip() for cell in line.split("|")[3:-1]]
+            # Where an arm loses is in the table like all else.
+            assert cells[0] == f"{sum(r.correct for r in some)}/{len(some)}"
+            assert cells[2] == f"{sum(r.input_tokens for r in some):,}"
+            assert cells[-1] == f"{sum(r.rs for r in some):.3f}"
+    assert "| **all** | clear | 74/96 |" in shown
 
 
 def test_answers_are_judged_by_their_last_line() -> None:
@@ -110,7 +95,10 @@ def test_the_older_rounds_still_read_as_published() -> None:
     assert round3.judge(load(round3.ROWS)).default == "keep"
     recorded = load(HERE / "results" / "live.jsonl")
     assert choose(recorded) == "cut"
-    right = {arm: sum(r.correct for r in recorded if r.arm == arm) for arm in ARMS}
+    right = {
+        arm: sum(r.correct for r in recorded if r.arm == arm)
+        for arm in ("keep", "clear", "find", "cut")
+    }
     assert right == {"keep": 90, "clear": 74, "find": 94, "cut": 91}
 
 
@@ -163,22 +151,36 @@ def test_one_cheap_long_session_does_not_decide_round_two() -> None:
     assert verdict.default == "keep"
 
 
-async def test_what_a_cut_saves_is_counted_from_the_ledger(tmp_path: Path) -> None:
-    done, _ = await bench(
-        [1], scripted, None, arms=["keep", "cut"], only=["chain-error"], ledgers=tmp_path
+def test_what_a_cut_saves_is_counted_from_the_ledger() -> None:
+    def message(role: str, text: str = "", **more: object) -> str:
+        return json.dumps({"type": "message", "message": to_json(Message(role, text, **more))})  # type: ignore[arg-type]
+
+    look = (ToolCall("a", "read_file", {"path": "a.py"}),)
+    seen = (ToolResult("a", "a line of code\n" * 400),)
+    found = (ToolCall("call_f", "recall", {"id": "f"}),)
+    answer = (ToolResult("call_f", "It is 4."),)
+    lines = [
+        message("person", "How many?"),
+        message("agent", calls=look),
+        message("tools", results=seen),
+        json.dumps({"type": "cut", "to": 1, "findings": ["f"]}),
+        message("agent", calls=found),
+        message("tools", results=answer),
+        message("agent", "4"),
+        message("person", "Are you sure?"),
+        message("agent", "Yes"),
+    ]
+    before = sum(
+        map(message_tokens, (Message("agent", calls=look), Message("tools", results=seen)))
     )
-    found = round2.effects(tmp_path)
-    keep, cut = found["1", "keep", "chain-error"], found["1", "cut", "chain-error"]
-    assert (keep.cuts, keep.avoided) == (0, 0)
-    assert cut.cuts == sum(r.cuts for r in done) > 0
-    # Everything a cut took out counts once for each call the model made after it.
-    assert cut.avoided > max(r.tokens_cut for r in done)
-    spent = {a: sum(r.input_tokens for r in done if r.arm == a) for a in ("keep", "cut")}
-    extra_calls = sum(r.calls for r in done if r.arm == "cut") - sum(
-        r.calls for r in done if r.arm == "keep"
+    after = sum(
+        map(message_tokens, (Message("agent", calls=found), Message("tools", results=answer)))
     )
-    assert extra_calls == 5  # the reports
-    assert spent["cut"] + cut.avoided > spent["keep"]
+    effect = round2.effect(lines)
+    # What a cut took out counts once for each call that the model made after it.
+    assert (effect.cuts, effect.avoided) == (1, 2 * (before - after))
+    kept = round2.effect([line for line in lines if '"cut"' not in line and "call_f" not in line])
+    assert (kept.cuts, kept.avoided, kept.read) == (0, 0, effect.read)
 
 
 def test_round_two_asks_for_the_page_size_plainly(tmp_path: Path) -> None:

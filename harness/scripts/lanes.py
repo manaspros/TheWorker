@@ -28,7 +28,7 @@ _GB_PER_LANE = 0.8
 class Case:
     file: str  # relative to the root, with forward slashes
     name: str  # the function, with its parameter id if it has one
-    outcome: str  # passed, failed or skipped
+    outcome: str  # passed, failed, xfailed (a failure we know of) or skipped
     seconds: float
 
 
@@ -208,8 +208,10 @@ def _cases(report: Path, root: Path) -> list[Case]:
         children = {child.tag for child in case}
         if children & {"failure", "error"}:
             outcome = "failed"
+        elif (skipped := case.find("skipped")) is not None:
+            outcome = "xfailed" if skipped.get("type") == "pytest.xfail" else "skipped"
         else:
-            outcome = "skipped" if "skipped" in children else "passed"
+            outcome = "passed"
         file = "/".join(parts) + ".py" if parts else dotted
         found.append(Case(file, case.get("name", ""), outcome, float(case.get("time", 0))))
     return found

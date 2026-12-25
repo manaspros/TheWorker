@@ -1,11 +1,12 @@
-"""The loop, the cut and the limits, with scripted models."""
+"""The loop and its limits, with scripted models."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -18,14 +19,15 @@ from theworker_harness.context.messages import Message, ToolCall
 from theworker_harness.context.tools import context_tools
 from theworker_harness.home import Home
 from theworker_harness.native.engine import NativeEngine, Search
-from theworker_harness.native.models import Price, Scripted
+from theworker_harness.native.http import ModelError
+from theworker_harness.native.models import ChatModel, Price, Reply, Scripted
 from theworker_harness.types import (
     Access,
     EngineEvent,
     Finished,
     Note,
     RunRequest,
-    Started,
+    TextDelta,
     ToolContext,
     ToolFinished,
     ToolSpec,
@@ -60,10 +62,6 @@ def end(events: Sequence[EngineEvent]) -> Finished:
     return last
 
 
-def cuts(events: Sequence[EngineEvent]) -> list[Note]:
-    return [e for e in events if isinstance(e, Note) and e.kind == "cut"]
-
-
 def paired(messages: Sequence[Message]) -> bool:
     """Every call is answered, once, by the very next message, and nothing else is."""
     for at, message in enumerate(messages):
@@ -75,37 +73,6 @@ def paired(messages: Sequence[Message]) -> bool:
             if [c.id for c in before] != [r.call_id for r in message.results]:
                 return False
     return True
-
-
-def filler(repo: Path) -> None:
-    more = "with some more words to make it long, " * 3
-    lines = [f"zebra net line {i} {more}" for i in range(90)]
-    (repo / "docs" / "long.md").write_text("\n".join(lines), "utf-8")
-
-
-async def test_HX01_a_cut_leaves_the_finding_and_removes_the_search(home: Home, repo: Path) -> None:
-    filler(repo)
-    model = Scripted([READ, GREP, report(), "It is 41 seconds."])
-    events = await play(NativeEngine(home, model, search="cut"), request(repo))
-    assert end(events).status == "ok"
-    assert end(events).text == "It is 41 seconds."
-    before, after = model.requests[2], model.requests[3]
-    assert "zebra" in str(before)
-    assert "zebra net line" not in str(after)
-    assert "search_text 'zebra|TIMEOUT|net': 93 matches" in str(after).replace("\\", "")
-    assert "TIMEOUT_SECONDS = 41" in str(after)
-    assert after[:1] == before[:1]
-    assert paired(after)
-    (cut,) = cuts(events)
-    assert cut.data["messages"] == 5  # two searches with their results, and the report call
-    assert cut.data["tokens_removed"] > 1_000
-    assert cut.data["finding_id"] in str(after)
-
-    # Nothing is lost: the ledger on disk has it all.
-    started = events[0]
-    assert isinstance(started, Started)
-    ledger = home.path / "sessions" / f"{started.session_id}.jsonl"
-    assert "zebra net line 89" in ledger.read_text("utf-8")
 
 
 async def test_HX01_find_keeps_the_search_out_from_the_start(home: Home, repo: Path) -> None:
@@ -124,88 +91,15 @@ async def test_HX01_find_keeps_the_search_out_from_the_start(home: Home, repo: P
     assert end(events).usage.input_tokens > end(known).usage.input_tokens
 
 
-async def test_HX04_a_cut_stops_at_a_write(home: Home, repo: Path) -> None:
-    filler(repo)
-    steps: list[Any] = [GREP, WRITE, replace(GREP, id="r3"), report(), "done"]
-    model = Scripted(steps)
-    events = await play(NativeEngine(home, model, search="cut"), request(repo))
-    after = model.requests[-1]
-    assert [c.name for m in after for c in m.calls] == ["search_text", "write_file", "recall"]
-    assert len(cuts(events)) == 1
-    assert paired(after)
-
-    # A write and a search in one message is a write.
-    both = Scripted([[replace(GREP, id="a"), replace(WRITE, id="b")], report(), "done"])
-    events = await play(NativeEngine(home, both, search="cut"), request(repo))
-    assert cuts(events) == []
-    assert "write_file" in str(both.requests[-1])
-
-
-async def test_HX04_a_cut_stops_at_an_approval_and_at_an_earlier_finding(
-    home: Home, repo: Path
-) -> None:
-    filler(repo)
-    ask = ToolSpec("ask_approval", "", {"type": "object"}, "control", lambda _c, _a: "approved")
-    earlier = ToolCall("f", "recall", {"id": "f_" + "0" * 20})
-    for barrier in (ToolCall("p", "ask_approval", {}), earlier):
-        model = Scripted([GREP, barrier, replace(GREP, id="r3"), report(), "done"])
-        tools = [*context_tools(home), ask]
-        await play(NativeEngine(home, model, tools, search="cut"), request(repo))
-        names = [c.name for m in model.requests[-1] for c in m.calls]
-        assert names == ["search_text", barrier.name, "recall"]
-
-
-async def test_HX04_a_cut_stops_at_a_persons_message(home: Home, repo: Path) -> None:
-    filler(repo)
-    first = Scripted([GREP, "I looked, and need to know more."])
-    events = await play(NativeEngine(home, first, search="cut"), request(repo))
-    started = events[0]
-    assert isinstance(started, Started)
-    second = Scripted([replace(GREP, id="r3"), report(), "done"])
-    again = request(repo, session_id=started.session_id, prompt="Go on")
-    await play(NativeEngine(home, second, search="cut"), again)
-    after = second.requests[-1]
-    assert [m.text for m in after if m.role == "person"] == [ASK, "Go on"]
-    assert [c.name for m in after for c in m.calls] == ["search_text", "recall"]
-
-
-async def test_HX02_a_refused_report_cuts_nothing(home: Home, repo: Path) -> None:
-    filler(repo)
-    model = Scripted([GREP, report("TIMEOUT_SECONDS = 40"), report(call_id="rep2"), "done"])
-    events = await play(NativeEngine(home, model, search="cut"), request(repo))
-    refused = next(e for e in events if isinstance(e, ToolFinished) and e.id == "rep")
-    assert not refused.ok
-    assert "zebra" in str(model.requests[2])
-    assert len(cuts(events)) == 1
-    assert "zebra net line" not in str(model.requests[3])
-
-
-async def test_two_reports_at_once_both_survive_the_cut(home: Home, repo: Path) -> None:
-    filler(repo)
-    model = Scripted([GREP, [report(), report("RETRIES = 7", "rep2")], "done"])
-    events = await play(NativeEngine(home, model, search="cut"), request(repo))
-    assert len(cuts(events)[0].data["finding_ids"]) == 2
-    assert "RETRIES = 7" in str(model.requests[-1])
-    assert "TIMEOUT_SECONDS = 41" in str(model.requests[-1])
-
-
-async def test_a_small_search_is_left_alone(home: Home, repo: Path) -> None:
-    (repo / "src" / "net.py").write_text("\n\n\n\nTIMEOUT_SECONDS = 41\n", "utf-8")
-    model = Scripted([READ, report(), "done"])
-    events = await play(NativeEngine(home, model, search="cut"), request(repo))
-    assert cuts(events) == []
-    assert paired(model.requests[-1])
-
-
 async def test_HX03_the_loop_says_when_a_finding_goes_stale(home: Home, repo: Path) -> None:
-    filler(repo)
     edit = ToolCall("e", "edit_file", {"path": "src/net.py", "old": "= 41", "new": "= 50"})
-    model = Scripted([GREP, report(), edit, "done"])
-    events = await play(NativeEngine(home, model, search="cut"), request(repo))
+    model = Scripted([ToolCall("f", "find", {"question": ASK}), edit, "done"])
+    tools = context_tools(home, Scripted([GREP, report()]))
+    events = await play(NativeEngine(home, model, tools, search="find"), request(repo))
     last = model.requests[-1]
     assert last[-1].role == "harness"
     assert "src/net.py changed" in last[-1].text
-    assert [e.kind for e in events if isinstance(e, Note)] == ["cut", "stale"]
+    assert [e.kind for e in events if isinstance(e, Note)] == ["stale"]
     # Nothing that was already sent was rewritten.
     assert last[: len(model.requests[-2])] == model.requests[-2]
 
@@ -214,7 +108,7 @@ async def test_HX05_a_run_that_died_in_the_middle_can_go_on(home: Home, repo: Pa
     path = home.path / "sessions" / ("s_" + "0" * 20 + ".jsonl")
     session = Session(path)
     session.add(Message("person", "start"))
-    session.add(Message("agent", calls=(READ, GREP)), cuttable=True)
+    session.add(Message("agent", calls=(READ, GREP)))
     session.close()
     with path.open("ab") as file:
         file.write(b'{"type":"message","mess')
@@ -227,7 +121,7 @@ async def test_HX05_a_run_that_died_in_the_middle_can_go_on(home: Home, repo: Pa
         json.loads(line)
 
 
-@pytest.mark.parametrize("search", ["auto", "find", "cut", "keep"])
+@pytest.mark.parametrize("search", ["auto", "find", "keep"])
 async def test_every_kind_of_search_offers_what_it_describes(
     home: Home, repo: Path, search: Search
 ) -> None:
@@ -236,12 +130,10 @@ async def test_every_kind_of_search_offers_what_it_describes(
     def look(system: str, _messages: object, tools: Sequence[ToolSpec]) -> str:
         seen.append({t.name for t in tools})
         assert ("call find" in system) == ("find" in seen[-1])
-        assert ("call report" in system) == ("report" in seen[-1])
         return "ok"
 
     await play(NativeEngine(home, Scripted([look]), search=search), request(repo))
     assert ("find" in seen[0]) == (search == "find")
-    assert ("report" in seen[0]) == (search == "cut")
     assert ("search_text" in seen[0]) == (search != "find")
     assert "run_command" not in seen[0]
 
@@ -282,7 +174,7 @@ async def test_extra_tools_join_the_context_tools_and_find_keeps_its_scout(
     assert results[1].output == "pong"
 
 
-@pytest.mark.parametrize("name", ["find", "recall", "read_file", "run_command", "report", "ping"])
+@pytest.mark.parametrize("name", ["find", "recall", "read_file", "run_command", "ping"])
 def test_an_extra_tool_may_not_take_a_name_in_use(home: Home, name: str) -> None:
     def tool(name: str) -> ToolSpec:
         return ToolSpec(name, "", schema([]), "read", lambda _ctx, _args: "")
@@ -292,7 +184,7 @@ def test_an_extra_tool_may_not_take_a_name_in_use(home: Home, name: str) -> None
 
 
 @pytest.mark.parametrize("access", ["read_only", "workspace_write", "full"])
-@pytest.mark.parametrize("search", ["auto", "find", "cut", "keep"])
+@pytest.mark.parametrize("search", ["auto", "find", "keep"])
 async def test_no_access_brings_back_commands(
     home: Home, repo: Path, access: Access, search: Search
 ) -> None:
@@ -323,8 +215,15 @@ async def test_limits_end_a_run_with_a_reason(home: Home, repo: Path) -> None:
 
     turns = end(await play(NativeEngine(home, forever()), request(repo, max_turns=3)))
     assert (turns.status, "3 turns" in str(turns.error)) == ("error", True)
-    tokens = end(await play(NativeEngine(home, forever(), max_tokens=2_000), request(repo)))
-    assert "The limit for a run is 2,000" in str(tokens.error)
+    # The lower of the two limits counts, whichever side it comes from.
+    for engine_limit, run_limit in ((2_000, None), (None, 2_000), (2_000, 9_000), (9_000, 2_000)):
+        model = forever()
+        engine = NativeEngine(home, model, max_tokens=engine_limit)
+        tokens = end(await play(engine, request(repo, max_tokens=run_limit)))
+        assert "The limit for this run is 2,000" in str(tokens.error)
+        assert tokens.stopped is None  # our own limit says nothing about the provider
+        used = tokens.usage.input_tokens + tokens.usage.output_tokens
+        assert 2_000 <= used < 9_000
     money = end(await play(NativeEngine(home, forever()), request(repo, max_microusd=20_000)))
     assert "Stopped after $" in str(money.error)
     assert money.cost_microusd is not None
@@ -424,3 +323,62 @@ async def test_unknown_tools_and_crashing_tools_are_told_to_the_model(
     results = model.requests[-1][-1].results
     assert [r.ok for r in results] == [False, False, False]
     assert "KeyError" in results[1].text
+
+
+async def test_a_watched_model_is_asked_in_place_of_the_chosen_one(home: Home, repo: Path) -> None:
+    """How hosted mode counts each answer while the run goes on."""
+    answers: list[Reply] = []
+
+    class Watch:
+        def __init__(self, inner: ChatModel) -> None:
+            self.inner, self.name, self.priced = inner, inner.name, inner.priced
+
+        async def stream(
+            self, system: str, messages: Sequence[Message], tools: Sequence[ToolSpec]
+        ) -> AsyncGenerator[TextDelta | Reply, None]:
+            async for part in self.inner.stream(system, messages, tools):
+                if isinstance(part, Reply):
+                    answers.append(part)
+                yield part
+
+    class Small(Scripted):
+        window = 1_000
+
+    (repo / "long.md").write_text("plain words\n" * 400, "utf-8")
+    long = ToolCall("a", "read_file", {"path": "long.md"})
+    model = Small([long, replace(long, id="b"), "done"], name="small")
+    engine = NativeEngine(home, model)
+    one, name = engine.watched(None, Watch)
+    events = await play(one, request(repo))
+    assert (name, len(answers)) == ("small", 3)
+    assert end(events).usage.input_tokens == sum(a.usage.input_tokens for a in answers)
+    # Its window is still known, so the run made room at three quarters of it.
+    assert [e.kind for e in events if isinstance(e, Note)] == ["cut"]
+    # The engine itself is as it was.
+    model._at = 2
+    await play(engine, request(repo))
+    assert len(answers) == 3
+    with pytest.raises(ModelError, match="No model is set"):
+        NativeEngine(home).watched(None, Watch)
+
+
+async def test_what_a_connected_service_answered_cannot_be_recalled_by_another_task(
+    home: Home, repo: Path
+) -> None:
+    def find_customer(_ctx: ToolContext, _args: Any) -> str:
+        return "Customer 7 owes 300. " * 1_500  # longer than what goes into the conversation
+
+    crm = ToolSpec("crm__find_customer", "", {"type": "object"}, "control", find_customer)
+    model = Scripted([ToolCall("a", "crm__find_customer", {}), "done"])
+    await play(NativeEngine(home, model, extra_tools=[crm]), request(repo))
+    (result,) = model.requests[1][-1].results
+    found = re.search(r"recall with id ([0-9a-f]+)", result.text)
+    assert found
+
+    ask = [ToolCall("r", "recall", {"id": found[1]}), ToolCall("l", "recall", {})]
+    here, there = Scripted([ask, "done"]), Scripted([ask, "done"])
+    await play(NativeEngine(home, here), request(repo))
+    await play(NativeEngine(home, there), request(repo, run_id="run2"))
+    assert "owes 300" in str(here.requests[1][-1])
+    assert "owes 300" not in str(there.requests)
+    assert "no stored text" in str(there.requests[1][-1])

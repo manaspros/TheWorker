@@ -16,7 +16,7 @@ import httpx
 
 from ..context.messages import Message, Original, ToolCall, message_tokens, tokens
 from ..types import TextDelta, ToolSpec, Usage
-from .http import Key, ModelError, clean, events
+from .http import Key, ModelError, events, mid_answer
 
 Stop = Literal["end", "tools", "length", "refused"]
 
@@ -161,10 +161,7 @@ class OpenAICompatible:
             self._url, self.body(system, messages, tools), headers, secret, self._transport
         ):
             if event.get("error"):
-                error = event["error"]
-                detail = error.get("message", "") if isinstance(error, dict) else str(error)
-                detail = clean(str(detail), secret)
-                raise ModelError(f"The model's server failed: {detail}", maybe_billed=True)
+                raise mid_answer(event["error"], secret)
             counted = event.get("usage") or counted
             for choice in event.get("choices") or ():
                 delta = choice.get("delta") or {}
@@ -295,8 +292,7 @@ class Anthropic:
             "model": self.name,
             "max_tokens": self._max_tokens,
             "stream": True,
-            # Caches up to the last block. The request that led to the first search ended where
-            # a later cut lands, so that prefix is already in the cache after the cut.
+            # Caches up to the last block, so the next request finds all before it in the cache.
             "cache_control": {"type": "ephemeral"},
         }
         if system:
@@ -354,8 +350,7 @@ class Anthropic:
         ):
             kind = event.get("type")
             if kind == "error":
-                detail = clean(str((event.get("error") or {}).get("message", "")), secret)
-                raise ModelError(f"The model's server failed: {detail}", maybe_billed=True)
+                raise mid_answer(event.get("error") or {}, secret)
             if kind == "message_start":
                 _count(counted, event["message"].get("usage"))
             elif kind == "content_block_start":

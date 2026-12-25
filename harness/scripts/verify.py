@@ -177,6 +177,15 @@ def _row(
             kind,
             f"{len(failed)} of {len(cases)} failed: {_short([c.name for c in failed])}",
         )
+    # A known failure keeps the test run green, but the requirement is still not met.
+    known = [c for c in cases if c.outcome == "xfailed"]
+    if known:
+        return Row(
+            one,
+            "FAIL",
+            kind,
+            f"known, not met: {_short([c.name for c in known])}; {len(passed)} passed",
+        )
     if files & broken:
         return Row(one, "FAIL", kind, f"does not import: {', '.join(sorted(files & broken))}")
     if record:
@@ -386,6 +395,7 @@ _SELF_SPEC = """## 4. Acceptance tests
 - **ZZ05** Offline test only (live).
 - **ZZ06** A live test (live).
 - **ZZ07** A live test with a failing record (live).
+- **ZZ08** One test passes, and one is a known failure.
 
 ## 5. Not claimed
 """
@@ -412,6 +422,13 @@ def test_ZZ06_live():
 @pytest.mark.live
 def test_ZZ07_live():
     pass
+
+def test_ZZ08_one_part():
+    pass
+
+@pytest.mark.xfail(strict=True, reason="self-test")
+def test_ZZ08_known_failure():
+    assert 1 == 2
 """
 
 
@@ -437,7 +454,7 @@ def self_test() -> int:
             "tests": {"test_ZZ07_live": "failed"},
         }
         (root / "docs" / "evidence" / "live" / "ZZ07.json").write_text(json.dumps(failed), "utf-8")
-        expected = ["PASS", "FAIL", "NOT RUN", "NOT RUN", "NOT RUN", "NOT RUN", "FAIL"]
+        expected = ["PASS", "FAIL", "NOT RUN", "NOT RUN", "NOT RUN", "NOT RUN", "FAIL", "FAIL"]
         report = verify(root, logs=root / "logs")
         print(table(report))
         wrong = [r.result for r in report.rows] != expected or report.code != 1
