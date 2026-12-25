@@ -20,7 +20,7 @@ Synchronous unless marked. `Db` comes from `store/db.py`.
 | `store/db.py` | core | `Db(path)`; `db.tx()` context manager (`BEGIN IMMEDIATE`, returns a connection with dict-like rows); `db.read()`; `now()`; `new_id(prefix)`; `canonical(obj)`. WAL only on SQLite versions without the known WAL bug, else rollback journal; `foreign_keys=ON`, `synchronous=FULL` |
 | `store/events.py` | core | `emit(conn, owner, type, data, task_id=, chat_id=, run_id=)`, `after(db, owner, seq, task_id=, chat_id=, limit=)` |
 | `home.py` | core | `Home.open(path=None)`: `WORKER_HOME` or the platform's data folder; `.db`, `.config`, `.owner` (the local person) |
-| `core/tasks.py` | core | `create(home, owner, goal, workspace, *, title, engine, model, access, contract, limits, task_class, start_at, rule, tz, parent_id, needs) -> id`, `get`, `list_`, `cancel`, `wake_now`, `answer(home, owner, task_id, text)`, `confirm_done(home, owner, task_id, yes, note)`, `set_contract`, `raise_limits` |
+| `core/tasks.py` | core | `create(home, owner, goal, workspace, *, title, engine, model, access, contract, limits, task_class, start_at, rule, tz, parent_id, needs) -> id`, `get`, `list_`, `cancel`, `wake_now`, `reschedule(home, owner, task_id, at)`, `answer(home, owner, task_id, text)`, `confirm_done(home, owner, task_id, yes, note)`, `set_contract`, `raise_limits` |
 | `core/tick.py` | core | `async tick(home, engines, max_parallel) -> list[task_id]`: claim due wakes, run, prove, store the next state; sweeper. `async serve(home, engines, stop)` repeats it |
 | `core/contracts.py` | core | `record(workspace, checks, protected_globs) -> Contract`, `async prove(home, task, run_id) -> Proof` |
 | `core/schedule.py` | core | `next_time(...)`, `clamp(...)`, `next_occurrence(rule, tz, after)`, `propose(home, task_id, at, reason)` |
@@ -69,6 +69,7 @@ JSON under `/api`, cookies or a local token for auth, `X-Worker: 1` required on 
 | `GET/POST /api/chats`, `GET /api/chats/{id}`, `POST /api/chats/{id}/messages`, `POST /api/chats/{id}/task` | chat |
 | `GET/POST /api/tasks`, `GET /api/tasks/{id}`, `POST /api/tasks/{id}/{wake,cancel,answer,confirm,schedule}` | tasks |
 | `POST /api/approvals/{id}` `{ "yes": bool }` | decide |
+| `GET /api/calendar`, `POST /api/calendar/rotate`, `POST /api/chats/{id}/stop` | coming wakes, new secret link, stop a reply |
 | `GET /api/events?after=&task=&chat=` | server-sent events, resumes by `seq` |
 | `GET /api/engines`, `GET /api/skills`, `POST /api/skills/{digest}/{approve,suspend,rollback}`, `GET /api/rewards` | manage |
 | `GET /calendar/{secret}.ics` | calendar feed |

@@ -50,7 +50,7 @@ class HttpCheck(Model):
     kind: Literal["http"] = "http"
     url: str
     status: int = 200
-    json_equals: dict[str, str | int | bool | None] = Field(default_factory=dict)
+    json_equals: dict[str, str | bool | int | None] = Field(default_factory=dict)
     timeout_s: float = Field(default=20, gt=0, le=120)
 
 
@@ -61,7 +61,7 @@ class ReceiptCheck(Model):
     kind: Literal["receipt"] = "receipt"
     path: str
     public_key: str
-    fields: dict[str, str | int | bool | None] = Field(default_factory=dict)
+    fields: dict[str, str | bool | int | None] = Field(default_factory=dict)
 
 
 class PersonCheck(Model):

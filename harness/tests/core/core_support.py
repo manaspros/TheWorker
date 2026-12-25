@@ -1,0 +1,128 @@
+"""Fakes shared by the core tests: a clock that moves by hand and an engine that does as told."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from theworker_harness.core import tasks
+from theworker_harness.home import Home
+from theworker_harness.types import (
+    Capabilities,
+    CommandCheck,
+    Contract,
+    EngineEvent,
+    FileCheck,
+    Finished,
+    PersonCheck,
+    RunRequest,
+    Started,
+    TextDelta,
+    Usage,
+)
+
+PY = sys.executable
+DONE = Contract(checks=[FileCheck(path="done.txt")])
+PERSON = Contract(checks=[PersonCheck()])
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = datetime(2027, 1, 4, 10, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def move(self, **by: float) -> None:
+        self.now += timedelta(**by)
+
+
+Act = Callable[[RunRequest], "str | Finished | None"]
+
+
+@dataclass
+class Fake:
+    """Calls `act` with the request. Its answer is the final text, or the whole finish."""
+
+    act: Act = lambda request: None
+    name: str = "fake"
+    cost: int | None = 1000
+    pause: float = 0
+    resume: bool = False
+    local_only: bool = False
+    available: bool = True
+    requests: list[RunRequest] = field(default_factory=list)
+    closed: int = 0
+
+    def probe(self) -> Capabilities:
+        return Capabilities(
+            self.name,
+            self.available,
+            version="1.0",
+            resume=self.resume,
+            local_only=self.local_only,
+        )
+
+    async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
+        self.requests.append(request)
+        try:
+            yield Started(f"session-{len(self.requests)}", "fake-model")
+            if self.pause:
+                await asyncio.sleep(self.pause)
+            out = self.act(request)
+            if isinstance(out, Finished):
+                yield out
+                return
+            yield TextDelta(out or "I am done.")
+            yield Finished("ok", out or "I am done.", Usage(100, 0, 10), self.cost, exit_code=0)
+        finally:
+            self.closed += 1
+
+
+def writes(name: str, text: str = "x") -> Act:
+    def act(request: RunRequest) -> str:
+        (request.cwd / name).write_text(text, "utf-8")
+        return "done"
+
+    return act
+
+
+def python(code: str, **options: object) -> CommandCheck:
+    return CommandCheck.model_validate({"argv": [PY, "-c", code], **options})
+
+
+def make(home: Home, workspace: Path, **options: object) -> str:
+    options = {"contract": DONE, "access": "workspace_write", **options}
+    return tasks.create(home, home.owner, "Do the thing", workspace, **options)  # type: ignore[arg-type]
+
+
+def due(home: Home, task_id: str) -> datetime:
+    wake = tasks.get(home, home.owner, task_id).wake
+    assert wake is not None
+    return wake.due_at
+
+
+def check_rules(home: Home) -> None:
+    """SPEC section 2 as far as rows can show it."""
+    conn = home.db.read()
+    for query in (
+        "SELECT t.id FROM tasks t WHERE t.status LIKE 'waiting%' AND 1 <>"
+        " (SELECT count(*) FROM wakes w WHERE w.task_id = t.id AND w.status = 'pending')",
+        "SELECT w.id FROM wakes w JOIN tasks t ON t.id = w.task_id WHERE w.status = 'pending'"
+        " AND t.status NOT LIKE 'waiting%'",
+        "SELECT t.id FROM tasks t LEFT JOIN proofs p ON p.id = t.proof_id"
+        " WHERE t.status = 'done' AND (p.passed IS NOT 1 OR p.task_id <> t.id)",
+        "SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.status = 'running'"
+        " AND (t.status <> 'running' OR t.fence <> r.fence)",
+        "SELECT w.proof_id FROM rewards w JOIN proofs p ON p.id = w.proof_id"
+        " WHERE w.passed <> p.passed",
+        "SELECT run_id FROM rewards w JOIN proofs p ON p.id = w.proof_id"
+        " WHERE w.arm_kind = 'engine' GROUP BY run_id HAVING count(*) > 1",
+        "SELECT id FROM events WHERE type = 'task.repaired'",
+    ):
+        rows = conn.execute(query.replace("SELECT id FROM events", "SELECT seq FROM events"))
+        assert rows.fetchall() == [], query

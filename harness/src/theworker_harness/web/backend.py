@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..core import approvals, chat, contracts, life, tasks, tick
+from ..core import approvals, chat, contracts, tasks, tick
 from ..core.errors import CoreError, NotFound, Refused
 from ..home import Home
 from ..skills import registry as skills
@@ -64,21 +64,7 @@ def wake_now(home: Home, owner: str, task_id: str) -> None:
 
 
 def reschedule(home: Home, owner: str, task_id: str, at: datetime) -> None:
-    """Move the pending wake to the time the person chose. What the task waits on stays."""
-    with home.db.tx() as tx:
-        task = life.load(tx, task_id, owner)
-        if task.wake is None or task.status == "running":
-            raise Refused("Only a waiting task has a time to change.")
-        on = life.On(task.waiting_kind, task.waiting_on or "") if task.waiting_kind else None
-        life.wait(
-            tx,
-            task,
-            at=at,
-            kind=task.wake.kind,
-            reason="You chose this time." if on is None else task.wake.reason,
-            on=on,
-            rule=task.wake.rule,
-        )
+    tasks.reschedule(home, owner, task_id, at)
 
 
 def answer(home: Home, owner: str, task_id: str, text: str) -> None:
