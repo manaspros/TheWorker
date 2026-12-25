@@ -54,35 +54,8 @@ Plan of 25 December 2026. A trial of part 1 is being built; nothing else is. The
 
 ## Part 3: setting up a bot
 
-One page for a bot with four parts: Services, Skills, How it works, People. Each step works without a manual.
-
-- **Services (MCP).** Search a list, paste an address, paste the JSON that many projects publish, or take over
-  what Claude Code or Codex already has. Then: sign in, a real test, and the list of tools in plain words, each
-  "allow", "ask first" or "off". The start values are those of CONNECTIONS.md: when a service is added,
-  tools that say they only read start as "allow" and the others as "ask first". A tool that appears or changes
-  later is "off".
-- **A service that is a program on this computer** is shown as what it is: a program that can do all that the
-  person can. The exact command is shown and approved, and a changed command or version needs a new yes. It
-  exists only in local mode (R11).
-- **Code mode** is one switch per bot. The model writes a small program that calls the bot's tools, so long tool
-  lists and long results do not fill the conversation. Rules:
-  - The program has no files, no network and no keys. It can only call the same tools through the broker.
-  - "Ask first" holds inside a program too. One yes covers one call with its exact arguments (R4, R15), and a
-    program that goes on after a yes does not repeat calls that were already made. The paused program is saved,
-    encrypted, and continued once. It is never started again from the beginning.
-  - The harness offers this itself as two tools, one to find tools and one to run a program, so it works the same
-    with every engine. The sandbox is Monty, a small Python interpreter. It had an escape in 2026 that is fixed, so
-    it is one wall and not the only one: a separate process, limits, and no secrets in it.
-  - When a write ends with an unknown result, the program ends too. It is not tried again.
-  - It is offered when it saves tokens. The page shows the measured use before and after, not a promise.
-- **Skills** belong to a bot. This list for each bot is new. Search, read what a skill does and what it
-  contains, approve its exact bytes, switch it on for this
-  bot. Scripts stay out until allowed, as today.
-- **A bot can be copied** as a file without any sign-in or key in it. Whoever opens it approves everything again.
-
-The screens are drawn in `docs/research/visual-direction/setup/` in the repository. Its README lists what each one
-needs from the server that does not exist yet. On the page, "take over" becomes "bring in", because nothing is
-removed from Claude Code or Codex.
+This has its own pages: [BOT-SETUP.md](BOT-SETUP.md) for services, skills and a bot as a file, and
+[CODE-MODE.md](CODE-MODE.md). It is part of the normal page, so it helps without the app too.
 
 ## Order of work
 
@@ -105,9 +78,3 @@ removed from Claude Code or Codex.
 | HK08 | Only the person's own tasks run on their paired computer, whatever the server says |
 | HK09 | A dropped connection at any step gives one result and never two sends |
 | HK10 | Unpairing on the computer ends its access at once |
-| HK11 | A person adds a service from pasted JSON, tests it, and a bot uses it, without a terminal |
-| HK12 | A program service runs only as the exact command that was approved |
-| HK13 | In code mode a program can reach nothing but the bot's allowed tools |
-| HK14 | "Ask first" stops a program, and going on repeats no call |
-| HK15 | Code mode uses fewer tokens on the benchmark for the same correct results, or it is not recommended |
-| HK16 | A copied bot contains no secret and runs nothing until it is approved |
