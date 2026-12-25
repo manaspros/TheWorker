@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'" />
+    <title>worker</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <div id="first" class="app" hidden>
+      <aside class="side" id="side" aria-label="Tasks and pages">
+        <div class="brand"><span class="place"><svg class="pi" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="7" rx="1" /><path d="M1.5 12.8h13" /></svg> This computer</span><button type="button" class="btn alt new" id="new">New chat</button></div>
+        <nav class="lists" id="lists"></nav>
+        <div class="foot"><button type="button" class="link" id="to-settings">Settings</button></div>
+      </aside>
+      <main class="view">
+        <header class="head"><p class="ttl" id="title"></p><p><svg class="pi" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="7" rx="1" /><path d="M1.5 12.8h13" /></svg> On this computer</p></header>
+        <div class="flow" id="flow">
+          <div class="col">
+            <div class="promise"><h1 id="promise" tabindex="-1"></h1><p class="q" id="hint"></p></div>
+            <div id="line">
+              <div id="talk"></div>
+              <article class="e end ask0" id="ask">
+                <i class="dot"></i>
+                <div class="b">
+                  <form id="form" class="box">
+                    <label class="sr" for="task">What should get done?</label>
+                    <textarea id="task" rows="2" maxlength="20000" placeholder="Say it in your own words" autofocus></textarea>
+                    <button type="submit" class="btn">Start</button>
+                  </form>
+                  <p class="q" id="sees"></p>
+                  <p class="bad" id="problem" role="alert"></p>
+                  <div class="eg" id="examples" role="group" aria-label="Examples"></div>
+                </div>
+              </article>
+            </div>
+            <button type="button" class="link fine" id="skip">Look around first</button>
+          </div>
+        </div>
+        <div class="desk" id="desk" role="region" aria-label="Sheets"></div>
+        <form class="composer" id="say">
+          <div class="box">
+            <label class="sr" for="more">Message</label>
+            <textarea id="more" rows="1" maxlength="20000" placeholder="Add something, or ask for the next thing"></textarea>
+            <button type="submit" class="ico" aria-label="Send" title="Send"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.5M4.8 9.6 10 4.4l5.2 5.2" /></svg></button>
+          </div>
+        </form>
+      </main>
+    </div>
+    <p class="sr" id="said" role="status"></p>
+
+    <main id="starting" class="starting" hidden>
+      <p id="getting" class="busy" role="status">Getting ready…</p>
+      <div id="failed" role="alert" hidden>
+        <h1>Something did not start.</h1>
+        <p class="q">Nothing is lost. Most of the time the second try works. If it does not, restart the computer.</p>
+        <div class="act"><button type="button" class="btn" id="again">Try again</button></div>
+        <details class="q"><summary>Show details</summary><pre id="details"></pre></details>
+      </div>
+    </main>
+
+    <main id="settings" class="settings" hidden>
+      <button type="button" class="link" id="back">Back to your tasks</button>
+      <h1 id="settings-title" tabindex="-1">This computer</h1>
+      <p class="q lead" id="state" role="status"></p>
+      <p class="q" id="foreign" hidden>This one was started in a terminal. Pause or stop it there.</p>
+
+      <h2 class="sec">Right now</h2>
+      <div class="set"><span id="pause-note"></span><button type="button" class="btn alt" id="pause">Pause</button></div>
+      <div class="set" id="stop-row">
+        <span>Cuts off all running work at once.</span>
+        <button type="button" class="btn alt" id="stop">Stop everything</button>
+        <div id="stop-ask" role="alert" hidden>
+          <p id="stop-what"></p>
+          <div class="act">
+            <button type="button" class="btn" id="stop-yes">Stop everything</button>
+            <button type="button" class="btn alt" id="stop-no">Keep running</button>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="sec">When it runs</h2>
+      <div class="set">
+        <span><b>Keep working when I close this window</b>Without it, what runs is finished and nothing new starts.</span>
+        <button type="button" class="sw" role="switch" id="keep" aria-label="Keep working when I close this window"></button>
+      </div>
+      <div class="set">
+        <span><b>Start after I sign in to this computer</b>Schedules go on without opening this window.</span>
+        <button type="button" class="sw" role="switch" id="login" aria-label="Start after I sign in to this computer"></button>
+      </div>
+      <div class="set">
+        <span><b>Stay awake while work is due</b><span id="awake-now"></span>While a task runs or starts within 15 minutes. A closed lid still stops everything, and some laptops sleep anyway.</span>
+        <button type="button" class="sw" role="switch" id="awake" aria-label="Stay awake while work is due"></button>
+      </div>
+
+      <h2 class="sec">Agents</h2>
+      <div id="settings-agents"></div>
+
+      <h2 class="sec">New files go into</h2>
+      <div class="ag"><code id="settings-folder"></code><button type="button" class="btn alt" id="settings-choose">Choose another</button></div>
+
+      <h2 class="sec">More</h2>
+      <button type="button" class="link" id="first-again">Show the first start again</button>
+      <details class="q">
+        <summary>Advanced: connect to one that runs in a terminal</summary>
+        <form id="connect" class="box">
+          <label class="sr" for="link">The link that it printed</label>
+          <input id="link" type="password" autocomplete="off" placeholder="The link that it printed" required />
+          <button class="btn alt">Connect</button>
+        </form>
+        <p class="bad" id="link-problem" role="alert"></p>
+      </details>
+    </main>
+    <script src="ui.js"></script>
+  </body>
+</html>
