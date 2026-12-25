@@ -1,6 +1,8 @@
 """Run every quality gate and print its real exit code. Exits 1 if any gate fails.
 
-uv run python scripts/check.py [--lanes N]
+uv run python scripts/check.py [--lanes N] [--only tests|web-build]
+
+`.preci.yml` runs the same gates one by one before a push.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -89,13 +92,18 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
     parser = argparse.ArgumentParser(description="Run every quality gate.")
     parser.add_argument("--lanes", type=int, help="test processes (default: from cores and memory)")
+    parser.add_argument("--only", choices=("tests", "web-build"), help="one part, for .preci.yml")
     args = parser.parse_args()
+    if args.only == "web-build":
+        gate = fresh_build()
+        print(gate.output if gate.code else gate.line())
+        return gate.code
     started = time.monotonic()
     files = lanes.test_files(ROOT)
     count = args.lanes or lanes.lane_count(len(files))
     print(f"{len(files)} test files in {count} lanes; {lanes.free_memory_gb():.1f} GB free")
     with ThreadPoolExecutor() as pool:
-        gates = [pool.submit(gate) for gate in GATES]
+        gates = [] if args.only else [pool.submit(gate) for gate in GATES]
         done = lanes.run(ROOT, files, logs=LOGS, lanes=count)
         results = [g.result() for g in gates]
     failed = False
@@ -114,8 +122,19 @@ def main() -> int:
                 print("    counted as a failure: no test passed")
             _show(lane.log.read_text("utf-8", errors="replace"))
     _report(done)
+    _join_reports(done)
     print(f"total {time.monotonic() - started:.1f}s  {'FAILED' if failed else 'all gates passed'}")
     return int(failed)
+
+
+def _join_reports(done: list[lanes.Lane]) -> None:
+    """One JUnit file for all lanes, so that preci can name the failing test."""
+    whole = ET.Element("testsuites")
+    for lane in done:
+        report = lane.log.with_suffix(".xml")
+        if report.is_file():
+            whole.extend(ET.parse(report).getroot())  # noqa: S314 - pytest wrote it
+    ET.ElementTree(whole).write(LOGS / "tests.xml", "utf-8", xml_declaration=True)
 
 
 def _show(output: str) -> None:

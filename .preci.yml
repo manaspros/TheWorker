@@ -1,0 +1,52 @@
+# The gates of harness/scripts/check.py, one by one. Run them with `preci run`.
+version: 1
+mode: block
+guard: warn
+triggers: [push, pr]
+checks:
+  lint:
+    run: ["uv", "run", "--no-sync", "ruff", "check", "."]
+    cwd: harness
+    kind: lint
+    timeout: 2m
+    paths: ["harness/**"]
+  format:
+    run: ["uv", "run", "--no-sync", "ruff", "format", "--check", "."]
+    cwd: harness
+    kind: lint
+    timeout: 2m
+    paths: ["harness/**"]
+  types:
+    run: ["uv", "run", "--no-sync", "mypy"]
+    cwd: harness
+    kind: typecheck
+    parser: mypy
+    timeout: 5m
+    paths: ["harness/**"]
+  web-lint:
+    run: ["pnpm", "lint"]
+    cwd: harness/webui
+    kind: lint
+    timeout: 3m
+    paths: ["harness/webui/**"]
+  web-types:
+    run: ["pnpm", "typecheck"]
+    cwd: harness/webui
+    kind: typecheck
+    parser: tsc
+    timeout: 3m
+    paths: ["harness/webui/**"]
+  web-build:   # the page that ships equals a fresh build
+    run: ["uv", "run", "--no-sync", "python", "scripts/check.py", "--only", "web-build"]
+    cwd: harness
+    kind: build
+    timeout: 5m
+    paths: ["harness/webui/**", "harness/src/theworker_harness/web/static/**"]
+  tests:       # all offline tests, in parallel; no paid calls
+    run: ["uv", "run", "--no-sync", "python", "scripts/check.py", "--only", "tests"]
+    cwd: harness
+    kind: test
+    timeout: 15m
+    rerun_failed: 0
+    paths: ["harness/**", "case-studies/**"]
+    report: { format: junit, path: harness/var/check/tests.xml }

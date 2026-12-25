@@ -150,6 +150,8 @@ def _run_lane(
     (folder / "tmp").mkdir()
     report = folder / "report.xml"
     log = logs / f"lane-{number}.log"
+    kept = log.with_suffix(".xml")
+    kept.unlink(missing_ok=True)  # one of an earlier run would speak for this one
     temp = str(folder / "tmp")
     env = {**os.environ, "TMP": temp, "TEMP": temp, "TMPDIR": temp}
     env |= {"WORKER_HOME": str(folder / "home"), **extra}
@@ -175,6 +177,8 @@ def _run_lane(
                 _kill_tree(process)
     seconds = time.monotonic() - started
     cases = tuple(_cases(report, root)) if report.is_file() else ()
+    if report.is_file():
+        shutil.copyfile(report, kept)
     remove_folder(folder)
     return Lane(number, tuple(files), code, seconds, cases, log)
 
