@@ -8,8 +8,10 @@ happens twice means the first one. An hourly rule therefore skips the repeated h
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
+from datetime import time as time_of_day
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -22,7 +24,7 @@ from ..types import Limits, WakeKind
 from . import clock
 from .errors import NotFound, Refused
 
-MORNING = time(9, 0)
+MORNING = time_of_day(9, 0)
 _STEPS = (timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2))
 _UNTIL = re.compile(r"UNTIL=(\d{8}T\d{6})Z", re.IGNORECASE)
 _DTSTART = re.compile(r"DTSTART[^:\s]*:(\d{8}(?:T\d{6})?)", re.IGNORECASE)
@@ -36,6 +38,10 @@ _MAX_TRIED = 100_000
 _MAX_INTERVAL = 1_000
 _MAX_COUNT = 1_000
 _MAX_TIMES_A_DAY = 96
+_MAX_RULE = 500  # characters
+# Seconds of processor time, not of waiting, so that a busy computer does not end a schedule.
+_CPU_S = 0.5
+_CPU_NEW_S = 0.2  # less for a new rule: it comes from a request, and many can come at once
 
 
 @dataclass(frozen=True)
@@ -105,6 +111,8 @@ def anchored(rule: str, tz: str, start: datetime) -> str:
     it before a transaction, not in one.
     """
     text = rule.strip()
+    if len(text) > _MAX_RULE:
+        raise Refused(f"A schedule can have at most {_MAX_RULE} characters.")
     if "DTSTART" not in text.upper():
         local = (start + timedelta(seconds=59, microseconds=999_999)).astimezone(zone(tz))
         if "BYHOUR" in text.upper() and "BYMINUTE" not in text.upper():
@@ -118,17 +126,18 @@ def anchored(rule: str, tz: str, start: datetime) -> str:
     a_day = len(parts.get("BYHOUR", "").split(",")) * len(parts.get("BYMINUTE", "").split(","))
     if parts.get("FREQ") in ("YEARLY", "MONTHLY") and a_day > _MAX_TIMES_A_DAY:
         raise Refused("That is too many times a day for this kind of schedule. Use FREQ=HOURLY.")
-    if next_occurrence(text, tz, start - timedelta(microseconds=1)) is None:
+    if next_occurrence(text, tz, start - timedelta(microseconds=1), _CPU_NEW_S) is None:
         raise Refused("This schedule never comes, or not for a very long time. Check its dates.")
     return text
 
 
-def next_occurrence(rule: str, tz: str, after: datetime) -> datetime | None:
+def next_occurrence(rule: str, tz: str, after: datetime, cpu_s: float = _CPU_S) -> datetime | None:
     """The first occurrence later than `after`, in UTC, or None when the rule has ended.
 
     The search takes a bounded number of steps, because a rule can describe a day that never
-    comes, such as 30 February. What lies beyond them, which is at least fifty years unless the
-    rule repeats within a day, counts as ended. An old rule costs no more than a new one.
+    comes, such as 30 February. What lies beyond them, which is at least fifty years for a common
+    rule, counts as ended. So does what is not found within `cpu_s` seconds of work: some rules
+    are slow at each step. An old rule costs no more than a new one.
     """
     where = zone(tz)
     parts = _parts(rule)
@@ -156,13 +165,13 @@ def next_occurrence(rule: str, tz: str, after: datetime) -> datetime | None:
         if not 1 <= interval <= _MAX_INTERVAL:
             raise Refused(f"INTERVAL must be between 1 and {_MAX_INTERVAL}.")
         counted = _Counted(interval)
-        counted.left = _reach(parts, interval)
+        counted.left, counted.until = _reach(parts, interval), time.thread_time() + cpu_s
         changes: dict[str, Any] = {"interval": counted, **_coarser(parts, interval)}
         if (first := _DTSTART.search(rule)) and "COUNT" not in parts:
             start = datetime.fromisoformat(first[1])
             changes["dtstart"] = _nearer(start, parts["FREQ"], interval, early)
         for tried, moment in enumerate(parsed.replace(**changes)):
-            if tried > _MAX_TRIED:
+            if tried > _MAX_TRIED or time.thread_time() > counted.until:
                 return None
             if moment >= early and (at := _instant(moment, where)) > after:
                 return at
@@ -180,16 +189,25 @@ class _TooFar(Exception):
 
 
 class _Counted(int):
-    """An interval that counts how often it is added. `dateutil` adds it once for each period it
-    looks at, and has no other way to stop a search that finds nothing."""
+    """An interval that counts how often it is used. `dateutil` adds it once for each period it
+    looks at, or for weeks multiplies it by 7, and has no other way to stop a search that finds
+    nothing."""
 
     left = 0
+    until = 0.0
 
     def __radd__(self, other: int) -> int:
-        self.left -= 1
-        if self.left < 0:
-            raise _TooFar
+        self._step()
         return other + int(self)
+
+    def __mul__(self, other: int) -> int:
+        self._step()
+        return int(self) * other
+
+    def _step(self) -> None:
+        self.left -= 1
+        if self.left < 0 or time.thread_time() > self.until:
+            raise _TooFar
 
 
 def _parts(rule: str) -> dict[str, str]:
@@ -203,7 +221,7 @@ def _reach(parts: dict[str, str], interval: int) -> int:
     if freq in ("YEARLY", "MONTHLY", "WEEKLY"):
         return {"YEARLY": 400, "MONTHLY": 2_400, "WEEKLY": 2_600}[freq]
     a_day = 2  # a day that does not match is left in one or two steps, unless hours are named too
-    if "BYHOUR" in parts or "BYMINUTE" in parts:
+    if "BYHOUR" in parts or (freq == "MINUTELY" and "BYMINUTE" in parts):
         a_day = max(a_day, {"MINUTELY": 1440, "HOURLY": 24}.get(freq, 1) // interval)
     return min(36_500 * a_day, 1_000_000)
 

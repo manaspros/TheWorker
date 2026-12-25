@@ -207,18 +207,32 @@ def _prepare(home: Home, root: Path, folder: Path, branch: str) -> Blocked | Non
         repo = _repo(folder)
         if root.exists():
             _own(root, repo)
+            _fill(root)
             return None
+        root.parent.mkdir(parents=True, exist_ok=True)
+        with held(_lock(home, repo)):
+            # Without its files at first: some settings count only in the new folder, and must be
+            # looked at before git writes files there.
+            add = ("worktree", "add", "--no-checkout")
+            code, _, error = git.run(repo.top, *add, "-b", branch, str(root), "HEAD")
+            if code != 0:
+                # The branch may be left from a folder that is gone. Its commits are kept.
+                git.run(repo.top, "worktree", "prune")
+                code, _, again = git.run(repo.top, *add, str(root), branch)
+                error = f"{error} {again}"
+        if code != 0:
+            return Blocked(f"Git could not make a work folder: {error[:500]}")
+        _own(root, repo)
+        _fill(root)
     except git.Unsafe as unsafe:
         return Blocked(str(unsafe))
-    root.parent.mkdir(parents=True, exist_ok=True)
-    with held(_lock(home, repo)):
-        code, _, error = git.run(repo.top, "worktree", "add", "-b", branch, str(root), "HEAD")
-        if code != 0:
-            # The branch may be left from a folder that is gone. Its commits are kept.
-            git.run(repo.top, "worktree", "prune")
-            code, _, again = git.run(repo.top, "worktree", "add", str(root), branch)
-            error = f"{error} {again}"
-    return None if code == 0 else Blocked(f"Git could not make a work folder: {error[:500]}")
+    return None
+
+
+def _fill(root: Path) -> None:
+    """Write the files of a new worktree. Git makes the index last, so a crash is noticed."""
+    if not (root / git.must(root, "rev-parse", "--git-path", "index")).exists():
+        git.must(root, "reset", "--hard", "--quiet")
 
 
 def _repo(folder: Path) -> git.Repo:
@@ -247,7 +261,8 @@ def _up_to_date(root: Path, folder: Path, title: str) -> str | Blocked:
     try:
         repo = _repo(folder)
         _own(root, repo)
-        git.refuse_nested(root)
+        base = git.must(repo.top, "rev-parse", "HEAD")
+        git.refuse_nested(root, base)
     except git.Unsafe as unsafe:
         return Blocked(str(unsafe))
     unfinished = _conflicts(root)
@@ -256,7 +271,6 @@ def _up_to_date(root: Path, folder: Path, title: str) -> str | Blocked:
     git.must(root, "add", "-A")
     if git.run(root, "diff", *_PLAIN, "--cached", "--quiet")[0] != 0:
         git.must(root, "commit", *_QUIET, "-m", title or "Subtask")
-    base = git.must(repo.top, "rev-parse", "HEAD")
     code, _, error = git.run(root, "merge", *_QUIET, "--no-edit", "--no-stat", base)
     if code != 0:
         files = _conflicts(root)
@@ -366,8 +380,12 @@ def _remove(root: Path, folder: Path, branch: str) -> str | None:
     ]
     if left:
         return f"It has files that were never merged: {_names(chr(10).join(left))}"
-    # Without --force git refuses if anything changed since we looked.
-    code, _, error = git.run(repo.top, "worktree", "remove", str(root))
+    # Without --force git refuses if anything changed since we looked, but also any submodule.
+    subs = git.submodules(root)
+    if any(git.must(sub, "status", "--porcelain", _SHALLOW) for sub in subs):
+        return "A submodule in it has files that are in no commit."
+    force = ("--force",) if subs else ()
+    code, _, error = git.run(repo.top, "worktree", "remove", *force, str(root))
     if code != 0:
         return f"Git did not remove it: {error[:300]}"
     git.run(repo.top, "branch", "-d", branch)  # refuses while it has commits nobody merged

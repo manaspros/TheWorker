@@ -209,3 +209,61 @@ async def test_R3_the_harnesss_own_folder_is_not_for_writing(home: Home, workspa
         own = home.path / allowed / "asha"
         own.mkdir(parents=True)
         make(home, own)
+
+
+@pytest.mark.parametrize("how", ["changed", "committed", "planted filter", "clean"])
+async def test_HO03_what_was_changed_in_a_submodule_is_not_called_merged(
+    home: Home, repo: Path, tmp_path: Path, how: str
+) -> None:
+    library = tmp_path / "library"
+    library.mkdir()
+    sh(library, "init", "-q")
+    (library / "lib.txt").write_text("lib", "utf-8")
+    sh(library, "add", "-A")
+    sh(library, "commit", "-q", "-m", "lib")
+    allow = ("-c", "protocol.file.allow=always")
+    sh(repo, *allow, "submodule", "add", "-q", library.as_posix(), "lib")
+    sh(repo, "commit", "-q", "-m", "submodule")
+    mark = (tmp_path / MARK).as_posix()
+
+    def act(request: RunRequest) -> str:
+        sh(request.cwd, *allow, "submodule", "update", "--init", "-q")
+        inner = request.cwd / "lib"
+        if how in ("changed", "committed"):
+            (inner / "lib.txt").write_text("other", "utf-8")
+        if how == "committed":
+            sh(inner, "commit", "-q", "-a", "-m", "only here")
+            sh(request.cwd, "add", "-A")
+            sh(request.cwd, "commit", "-q", "-m", "points to it")
+        if how == "planted filter":
+            sh(inner, "config", "filter.x.clean", f"echo x > '{mark}'; cat")
+        return writes("done.txt")(request)  # type: ignore[return-value]
+
+    (part,) = orchestrate.split(
+        home, "local", make(home, repo), [orchestrate.Part("p", "Do it", DONE)]
+    )
+    await tick.tick(home, {"fake": Fake(act)})
+    task = tasks.get(home, "local", part)
+    assert not Path(mark).exists()
+    if how == "clean":
+        assert task.status == "done", task.waiting_on
+        await orchestrate.tidy(home)
+        assert not task.workspace.exists()
+    else:
+        wanted = "filter.x.clean" if "filter" in how else "would not bring them"
+        assert wanted in (task.waiting_on or "")
+
+
+async def test_HO03_a_work_folder_whose_files_were_never_written_gets_them(
+    home: Home, repo: Path
+) -> None:
+    """As after a crash between making the folder and filling it."""
+    (part,) = orchestrate.split(
+        home, "local", make(home, repo), [orchestrate.Part("p", "Do it", DONE)]
+    )
+    root = tasks.get(home, "local", part).workspace
+    root.parent.mkdir(parents=True, exist_ok=True)
+    sh(repo, "worktree", "add", "-q", "--no-checkout", "-b", f"worker/{part}", str(root))
+    await tick.tick(home, {"fake": Fake(writes("done.txt"))})
+    assert tasks.get(home, "local", part).status == "done"
+    assert (repo / "a.txt").read_text("utf-8") == "start\n"

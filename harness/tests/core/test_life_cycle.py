@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import time
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -799,3 +800,36 @@ async def test_HL04_a_paid_search_does_not_make_an_unmeasured_run_look_measured(
     await tick.tick(home, {"fake": Fake(act)})
     spent = tick._spent(home.db.read(), task_id)
     assert (spent.tokens, spent.unmeasured, spent.unpriced) == (8, 1, 1)
+
+
+async def test_HL04_a_run_refused_before_any_model_call_costs_the_task_nothing(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    """Such as today's limit in hosted mode, or a model server that is down for days."""
+    limits = Limits(max_tokens=1000, max_microusd=1000, max_no_progress=2)
+    task_id = make(home, workspace, limits=limits)
+    refused = Fake(lambda request: Finished("error", "", Usage(), 0, error="not today"))
+    for _ in range(6):
+        await tick.tick(home, {"fake": refused})
+        clock.move(days=1)
+    task = tasks.get(home, "local", task_id)
+    assert (task.status, task.no_progress, len(refused.requests)) == ("waiting_wake", 0, 6)
+    await tick.tick(home, {"fake": Fake(writes("done.txt"))})
+    assert tasks.get(home, "local", task_id).status == "done"
+
+
+def test_HL06_a_slow_rule_is_refused_in_little_processor_time(clock: Clock) -> None:
+    """Such a rule can come from any hosted person, many times."""
+    slow = (
+        "FREQ=HOURLY;BYMINUTE=10,21,36,0,23,2,29,59;BYDAY=SU,WE;BYEASTER=46;BYWEEKNO=29",
+        "FREQ=MINUTELY;INTERVAL=7;BYHOUR=3;BYEASTER=46;BYWEEKNO=29",
+        "FREQ=HOURLY;INTERVAL=5;BYHOUR=3;BYMONTH=2;BYMONTHDAY=30",
+        "FREQ=WEEKLY;BYHOUR=21;BYYEARDAY=16;BYSETPOS=5",
+        "FREQ=YEARLY;BYEASTER=46;BYWEEKNO=29;BYSETPOS=" + ",".join(map(str, range(1, 90))),
+        "FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30;BYMINUTE=" + ",".join(["1"] * 5000),
+    )
+    for rule in slow:
+        began = time.thread_time()
+        with pytest.raises(Refused):
+            schedule.anchored(rule, "UTC", clock.now)
+        assert time.thread_time() - began < 1, rule

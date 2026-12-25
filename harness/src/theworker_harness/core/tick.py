@@ -23,7 +23,8 @@ One writing task at a time works in a folder and in what is inside it. Others wa
 
 A run that changes nothing counts towards `max_no_progress`. One that only waits for someone else,
 such as an office that has not replied, is no sign of going in circles: if it changed nothing and
-asks to be started again in an hour or more, the count stays as it is. It stays bounded, because
+asks to be started again in an hour or more, the count stays as it is. The same holds for a run
+that was refused before any model call, by a limit or an outage. It stays bounded, because
 each run is still an attempt, and `max_attempts`, the budgets and the end date hold as always.
 """
 
@@ -725,9 +726,37 @@ def renew(home: Home, claim: Claim) -> Task:
     return task
 
 
-def _nothing_shown(conn: sqlite3.Connection, proof: Proof) -> bool:
-    """The checks passed before the first run, so their pass says nothing about a run."""
-    return contracts.passed_before(conn, proof.task_id, proof.contract_hash)
+def _not_finished(
+    conn: sqlite3.Connection, claim: Claim, proof: Proof, finished: Finished | None
+) -> bool:
+    """Whether a pass must not end the task. If the checks passed before the first run, as they do
+    for a refactor, they cannot tell that the work is done. Then what else the run left counts: it
+    broke, it asked for something or for more time, or the person wrote while it worked."""
+    if not contracts.passed_before(conn, proof.task_id, proof.contract_hash):
+        return False
+    if finished is not None and (finished.status != "ok" or prompts.ending(finished.text)):
+        return True
+    task_id = claim.task.id
+    asked = conn.execute(
+        "SELECT 1 FROM events WHERE run_id = ? AND type IN (?, ?, 'proposal')",
+        (claim.run_id, tasks.QUESTION, tasks.CANNOT),
+    ).fetchone()
+    return (
+        asked is not None
+        or _news(conn, claim) is not None
+        or approvals.open_request(conn, task_id) is not None
+        or life.open_subtasks(conn, task_id) > 0
+    )
+
+
+def _news(conn: sqlite3.Connection, claim: Claim) -> str | None:
+    """Who wrote while the task was worked on. The person comes first."""
+    row = conn.execute(
+        "SELECT role FROM messages WHERE task_id = ? AND rowid > ? AND role IN"
+        " ('person','harness') ORDER BY role = 'person' DESC LIMIT 1",
+        (claim.task.id, claim.last_message),
+    ).fetchone()
+    return row["role"] if row else None
 
 
 async def _attempt(
@@ -769,8 +798,7 @@ async def _attempt(
                 if isinstance(event, Finished):
                     finished = event
         recorder.flush()
-    broke = finished is not None and finished.status != "ok"
-    proof, blocked = await _prove_and_land(home, claim, broke)
+    proof, blocked = await _prove_and_land(home, claim, finished)
     progress = await asyncio.to_thread(_progress, task, proof)
     finish(home, claim, finished, proof, blocked, progress)
 
@@ -825,7 +853,7 @@ def _note_usage(home: Home, claim: Claim, event: Note) -> None:
 
 
 async def _prove_and_land(
-    home: Home, claim: Claim, broke: bool
+    home: Home, claim: Claim, finished: Finished | None
 ) -> tuple[Proof, orchestrate.Blocked | None]:
     task = claim.task
     run_id = claim.run_id or tasks.last_run(home.db.read(), task.id)
@@ -834,7 +862,7 @@ async def _prove_and_land(
     for _ in range(_MAX_MOVES):
         commit = await orchestrate.bring_up_to_date(home, task)
         proof = await contracts.prove(home, task, run_id)
-        if not proof.passed or (broke and _nothing_shown(home.db.read(), proof)):
+        if not proof.passed or _not_finished(home.db.read(), claim, proof, finished):
             return proof, None
         if isinstance(commit, orchestrate.Blocked):
             return proof, commit
@@ -904,7 +932,8 @@ def finish(
         if claim.run_id is not None and progress is not None:
             count = 0
             if progress == task.progress_hash:
-                count = task.no_progress + (not _really_waits(tx, claim, task, finished))
+                waits = _used_nothing(finished) or _really_waits(tx, claim, task, finished)
+                count = task.no_progress + (not waits)
             tx.execute(
                 "UPDATE tasks SET progress_hash = ?, no_progress = ? WHERE id = ?",
                 (progress, count, task.id),
@@ -957,15 +986,18 @@ def _next(
 ) -> None:
     """The one place that decides what follows a run."""
     broke = finished is not None and finished.status != "ok"
-    if proof is not None and proof.passed and blocked is None:
+    if (
+        proof is not None
+        and proof.passed
+        and blocked is None
+        and not _not_finished(tx, claim, proof, finished)
+    ):
         why = "Its checks passed."
-        nothing_shown = _nothing_shown(tx, proof)
-        if nothing_shown:
-            why += " They passed already before the first run, so they do not show that it did"
-            why += " anything."
-        if not (broke and nothing_shown):
-            life.close(tx, task, "done", why, proof_id=proof.id)
-            return
+        if contracts.passed_before(tx, task.id, proof.contract_hash):
+            why += " They passed already before the first run, so they do not show that the work"
+            why += " was done."
+        life.close(tx, task, "done", why, proof_id=proof.id)
+        return
     if _expired(task):
         life.close(tx, task, "expired", "Its end date passed.")
         return
@@ -981,13 +1013,8 @@ def _next(
         emit(tx, task.owner, tasks.RECHECK, {"why": problem}, task_id=task.id)
         life.wait_on(tx, task, On("person", problem))
         return
-    news = tx.execute(
-        "SELECT role FROM messages WHERE task_id = ? AND rowid > ? AND role IN"
-        " ('person','harness') ORDER BY role = 'person' DESC LIMIT 1",
-        (task.id, claim.last_message),
-    ).fetchone()
-    if news is not None:
-        if news["role"] == "person":
+    if news := _news(tx, claim):
+        if news == "person":
             tasks.new_round(tx, task.id)
         life.wake(tx, task, "There was a message while it worked.")
         return
@@ -1028,6 +1055,16 @@ def _engine_wants(tx: sqlite3.Connection, claim: Claim, task: Task) -> On | None
     text = row["text"] if row["type"] == tasks.QUESTION else f"It says it cannot: {row['text']}"
     life.say(tx, task.owner, "agent", text, task_id=task.id)
     return On("person", text)
+
+
+def _used_nothing(finished: Finished | None) -> bool:
+    """Refused before any model call. The engine says so with a cost of 0 and a known count."""
+    return (
+        finished is not None
+        and finished.status != "ok"
+        and finished.cost_microusd == 0
+        and finished.usage == Usage()
+    )
 
 
 def _really_waits(

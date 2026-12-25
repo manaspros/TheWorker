@@ -12,7 +12,8 @@ the folder chose.** It has four parts:
   repository, are theirs and stay in force.
 - Everything else that could start one is switched off for each call: hooks, the file monitor,
   signing, housekeeping, credential helpers, and every kind of network access.
-- A repository inside the work is refused, because git would run in it, with its settings.
+- A repository inside the work is refused, because git would run in it, with its settings. A
+  submodule is looked at in the same way as the repository itself, and may stay.
 """
 
 from __future__ import annotations
@@ -118,17 +119,42 @@ def _line(path: Path) -> str:
     return path.read_text("utf-8", errors="replace").strip() if path.is_file() else ""
 
 
-def refuse_nested(top: Path) -> None:
-    """Call it before anything looks at the files: git would run inside such a repository."""
-    listed = must(top, "ls-files", "-z", "--stage").split("\0")
-    linked = [entry.partition("\t")[2] for entry in listed if entry.startswith("160000 ")]
+def refuse_nested(top: Path, base: str = "HEAD") -> None:
+    """Call it before anything looks at the files: git would run inside such a repository. The
+    submodules of the commit `base` are those the person has."""
+    for sub in submodules(top):
+        entry = must(top, "ls-tree", base, "--", sub.relative_to(top).as_posix())
+        _check_submodule(sub, entry)
+        refuse_nested(sub)
     others = must(top, "ls-files", "-z", "--others", "--exclude-standard").split("\0")
-    for name in [*linked, *(o for o in others if o.endswith("/"))]:
+    for name in (o for o in others if o.endswith("/")):
         if os.path.lexists(top / name / ".git"):
             raise Unsafe(
                 f"{top / name} is a git repository of its own, and cannot be merged as part of"
                 " this work. Remove its .git, or move the folder away. Then wake the task."
             )
+
+
+def submodules(top: Path) -> list[Path]:
+    """Those that are checked out."""
+    listed = must(top, "ls-files", "-z", "--stage").split("\0")
+    names = [entry.partition("\t")[2] for entry in listed if entry.startswith("160000 ")]
+    return [top / name for name in names if os.path.lexists(top / name / ".git")]
+
+
+def _check_submodule(sub: Path, entry: str) -> None:
+    """A merge brings the number of a commit, not the commit, and no change that is not in one."""
+    found = find(sub)
+    if found is None or found.top != sub.resolve():
+        raise Unsafe(f"The .git in {sub}, a submodule, is damaged. Check it out again.")
+    changed = must(sub, "status", "--porcelain", "-uno", "--ignore-submodules=dirty")
+    commit = must(sub, "rev-parse", "HEAD")
+    only_here = commit not in entry and not must(sub, "branch", "-r", "--contains", commit)
+    if changed or only_here:
+        raise Unsafe(
+            f"The submodule {sub} has changes, and a merge would not bring them. Commit and push"
+            " them there, or undo them."
+        )
 
 
 def carries(top: Path, name: str) -> bool:

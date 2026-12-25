@@ -27,7 +27,7 @@ import socket
 import sqlite3
 import ssl
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +38,7 @@ import rfc8785
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from ..context import clean
 from ..engines.process import ChildProcess, clean_env
 from ..home import Home
 from ..store.db import canonical, new_id, stamp
@@ -52,9 +53,9 @@ from ..types import (
     PersonCheck,
     ReceiptCheck,
 )
-from . import clock, steering
+from . import clock, git, steering
 from .errors import Refused
-from .life import Task, contract_hash
+from .life import Task, contract_hash, load
 from .workspace import CACHES, file_hash, fingerprint, inside
 
 Verdict = Literal["pass", "fail", "needs_person", "tampered"]
@@ -62,6 +63,7 @@ CONFIRMED = "person_confirmed"
 BEFORE = "checks_before"
 STEERED = "steering"  # the kind of a result
 _DETAIL = 1_500
+_KEPT = 8_000  # enough for a private key, which has many lines
 _MAX_FILE = 10_000_000
 _MAX_BODY = 1_000_000
 _MAX_REDIRECTS = 5
@@ -152,7 +154,6 @@ def store(tx: sqlite3.Connection, owner: str, proof: Proof) -> None:
 async def prove(home: Home, task: Task, run_id: str | None) -> Proof:
     """Run every check. Whatever goes wrong here is a failed check, never an exception."""
     yes = False
-
     try:
         # Both are taken before the commands run, because they may write files of their own.
         steered = await asyncio.to_thread(_steered, home, task)
@@ -186,6 +187,10 @@ async def look_before(home: Home, task: Task, longest_s: float) -> None:
         return
     if _before(home.db.read(), task.id, wanted) is not None:
         return
+    commands = task.owner == home.owner and any(
+        isinstance(c, CommandCheck) for c in task.contract.checks
+    )
+    settings = await asyncio.to_thread(steering.look, task.workspace) if commands else {}
     passed, text = False, "The checks do not pass yet."
     try:
         async with asyncio.timeout(longest_s):
@@ -194,13 +199,30 @@ async def look_before(home: Home, task: Task, longest_s: float) -> None:
             passed, text = True, "The checks pass already, before any work on the task."
     except TimeoutError:
         text = f"The checks took longer than {longest_s:g} s, so it is not known if they pass."
+    if commands:
+        await asyncio.to_thread(
+            steering.remember_what_the_check_made, home, task.owner, task.id, settings
+        )
     with home.db.tx() as tx:
         data = {"contract": wanted, "passed": passed, "text": text}
         emit(tx, task.owner, BEFORE, data, task_id=task.id)
 
 
 def passed_before(conn: sqlite3.Connection, task_id: str, contract: str) -> bool:
+    """Whether the checks passed before the first run. Then a pass shows that nothing is broken,
+    but not that the work was done."""
     return bool(_before(conn, task_id, contract))
+
+
+def repaired(conn: sqlite3.Connection, proof: Proof) -> bool:
+    """Whether the same checks failed the last time they were proven before this."""
+    row = conn.execute(
+        "SELECT results FROM proofs WHERE task_id = ? AND contract_hash = ? AND id <> ?"
+        " ORDER BY rowid DESC LIMIT 1",
+        (proof.task_id, proof.contract_hash, proof.id),
+    ).fetchone()
+    results = json.loads(row["results"]) if row else []
+    return any(r["status"] in ("fail", "tampered") for r in results)
 
 
 def _before(conn: sqlite3.Connection, task_id: str, contract: str) -> bool | None:
@@ -310,13 +332,35 @@ def _person(yes: bool, question: str) -> CheckResult:
 
 
 def _steered(home: Home, task: Task) -> str:
-    names = steering.changes(home.db.read(), task.id, task.workspace, task.contract)
+    conn = home.db.read()
+    parents = _parents_files(home, task)
+    names = steering.changes(conn, task.id, task.workspace, task.contract, parents)
     if not names:
         return ""
     return (
         f"These files can change what a command check does, and they are not as they were before"
         f" the first run: {names}. Look at them. Does the result count?"
     )
+
+
+def _parents_files(home: Home, task: Task) -> Callable[[str], str | None]:
+    """The files in the last commit of the parent's repository, for a subtask in a worktree."""
+    root = home.path / "worktrees" / task.id
+    if task.parent_id is None or not task.workspace.is_relative_to(root):
+        return lambda name: None
+    try:
+        repo = git.find(load(home.db.read(), task.parent_id).workspace)
+    except git.Unsafe:
+        repo = None
+    if repo is None:
+        return lambda name: None
+    top, inner = repo.top, task.workspace.relative_to(root)
+
+    def text(name: str) -> str:
+        code, out, _ = git.run(top, "cat-file", "blob", f"HEAD:{(inner / name).as_posix()}")
+        return out if code == 0 else ""
+
+    return text
 
 
 def _said_yes(home: Home, task: Task, run_id: str | None, state: str) -> bool:
@@ -358,9 +402,10 @@ async def _command(check: CommandCheck, workspace: Path) -> tuple[bool, str]:
         async with child:
             tail = ""
             async for line in child.lines():
-                tail = f"{tail}{line.text[-_DETAIL:]}\n"[-_DETAIL:]
+                tail = f"{tail}{clean.text(line.text)[-_DETAIL:]}\n"[-_KEPT:]
             code = await child.wait()
-            tail = f"{tail}{child.stderr_tail}".strip()[-_DETAIL:]
+            # Hidden before it is cut: half a key is not known for one.
+            tail = f"{clean.text(tail)}{clean.text(child.stderr_tail)}".strip()[-_DETAIL:]
             if child.timed_out:
                 raise TimeoutError(f"{shown} did not finish in {check.timeout_s:g} s. {tail}")
     if code == check.expect_exit:
@@ -543,5 +588,5 @@ def _why(error: Exception) -> str:
 
 
 def _short(text: str) -> str:
-    clean = _CONTROL.sub("", text).encode("utf-8", "replace").decode()
-    return clean if len(clean) <= _DETAIL + 300 else f"{clean[:300]}\n...\n{clean[-_DETAIL:]}"
+    plain = clean.text(_CONTROL.sub("", text)).encode("utf-8", "replace").decode()
+    return plain if len(plain) <= _DETAIL + 300 else f"{plain[:300]}\n...\n{plain[-_DETAIL:]}"

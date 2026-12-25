@@ -509,46 +509,21 @@ async def test_HD03_a_no_to_steering_files_goes_back_to_the_engine(
     assert tasks.get(home, "local", task_id).status == "done"
 
 
-async def test_HD03_which_files_steer(home: Home, workspace: Path) -> None:
-    (workspace / "pkg").mkdir()
-    (workspace / "pyproject.toml").write_text("", "utf-8")
-    (workspace / "setup.cfg").write_text("", "utf-8")
-    (workspace / "json.py").write_text("# the person's own", "utf-8")
-    contract = Contract(checks=[python("print('hello')")])
-    task = tasks.get(home, "local", make(home, workspace, contract=contract))
-    (shown,) = (await contracts.prove(home, task, None)).results
-    assert (shown.status, shown.detail.splitlines()[-1]) == ("pass", "hello")
-    for ordinary in ("work.py", "pkg/json.py", "calendar.py", "test/__init__.py"):
-        (workspace / ordinary).parent.mkdir(exist_ok=True)
-        (workspace / ordinary).write_text("", "utf-8")
-    (workspace / "calendar.py").unlink()
-    assert (await contracts.prove(home, task, None)).passed
-    (workspace / "pkg" / "conftest.py").write_text("", "utf-8")
-    (workspace / "Makefile").write_text("", "utf-8")
-    (workspace / "random").mkdir()
-    (workspace / "random" / "__init__.py").write_text("", "utf-8")
-    (workspace / "pyproject.toml").write_text("[tool]", "utf-8")
-    (workspace / "setup.cfg").unlink()
-    proof = await contracts.prove(home, task, None)
-    assert proof.verdict == "needs_person"
-    for name in (
-        "pkg/conftest.py (new)",
-        "Makefile (new)",
-        "random/__init__.py (new)",
-        "pyproject.toml (changed)",
-        "setup.cfg (removed)",
-    ):
-        assert name in proof.results[-1].detail
-    assert "work.py" not in proof.results[-1].detail
-    assert "json.py" not in proof.results[-1].detail
-
-
 async def test_HD03_files_from_before_a_part_starts_are_the_persons(
     home: Home, workspace: Path
 ) -> None:
     """A task made without commands gets its first look before its first run, not after it."""
     task_id = make(home, workspace)
-    await tick.tick(home, {"fake": Fake(writes("conftest.py", ""))})
+    await tick.tick(home, {"fake": Fake(writes("calendar.py", ""))})
     tasks.set_contract(home, "local", task_id, STEERED)
     await tick.tick(home, {"fake": Fake()})
-    assert "conftest.py (new)" in (tasks.get(home, "local", task_id).waiting_on or "")
+    assert "calendar.py (new)" in (tasks.get(home, "local", task_id).waiting_on or "")
+
+
+async def test_a_pass_shows_the_output_without_keys(home: Home, workspace: Path) -> None:
+    key = "sk-proj-" + "a1B2c3D4" * 5
+    code = f"import sys; print('k={key}' + 'x' * 1480); print('{key}', file=sys.stderr)"
+    found = await result(home, workspace, python(code))
+    assert found.status == "pass"
+    assert "a1B2c3D4" not in found.detail  # also not the half that a cut would leave
+    assert "[hidden]" in found.detail

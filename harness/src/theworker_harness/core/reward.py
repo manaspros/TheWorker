@@ -7,7 +7,8 @@ engine changed what it must not touch. A check that could not run fails the proo
 for the engine, which must leave work that can be checked. It says nothing about a skill.
 
 A pass is earned only by a run that ended well and found the checks not passing. If the run broke,
-or the checks passed before it, the pass counts for nobody.
+or the checks passed before the first run, the pass counts for nobody. An exception is a run that
+repairs what an earlier one broke: that one's failure counts, so the repair does too.
 """
 
 from __future__ import annotations
@@ -45,9 +46,10 @@ def _earned(conn: sqlite3.Connection, proof: Proof) -> bool:
     if proof.run_id is None:
         return True  # `record` leaves it out
     run = conn.execute("SELECT status FROM runs WHERE id = ?", (proof.run_id,)).fetchone()
-    return run["status"] == "ok" and not contracts.passed_before(
-        conn, proof.task_id, proof.contract_hash
-    )
+    if run["status"] != "ok":
+        return False
+    before = contracts.passed_before(conn, proof.task_id, proof.contract_hash)
+    return not before or contracts.repaired(conn, proof)
 
 
 def record(conn: sqlite3.Connection, proof: Proof, *, task_class: str) -> None:
