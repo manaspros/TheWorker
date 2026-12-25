@@ -1,6 +1,6 @@
 # The desktop app, your own machine, and setting up a bot
 
-Draft of 25 December 2026. Nothing here is built yet. Points marked **open** wait for the research in
+Plan of 25 December 2026. A trial of part 1 is being built; nothing else is. The reasons and sources are in
 `docs/research/desktop-shell.md`, `local-and-hosted.md` and `bot-setup-and-code-mode.md` in the repository.
 
 ## What it is for
@@ -15,13 +15,18 @@ Draft of 25 December 2026. Nothing here is built yet. Points marked **open** wai
 
 - **The app is a window, not the engine.** The harness runs as a background program of the person's account.
   Closing the window, or a crash of the window, stops no work. "Stop everything" is a separate, clear action.
+  The program is owned by the system's own service for one user (Task Scheduler, launchd, systemd), and the app
+  only sets it up, controls it and shows it.
+- **It brings its own Python**, an ordinary one with the harness installed, in a folder for each version.
+- **The local port proves itself.** Another program could take the port first, so the app checks a secret that
+  only this user can read before it sends anything.
 - **One interface.** The app shows the same page that `worker up` serves. It adds only what a page cannot do:
   the tray, notices, starting with the computer, keeping it awake, choosing a folder, and finding programs.
 - **First start:** find Claude Code and Codex, say for each whether it is there and signed in, offer the
   official install page or sign-in for what is missing, choose a folder, then one first task. The harness never
   reads or copies the sign-in of Claude Code or Codex. It starts the programs that the person installed.
-- **"Always on" says the truth.** The app can keep a computer awake while work is due. It cannot run on a
-  computer that sleeps or is off. The page shows when it was away, and a missed time runs once afterwards (R1).
+- **"Always on" says the truth.** It holds while the computer is on, plugged in, awake, with the lid open and the
+  person signed in. The harness, not the window, asks the system to stay awake while work is due. The page shows when it was away, and a missed time runs once afterwards (R1).
 - **The tray** shows: working, needs you (with the number), paused, or off. A notice is sent only when something
   needs the person or has failed, and it does not contain private text on a locked screen.
 - **An update never interrupts a run.** It waits until no run is active, or asks.
@@ -37,9 +42,15 @@ Draft of 25 December 2026. Nothing here is built yet. Points marked **open** wai
   - A command, a new done check or a new folder needs a yes given on that computer.
   - The person can unpair on the computer, and it works without the server.
 - One piece of work is claimed by one computer for a limited time, and its result is accepted once. A result
-  that comes after the claim ended is kept and shown, but does not count.
-- What goes to the server: state, the texts of the chat, proof results. What stays: files, full logs, keys and
-  sign-ins of the engines. **Open:** exact list.
+  that comes after the claim ended is kept and shown, but does not count. Accepted work is never offered to
+  another computer unless the person releases it.
+- **The server asks, the computer decides.** It sends a whole task, never a command. The place of a task is
+  chosen when it is made. It can be copied to the other place, not moved while it runs.
+- **Sign-ins.** Pairing works with API keys from the start. Whether a hosted server may queue work for a person's
+  own Claude or ChatGPT plan is not clear from the terms, so that needs a written answer first. One plan shared
+  by a team is not allowed by either company. This is our reading and not legal advice.
+- What goes to the server: state, a short answer, results of checks, token use. What stays: files, paths, tool
+  output, transcripts, keys and sign-ins of the engines.
 
 ## Part 3: setting up a bot
 
@@ -55,9 +66,15 @@ One page for a bot with four parts: Services, Skills, How it works, People. Each
   lists and long results do not fill the conversation. Rules:
   - The program has no files, no network and no keys. It can only call the same tools through the broker.
   - "Ask first" holds inside a program too. One yes covers one call with its exact arguments (R4, R15), and a
-    program that goes on after a yes does not repeat calls that were already made.
+    program that goes on after a yes does not repeat calls that were already made. The paused program is saved,
+    encrypted, and continued once. It is never started again from the beginning.
+  - The harness offers this itself as two tools, one to find tools and one to run a program, so it works the same
+    with every engine. The sandbox is Monty, a small Python interpreter. It had an escape in 2026 that is fixed, so
+    it is one wall and not the only one: a separate process, limits, and no secrets in it.
+  - When a write ends with an unknown result, the program ends too. It is not tried again.
   - It is offered when it saves tokens. The page shows the measured use before and after, not a promise.
-- **Skills.** Search, read what a skill does and what it contains, approve its exact bytes, switch it on for this
+- **Skills** belong to a bot. This list for each bot is new. Search, read what a skill does and what it
+  contains, approve its exact bytes, switch it on for this
   bot. Scripts stay out until allowed, as today.
 - **A bot can be copied** as a file without any sign-in or key in it. Whoever opens it approves everything again.
 
