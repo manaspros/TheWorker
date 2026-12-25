@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -14,12 +15,25 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
-from theworker_harness.core import approvals
+from theworker_harness.context.messages import Message
+from theworker_harness.core import approvals, tasks, tick
 from theworker_harness.home import Home
-from theworker_harness.types import Capabilities, Engine, Finished, RunRequest
+from theworker_harness.native.engine import NativeEngine
+from theworker_harness.native.http import ModelError
+from theworker_harness.native.models import Reply
+from theworker_harness.types import (
+    Capabilities,
+    Engine,
+    Finished,
+    Limits,
+    RunRequest,
+    TextDelta,
+    ToolSpec,
+    Usage,
+)
 from theworker_harness.web import auth, views
 from theworker_harness.web.app import create_app
-from theworker_harness.web.hosted import HostedLimits, Metered
+from theworker_harness.web.hosted import HostedLimits, Metered, workspace_for
 from theworker_harness.web.security import CSP
 
 from .conftest import CHANGE, PORT, FakeEngine, wait_for
@@ -167,6 +181,8 @@ BODIES: dict[str, dict[str, Any]] = {
     "/api/chats/{chat_id}/messages": {"text": "hello"},
     "/api/chats/{chat_id}/stop": {},
     "/api/chats/{chat_id}/task": {"goal": "take over"},
+    "/api/tasks/{task_id}/limits": {"max_attempts": 40},
+    "/api/tasks/{task_id}/accept": {"files": [["rules.txt", None, "sha256:0"]]},
     "/api/tasks/{task_id}/wake": {},
     "/api/tasks/{task_id}/cancel": {},
     "/api/tasks/{task_id}/answer": {"text": "yes"},
@@ -463,3 +479,65 @@ def test_R11_hosted_shows_no_model_name_or_server_folder(home: Home) -> None:
     assert str(home.path) not in detail
     assert "secret-model" not in detail
     assert "operator" in detail
+
+
+def test_HW02_a_hosted_person_changes_limits_only_within_the_operators(
+    person: People, home: Home
+) -> None:
+    client = person("asha")
+    first = {"goal": "Look", "max_tokens": 1000}
+    made = client.post("/api/tasks", json=first, headers=CHANGE)
+    url = f"/api/tasks/{made.json()['id']}/limits"
+    for refused in ({"max_attempts": 51}, {"max_tokens": 10**9}, {"max_tokens": None}):
+        assert client.post(url, json=refused, headers=CHANGE).status_code == 403, refused
+    assert client.post(url, json={}, headers=CHANGE).status_code == 400
+    allowed = {"max_tokens": 500_000, "max_attempts": 50, "max_microusd": None}
+    assert client.post(url, json=allowed, headers=CHANGE).status_code == 200
+    limits = client.get(url.removesuffix("/limits")).json()["limits"]
+    assert (limits["max_tokens"], limits["max_attempts"]) == (500_000, 50)
+    too_many = {"goal": "Look", "max_attempts": 51}
+    assert client.post("/api/tasks", json=too_many, headers=CHANGE).status_code == 403
+
+
+def test_HW01_protected_files_are_accepted_only_as_they_were_shown(
+    local: TestClient, home: Home, workspace: Path
+) -> None:
+    (workspace / "rules.txt").write_text("one\n", "utf-8")
+    form = {"goal": "Keep the rules", "protected": ["rules.txt"], "engine": "fake"}
+    task = local.post("/api/tasks", json=form, headers=CHANGE).json()["id"]
+    (workspace / "rules.txt").write_text("two\n", "utf-8")
+    shown = local.get(f"/api/tasks/{task}").json()["changed_files"]
+    assert [f[0] for f in shown] == ["rules.txt"]
+    (workspace / "rules.txt").write_text("three\n", "utf-8")
+    url = f"/api/tasks/{task}/accept"
+    assert local.post(url, json={"files": shown}, headers=CHANGE).status_code == 409
+    shown = local.get(f"/api/tasks/{task}").json()["changed_files"]
+    assert local.post(url, json={"files": shown}, headers=CHANGE).status_code == 200
+    detail = local.get(f"/api/tasks/{task}").json()
+    assert detail["changed_files"] == []
+    assert "contract_set" in [e["type"] for e in detail["events"]]
+
+
+@pytest.mark.parametrize(
+    "why", ["the daily limit", "a refused connection", "no price for a money limit"]
+)
+def test_R10_a_hosted_run_that_reached_no_model_is_not_counted(home: Home, why: str) -> None:
+    class Refusing:
+        name = "refusing"
+        priced = False
+
+        async def stream(
+            self, system: str, messages: Sequence[Message], tools: Sequence[ToolSpec]
+        ) -> AsyncGenerator[TextDelta | Reply, None]:
+            raise ModelError("The connection was refused.", maybe_billed=False)
+            yield TextDelta("")
+
+    owner = auth.signup(home, auth.create_invite(home), "asha", "asha-password")
+    money = Limits(max_microusd=1000 if why == "no price for a money limit" else None)
+    limits = HostedLimits(daily_tokens=0 if why == "the daily limit" else 500_000)
+    engine = Metered(NativeEngine(home, Refusing()), home, limits)
+    folder = workspace_for(home, owner)
+    task = tasks.create(home, owner, "Look", folder, engine="native", limits=money)
+    asyncio.run(tick.tick(home, {"native": engine}))
+    run = tasks.runs(home, owner, task)[0]
+    assert (run.usage, run.cost_microusd) == (Usage(), 0), run

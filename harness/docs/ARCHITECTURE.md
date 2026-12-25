@@ -67,7 +67,7 @@ JSON under `/api`, cookies or a local token for auth, `X-Worker: 1` required on 
 | `GET /api/me`, `POST /api/login`, `POST /api/logout`, `POST /api/signup` (hosted, invite code) | session |
 | `GET /api/overview` | open tasks, what needs the person, next wakes |
 | `GET/POST /api/chats`, `GET /api/chats/{id}`, `POST /api/chats/{id}/messages`, `POST /api/chats/{id}/task` | chat |
-| `GET/POST /api/tasks`, `GET /api/tasks/{id}`, `POST /api/tasks/{id}/{wake,cancel,answer,confirm,schedule}` | tasks |
+| `GET/POST /api/tasks`, `GET /api/tasks/{id}`, `POST /api/tasks/{id}/{wake,cancel,answer,confirm,schedule,limits,accept}` | tasks |
 | `POST /api/approvals/{id}` `{ "yes": bool }` | decide |
 | `GET /api/calendar`, `POST /api/calendar/rotate`, `POST /api/chats/{id}/stop` | coming wakes, new secret link, stop a reply |
 | `GET /api/events?after=&task=&chat=` | server-sent events, resumes by `seq` |

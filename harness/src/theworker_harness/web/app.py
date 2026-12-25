@@ -34,7 +34,7 @@ from .. import ics
 from ..home import Home
 from ..store import events
 from ..types import Access, Capabilities, Check, Contract, Engine, Limits
-from . import auth, backend, views
+from . import auth, backend, views, wording
 from .hosted import HostedLimits, allowed_engines, refused_contract, workspace_for
 from .security import LOOPBACK, Guard
 
@@ -108,6 +108,20 @@ class Answer(Body):
 class Confirm(Body):
     yes: bool
     note: Annotated[str, Field(max_length=2000)] = ""
+
+
+class LimitChange(Body):
+    """Only the fields that are sent change. null removes a token or money limit."""
+
+    max_attempts: Annotated[int, Field(ge=1, le=1000)] | None = None
+    max_tokens: Annotated[int, Field(ge=1)] | None = None
+    max_microusd: Annotated[int, Field(ge=1)] | None = None
+
+
+class Seen(Body):
+    """The protected files as the page listed them: name, recorded hash, hash now."""
+
+    files: Annotated[list[tuple[str, str | None, str | None]], Field(min_length=1, max_length=2000)]
 
 
 class Decision(Body):
@@ -231,6 +245,46 @@ def _folder(state: State, owner: str, given: str | None) -> Path:
     return path.resolve()
 
 
+def _ways_out(state: State, owner: str, task: dict[str, Any]) -> None:
+    """What the page needs to offer a way out of a wait."""
+    task["changed_files"] = []
+    task["limit_task"] = None
+    task["limits_allowed"] = None
+    if task["group"] == "done":
+        return
+    if task["protected"]:
+        with contextlib.suppress(backend.Refused):  # an unreadable folder: the wait says why
+            task["changed_files"] = backend.changed_files(state.home, owner, task["id"])
+    if start := wording.limit_task(task["waiting_on"]):
+        task["limit_task"] = views.task_starting(state.home, owner, start)
+    if state.hosted:
+        tokens, unknown = views.task_spend(state.home, task["id"])
+        task["limits_allowed"] = {
+            "max_attempts": state.limits.max_attempts,
+            "max_tokens": tokens + state.limits.daily_tokens,
+            "may_remove_tokens": unknown,
+        }
+
+
+def _within_the_operators_limits(
+    state: State, task_id: str, changes: Mapping[str, int | None]
+) -> None:
+    most = state.limits.max_attempts
+    if (changes.get("max_attempts") or 0) > most:
+        raise HTTPException(403, f"This server allows at most {most} attempts for a task.")
+    if "max_tokens" not in changes:
+        return
+    tokens, unknown = views.task_spend(state.home, task_id)
+    ceiling = tokens + state.limits.daily_tokens
+    wanted = changes["max_tokens"]
+    # With a run of unknown size no number can be kept, so removing the limit is the way out. The
+    # daily limit still holds.
+    if wanted is None and not unknown:
+        raise HTTPException(403, f"A hosted task keeps a token limit. Give at most {ceiling}.")
+    if wanted is not None and wanted > ceiling:
+        raise HTTPException(403, f"This server allows at most {ceiling} tokens for this task.")
+
+
 def _new_task(
     state: State,
     owner: str,
@@ -256,6 +310,9 @@ def _new_task(
                 " Cancel or finish one.",
             )
         token_limit = min(token_limit or state.limits.daily_tokens, state.limits.daily_tokens)
+        if (form.max_attempts or 0) > state.limits.max_attempts:
+            most = state.limits.max_attempts
+            raise HTTPException(403, f"This server allows at most {most} attempts for a task.")
     for moment in (form.start_at, form.expires_at):
         if moment is not None and moment.tzinfo is None:
             raise HTTPException(400, "Give times with a time zone.")
@@ -361,15 +418,24 @@ def create_app(
 def _address(request: Request, proxies: Collection[str]) -> str | None:
     """Whose failed attempts these are. None when a proxy stands in front and does not say."""
     peer = request.client.host if request.client else "unknown"
-    try:
-        local = ipaddress.ip_address(peer).is_loopback
-    except ValueError:
-        local = False
-    if not local and peer not in proxies:
+    if not _is_proxy(peer, proxies):
         return peer
-    # A proxy appends the address it saw, so only the last entry is its own word.
-    forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
-    return forwarded.rsplit(",", 1)[-1].strip()[:64] or None
+    # Each proxy appends the address it saw, so entries are believed from the right: past every
+    # named proxy, the next one is the client. What stands further left the client wrote itself.
+    forwarded = ",".join(request.headers.getlist("x-forwarded-for")).split(",")
+    for entry in reversed([e.strip() for e in forwarded]):
+        if not _is_proxy(entry, proxies):
+            return entry[:64] or None
+    return None
+
+
+def _is_proxy(address: str, proxies: Collection[str]) -> bool:
+    if address in proxies:
+        return True
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
 
 
 def _session_routes(app: FastAPI) -> None:
@@ -389,7 +455,7 @@ def _session_routes(app: FastAPI) -> None:
     @app.post("/api/login")
     def login(body: Login, request: Request, response: Response, state: Ctx) -> dict[str, bool]:
         if state.hosted:
-            name = (body.name or "").casefold()
+            name = auth.normal_name(body.name or "").casefold()
             address = _address(request, state.proxies)
             if state.failures_by_name.blocked(name) or (
                 address and state.failures_by_address.blocked(address)
@@ -451,7 +517,7 @@ def _chat_routes(app: FastAPI) -> None:
         return {
             "seq": seq,
             "chats": views.chat_rows(state.home, owner),
-            "tasks": views.task_rows(state.home, owner),
+            "tasks": wording.for_page(views.task_rows(state.home, owner)),
         }
 
     @app.get("/api/chats")
@@ -544,7 +610,7 @@ async def _answer(state: State, owner: str, chat_id: str, text: str) -> None:
 def _task_routes(app: FastAPI) -> None:
     @app.get("/api/tasks")
     def all_tasks(owner: Owner, state: Ctx) -> list[dict[str, Any]]:
-        return views.task_rows(state.home, owner)
+        return list(wording.for_page(views.task_rows(state.home, owner)))
 
     @app.post("/api/tasks")
     def new_task(body: NewTask, owner: Owner, state: Ctx) -> dict[str, str]:
@@ -556,9 +622,29 @@ def _task_routes(app: FastAPI) -> None:
         found = views.task_detail(state.home, owner, task_id)
         if found is None:
             raise _missing("task")
+        _ways_out(state, owner, found)
         if state.hosted:
             found["workspace"] = None
-        return found
+        return dict(wording.for_page(found))
+
+    @app.post("/api/tasks/{task_id}/limits")
+    def limits(task_id: str, body: LimitChange, owner: Owner, state: Ctx) -> dict[str, bool]:
+        _need(state, "tasks", owner, task_id)
+        changes = {name: getattr(body, name) for name in body.model_fields_set}
+        if not changes:
+            raise HTTPException(400, "Give the limit to change.")
+        if "max_attempts" in changes and changes["max_attempts"] is None:
+            raise HTTPException(400, "A task always has a limit of attempts.")
+        if state.hosted:
+            _within_the_operators_limits(state, task_id, changes)
+        backend.raise_limits(state.home, owner, task_id, changes)
+        return {"ok": True}
+
+    @app.post("/api/tasks/{task_id}/accept")
+    def accept(task_id: str, body: Seen, owner: Owner, state: Ctx) -> dict[str, bool]:
+        _need(state, "tasks", owner, task_id)
+        backend.accept_files(state.home, owner, task_id, body.files)
+        return {"ok": True}
 
     @app.post("/api/tasks/{task_id}/wake")
     def wake(task_id: str, owner: Owner, state: Ctx) -> dict[str, bool]:
@@ -633,7 +719,9 @@ def _event_routes(app: FastAPI, max_streams: int, heartbeat_s: float, lifetime_s
                 conn = state.home.db.read()
                 for event in found:
                     seq = event.seq
-                    data = views.with_findings(conn, owner, event.type, event.data)
+                    data = wording.for_page(
+                        views.with_findings(conn, owner, event.type, event.data)
+                    )
                     body = json.dumps({**asdict(event), "data": data})
                     yield f"id: {event.seq}\ndata: {body}\n\n"
                 if found:
@@ -718,7 +806,10 @@ def _manage_routes(app: FastAPI) -> None:
 
     @app.get("/api/calendar")
     def calendar(owner: Owner, state: Ctx) -> dict[str, Any]:
-        return {**feed_path(state, owner), "wakes": views.wake_rows(state.home, owner)}
+        return {
+            **feed_path(state, owner),
+            "wakes": wording.for_page(views.wake_rows(state.home, owner)),
+        }
 
     @app.post("/api/calendar/rotate")
     def rotate(owner: Owner, state: Ctx) -> dict[str, str]:

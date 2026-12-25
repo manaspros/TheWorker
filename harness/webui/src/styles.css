@@ -858,3 +858,20 @@ dd {
   line-height: 1.4;
   margin: 0.5rem 0;
 }
+.waiting {
+  margin-bottom: 0.75rem;
+}
+.changed-files {
+  margin-bottom: 0.75rem;
+}
+.changed-files table {
+  margin-bottom: 0.5rem;
+}
+.limits-form {
+  margin: 0.5rem 0;
+}
+.changed-files th,
+.changed-files td {
+  padding: 0.2rem 0.75rem 0.2rem 0;
+  text-align: left;
+}

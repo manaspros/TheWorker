@@ -100,6 +100,9 @@ export function timeline(events: StoredEvent[]): { items: Item[]; streaming: str
     } else if (type === "chat_stopped") {
       settle(seq);
       items.push({ kind: "notice", seq, text: "You stopped the answer.", bad: false });
+    } else if (type === "contract_set" || type === "limits_set") {
+      const said = type === "contract_set" ? "You changed what done means." : "You changed the limits.";
+      items.push({ kind: "notice", seq, text: said, bad: false });
     } else if (type === "proof") {
       const verdict = text(data.verdict);
       items.push({

@@ -75,6 +75,28 @@ def confirm_done(home: Home, owner: str, task_id: str, yes: bool, note: str) -> 
     return tasks.confirm_done(home, owner, task_id, yes, note)
 
 
+def raise_limits(home: Home, owner: str, task_id: str, changes: Mapping[str, int | None]) -> None:
+    tasks.raise_limits(home, owner, task_id, **changes)
+
+
+FileChange = tuple[str, str | None, str | None]
+
+
+def changed_files(home: Home, owner: str, task_id: str) -> list[FileChange]:
+    """Protected files that differ from the record: name, recorded hash, hash now."""
+    return tasks.protected_changes(tasks.get(home, owner, task_id))[1]
+
+
+def accept_files(home: Home, owner: str, task_id: str, seen: Sequence[FileChange]) -> None:
+    """Take the protected files as they are, if they are still as the person was shown."""
+    contract, changed = tasks.protected_changes(tasks.get(home, owner, task_id))
+    if not changed:
+        raise Refused("No protected file differs from the record any more.")
+    if changed != list(seen):
+        raise Refused("The files changed again since you looked. Check the new list.")
+    tasks.accept_protected(home, owner, task_id, contract)
+
+
 def decide(home: Home, owner: str, approval_id: str, yes: bool) -> None:
     approvals.decide(home, owner, approval_id, yes)
 

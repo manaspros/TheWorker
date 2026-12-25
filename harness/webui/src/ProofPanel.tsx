@@ -2,6 +2,7 @@ import { useState } from "react";
 import { post, type Approval, type Check, type TaskDetail } from "./api";
 import { cost, count, next, state, tokens } from "./format";
 import { toInput, when } from "./time";
+import { LimitsForm } from "./WaysOut";
 
 const RESULT: Record<NonNullable<Check["status"]>, string> = {
   pass: "Passed",
@@ -160,6 +161,7 @@ export function ProofPanel({ task, hosted, onDone }: { task: TaskDetail; hosted:
   const closed = ["done", "failed", "cancelled", "expired"].includes(task.status);
   const { limits } = task;
   const [confirming, setConfirming] = useState(false);
+  const [changing, setChanging] = useState(false);
   return (
     <div className="proof-panel">
       <NextWake task={task} onDone={onDone} />
@@ -220,6 +222,19 @@ export function ProofPanel({ task, hosted, onDone }: { task: TaskDetail; hosted:
           <dd>{task.access === "read_only" ? "read files" : task.access === "workspace_write" ? "change files" : "do anything, once approved"}</dd>
         </dl>
         {!hosted && <RunsAsYou />}
+        {!closed &&
+          (changing ? (
+            <>
+              <LimitsForm task={task} onDone={() => { setChanging(false); onDone(); }} />
+              <button type="button" className="quiet" onClick={() => { setChanging(false); }}>
+                Keep the limits
+              </button>
+            </>
+          ) : (
+            <button type="button" className="secondary" onClick={() => { setChanging(true); }}>
+              Change limits
+            </button>
+          ))}
       </section>
 
       <section aria-labelledby="h-runs">

@@ -130,6 +130,33 @@ def open_task_count(home: Home, owner: str) -> int:
     return int(row.fetchone()[0])
 
 
+def task_spend(home: Home, task_id: str) -> tuple[int, bool]:
+    """Tokens used by a task and its subtasks, and whether some run's use is unknown. A token
+    limit counts the same runs."""
+    row = home.db.read().execute(
+        "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL"
+        "   SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id),"
+        " used AS (SELECT r.cost_microusd AS cost,"
+        "   coalesce(json_extract(r.usage, '$.input_tokens'), 0)"
+        "     + coalesce(json_extract(r.usage, '$.output_tokens'), 0) AS tokens,"
+        "   coalesce(json_extract(r.usage, '$.known'), 1) AS known"
+        "   FROM runs r JOIN tree ON r.task_id = tree.id WHERE r.status <> 'running')"
+        " SELECT coalesce(sum(tokens), 0),"
+        "   coalesce(sum(NOT known OR (tokens = 0 AND cost IS NULL)), 0) FROM used",
+        (task_id,),
+    )
+    tokens, unknown = row.fetchone()
+    return int(tokens), bool(unknown)
+
+
+def task_starting(home: Home, owner: str, start: str) -> str | None:
+    row = home.db.read().execute(
+        "SELECT id FROM tasks WHERE owner = ? AND substr(id, 1, ?) = ?", (owner, len(start), start)
+    )
+    found = row.fetchone()
+    return str(found["id"]) if found else None
+
+
 def tokens_since(home: Home, owner: str, since: str) -> int:
     row = home.db.read().execute(
         "SELECT sum(coalesce(json_extract(r.usage, '$.input_tokens'), 0)"

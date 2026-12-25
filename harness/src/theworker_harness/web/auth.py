@@ -156,8 +156,13 @@ def create_invite(home: Home, days: float = INVITE_DAYS) -> str:
     return code
 
 
+def normal_name(name: str) -> str:
+    """The form a name is stored and looked up in, apart from case."""
+    return " ".join(unicodedata.normalize("NFKC", name).split())
+
+
 def signup(home: Home, invite: str, name: str, password: str) -> str:
-    name = " ".join(unicodedata.normalize("NFKC", name).split())
+    name = normal_name(name)
     if not NAME_PATTERN.fullmatch(name):
         raise AuthError("Use 2 to 40 letters, digits, spaces, dots or dashes for the name.")
     if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
@@ -182,7 +187,7 @@ def signup(home: Home, invite: str, name: str, password: str) -> str:
 
 
 def authenticate(home: Home, name: str, password: str) -> str | None:
-    owner = home.setting(_login_key(" ".join(unicodedata.normalize("NFKC", name).split())))
+    owner = home.setting(_login_key(normal_name(name)))
     stored = None
     if owner is not None:
         row = home.db.read().execute("SELECT password_hash FROM people WHERE id = ?", (owner,))

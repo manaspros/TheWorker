@@ -343,6 +343,7 @@ def test_HW05_the_whole_flow_works_by_keyboard(
             page.keyboard.press("Tab")
             found = page.evaluate(
                 """() => { const e = document.activeElement;
+                  if (e === document.body) return ['', '', 0];  // between two elements
                   const s = getComputedStyle(e);
                   const name = e.getAttribute('aria-label') || e.labels?.[0]?.textContent
                     || e.textContent;

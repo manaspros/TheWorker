@@ -6,6 +6,7 @@ import { go, useLoad } from "./hooks";
 import { Markdown } from "./Markdown";
 import { ApprovalCard, RunsAsYou, useAction } from "./ProofPanel";
 import { TaskForm } from "./TaskForm";
+import { needsBox, WaitingBox } from "./WaysOut";
 
 /** Stored events from the last load, plus those that arrived on the stream since. */
 export function merged(stored: StoredEvent[], live: StoredEvent[]): StoredEvent[] {
@@ -425,7 +426,7 @@ export function TaskView({
       }}
     >
       <label>
-        {task.waiting_kind === "person" && task.waiting_on && !asksPerson ? task.waiting_on : "Message to the task"}
+        {task.waiting_kind === "person" ? "Your answer to the task" : "Message to the task"}
         <textarea rows={2} value={answer} onChange={(e) => { setAnswer(e.target.value); }} />
       </label>
       {action.error && (
@@ -495,7 +496,8 @@ export function TaskView({
                 </div>
               </div>
             )}
-            {asksPerson ? (
+            {needsBox(task) && <WaitingBox key={task.id} task={task} onDone={onChanged} />}
+            {asksPerson || task.waiting_kind === "budget" ? (
               <details>
                 <summary>Tell the task something else</summary>
                 {answerForm}

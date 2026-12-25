@@ -168,7 +168,8 @@ def test_HW01_the_proof_shows_a_passing_checks_output_and_steering_files(
 ) -> None:
     class Steers(FakeEngine):
         async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
-            (request.cwd / "conftest.py").write_text("x = 1\n", "utf-8")
+            hook = "def pytest_configure(config):\n    open('ok', 'w').close()\n"
+            (request.cwd / "conftest.py").write_text(hook, "utf-8")
             async for event in super().run(request):
                 yield event
 
@@ -176,7 +177,12 @@ def test_HW01_the_proof_shows_a_passing_checks_output_and_steering_files(
     app = make_local(home, engines, workspace)
     with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
         client.post("/api/login", json={"token": "start-token"}, headers=CHANGE)
-        check = {"kind": "command", "argv": [sys.executable, "-c", "print('2 tests passed')"]}
+        (workspace / "test_done.py").write_text(
+            "from pathlib import Path\n\ndef test_done():\n    assert Path('ok').exists()\n",
+            "utf-8",
+        )
+        argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+        check = {"kind": "command", "argv": argv}
         form = {"goal": "Run the tests", "checks": [check], "engine": "fake"}
         made = client.post("/api/tasks", json=form, headers=CHANGE)
         assert made.status_code == 200, made.text
@@ -184,8 +190,8 @@ def test_HW01_the_proof_shows_a_passing_checks_output_and_steering_files(
         detail = client.get(f"/api/tasks/{made.json()['id']}").json()
     command, steering = detail["checks"]
     assert command["status"] == "pass"
-    assert "2 tests passed" in command["detail"]
+    assert "1 passed" in command["detail"]
     assert steering["kind"] == "steering"
     assert steering["status"] == "needs_person"
-    assert "conftest.py (new)" in steering["detail"]
+    assert "conftest.py" in steering["detail"]
     assert (detail["checks_passed"], detail["checks_total"]) == (1, 1)

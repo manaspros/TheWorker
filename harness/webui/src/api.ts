@@ -74,7 +74,14 @@ export interface Approval {
   expires_at: string;
   expired: boolean;
 }
+/** A protected file: name, hash on record, hash now. */
+export type FileChange = [string, string | null, string | null];
 export interface TaskDetail extends TaskRow {
+  changed_files: FileChange[];
+  /** The task whose limit stopped this one. */
+  limit_task: string | null;
+  /** What a hosted server allows. null on the person's own computer. */
+  limits_allowed: { max_attempts: number; max_tokens: number; may_remove_tokens: boolean } | null;
   goal: string;
   engine: string;
   model: string | null;
