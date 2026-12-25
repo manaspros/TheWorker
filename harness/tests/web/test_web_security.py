@@ -16,7 +16,7 @@ from starlette.routing import Mount
 
 from theworker_harness.core import approvals
 from theworker_harness.home import Home
-from theworker_harness.types import Engine, Finished, RunRequest
+from theworker_harness.types import Capabilities, Engine, Finished, RunRequest
 from theworker_harness.web import auth, views
 from theworker_harness.web.app import create_app
 from theworker_harness.web.hosted import HostedLimits, Metered
@@ -411,3 +411,55 @@ def test_hosted_people_see_skills_but_cannot_change_them(
         assert "operator" in answer.json()["detail"]
     after = registry.show(home, digest)
     assert (after.status, after.approved) == (before.status, False)
+
+
+def test_R10_a_repeating_task_holds_a_place_for_its_run(home: Home) -> None:
+    app = create_app(
+        home,
+        {"native": FakeEngine("native")},
+        hosted=True,
+        allowed_hosts=["testserver"],
+        hosted_limits=HostedLimits(max_open_tasks=2),
+    )
+    with TestClient(app, base_url="https://testserver") as client:
+        client.headers.update(CHANGE)
+        body = {"invite": auth.create_invite(home), "name": "asha", "password": "asha-password"}
+        assert client.post("/api/signup", json=body).status_code == 200
+        repeating = {"goal": "Look again", "rule": "FREQ=DAILY"}
+        assert client.post("/api/tasks", json=repeating).status_code == 200
+        assert client.post("/api/tasks", json={"goal": "One more"}).status_code == 429
+
+
+def test_R11_behind_a_proxy_only_the_address_it_added_is_counted(
+    home: Home, hosted_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(auth, "_SCRYPT_N", 2**10)
+    client = TestClient(
+        hosted_app, base_url="https://testserver", client=("127.0.0.1", 50_000), headers=CHANGE
+    )
+
+    def wrong(n: int, forwarded: str) -> int:
+        body = {"name": f"nobody{n}", "password": "wrong-password"}
+        headers = {"X-Forwarded-For": forwarded} if forwarded else {}
+        return client.post("/api/login", json=body, headers=headers).status_code
+
+    with client:
+        # What the client wrote itself stands before the proxy's entry and changes nothing.
+        answers = [wrong(n, f"10.0.0.{n}, 203.0.113.9") for n in range(21)]
+        assert answers == [401] * 20 + [429]
+        assert wrong(30, "203.0.113.10") == 401
+        # A proxy that names no address must not turn everybody into one address.
+        assert [wrong(n, "") for n in range(40, 65)] == [401] * 25
+
+
+def test_R11_hosted_shows_no_model_name_or_server_folder(home: Home) -> None:
+    class Missing(FakeEngine):
+        def probe(self) -> Capabilities:
+            detail = f"There is no key for secret-model in {home.config_file}."
+            return Capabilities("native", False, detail=detail)
+
+    metered = Metered(Missing("native"), home, HostedLimits())
+    detail = metered.probe().detail
+    assert str(home.path) not in detail
+    assert "secret-model" not in detail
+    assert "operator" in detail

@@ -71,6 +71,27 @@ export function ApprovalCard({ approval, onDone }: { approval: Approval; onDone:
   );
 }
 
+/** Shown where an engine or its access is chosen, on a person's own computer. */
+export function RunsAsYou() {
+  return (
+    <p className="muted runs-as-you">
+      Claude Code, Codex with write access and command engines run as your computer user. They can do what you can,
+      even run <code>worker approve</code>, and the harness cannot stop that.
+    </p>
+  );
+}
+
+/** What a check reported. A warning about files that can steer a check is not shown as output. */
+function CheckReport({ check }: { check: Check }) {
+  if (!check.detail || check.detail === check.target) return null;
+  if (check.kind === "steering") return <p className="steer">{check.detail}</p>;
+  return (
+    <pre className="report" tabIndex={0} aria-label={`What the check reported: ${check.label}`}>
+      {check.detail}
+    </pre>
+  );
+}
+
 function NextWake({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   const { run, busy, error } = useAction(onDone);
   const [editing, setEditing] = useState(false);
@@ -134,7 +155,7 @@ function NextWake({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   );
 }
 
-export function ProofPanel({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
+export function ProofPanel({ task, hosted, onDone }: { task: TaskDetail; hosted: boolean; onDone: () => void }) {
   const { run, busy, error } = useAction(onDone);
   const closed = ["done", "failed", "cancelled", "expired"].includes(task.status);
   const { limits } = task;
@@ -157,8 +178,8 @@ export function ProofPanel({ task, onDone }: { task: TaskDetail; onDone: () => v
                 <span>{c.label}</span>
                 <span className="result">{c.status ? RESULT[c.status] : "Not run"}</span>
               </div>
-              <code>{c.target}</code>
-              {c.detail && c.status !== "pass" && c.detail !== c.target && <p className="muted">{c.detail}</p>}
+              {c.target && <code>{c.target}</code>}
+              <CheckReport check={c} />
             </li>
           ))}
         </ul>
@@ -198,6 +219,7 @@ export function ProofPanel({ task, onDone }: { task: TaskDetail; onDone: () => v
           <dt>May</dt>
           <dd>{task.access === "read_only" ? "read files" : task.access === "workspace_write" ? "change files" : "do anything, once approved"}</dd>
         </dl>
+        {!hosted && <RunsAsYou />}
       </section>
 
       <section aria-labelledby="h-runs">

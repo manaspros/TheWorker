@@ -1,5 +1,6 @@
 import { useState, type SyntheticEvent } from "react";
 import { toInput, zone } from "./time";
+import { RunsAsYou } from "./ProofPanel";
 
 type Kind = "person" | "command" | "file" | "http" | "receipt";
 
@@ -209,6 +210,8 @@ export function TaskForm({
           <input type="number" min={1} max={1000} value={attempts} onChange={(e) => { setAttempts(e.target.value); }} required />
         </label>
       </div>
+
+      {!hosted && <RunsAsYou />}
 
       {error && (
         <p className="error" role="alert">

@@ -96,14 +96,18 @@ def checks_in_words(contract: Contract) -> list[str]:
     return [clean(w) for w in words]
 
 
-def say_checks(results: Any) -> None:
+def say_checks(results: Any, *, full: bool = False) -> None:
     for result in results:
         status, detail = _field(result, "status"), _field(result, "detail")
         # The harness's own interpreter has a long path that only hides the command.
         shown = clean(detail).replace(sys.executable, "python").replace("'python'", "python")
         lines = shown.strip().splitlines() or [""]
         say(f"  {style(status.ljust(5), _MARK.get(status, 'dim'))} {lines[0]}")
-        for line in lines[1:8]:
+        rest = lines[1:]
+        if not full and len(rest) > 8:
+            # The end matters as much as the start: that is where warnings and totals are.
+            rest = [*rest[:3], f"... {len(rest) - 7} more lines: `worker show`", *rest[-4:]]
+        for line in rest:
             say(f"        {line}")
 
 
@@ -141,7 +145,15 @@ def exit_code(task: Task) -> int:
     return WILL_CONTINUE
 
 
-def report(home: Home, task: Task) -> int:
+def say_continues(home: Home, task_id: str, done: str) -> None:
+    """After the person did something: what now, in a line."""
+    name = short(task_id)
+    say(f"{done} It runs at the next tick, or now with `worker wake {name}`.")
+    if warning := nothing_will_wake_it(home):
+        say(style(warning, "yellow"))
+
+
+def report(home: Home, task: Task, *, full: bool = False) -> int:
     """Say plainly where a task stands: proven done, what happens next, or what it needs."""
     from ..core import tasks
 
@@ -151,7 +163,7 @@ def report(home: Home, task: Task) -> int:
     say()
     if task.status == "done":
         say(style("Proven done.", "green") + " These checks passed:")
-        say_checks(results)
+        say_checks(results, full=full)
     elif task.status in ("failed", "cancelled", "expired"):
         say(style(f"This task is {task.status}.", "red") + f" `worker log {name}` shows why.")
     elif task.status == "running":
@@ -164,19 +176,20 @@ def report(home: Home, task: Task) -> int:
     elif exit_code(task) == NEEDS_YOU:
         say(style("Not done. It is waiting on you:", "yellow") + f" {clean(task.waiting_on or '')}")
         if results:
-            say_checks(results)
+            say_checks(results, full=full)
         _say_how_to_reply(home, task, any(r.status == "needs_person" for r in results))
         if task.wake:
             say(f"If you do nothing, it reminds you {clock(task.wake.due_at)}.")
     else:
         say(style("Not done yet.", "yellow"))
         if results:
-            say_checks(results)
+            say_checks(results, full=full)
         if task.status == "waiting_on":
-            say(f"Waiting on {task.waiting_kind}: {clean(task.waiting_on or '')}")
+            say(clean(task.waiting_on or ""))
         if task.wake:
             say(f"It continues by itself: {clock(task.wake.due_at)}, {away(task.wake.due_at)}.")
-            say(f"Why then: {clean(task.wake.reason)}")
+            if task.status == "waiting_wake":
+                say(f"Why then: {clean(task.wake.reason)}")
     if task.status in ("waiting_wake", "waiting_on"):
         warning = nothing_will_wake_it(home)
         if warning:
@@ -212,7 +225,8 @@ def event_line(type_: str, data: Mapping[str, Any]) -> str | None:
     if type_ == "task.waiting":
         at = data.get("at")
         next_ = f", next {clock(datetime.fromisoformat(str(at)))}" if at else ""
-        return f"waiting: {one_line(str(data.get('reason') or data.get('text') or ''))}{next_}"
+        why = one_line(str(data.get("reason") or data.get("text") or "")).rstrip(".")
+        return f"waiting: {why}{next_}"
     if type_ == "task.closed":
         return f"{data.get('status')}: {one_line(str(data.get('reason', '')))}"
     if type_ == "proof":
@@ -225,7 +239,8 @@ def event_line(type_: str, data: Mapping[str, Any]) -> str | None:
     if type_ == "message":
         return f"{data.get('role')}: {one_line(str(data.get('text', '')), 160)}"
     if type_ == "proposal":
-        return f"proposed next time {data.get('at')}: {one_line(str(data.get('reason', '')))}"
+        at = clock(datetime.fromisoformat(str(data.get("at"))))
+        return f"the engine asked to continue {at}: {one_line(str(data.get('reason', '')))}"
     if type_ == "question":
         return f"asks you: {one_line(str(data.get('text', '')), 200)}"
     if type_ == "claimed_done":

@@ -10,6 +10,7 @@ from typing import Any
 
 from ..store.db import Db, canonical, now
 from ..types import ToolError
+from . import clean
 
 _SHORT = 16
 
@@ -30,6 +31,7 @@ class Blobs:
         self._db = db
 
     def put(self, owner: str, scope: str, tool: str, args: Mapping[str, Any], text: str) -> str:
+        text = clean.text(text)
         blob_id = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
         text = text.encode("utf-8", "replace").decode()
         with self._db.tx() as tx:
@@ -37,7 +39,7 @@ class Blobs:
             tx.execute(
                 "INSERT OR IGNORE INTO blob_refs(blob_id, owner, scope, tool, args, created_at)"
                 " VALUES (?,?,?,?,?,?)",
-                (blob_id, owner, scope, tool, canonical(dict(args)), now()),
+                (blob_id, owner, scope, tool, canonical(clean.value(args)), now()),
             )
         return blob_id
 

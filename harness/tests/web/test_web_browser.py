@@ -195,7 +195,27 @@ def _check(page: Page, name: str) -> None:
     assert wide == [], name
     assert page.evaluate(_CONTRAST) == [], name
     SCREENS.mkdir(parents=True, exist_ok=True)
+    # The test folders sit under the temp folder, whose path names the person running the tests.
+    restore = page.evaluate_handle(_NEUTRAL_FOLDERS)
     page.screenshot(path=SCREENS / f"{name}.png")
+    restore.evaluate("(undo) => undo()")
+
+
+_NEUTRAL_FOLDERS = r"""() => {
+  const temp = new RegExp(
+    String.raw`(?:[A-Za-z]:\\[^\n"]*?|/[^\s"]*?)` +
+    String.raw`pytest-of-[^\\/]+[\\/]pytest-\d+[\\/][^\\/\s"]+[\\/]`, 'g');
+  const changed = [];
+  const clean = (node, key) => {
+    const old = node[key];
+    const next = old.replace(temp, navigator.platform.startsWith('Win') ? 'C:\\work\\' : '/work/');
+    if (next !== old) { node[key] = next; changed.push([node, key, old]); }
+  };
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) clean(walk.currentNode, 'nodeValue');
+  document.querySelectorAll('input, textarea').forEach((e) => clean(e, 'value'));
+  return () => changed.forEach(([node, key, old]) => { node[key] = old; });
+}"""
 
 
 def test_HW01_chat_make_a_task_approve_and_see_the_next_wake(
@@ -389,7 +409,7 @@ def test_HW01_a_cut_shows_what_was_kept_and_skills_can_be_managed(
     browser: Browser, tmp_path: Path, problems: list[str]
 ) -> None:
     home = Home.open(tmp_path / "home")
-    folder = tmp_path / "work"
+    folder = tmp_path / "meeting-notes"
     folder.mkdir()
     (folder / "notes.md").write_text("open: summary table\n", "utf-8")
     skill = tmp_path / "tidy-notes"

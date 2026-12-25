@@ -11,6 +11,8 @@ from typing import Any
 
 import httpx
 
+from ..context.clean import hide_variable
+
 TRIES = 4
 _WAIT_S = 2.0
 _MAX_WAIT_S = 60.0
@@ -34,6 +36,9 @@ class Key:
     """The name of an environment variable. The value is read when needed and never kept."""
 
     env: str
+
+    def __post_init__(self) -> None:
+        hide_variable(self.env)
 
     def read(self) -> str:
         value = os.environ.get(self.env, "").strip()

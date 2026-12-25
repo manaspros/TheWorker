@@ -112,6 +112,7 @@ class Usage:
     input_tokens: int = 0
     cached_tokens: int = 0  # part of input_tokens
     output_tokens: int = 0
+    known: bool = True  # False: the engine gave no count, and the zeros are not a measurement
 
 
 @dataclass(frozen=True)
@@ -189,6 +190,9 @@ class RunRequest:
     allow_commands: tuple[tuple[str, ...], ...] = ()
     # Set for engines that reach harness tools through `worker mcp`.
     tool_env: Mapping[str, str] = field(default_factory=dict)
+    # Given to command engines as environment variables, so that they need not read the prompt.
+    task_id: str | None = None
+    goal: str = ""  # the person's own words
 
 
 class Engine(Protocol):

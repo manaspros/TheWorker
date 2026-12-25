@@ -2,14 +2,33 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import re
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
+from ..context.messages import Message
+from ..context.scout import Spent
 from ..home import Home
-from ..types import Capabilities, Check, Engine, EngineEvent, Finished, RunRequest
+from ..native.engine import NativeEngine
+from ..native.http import ModelError
+from ..native.models import ChatModel, Reply
+from ..types import (
+    Capabilities,
+    Check,
+    Engine,
+    EngineEvent,
+    Finished,
+    Note,
+    RunRequest,
+    Started,
+    TextDelta,
+    ToolSpec,
+)
 from . import views
 
 
@@ -33,7 +52,10 @@ class Metered:
         self.limits = limits
 
     def probe(self) -> Capabilities:
-        return self.engine.probe()
+        """Without the operator's model name and folders, which the detail text carries."""
+        found = self.engine.probe()
+        detail = "" if found.available else "It is not set up. Tell the server's operator."
+        return dataclasses.replace(found, detail=detail)
 
     async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
         owner = views.run_owner(self.home, request.run_id)
@@ -42,10 +64,78 @@ class Metered:
         elif views.tokens_since(self.home, owner, views.day_start()) >= self.limits.daily_tokens:
             refusal = "Today's token limit is used up. It resets at 00:00 UTC."
         else:
-            async for event in self.engine.run(dataclasses.replace(request, access="read_only")):
+            async for event in self._metered(dataclasses.replace(request, access="read_only")):
                 yield event
             return
         yield Finished(status="error", text="", error=refusal)
+
+    async def _metered(self, request: RunRequest) -> AsyncGenerator[EngineEvent]:
+        """The engine's events, with a `usage` note whenever a model answer has been paid for.
+
+        A stopped run never reaches `Finished`, so the note is how its tokens are still counted.
+        """
+        spent = Spent()
+        engine, model_name = _counting(self.engine, request.model, spent)
+        told = spent.usage
+        events = cast(AsyncGenerator[EngineEvent], engine.run(request))  # closed on stop
+        async with aclosing(events):
+            async for event in events:
+                if spent.usage != told:
+                    told = spent.usage
+                    yield Note("usage", dataclasses.asdict(told))
+                if isinstance(event, Started):
+                    event = dataclasses.replace(event, model=None)
+                elif isinstance(event, Note) and event.kind == "usage_estimated":
+                    event = Note(event.kind)
+                elif isinstance(event, Finished) and event.error:
+                    error = _public(event.error, self.home, model_name)
+                    event = dataclasses.replace(event, error=error)
+                yield event
+
+
+class _Counting:
+    """A chat model that adds up what its answers used."""
+
+    def __init__(self, model: ChatModel, spent: Spent) -> None:
+        self.model = model
+        self.spent = spent
+        self.name = model.name
+        self.priced = model.priced
+
+    async def stream(
+        self, system: str, messages: Sequence[Message], tools: Sequence[ToolSpec]
+    ) -> AsyncGenerator[TextDelta | Reply]:
+        async with aclosing(self.model.stream(system, messages, tools)) as parts:
+            async for part in parts:
+                if isinstance(part, Reply):
+                    self.spent.add(part.usage, part.cost_microusd)
+                yield part
+
+
+def _counting(engine: Engine, model: str | None, spent: Spent) -> tuple[Engine, str | None]:
+    """A copy of the native engine for one run, whose model reports to `spent`."""
+    if not isinstance(engine, NativeEngine):
+        return engine, None
+    try:
+        chosen = engine._choose(model)
+    except ModelError:
+        return engine, None  # the engine says why in its own Finished
+    counted = copy.copy(engine)
+    counted._model = _Counting(chosen, spent)
+    return counted, chosen.name
+
+
+_URL = re.compile(r"https?://[^\s'\"]+")
+_MODELS = re.compile(r" It has: [^\n]*")
+
+
+def _public(error: str, home: Home, model: str | None) -> str:
+    """An engine's error without the server's folders, addresses or model names."""
+    error = error.replace(f" in {home.config_file}", " on this server")
+    for folder in (str(home.path), home.path.as_posix(), str(home.path).replace("\\", "\\\\")):
+        error = error.replace(folder, "(server folder)")
+    error = _URL.sub("(model address)", _MODELS.sub("", error))
+    return error.replace(model, "the model") if model else error
 
 
 def allowed_engines(

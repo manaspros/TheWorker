@@ -5,6 +5,7 @@ model = "sarvam"        # one of the models below
 
 [context]
 scout = "sarvam"        # reads files for `find`; leave it out to search without a model
+cut_over_tokens = 2000  # a reported search smaller than this stays in the conversation
 
 [models.sarvam]
 api = "openai"          # any server that speaks Chat Completions; or "anthropic"
@@ -29,6 +30,10 @@ from ..types import Model
 from .http import ModelError
 from .models import Anthropic, ChatModel, OpenAICompatible, Price
 
+# Round 1 of the benchmark cut searches of up to 1,210 tokens and of 3,325 and more, with nothing
+# in between. The small cuts could not pay for the call that reports them (bench/PROTOCOL-2.md).
+CUT_OVER_TOKENS = 2_000
+
 
 class PriceConfig(Model):
     input: float = Field(ge=0)
@@ -52,6 +57,7 @@ class _Chosen:
     native: str | None
     scout: str | None
     models: dict[str, ModelConfig]
+    cut_over_tokens: int = CUT_OVER_TOKENS
 
 
 def _read(home: Home) -> _Chosen:
@@ -62,11 +68,18 @@ def _read(home: Home) -> _Chosen:
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         raise ModelError(f"{home.config_file} could not be read: {error}") from None
     try:
+        cut_over = raw.get("context", {}).get("cut_over_tokens", CUT_OVER_TOKENS)
+        if type(cut_over) is not int or cut_over < 0:
+            raise ModelError(
+                f"{home.config_file}: cut_over_tokens under [context] must be a whole number,"
+                f" 0 or more. It is {cut_over!r}."
+            )
         models = {name: ModelConfig(**spec) for name, spec in raw.get("models", {}).items()}
         return _Chosen(
             raw.get("engines", {}).get("native", {}).get("model"),
             raw.get("context", {}).get("scout"),
             models,
+            cut_over,
         )
     except ValidationError as error:
         first = error.errors()[0]
@@ -98,6 +111,11 @@ def load_scout(home: Home) -> ChatModel | None:
     model = _build(home, config.scout, config.models)
     key = getattr(model, "key", None)
     return model if key is None or key.is_set else None
+
+
+def load_cut_over(home: Home) -> int:
+    """How large a search must be, in estimated tokens, before a report cuts it out."""
+    return _read(home).cut_over_tokens
 
 
 def key_names(home: Home) -> list[str]:

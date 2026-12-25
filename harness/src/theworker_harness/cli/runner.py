@@ -25,7 +25,9 @@ _PAGE = 500
 class Follower:
     """Prints the events of one task that arrive after `seq`."""
 
-    def __init__(self, home: Home, task_id: str, seq: int = 0) -> None:
+    def __init__(self, home: Home, task_id: str, seq: int = 0, *, brief: bool = False) -> None:
+        # Brief: a closing report follows, so what it says anyway is left out.
+        self.brief = brief
         self.home = home
         self.task_id = task_id
         self.seq = seq
@@ -65,7 +67,7 @@ class Follower:
                 ToolFinished(str(data.get("id")), bool(data.get("ok")), str(data.get("output", "")))
             )
         elif event.type == "note" and data.get("kind") == "access_not_enforced":
-            printer.line("  (this engine's access cannot be limited by the harness)")
+            return  # said once, when the task was made
         elif event.type == "note":
             inner = data.get("data")
             printer.show(Note(str(data.get("kind")), inner if isinstance(inner, Mapping) else {}))
@@ -76,19 +78,27 @@ class Follower:
             printer.show(
                 Finished(data.get("status", "ok"), "", error=data.get("error"), cost_microusd=None)
             )
-        elif _worth_a_line(event.type, data):
+        elif _worth_a_line(event.type, data, brief=self.brief):
             line = render.event_line(event.type, data)
             if line:
                 printer.line(f"  {line}")
 
 
-def _worth_a_line(type_: str, data: Mapping[str, object]) -> bool:
-    """While following, leave out what the closing report says anyway."""
-    if type_ in ("task.waiting", "task.closed", "task.created"):
-        return False
+def _worth_a_line(type_: str, data: Mapping[str, object], *, brief: bool) -> bool:
     if type_ == "engine_chosen":
-        return not str(data.get("why", "")).startswith("You asked for")
-    return type_ != "message" or data.get("role") != "agent"
+        # "attempt 1 with X" says which; the reason matters only when evidence changed it.
+        return "clearly better than" in str(data.get("why", ""))
+    if type_ == "message" and data.get("role") == "agent":
+        return False  # its text has been shown already
+    return not brief or type_ not in (
+        "task.waiting",
+        "task.closed",
+        "task.created",
+        "question",
+        "message",
+        "proof",
+        "proposal",
+    )
 
 
 def _last_seq(home: Home, task_id: str) -> int:
@@ -119,7 +129,8 @@ async def run(
 ) -> None:
     from ..core import tasks
 
-    follower = Follower(home, task_id, _last_seq(home, task_id))
+    # A watched task has several attempts, and each one's check result matters.
+    follower = Follower(home, task_id, _last_seq(home, task_id), brief=not watch)
     while True:
         others = [t for t in await one_pass(home, engines, follower) if t != task_id]
         if others:
@@ -180,6 +191,8 @@ def _print_history(follower: Follower) -> None:
         for event in found:
             follower.seq = event.seq
             if event.type not in ("text", "tool_started", "tool_finished", "note", "finished"):
+                if not _worth_a_line(event.type, event.data, brief=False):
+                    continue
                 at = datetime.fromisoformat(event.at).astimezone().strftime("%m-%d %H:%M:%S")
                 line = render.event_line(event.type, event.data)
                 if event.type == "started":

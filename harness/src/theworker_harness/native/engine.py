@@ -11,17 +11,20 @@ from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Mapping, Se
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from importlib.metadata import version
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
+from ..context import clean
 from ..context.blobs import Blobs, short
 from ..context.findings import Findings, render
 from ..context.ledger import Session, session_path
-from ..context.look import describe, look_tools, text_arg
+from ..context.look import describe, look_tools, outcome, text_arg
 from ..context.messages import Message, ToolCall, ToolResult
 from ..context.scout import Spent, metered
 from ..context.tools import context_tools, report_spec
+from ..engines.redact import redacted
 from ..home import Home
 from ..store.db import new_id
+from ..toolbox import Controls, control_tools
 from ..types import (
     Capabilities,
     EngineEvent,
@@ -35,7 +38,7 @@ from ..types import (
     ToolSpec,
     ToolStarted,
 )
-from .config import load_model, load_scout
+from .config import load_cut_over, load_model, load_scout
 from .files import file_tools
 from .http import ModelError
 from .models import ChatModel, Reply
@@ -45,11 +48,16 @@ Search = Literal["find", "cut", "both", "keep"]
 RESULT_CHARS = 18_000  # a longer result is stored, and only its two ends are sent
 _ENDS = (4_000, 2_000)
 _SHOWN_CHARS = 2_000
-_REMIND_TOKENS = 3_000
+_BRIEF_CHARS = 600  # a repeated result up to this size is simply given again
+_STEPS_SHOWN = 12
 _MAX_STUMBLES = 3
 # Their results are what a cut leaves behind, so they are never cut themselves.
 _KEPT = frozenset({"find", "recall"})
 _FINDING = re.compile(r"\bf_[0-9a-f]{20}\b")
+_LOOKS = frozenset(tool.name for tool in look_tools())
+# They speak about a task: its checks, its next time, its subtasks. A chat has none of these.
+_TASK_ONLY = frozenset(tool.name for tool in control_tools(cast(Controls, None)))
+_HINT = "\n\n(This search takes about"
 
 _BASE = """You do a task for a person, in one workspace folder, through the tools you are given.
 Work until the task is done, then answer in plain words: what you did and what is still open.
@@ -58,8 +66,9 @@ _FIND = """
 To learn something from the files, call find with one full question. It reads the files for you
 and returns only the answer and its proof."""
 _CUT = """
-After you have searched and read files to learn something, call report, alone, with the answer.
-The search is then removed from this conversation and only your report stays."""
+When a tool result says that your search has become large, and it has answered a question, call
+report, alone, with the answer. The search is then removed from this conversation and only your
+report stays. Do not repeat a search that you have reported. After a small search, just go on."""
 _EDIT = """
 Read the lines you are about to change before you change them."""
 
@@ -73,10 +82,12 @@ class _Run:
     session: Session
     tools: dict[str, ToolSpec]
     deadline: float
+    cut_over: int
     spent: Spent = field(default_factory=Spent)
     # Reports accepted since the mark. They go back into the conversation at the cut.
     pending: dict[str, str] = field(default_factory=dict)
     told_stale: set[str] = field(default_factory=set)
+    reminded: set[tuple[str, str]] = field(default_factory=set)  # repeated looks answered briefly
     wrote: bool = True  # check "absent" findings too, which means walking the folder
 
     def left(self) -> float:
@@ -88,9 +99,11 @@ class NativeEngine:
 
     `search` decides how the model learns from files: "find" (a scout searches in its own
     conversation), "cut" (the model searches, then its search is cut from the conversation),
-    "both", or "keep" (nothing is removed). `commands` allows run_command in runs that may
-    write, and marks the engine as local. `files=False` leaves out every tool that touches the
-    workspace directly. `tools` replaces the context tools; `extra_tools` are added to them.
+    "both", or "keep" (nothing is removed). "keep" is the default: in the second benchmark round
+    "cut" halved the cost of long sessions, but gave wrong answers in short ones.
+    `commands` allows run_command in runs that may write, and marks the engine as local.
+    `files=False` leaves out every tool that touches the workspace directly. `tools` replaces
+    the context tools; `extra_tools` are added to them.
     """
 
     name = "native"
@@ -102,7 +115,7 @@ class NativeEngine:
         tools: Sequence[ToolSpec] | None = None,
         *,
         extra_tools: Sequence[ToolSpec] = (),
-        search: Search = "cut",  # chosen by bench/RESULTS.md
+        search: Search = "keep",  # by the rule of bench/PROTOCOL-2.md
         commands: bool = False,
         files: bool = True,
         max_tokens: int | None = None,
@@ -155,6 +168,7 @@ class NativeEngine:
                     f"This task has a money limit, but {model.name} has no price in the config."
                     " Add its price, or remove the limit."
                 )
+            cut_over = load_cut_over(self._home)
             session_id = request.session_id or new_id("s")
             session = self._open(session_id, resume=request.session_id is not None)
         except ModelError as error:
@@ -164,14 +178,15 @@ class NativeEngine:
         finished = False
         try:
             yield Started(session_id, model.name)
-            async with aclosing(self._loop(request, model, session, stop)) as events:
+            loop = self._loop(request, model, session, cut_over, stop)
+            async with aclosing(redacted(loop, clean.redactor())) as events:
                 async for event in events:
                     finished = isinstance(event, Finished)
                     yield event
         except Exception as error:
             if finished:
                 raise
-            why = f"The engine failed: {type(error).__name__}: {str(error)[:300]}"
+            why = f"The engine failed: {type(error).__name__}: {clean.text(str(error))[:300]}"
             yield Finished("error", "", cost_microusd=None, error=why)
         finally:
             stop.set()
@@ -192,18 +207,26 @@ class NativeEngine:
         return Session(path)
 
     async def _loop(
-        self, request: RunRequest, model: ChatModel, session: Session, stop: threading.Event
+        self,
+        request: RunRequest,
+        model: ChatModel,
+        session: Session,
+        cut_over: int,
+        stop: threading.Event,
     ) -> AsyncGenerator[EngineEvent, None]:
         ctx = self._context(request)
         tools = self._tools_for(request, model, stop)
+        if ctx.task_id is None:
+            tools = [tool for tool in tools if tool.name not in _TASK_ONLY]
         run = _Run(
             request,
             ctx,
             session,
             {tool.name: tool for tool in tools},
             asyncio.get_running_loop().time() + request.timeout_s,
+            cut_over,
         )
-        system = self._system(run)
+        system = clean.text(self._system(run))
         setup = {"model": model.name, "system": system, "tools": _digest(tools), "owner": ctx.owner}
         if session.setup.get("owner", ctx.owner) != ctx.owner:
             yield Finished("error", "", error="That conversation belongs to someone else.")
@@ -371,7 +394,8 @@ class NativeEngine:
             result = results[number]
             accepted += call.name == "report" and result.ok
             yield ToolFinished(call.id, result.ok, result.text[:_SHOWN_CHARS])
-        if accepted == len(calls) and (cut := session.cut(run.pending, "recall")):
+        large = session.span_tokens() >= run.cut_over
+        if accepted == len(calls) and large and (cut := session.cut(_left(run), "recall")):
             run.pending.clear()
             yield Note(
                 "cut",
@@ -384,10 +408,12 @@ class NativeEngine:
             )
             return
         size = session.span_tokens() + sum(len(r.text) for r in results) // 4
-        if cuttable and "report" in run.tools and not accepted and size > _REMIND_TOKENS:
-            hint = f"\n\n(This search takes about {size:,} tokens. If it has answered a question,"
+        if cuttable and "report" in run.tools and not accepted and size >= run.cut_over:
             last = results[-1]
-            text = f"{last.text}{hint} call report now, alone.)"
+            text = (
+                f"{last.text}{_HINT} {size:,} tokens, which is large. If it has answered a"
+                " question, call report now, alone.)"
+            )
             results[-1] = ToolResult(last.call_id, text, last.ok)
         session.add(Message("tools", results=tuple(results)), cuttable=cuttable)
 
@@ -422,18 +448,47 @@ class NativeEngine:
             if spent.calls or spent.cost_microusd is None:
                 run.spent.add(spent.usage, spent.cost_microusd, spent.calls)
         run.wrote = run.wrote or tool.effect == "write"
-        return ToolResult(call.id, self._short(run, call, text), ok)
+        text = self._short(run, call, text)
+        return ToolResult(call.id, self._once(run, call, text, ok), ok)
+
+    @staticmethod
+    def _once(run: _Run, call: ToolCall, text: str, ok: bool) -> str:
+        """A look that a cut removed, made again with the same result, is answered in brief.
+
+        The look itself was made again: comparing its result is a surer sign that nothing has
+        changed than file times are. Asked for a second time, the text is given in full.
+        """
+        before = run.session.removed_look(call) if call.name in _LOOKS else None
+        key = (call.name, json.dumps(dict(call.input), sort_keys=True))
+        if before is None or before.text.split(_HINT)[0] != text or key in run.reminded:
+            return text
+        run.reminded.add(key)
+        said = (
+            f"You made this same call before you reported, and nothing has changed since:"
+            f" {outcome(call.name, call.input, text, ok)}. The text was removed when you reported"
+            " the finding above."
+        )
+        if len(text) <= _BRIEF_CHARS:
+            return f"{said}\n{text}"
+        return f"{said} If you need the text for something else, make the call once more."
 
     def _report(self, run: _Run, claim: Mapping[str, Any]) -> str:
         question = text_arg(claim, "question").strip()
-        session = run.session
-        span = session.view[session.mark :] if session.mark is not None else []
-        looks = {tool.name for tool in look_tools()}
-        looked = [describe(c.name, c.input) for m in span for c in m.calls if c.name in looks]
-        read = "\n\n".join(r.text for m in span for r in m.results)
+        ctx, span = run.ctx, run.session.span()
+        if claim.get("status") == "absent":
+            known = self._findings.answering(ctx.owner, ctx.workspace, question)
+            seen = _ids(r.text for m in run.session.view for r in m.results) | set(run.pending)
+            if known is not None and known.status == "absent" and known.id in seen:
+                run.pending[known.id] = (
+                    f"{render(known)}\nYou had already reported this, and no file has changed"
+                    " since. Do not search for it again. Answer the person now: the files do not"
+                    " say."
+                )
+                return run.pending[known.id]
+        looked = [describe(c.name, c.input) for c, _ in span if c.name in _LOOKS]
+        read = "\n\n".join(result.text for _, result in span)
         ids = []
         if read:
-            ctx = run.ctx
             ids.append(
                 self._blobs.put(ctx.owner, ctx.scope, "report", {"question": question}, read)
             )
@@ -443,7 +498,7 @@ class NativeEngine:
 
     def _short(self, run: _Run, call: ToolCall, text: str) -> str:
         """A result that is too long is stored first, and only its ends enter the conversation."""
-        text = text.encode("utf-8", "replace").decode()
+        text = clean.text(text.encode("utf-8", "replace").decode())
         if len(text) <= RESULT_CHARS:
             return text
         ctx = run.ctx
@@ -489,6 +544,29 @@ def _refuse_taken_names(tools: Sequence[ToolSpec], extra: Sequence[ToolSpec]) ->
         if tool.name in taken:
             raise ValueError(f"There is already a tool named {tool.name!r}. Rename the extra one.")
         taken.add(tool.name)
+
+
+def _left(run: _Run) -> dict[str, str]:
+    """The findings a cut leaves behind, and after the last one what was done to get them.
+
+    Without the list of steps a model that sees "not present" starts to look all over again.
+    """
+    left = dict(run.pending)
+    steps = [outcome(c.name, c.input, r.text, r.ok) for c, r in run.session.span()]
+    steps = list(dict.fromkeys(steps))
+    if left and steps:
+        more = len(steps) - _STEPS_SHOWN
+        shown = [f"- {step}" for step in steps[:_STEPS_SHOWN]]
+        shown += [f"- and {more} more"] if more > 0 else []
+        left[list(left)[-1]] += "\n".join(
+            [
+                "\nSteps you already took for this. They are finished, and what they returned was"
+                " then removed from this conversation:",
+                *shown,
+                "Do not take them again. If this finding settles what was asked, answer now.",
+            ]
+        )
+    return left
 
 
 def _ids(texts: Iterable[str]) -> set[str]:

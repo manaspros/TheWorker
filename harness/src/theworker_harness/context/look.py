@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -57,6 +58,33 @@ def describe(name: str, args: Mapping[str, Any]) -> str:
     if name == "read_file":
         return f"file {args.get('path', '')}"
     return f"file names {args.get('glob') or '*'}"
+
+
+def outcome(name: str, args: Mapping[str, Any], text: str, ok: bool) -> str:
+    """One finished look in a line: the tool, what it looked at, and how much came back."""
+    if name == "search_text":
+        what = f" {args.get('pattern', '')!r}" + (f" in {args['glob']}" if args.get("glob") else "")
+        cut_short = re.search(r"^\(\d+ of (\d+) matching lines\.", text, re.M)
+        count = int(cut_short[1]) if cut_short else len(re.findall(r"^\d+\t", text, re.M))
+        got = _count(count, "match", "matches")
+    elif name == "read_file":
+        what = f" {args.get('path', '')}"
+        part = re.match(r".*, lines (\d+)-(\d+) of (\d+)", text)
+        first, last, total = map(int, part.groups()) if part else (1, 0, 0)
+        whole = (first, last) == (1, total)
+        got = _count(total, "line", "lines") if whole else f"lines {first}-{last} of {total}"
+    elif name == "list_files":
+        what = f" {args['glob']}" if args.get("glob") else ""
+        cut_short = re.search(r"^\(\d+ of (\d+) files\.", text, re.M)
+        names = [] if text.startswith("No files.") else text.split("\n\n")[0].split("\n")
+        got = _count(int(cut_short[1]) if cut_short else len(names), "file", "files")
+    else:
+        what, got = "", "done"
+    return f"{name}{what}: {got if ok else 'it failed'}"
+
+
+def _count(number: int, one: str, many: str) -> str:
+    return f"{number} {one if number == 1 else many}"
 
 
 def text_arg(args: Mapping[str, Any], name: str, default: str | None = None) -> str:

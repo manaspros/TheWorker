@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from ..home import Home
 from ..store.events import emit
-from ..types import Finding, ToolContext, ToolError, ToolSpec
+from ..types import Finding, Finished, ToolContext, ToolError, ToolSpec, Usage
 from . import scout
 from .blobs import Blobs, short
 from .findings import CLAIM, Findings, render
@@ -35,12 +37,12 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
         if not args.get("again"):
             known = findings.answering(ctx.owner, ctx.workspace, question)
             if known is not None:
-                _tell(home, ctx, known, scout.Spent(), stored=True)
+                _tell(home, ctx, known, scout.Spent(), stored=True, counted=True)
                 return "Already known, and its files have not changed.\n" + render(known)
         spent = scout.Spent()
         found = _search(home, model, ctx, question, findings, blobs, spent)
-        scout.charge(spent)
-        _tell(home, ctx, found, spent, stored=False)
+        counted = scout.charge(spent)
+        _tell(home, ctx, found, spent, stored=False, counted=counted)
         return render(found)
 
     def recall(ctx: ToolContext, args: Mapping[str, Any]) -> str:
@@ -115,9 +117,10 @@ def report_spec() -> ToolSpec:
 
     return ToolSpec(
         "report",
-        "Call this as soon as your searching and reading has answered a question. The answer is"
-        " stored, and everything you searched and read for it is removed from this conversation:"
-        " only what you report here stays. So include every name and value you will need.",
+        "Call this when a tool result says that your search has become large and it has answered a"
+        " question. The answer is stored, and everything you searched and read for it is removed"
+        " from this conversation: only what you report here stays. So include every name and value"
+        " you will need. A small search needs no report.",
         schema(["question", "status", "answer", "evidence"], question={"type": "string"}, **CLAIM),
         "control",
         handler,
@@ -127,6 +130,27 @@ def report_spec() -> ToolSpec:
 def notes(home: Home, owner: str, scope: str, limit: int = 20) -> list[str]:
     """The notes of a task or chat, oldest first, for a new run's prompt."""
     return [blob.text for blob in Blobs(home.db).made_by(owner, scope, "note", limit)]
+
+
+def with_searches(tx: sqlite3.Connection, run_id: str, finished: Finished) -> Finished:
+    """What a run used, with the paid searches it made through `worker mcp`.
+
+    Those run in another process, so the engine cannot know of them. The built-in loop counts its
+    own, and they are not added again. Call this where a run's totals are stored.
+    """
+    rows = tx.execute(
+        "SELECT json_extract(data, '$.input_tokens') AS input,"
+        " json_extract(data, '$.cached_tokens') AS cached,"
+        " json_extract(data, '$.output_tokens') AS output,"
+        " json_extract(data, '$.cost_microusd') AS cost FROM events"
+        " WHERE run_id = ? AND type = 'finding'"
+        " AND NOT coalesce(json_extract(data, '$.counted'), 0)",
+        (run_id,),
+    ).fetchall()
+    total = scout.Spent(finished.usage, finished.cost_microusd)
+    for row in rows:
+        total.add(Usage(row["input"], row["cached"], row["output"]), row["cost"])
+    return replace(finished, usage=total.usage, cost_microusd=total.cost_microusd)
 
 
 def _known(ctx: ToolContext, findings: Findings, blobs: Blobs) -> str:
@@ -164,11 +188,19 @@ def _search(
     except TimeoutError:
         spent.cost_microusd = None
         why = "The search model took too long, so this is a search by words."
+    except Exception as error:  # what it has already cost must still be recorded
+        why = f"The search model failed ({type(error).__name__}), so this is a search by words."
     return scout.by_words(ctx, question, findings, why)
 
 
 def _tell(
-    home: Home, ctx: ToolContext, finding: Finding, spent: scout.Spent, *, stored: bool
+    home: Home,
+    ctx: ToolContext,
+    finding: Finding,
+    spent: scout.Spent,
+    *,
+    stored: bool,
+    counted: bool,
 ) -> None:
     with home.db.tx() as tx:
         emit(
@@ -185,6 +217,7 @@ def _tell(
                 "cached_tokens": spent.usage.cached_tokens,
                 "output_tokens": spent.usage.output_tokens,
                 "cost_microusd": spent.cost_microusd,
+                "counted": counted,  # the run adds this search to its own total
             },
             task_id=ctx.task_id,
             chat_id=ctx.chat_id,

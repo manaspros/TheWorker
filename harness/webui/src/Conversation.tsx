@@ -4,7 +4,7 @@ import { timeline, type Item, type Kept, type Tool } from "./events";
 import { count, next, state } from "./format";
 import { go, useLoad } from "./hooks";
 import { Markdown } from "./Markdown";
-import { ApprovalCard, useAction } from "./ProofPanel";
+import { ApprovalCard, RunsAsYou, useAction } from "./ProofPanel";
 import { TaskForm } from "./TaskForm";
 
 /** Stored events from the last load, plus those that arrived on the stream since. */
@@ -182,6 +182,7 @@ function Composer({
             )}
           </div>
         )}
+        {!chat && !me.hosted && <RunsAsYou />}
         <label className="sr-only" htmlFor="message">
           Message
         </label>
@@ -473,9 +474,13 @@ export function TaskView({
           <div className="column">
             {asksPerson && (
               <div className="confirm">
-                <p>
-                  <strong>{task.checks.find((c) => c.status === "needs_person")?.target}</strong>
-                </p>
+                {task.checks
+                  .filter((c) => c.status === "needs_person")
+                  .map((c) => (
+                    <p key={c.label + c.target}>
+                      <strong>{c.target || c.detail}</strong>
+                    </p>
+                  ))}
                 <label>
                   Note for the next run (used if you say not yet)
                   <input value={note} onChange={(e) => { setNote(e.target.value); }} />

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import gzip
 import json
 import os
 import random
@@ -350,6 +351,15 @@ def sarvam(output: int) -> OpenAICompatible:
     )
 
 
+def key_from_dotenv() -> None:
+    if os.environ.get("SARVAM_API_KEY"):
+        return
+    for line in (HERE.parents[1] / ".env").read_text("utf-8").splitlines():
+        name, _, value = line.partition("=")
+        if name.strip() == "SARVAM_API_KEY":
+            os.environ["SARVAM_API_KEY"] = value.strip().strip("\"'")
+
+
 async def bench(
     repeats: Sequence[int],
     make: Maker,
@@ -359,6 +369,8 @@ async def bench(
     together: int = 1,
     arms: Sequence[str] = tuple(ARMS),
     only: Sequence[str] | None = None,
+    plain: bool = False,
+    ledgers: Path | None = None,
     on_rows: Callable[[list[Row]], None] = lambda _rows: None,
 ) -> tuple[list[Row], str | None]:
     """All arms on one generated repository per repeat. A repeat is complete or left out."""
@@ -369,7 +381,7 @@ async def bench(
         for repeat in repeats:
             folder = Path(place) / f"repo{repeat}"
             folder.mkdir()
-            tasks = build(folder, repeat)
+            tasks = build(folder, repeat, plain=plain)
             jobs = [(arm, t) for arm in arms for t in tasks if only is None or t.name in only]
             random.Random(repeat).shuffle(jobs)
 
@@ -381,6 +393,8 @@ async def bench(
                     home = Home.open(Path(place) / f"home{repeat}-{number}")
                     done = await play(home, folder, arm, task, repeat, make, purse, output)
                     home.db.close()
+                    if ledgers is not None:
+                        _keep_ledgers(home, ledgers / f"{repeat}-{arm}-{task.name}")
                     on_rows(done)
                     return done
 
@@ -397,6 +411,12 @@ async def bench(
             if stopped:
                 break
     return rows, stopped
+
+
+def _keep_ledgers(home: Home, name: Path) -> None:
+    name.parent.mkdir(parents=True, exist_ok=True)
+    for path in (home.path / "sessions").glob("*.jsonl"):
+        name.with_name(f"{name.name}.jsonl.gz").write_bytes(gzip.compress(path.read_bytes()))
 
 
 def table(rows: Sequence[Row]) -> str:
@@ -429,15 +449,6 @@ def table(rows: Sequence[Row]) -> str:
     return "\n".join(lines)
 
 
-def _key_from_dotenv() -> None:
-    if os.environ.get("SARVAM_API_KEY"):
-        return
-    for line in (HERE.parents[1] / ".env").read_text("utf-8").splitlines():
-        name, _, value = line.partition("=")
-        if name.strip() == "SARVAM_API_KEY":
-            os.environ["SARVAM_API_KEY"] = value.strip().strip("\"'")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
@@ -450,7 +461,7 @@ def main() -> None:
     purse: Purse | None = None
     make: Maker = scripted
     if args.live:
-        _key_from_dotenv()
+        key_from_dotenv()
         purse = Purse(SPEND_FILE, CAP_RS)
         live = sarvam(output)
         make = lambda _arm, _stage: live  # noqa: E731

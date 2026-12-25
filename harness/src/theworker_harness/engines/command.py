@@ -2,6 +2,9 @@
 
 The command runs with the person's own rights. The harness cannot limit what it reads or
 writes. When a config names arguments per access level, a level with none is refused.
+
+It gets WORKER_RUN_ID, and WORKER_TASK_ID and WORKER_GOAL when the run has them. A command reports
+no token count, so usage is unknown.
 """
 
 from __future__ import annotations
@@ -13,11 +16,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from ..types import Capabilities, EngineEvent, Finished, Note, RunRequest, TextDelta
+from ..types import Capabilities, EngineEvent, Finished, Note, RunRequest, TextDelta, Usage
 from .process import clean_env, resolve_program
 from .stream import JsonTranslator, Outcome, Translator, failure, run_process
 
 _TEXT_LIMIT = 100_000
+_GOAL_LIMIT = 30_000  # Windows holds 32,767 characters in one variable
 
 
 @dataclass(frozen=True)
@@ -53,9 +57,16 @@ class CommandEngine:
         self.name = name
         self.spec = spec
 
-    def _env(self) -> dict[str, str]:
+    def _env(self, request: RunRequest | None = None) -> dict[str, str]:
         # Output is read as UTF-8; Python programs on Windows would otherwise use the code page.
-        return clean_env(self.spec.env, {"PYTHONIOENCODING": "utf-8"})
+        extra = {"PYTHONIOENCODING": "utf-8"}
+        if request:
+            extra["WORKER_RUN_ID"] = request.run_id
+            if request.task_id:
+                extra["WORKER_TASK_ID"] = request.task_id
+            if goal := request.goal.replace("\0", "")[:_GOAL_LIMIT]:
+                extra["WORKER_GOAL"] = goal
+        return clean_env(self.spec.env, extra)
 
     def probe(self) -> Capabilities:
         """Looks the program up. It is not run: an unknown command might do work on any argument."""
@@ -96,7 +107,7 @@ class CommandEngine:
             events = run_process(
                 [_fill(part, values) for part in parts],
                 cwd=request.cwd,
-                env=self._env(),
+                env=self._env(request),
                 prompt=prompt if spec.prompt == "stdin" else None,
                 timeout_s=request.timeout_s,
                 translator=_Json(spec) if spec.output == "jsonl" else _Text(),
@@ -117,7 +128,7 @@ def _fill(part: str, values: Mapping[str, str]) -> str:
 def _finish(outcome: Outcome, text: str) -> Finished:
     if outcome.exit_code != 0 or outcome.timed_out:
         return failure(outcome, f"the command exited with code {outcome.exit_code}", text=text)
-    return Finished(status="ok", text=text, exit_code=0)
+    return Finished(status="ok", text=text, usage=Usage(known=False), exit_code=0)
 
 
 class _Text(Translator):

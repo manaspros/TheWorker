@@ -278,7 +278,7 @@ class _Translator(JsonTranslator):
     def _run_usage(self) -> Usage:
         """Totals of a resumed session include earlier runs."""
         if self.totals is None:
-            return Usage()
+            return Usage(known=False)
         totals = self.totals
         if self._resumed:
             if self._previous is None:

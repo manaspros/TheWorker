@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Any
 
+from . import clean
 from .messages import Message, ToolCall, ToolResult, from_json, message_tokens, to_json
 
 
@@ -37,6 +38,7 @@ class Session:
         self.setup: Mapping[str, Any] = {}
         self._mark: int | None = None
         self._ledger: list[dict[str, Any]] = []
+        self._removed: dict[str, ToolResult] = {}
         self._file: IO[str] | None = None
         if path is not None:
             self._open(path)
@@ -60,7 +62,11 @@ class Session:
         self.answer_open_calls("The run stopped before this call returned. Its effect is unknown.")
 
     def add(self, message: Message, *, cuttable: bool = False) -> None:
-        """`cuttable`: a read-only call or its results, which a later finding may replace."""
+        """`cuttable`: a read-only call or its results, which a later finding may replace.
+
+        Keys are hidden here, so neither the file nor the view ever holds one.
+        """
+        message = clean.message(message)
         self._write({"type": "message", "message": to_json(message), "cuttable": cuttable})
 
     def open_calls(self) -> tuple[ToolCall, ...]:
@@ -74,6 +80,17 @@ class Session:
     def span_tokens(self) -> int:
         """Size of what a cut would remove now."""
         return 0 if self._mark is None else sum(map(message_tokens, self.view[self._mark :]))
+
+    def span(self) -> list[tuple[ToolCall, ToolResult]]:
+        """The finished calls a cut would remove now, with their results."""
+        return [] if self._mark is None else _pairs(self.view[self._mark :])
+
+    def removed_look(self, call: ToolCall) -> ToolResult | None:
+        """What the same call returned before a cut took it out of the view.
+
+        Only since the person's last message: a new request may well need the same text.
+        """
+        return self._removed.get(_same(replace(call, input=clean.value(call.input))))
 
     def cut(self, findings: Mapping[str, str], tool: str) -> Cut | None:
         """Replace the open run of searches by its findings (ID to text).
@@ -114,12 +131,16 @@ class Session:
                 self.view = [replace(m, original=None) for m in self.view]
                 self.setup = entry["setup"]
             case "message":
+                if entry["message"]["role"] == "person":
+                    self._removed.clear()
                 if not entry["cuttable"]:
                     self._mark = None
                 elif self._mark is None:
                     self._mark = len(self.view)
                 self.view.append(from_json(entry["message"]))
             case "cut":
+                gone = _pairs(self.view[entry["to"] :])
+                self._removed |= {_same(call): result for call, result in gone}
                 del self.view[entry["to"] :]
                 self._mark = None
 
@@ -138,6 +159,15 @@ class Session:
                 good += len(line)
             os.truncate(path, good)  # a line that a crash left half written
         self._file = path.open("a", encoding="utf-8", newline="\n")
+
+
+def _pairs(messages: Sequence[Message]) -> list[tuple[ToolCall, ToolResult]]:
+    results = {r.call_id: r for m in messages for r in m.results}
+    return [(c, results[c.id]) for m in messages for c in m.calls if c.id in results]
+
+
+def _same(call: ToolCall) -> str:
+    return json.dumps([call.name, dict(call.input)], sort_keys=True)
 
 
 def session_path(folder: Path, session_id: str) -> Path:

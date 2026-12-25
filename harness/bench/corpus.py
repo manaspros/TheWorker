@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import random
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 SERVICES = [
@@ -69,7 +69,8 @@ class _Service:
     code: str
 
 
-def build(folder: Path, seed: int) -> list[Task]:
+def build(folder: Path, seed: int, *, plain: bool = False) -> list[Task]:
+    """`plain` asks for the page size in words that name the setting. Round 1 did not."""
     rng = random.Random(seed)
     services = _services(rng)
     form = rng.randint(100, 999)
@@ -77,7 +78,24 @@ def build(folder: Path, seed: int) -> list[Task]:
     for service in services:
         _write_service(folder / "services" / service.name, service, rng)
     _write_shared(folder, services, limits, form, rng)
-    return [*_tasks(rng, services, limits, form), _long(folder, rng, services)]
+    tasks = [*_tasks(rng, services, limits, form), _long(folder, rng, services)]
+    return [_plainly(task) for task in tasks] if plain else tasks
+
+
+def _plainly(task: Task) -> Task:
+    """ "How large is a page" was often read as a question about functions named after pages."""
+    stages = [
+        replace(
+            stage,
+            question=re.sub(r"([Hh])ow large is a page in", _what_page_size, stage.question),
+        )
+        for stage in task.stages
+    ]
+    return Task(task.name, tuple(stages))
+
+
+def _what_page_size(found: re.Match[str]) -> str:
+    return f"{'W' if found[1] == 'H' else 'w'}hat page size is configured for"
 
 
 def _services(rng: random.Random) -> list[_Service]:

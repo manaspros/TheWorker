@@ -78,7 +78,8 @@ def paired(messages: Sequence[Message]) -> bool:
 
 
 def filler(repo: Path) -> None:
-    lines = [f"zebra net line {i} with some more words to make it long" for i in range(90)]
+    more = "with some more words to make it long, " * 3
+    lines = [f"zebra net line {i} {more}" for i in range(90)]
     (repo / "docs" / "long.md").write_text("\n".join(lines), "utf-8")
 
 
@@ -90,7 +91,8 @@ async def test_HX01_a_cut_leaves_the_finding_and_removes_the_search(home: Home, 
     assert end(events).text == "It is 41 seconds."
     before, after = model.requests[2], model.requests[3]
     assert "zebra" in str(before)
-    assert "zebra" not in str(after)
+    assert "zebra net line" not in str(after)
+    assert "search_text 'zebra|TIMEOUT|net': 93 matches" in str(after).replace("\\", "")
     assert "TIMEOUT_SECONDS = 41" in str(after)
     assert after[:1] == before[:1]
     assert paired(after)
@@ -143,10 +145,10 @@ async def test_HX04_a_cut_stops_at_an_approval_and_at_an_earlier_finding(
     home: Home, repo: Path
 ) -> None:
     filler(repo)
-    ask = ToolSpec("ask_person", "", {"type": "object"}, "control", lambda _c, _a: "approved")
+    ask = ToolSpec("ask_approval", "", {"type": "object"}, "control", lambda _c, _a: "approved")
     scout = Scripted([report()])
     find = ToolCall("f", "find", {"question": ASK})
-    for barrier in (ToolCall("p", "ask_person", {}), find):
+    for barrier in (ToolCall("p", "ask_approval", {}), find):
         model = Scripted([GREP, barrier, replace(GREP, id="r3"), report(), "done"])
         tools = [*context_tools(home, scout), ask]
         await play(NativeEngine(home, model, tools, search="both"), request(repo))
@@ -176,7 +178,7 @@ async def test_HX02_a_refused_report_cuts_nothing(home: Home, repo: Path) -> Non
     assert not refused.ok
     assert "zebra" in str(model.requests[2])
     assert len(cuts(events)) == 1
-    assert "zebra" not in str(model.requests[3])
+    assert "zebra net line" not in str(model.requests[3])
 
 
 async def test_two_reports_at_once_both_survive_the_cut(home: Home, repo: Path) -> None:

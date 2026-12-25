@@ -32,6 +32,15 @@ def register(commands: Commands) -> None:
     web.add_argument(
         "--allow-host", action="append", default=[], help="hosted only: your public host name"
     )
+    web.add_argument(
+        "--proxy",
+        action="append",
+        default=[],
+        metavar="ADDRESS",
+        help="hosted only, repeatable: needed when your reverse proxy is on another machine. "
+        "Without it, everyone behind that proxy shares one limit on failed sign-ins. "
+        "A proxy on this machine is trusted already.",
+    )
     web.add_argument("--invite", action="store_true", help="hosted only: print one signup code")
 
     add(commands, "mcp", "The harness tools for one run, over MCP.", "worker mcp", "serve:mcp")
@@ -75,6 +84,8 @@ def web(args: argparse.Namespace) -> int:
         return OK
     if not args.hosted and (args.host != "127.0.0.1" or args.allow_host):
         raise CliError("The local page is only for this computer. Use --hosted to share.", USAGE)
+    if not args.hosted and args.proxy:
+        raise CliError("--proxy is for `worker web --hosted`.", USAGE)
     if not args.hosted:
         say("This serves the page only. `worker up` also runs due tasks.")
     return _serve(args, hosted=args.hosted, ticks=args.hosted, browser=False)
@@ -119,6 +130,7 @@ def _serve(args: argparse.Namespace, *, hosted: bool, ticks: bool, browser: bool
             allowed_hosts=getattr(args, "allow_host", []),
             default_workspace=None if hosted else Path.cwd(),
             ticks=ticks,
+            proxies=getattr(args, "proxy", []),
             open_browser=browser,
             announce=say,
         )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -12,11 +13,11 @@ from typing import Any
 import icalendar
 from fastapi.testclient import TestClient
 
-from theworker_harness.core import approvals
+from theworker_harness.core import approvals, tick
 from theworker_harness.home import Home
-from theworker_harness.types import EngineEvent, Finished, RunRequest, Started
+from theworker_harness.types import Engine, EngineEvent, Finished, RunRequest, Started
 
-from .conftest import CHANGE, FakeEngine, make_local, wait_for
+from .conftest import CHANGE, PORT, FakeEngine, make_local, wait_for
 
 
 def _events(client: TestClient, query: str, after: int = 0) -> list[dict[str, Any]]:
@@ -160,3 +161,31 @@ def test_HW01_a_person_can_stop_an_answer(home: Home, workspace: Path) -> None:
         assert detail["runs"][0]["status"] != "running"
         assert Slow.closed
         assert "chat_stopped" in [e["type"] for e in detail["events"]]
+
+
+def test_HW01_the_proof_shows_a_passing_checks_output_and_steering_files(
+    home: Home, workspace: Path
+) -> None:
+    class Steers(FakeEngine):
+        async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
+            (request.cwd / "conftest.py").write_text("x = 1\n", "utf-8")
+            async for event in super().run(request):
+                yield event
+
+    engines: dict[str, Engine] = {"fake": Steers()}
+    app = make_local(home, engines, workspace)
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.post("/api/login", json={"token": "start-token"}, headers=CHANGE)
+        check = {"kind": "command", "argv": [sys.executable, "-c", "print('2 tests passed')"]}
+        form = {"goal": "Run the tests", "checks": [check], "engine": "fake"}
+        made = client.post("/api/tasks", json=form, headers=CHANGE)
+        assert made.status_code == 200, made.text
+        asyncio.run(tick.tick(home, engines))
+        detail = client.get(f"/api/tasks/{made.json()['id']}").json()
+    command, steering = detail["checks"]
+    assert command["status"] == "pass"
+    assert "2 tests passed" in command["detail"]
+    assert steering["kind"] == "steering"
+    assert steering["status"] == "needs_person"
+    assert "conftest.py (new)" in steering["detail"]
+    assert (detail["checks_passed"], detail["checks_total"]) == (1, 1)

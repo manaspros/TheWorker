@@ -69,8 +69,8 @@ def chat(args: argparse.Namespace) -> int:
         )
     interactive = sys.stdin.isatty()
     if interactive:
-        rights = "can change files" if args.write else "read only"
-        say(f"worker in {session.workspace} ({session.engine}, {rights}). /help lists commands.")
+        say(f"worker in {session.workspace}. /help lists commands.")
+    _rights(session)
     while True:
         try:
             line = input(style("> ", "cyan") if interactive else "").strip()
@@ -92,6 +92,12 @@ def chat(args: argparse.Namespace) -> int:
                 return OK
             continue
         _reply(session, line)
+
+
+def _rights(session: Session) -> None:
+    from .tasks import say_rights
+
+    say_rights(session.home, session.engines, session.engine, session.access, None)
 
 
 def _slash(session: Session, line: str) -> bool:
@@ -147,6 +153,7 @@ def _engine(session: Session, name: str) -> None:
             raise CliError(f"'{name}' cannot run: {seen.detail}")
     session.engine, session.chat_id, session.model = name, None, None
     say(f"Now using {name}. This starts a new chat.")
+    _rights(session)
 
 
 def _task(session: Session, goal: str) -> None:
@@ -154,7 +161,7 @@ def _task(session: Session, goal: str) -> None:
     from ..core import tasks
     from ..core.errors import CoreError
     from . import render
-    from .tasks import build_contract, run_now
+    from .tasks import build_contract, run_now, say_rights
 
     goal = goal or input("What should be true when it is done? ").strip()
     if not goal:
@@ -191,6 +198,7 @@ def _task(session: Session, goal: str) -> None:
     say(f"Task {render.short(task_id)}")
     for words in render.checks_in_words(task.contract):
         say(f"  done when: {words}")
+    say_rights(session.home, session.engines, session.engine, task.access, task.contract)
     run_now(session.home, task_id, session.engines)
 
 

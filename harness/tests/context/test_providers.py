@@ -27,7 +27,7 @@ STEPS: list[tuple[str, dict[str, Any]] | str] = [
     ("read_file", {"path": "docs/long.md"}),
     ("report", CLAIM),
     ("write_file", {"path": "out.txt", "text": "41"}),
-    ("read_file", {"path": "docs/long.md"}),
+    ("read_file", {"path": "docs/long.md", "start": 2}),
     ("report", {**CLAIM, "question": "q2"}),
     "All done.",
 ]
@@ -199,7 +199,7 @@ async def test_HX05_anthropic_accepts_the_conversation_after_each_cut(
         )
         assert len(server.bodies[after]["messages"]) == kept + 2
     assert "zebra" in json.dumps(server.bodies[2]["messages"])
-    assert "zebra" not in json.dumps(server.bodies[6]["messages"])
+    assert "zebra line" not in json.dumps(server.bodies[6]["messages"])
     # Thinking that is still valid is still sent.
     assert any(b["type"] == "thinking" for m in server.bodies[6]["messages"] for b in m["content"])
 
@@ -230,7 +230,7 @@ async def test_HX05_openai_style_servers_accept_the_conversation_after_each_cut(
     assert finished.error is None
     assert (finished.text, cuts) == ("All done.", 2)
     assert server.bodies[3]["messages"][:2] == server.bodies[0]["messages"]
-    assert "zebra" not in json.dumps(server.bodies[6]["messages"])
+    assert "zebra line" not in json.dumps(server.bodies[6]["messages"])
     # What the server attached to a call comes back to it.
     assert "keep-me" in json.dumps(server.bodies[1]["messages"])
     assert server.bodies[0]["max_completion_tokens"] == 4096

@@ -10,6 +10,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
 from ..types import ToolError
+from . import clean
 
 MAX_FILE_BYTES = 2_000_000
 MAX_FILES = 20_000
@@ -31,8 +32,8 @@ _NOT_SECRET = (".env.example", ".env.sample", ".env.template")
 @dataclass(frozen=True)
 class TextFile:
     path: str  # relative, forward slashes
-    lines: tuple[str, ...]
-    sha256: str
+    lines: tuple[str, ...]  # with keys hidden
+    sha256: str  # of the file as it is
 
     @property
     def text(self) -> str:
@@ -96,7 +97,7 @@ def _decode(relative: str, raw: bytes) -> TextFile | None:
     except UnicodeDecodeError:
         return None
     # Not splitlines(): it also breaks at characters that editors do not count as line ends.
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = clean.lines(text.replace("\r\n", "\n")).split("\n")
     if lines[-1] == "":
         lines.pop()
     return TextFile(relative, tuple(lines), hashlib.sha256(raw).hexdigest())

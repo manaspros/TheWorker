@@ -46,7 +46,23 @@ def register(commands: Commands) -> None:
     do.add_argument("--engine", default="auto", help="see `worker engines` (default: auto)")
     do.add_argument("--model")
     do.add_argument(
-        "--write", action="store_true", help="let the engine change files in the folder"
+        "--http-check",
+        action="append",
+        default=[],
+        metavar="URL[=STATUS]",
+        help="an address that must answer with STATUS (default 200)",
+    )
+    do.add_argument("--receipt", metavar="PATH", help="a file that must carry a signed receipt")
+    do.add_argument("--receipt-key", metavar="KEY", help="the signer's Ed25519 public key, base64")
+    do.add_argument(
+        "--receipt-field",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="a field the signed receipt must have",
+    )
+    do.add_argument(
+        "--write", action="store_true", help="let the engine change files (see what it says)"
     )
     do.add_argument(
         "--at", metavar="WHEN", help="start then, for example 'tomorrow 9am' or 'in 2h'"
@@ -204,6 +220,60 @@ def split_command(text: str) -> list[str]:
     return argv
 
 
+def _http_check(text: str) -> Any:
+    import re
+
+    from ..types import HttpCheck
+
+    found = re.fullmatch(r"(.*)=(\d{3})", text)
+    url, status = text, 200
+    # In "?page=200" the number is the query's value; a status there is "?page=2=200".
+    if found and ("?" not in found[1] or "=" in re.split(r"[?&]", found[1])[-1]):
+        url, status = found[1], int(found[2])
+    if not url.startswith(("http://", "https://")):
+        raise CliError(f"--http-check {text!r}: start the address with http:// or https://", USAGE)
+    return HttpCheck(url=url, status=status)
+
+
+def _receipt_check(args: argparse.Namespace) -> Any:
+    import base64
+
+    from ..types import ReceiptCheck
+
+    path = getattr(args, "receipt", None)
+    key = getattr(args, "receipt_key", None)
+    wanted = getattr(args, "receipt_field", [])
+    if not path and not key and not wanted:
+        return None
+    if not path or not key:
+        raise CliError("A receipt check needs both --receipt PATH and --receipt-key KEY.", USAGE)
+    plain = key.strip().rstrip("=").replace("-", "+").replace("_", "/")
+    try:
+        size = len(base64.b64decode(plain + "=" * (-len(plain) % 4), validate=True))
+    except ValueError:
+        size = 0
+    if size != 32:
+        raise CliError("--receipt-key is not an Ed25519 public key (32 bytes, base64).", USAGE)
+    fields: dict[str, str | bool | int | None] = {}
+    for text in wanted:
+        name, separator, value = text.partition("=")
+        if not name or not separator:
+            raise CliError(f"--receipt-field {text!r}: write it as name=value.", USAGE)
+        fields[name] = _field_value(value)
+    return ReceiptCheck(path=path.replace("\\", "/"), public_key=key.strip(), fields=fields)
+
+
+def _field_value(text: str) -> str | bool | int | None:
+    """true, false, null and whole numbers are JSON; write "123" in quotes to mean text."""
+    import json
+
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return text
+    return value if value is None or isinstance(value, str | bool | int) else text
+
+
 def build_contract(args: argparse.Namespace, workspace: Path) -> Contract | None:
     import shutil
 
@@ -221,15 +291,18 @@ def build_contract(args: argparse.Namespace, workspace: Path) -> Contract | None
         if not path or (len(path) == 1 and separator):
             raise CliError(f"--file-check {text!r}: give a path inside the folder.", USAGE)
         checks.append(FileCheck(path=path.replace("\\", "/"), contains=contains or None))
+    checks += [_http_check(text) for text in getattr(args, "http_check", [])]
+    if receipt := _receipt_check(args):
+        checks.append(receipt)
     if not checks and not args.protect:
         return None
     return contracts.record(workspace, checks, args.protect)
 
 
 def _schedule(args: argparse.Namespace) -> tuple[datetime | None, str | None, str]:
+    """(start, rule, zone), echoing exactly what was understood."""
     from datetime import UTC, datetime, timedelta
 
-    """(start, rule, zone), echoing exactly what was understood."""
     if not args.at and not args.every:
         return None, None, "UTC"
     from . import when
@@ -289,8 +362,7 @@ def do(args: argparse.Namespace) -> int:
         say(f"Task {style(render.short(task_id), 'bold')} in {workspace}")
         for words in render.checks_in_words(task.contract):
             say(f"  done when: {words}")
-        if not args.write:
-            say("  The engine can read but not change files. Add --write to let it.")
+        say_rights(home, engines, args.engine, task.access, task.contract)
         if start or rule or args.detach:
             return render.report(home, task)
         return run_now(home, task_id, engines, watch=args.watch)
@@ -310,6 +382,25 @@ def _check_engine(engines: dict[str, Any], wanted: str) -> None:
     found = engines[wanted].probe()
     if not found.available:
         raise CliError(f"The engine '{wanted}' cannot run: {found.detail}")
+
+
+def say_rights(
+    home: Home, engines: dict[str, Any], wanted: str, access: Any, contract: Contract | None
+) -> None:
+    """What the engine that will work can do. With auto, the one that would be picked now."""
+    from ..core import reward
+    from . import rights
+
+    if wanted == "auto":
+        ready = [name for name, e in engines.items() if e.probe().available]
+        if not ready:
+            return
+        wanted = reward.choose(home, "general", ready).engine
+        say(f"  engine: {wanted} (auto)")
+    said, *warning = rights.describe(wanted, engines[wanted], access, contract)
+    say(f"  {said}")
+    for line in warning:
+        say(style(f"  {line}", "yellow"))
 
 
 def run_now(home: Home, task_id: str, engines: dict[str, Any], *, watch: bool = False) -> int:
@@ -402,7 +493,7 @@ def show(args: argparse.Namespace) -> int:
                 f"run       {render.clock(run.started_at)}  {run.engine} {run.status}, "
                 f"{tokens} tokens, {cost}"
             )
-        render.report(home, task)
+        render.report(home, task, full=True)
         return OK
 
     return _guarded(work)
@@ -476,7 +567,7 @@ def why(args: argparse.Namespace) -> int:
         choice = reward.choose(home, task.task_class, available, named=named)
         say(f"{render.short(task.id)} (kind of work: {task.task_class}): {choice.engine}")
         say(clean(choice.reason))
-        if choice.counts:
+        if any(c.passed or c.failed for c in choice.counts):
             table(
                 [
                     [
@@ -508,9 +599,7 @@ def answer(args: argparse.Namespace) -> int:
 
         home, task = _find(args)
         tasks.answer(home, home.owner, task.id, args.text)
-        say("Answer stored.")
-        render.report(home, tasks.get(home, home.owner, task.id))
-        say(f"To run it in this terminal now: worker wake {render.short(task.id)}")
+        render.say_continues(home, task.id, "Answer stored.")
         return OK
 
     return _guarded(work)
@@ -540,7 +629,7 @@ def decide(args: argparse.Namespace) -> int:
     def work() -> int:
         import json
 
-        from ..core import approvals, tasks
+        from ..core import approvals
         from . import render
 
         home = open_home(args)
@@ -563,7 +652,7 @@ def decide(args: argparse.Namespace) -> int:
         say(f"{'Allowing' if yes else 'Refusing'}: {asked.action}")
         say(clean(json.dumps(asked.payload, indent=2, default=str)))
         approvals.decide(home, home.owner, asked.id, yes)
-        render.report(home, tasks.get(home, home.owner, asked.task_id))
+        render.say_continues(home, asked.task_id, "Done.")
         return OK
 
     return _guarded(work)
@@ -578,8 +667,8 @@ def wake(args: argparse.Namespace) -> int:
         engines = load_engines(home)
         tasks.wake_now(home, home.owner, task.id)
         if args.detach:
-            say("It is due now and runs at the next tick.")
-            return render.report(home, tasks.get(home, home.owner, task.id))
+            render.say_continues(home, task.id, "Woken.")
+            return render.exit_code(tasks.get(home, home.owner, task.id))
         return run_now(home, task.id, engines)
 
     return _guarded(work)

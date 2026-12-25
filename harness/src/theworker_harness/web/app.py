@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import ipaddress
 import json
 import logging
 import secrets
@@ -130,10 +131,12 @@ class State:
         token: str | None,
         default_workspace: Path | None,
         limits: HostedLimits,
+        proxies: Collection[str],
     ) -> None:
         self.home = home
         self.hosted = hosted
         self.limits = limits
+        self.proxies = frozenset(proxies)
         self.engines = allowed_engines(home, engines, limits) if hosted else dict(engines)
         self.token = None if hosted else (token or secrets.token_urlsafe(32))
         self.default_workspace = default_workspace or Path.cwd()
@@ -245,7 +248,8 @@ def _new_task(
         refusal = refused_contract(form.checks, form.protected)
         if refusal:
             raise HTTPException(403, refusal)
-        if views.open_task_count(state.home, owner) >= state.limits.max_open_tasks:
+        places = 2 if form.rule else 1  # a repeating task and the run it makes
+        if views.open_task_count(state.home, owner) + places > state.limits.max_open_tasks:
             raise HTTPException(
                 429,
                 f"You have {state.limits.max_open_tasks} open tasks, the most allowed."
@@ -302,11 +306,13 @@ def create_app(
     stream_heartbeat_s: float = 15,
     stream_lifetime_s: float = 300,
     static_dir: Path = STATIC,
+    proxies: Collection[str] = (),
 ) -> FastAPI:
     """The application. In local mode the start token is at `app.state.web.token`.
 
     `allowed_hosts` adds host names, with or without a port, to the loopback names. A hosted
-    server behind a domain must list it.
+    server behind a domain must list it. `proxies` adds addresses of reverse proxies, besides
+    loopback, whose X-Forwarded-For names the client when failed sign-ins are counted.
     """
     state = State(
         home,
@@ -315,6 +321,7 @@ def create_app(
         token=token,
         default_workspace=default_workspace,
         limits=hosted_limits or HostedLimits(),
+        proxies=proxies,
     )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.web = state
@@ -351,6 +358,20 @@ def create_app(
     return app
 
 
+def _address(request: Request, proxies: Collection[str]) -> str | None:
+    """Whose failed attempts these are. None when a proxy stands in front and does not say."""
+    peer = request.client.host if request.client else "unknown"
+    try:
+        local = ipaddress.ip_address(peer).is_loopback
+    except ValueError:
+        local = False
+    if not local and peer not in proxies:
+        return peer
+    # A proxy appends the address it saw, so only the last entry is its own word.
+    forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
+    return forwarded.rsplit(",", 1)[-1].strip()[:64] or None
+
+
 def _session_routes(app: FastAPI) -> None:
     @app.get("/api/me")
     def me(request: Request, state: Ctx) -> dict[str, Any]:
@@ -367,20 +388,24 @@ def _session_routes(app: FastAPI) -> None:
 
     @app.post("/api/login")
     def login(body: Login, request: Request, response: Response, state: Ctx) -> dict[str, bool]:
-        address = request.client.host if request.client else "unknown"
         if state.hosted:
             name = (body.name or "").casefold()
-            if state.failures_by_name.blocked(name) or state.failures_by_address.blocked(address):
+            address = _address(request, state.proxies)
+            if state.failures_by_name.blocked(name) or (
+                address and state.failures_by_address.blocked(address)
+            ):
                 raise HTTPException(429, "Too many failed sign-ins. Wait 15 minutes, then retry.")
             owner = auth.authenticate(state.home, body.name or "", body.password or "")
             if owner is None:
                 state.failures_by_name.hit(name)
-                state.failures_by_address.hit(address)
+                if address:
+                    state.failures_by_address.hit(address)
                 raise HTTPException(401, "That name and password do not match an account.")
             state.failures_by_name.forget(name)
             auth.close_session(state.home, request.cookies.get(_cookie_name(request)))
             _set_cookie(request, response, auth.open_session(state.home, owner))
         else:
+            address = request.client.host if request.client else "unknown"
             if state.failures_by_address.blocked(address):
                 raise HTTPException(429, "Too many wrong tokens. Restart the harness.")
             if not hmac.compare_digest((body.token or "").encode(), (state.token or "").encode()):
@@ -395,13 +420,14 @@ def _session_routes(app: FastAPI) -> None:
     def signup(body: Signup, request: Request, response: Response, state: Ctx) -> dict[str, bool]:
         if not state.hosted:
             raise _missing("page")
-        address = request.client.host if request.client else "unknown"
-        if state.failures_by_address.blocked(address):
+        address = _address(request, state.proxies)
+        if address and state.failures_by_address.blocked(address):
             raise HTTPException(429, "Too many failed attempts. Wait 15 minutes, then retry.")
         try:
             owner = auth.signup(state.home, body.invite, body.name, body.password)
         except auth.AuthError:
-            state.failures_by_address.hit(address)
+            if address:
+                state.failures_by_address.hit(address)
             raise
         _set_cookie(request, response, auth.open_session(state.home, owner))
         return {"ok": True}
@@ -747,6 +773,7 @@ def serve(
     port: int = 8765,
     host: str = "127.0.0.1",
     allowed_hosts: Collection[str] = (),
+    proxies: Collection[str] = (),
     default_workspace: Path | None = None,
     ticks: bool = True,
     open_browser: bool = False,
@@ -761,6 +788,7 @@ def serve(
         engines,
         hosted,
         allowed_hosts=allowed_hosts,
+        proxies=proxies,
         default_workspace=default_workspace,
     )
     url = launch_url(app, port)

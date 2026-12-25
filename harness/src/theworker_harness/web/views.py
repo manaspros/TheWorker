@@ -85,7 +85,8 @@ _TASKS = (
 def _task_row(conn: sqlite3.Connection, row: sqlite3.Row) -> Row:
     proof = _latest_proof(conn, row["id"])
     checks = json.loads(row["contract"])["checks"]
-    passed = sum(r["status"] == "pass" for r in proof["results"]) if proof else 0
+    # Results beyond the contract's checks are the harness's own, and are not counted.
+    passed = sum(r["status"] == "pass" for r in proof["results"][: len(checks)]) if proof else 0
     wake = None
     if row["next_wake_id"] is not None:
         wake = {
@@ -116,9 +117,14 @@ def task_rows(home: Home, owner: str, limit: int = 200) -> list[Row]:
 
 
 def open_task_count(home: Home, owner: str) -> int:
+    """Open tasks. A repeating task with no open run also holds the place its next run takes."""
     row = home.db.read().execute(
-        "SELECT count(*) FROM tasks WHERE owner = ?"
-        " AND status IN ('running','waiting_wake','waiting_on')",
+        "SELECT count(*) + coalesce(sum("
+        "   EXISTS (SELECT 1 FROM wakes w WHERE w.task_id = t.id AND w.status = 'pending'"
+        "     AND w.rule IS NOT NULL)"
+        "   AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id"
+        "     AND c.status IN ('running','waiting_wake','waiting_on'))), 0)"
+        " FROM tasks t WHERE t.owner = ? AND t.status IN ('running','waiting_wake','waiting_on')",
         (owner,),
     )
     return int(row.fetchone()[0])
@@ -251,6 +257,17 @@ def task_detail(home: Home, owner: str, task_id: str) -> Row | None:
                 "target": target,
                 "status": result["status"] if result else None,
                 "detail": result["detail"] if result else None,
+            }
+        )
+    for extra in results[len(contract["checks"]) :]:
+        steering = extra["kind"] == "steering"
+        checks.append(
+            {
+                "kind": extra["kind"],
+                "label": "Files that can steer a check" if steering else "Protected files",
+                "target": "",
+                "status": extra["status"],
+                "detail": extra["detail"],
             }
         )
     runs = conn.execute(

@@ -841,3 +841,20 @@ dd {
   overflow-y: auto;
   flex: none;
 }
+
+.report {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.4rem 0 0;
+}
+.steer {
+  color: var(--fail);
+  margin: 0.4rem 0 0;
+}
+.runs-as-you {
+  font-size: 0.875rem;
+  line-height: 1.4;
+  margin: 0.5rem 0;
+}

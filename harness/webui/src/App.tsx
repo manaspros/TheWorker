@@ -198,7 +198,7 @@ function Shell({
       onSignOut={onSignOut}
     />
   );
-  const panel = taskId && task.data ? <ProofPanel key={task.data.id} task={task.data} onDone={stream.changed} /> : null;
+  const panel = taskId && task.data ? <ProofPanel key={task.data.id} task={task.data} hosted={me.hosted} onDone={stream.changed} /> : null;
   const needs = overview.data?.tasks.filter((t) => t.group === "needs_you").length ?? 0;
 
   return (

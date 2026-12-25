@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from ..types import Evidence, ToolError
+from . import clean
 from .workspace import TextFile, read_text
 
 State = Literal["ok", "stale", "wrong", "missing"]
@@ -29,7 +30,7 @@ def check(evidence: Evidence, workspace: Path) -> State:
     if file.sha256 != evidence.file_sha256:
         return "stale"
     lines = "\n".join(file.lines[evidence.start - 1 : evidence.end])
-    return "ok" if evidence.quote in lines else "wrong"
+    return "ok" if clean.stands(evidence.quote, lines) else "wrong"
 
 
 def prove(workspace: Path, path: str, start: int, quote: str) -> Evidence:
@@ -39,6 +40,7 @@ def prove(workspace: Path, path: str, start: int, quote: str) -> Evidence:
     one other place gets its line numbers from the file. A quote that is nowhere is refused.
     """
     file = read_text(workspace, path)
+    quote = clean.lines(quote)
     wanted = [_plain(line) for line in quote.strip().split("\n")]
     if sum(len(line) for line in wanted) < _LEAST_CHARS:
         raise QuoteError(f"The quote {quote!r} is too short. Quote whole lines of {file.path}.")

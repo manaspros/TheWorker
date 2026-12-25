@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..home import Home
+from ..home import LOCAL_OWNER, Home
 from ..store.db import canonical, now, stamp
 from ..types import SkillStatus, ToolContext
 from . import package as packages
@@ -534,12 +534,13 @@ def record_use(home: Home, context: ToolContext, digest: str) -> None:
 # --- Evidence -------------------------------------------------------------------------------------
 
 
-def counts(conn: sqlite3.Connection, digest: str) -> Counts:
+def counts(conn: sqlite3.Connection, digest: str, owner: str | None = None) -> Counts:
     """Derived from proofs each time, never stored.
 
     A task counts once, by its latest proof made after it loaded the skill. Subtasks count as
     their top task, so that splitting work cannot raise the numbers. A proof that failed only
     because a check could not run, or waits for the person, says nothing about the skill.
+    With `owner`, only that person's tasks are counted.
     """
     name = conn.execute("SELECT name FROM skills WHERE digest = ?", (digest,)).fetchone()
     if name is None:
@@ -552,8 +553,9 @@ def counts(conn: sqlite3.Connection, digest: str) -> Counts:
     outcomes: dict[str, tuple[str, bool]] = {}
     uses = conn.execute(
         "SELECT u.task_id, MIN(r.started_at) AS started FROM skill_uses u"
-        " JOIN runs r ON r.id = u.run_id WHERE u.digest = ? GROUP BY u.task_id",
-        (digest,),
+        " JOIN runs r ON r.id = u.run_id JOIN tasks t ON t.id = u.task_id"
+        " WHERE u.digest = ? AND (? IS NULL OR t.owner = ?) GROUP BY u.task_id",
+        (digest, owner, owner),
     ).fetchall()
     for use in uses:
         proofs = conn.execute(
@@ -609,6 +611,11 @@ def on_proof(
     ).fetchone()
     if proof is None or bool(proof["passed"]) != passed:
         raise ValueError("on_proof needs the proof that was just stored")
+    # Skills are shared by the installation. A hosted person's tasks are kept as evidence, but
+    # only the tasks of the person at this computer change a status.
+    owner = conn.execute("SELECT owner FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    if owner is None or owner["owner"] != LOCAL_OWNER:
+        return []
     suspended: list[str] = []
     rows = conn.execute(
         "SELECT DISTINCT u.digest, s.status FROM skill_uses u JOIN skills s ON s.digest = u.digest"
@@ -617,7 +624,7 @@ def on_proof(
     ).fetchall()
     for row in rows:
         digest, current = row["digest"], row["status"]
-        seen = counts(conn, digest)
+        seen = counts(conn, digest, LOCAL_OWNER)
         if seen.recent_failed >= SUSPEND_FAILING or (seen.recent_failed >= 2 and not seen.passed):
             reason = f"{seen.recent_failed} recent tasks failed with it ({seen} in all)"
             _set_status(conn, digest, "suspended", reason, "harness")

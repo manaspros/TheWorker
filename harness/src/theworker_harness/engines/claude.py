@@ -289,6 +289,7 @@ class _Translator(JsonTranslator):
         raw = result.get("usage") or {}
         cached = raw.get("cache_read_input_tokens") or 0
         usage = Usage(
+            known="input_tokens" in raw,
             input_tokens=(raw.get("input_tokens") or 0)
             + (raw.get("cache_creation_input_tokens") or 0)
             + cached,

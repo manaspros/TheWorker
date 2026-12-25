@@ -8,13 +8,14 @@ import sys
 import unicodedata
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from theworker_harness.context import search, verify
 from theworker_harness.context.blobs import Blobs
 from theworker_harness.context.findings import Findings
-from theworker_harness.context.look import look_tools
+from theworker_harness.context.look import look_tools, outcome
 from theworker_harness.context.tools import context_tools, notes
 from theworker_harness.context.workspace import list_paths, read_text
 from theworker_harness.home import Home
@@ -260,3 +261,23 @@ def test_long_files_are_read_in_parts(ctx: ToolContext) -> None:
     assert first.startswith("big.txt, lines 1-400 of 1000. Continue with start=401")
     assert read(ctx, {"path": "big.txt", "start": 999}).endswith("999\tline 999\n1000\tline 1000")
     assert len(read_text(ctx.workspace, "big.txt").lines) == 1000
+
+
+def test_a_look_is_summed_up_by_what_came_back(ctx: ToolContext, repo: Path) -> None:
+    (repo / "docs" / "long.md").write_text("word\n" * 900, "utf-8")
+    tools = {tool.name: tool for tool in look_tools()}
+
+    def look(name: str, **args: Any) -> str:
+        return outcome(name, args, tools[name].handler(ctx, args), True)
+
+    assert look("search_text", pattern="TIMEOUT") == "search_text 'TIMEOUT': 1 match"
+    assert look("search_text", pattern="absent", glob="*.py") == (
+        "search_text 'absent' in *.py: 0 matches"
+    )
+    assert look("search_text", pattern="word") == "search_text 'word': 900 matches"
+    assert look("read_file", path="docs/guide.md") == "read_file docs/guide.md: 3 lines"
+    assert look("read_file", path="docs/long.md") == ("read_file docs/long.md: lines 1-400 of 900")
+    assert look("list_files") == "list_files: 4 files"
+    assert look("list_files", glob="*.none") == "list_files *.none: 0 files"
+    failed = outcome("read_file", {"path": "gone.py"}, "There is no file 'gone.py'.", False)
+    assert failed == "read_file gone.py: it failed"

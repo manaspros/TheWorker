@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ..context import clean
 from ..context.look import int_arg, look_tools, schema, text_arg
 from ..context.workspace import MAX_FILE_BYTES, locate, read_text
 from ..engines.process import ChildProcess, clean_env
@@ -90,6 +91,8 @@ def _write(ctx: ToolContext, args: Mapping[str, Any]) -> str:
     if real.is_dir():
         raise ToolError(f"{relative!r} is a folder.")
     existed = real.exists()
+    if existed and clean.HIDDEN in text:
+        _keep_keys(relative, real.read_bytes().decode("utf-8", "replace"))
     _save(real, text)
     return f"{'Replaced' if existed else 'Created'} {relative} ({len(text)} characters)."
 
@@ -100,6 +103,8 @@ def _edit(ctx: ToolContext, args: Mapping[str, Any]) -> str:
     read_text(ctx.workspace, relative)  # refuses what is not a readable text file
     raw = real.read_bytes()
     text = raw.decode("utf-8")
+    if clean.HIDDEN in new or (clean.HIDDEN in old and old not in text):
+        _keep_keys(relative, text)
     if "\r\n" in text and "\r\n" not in old:
         old, new = old.replace("\n", "\r\n"), new.replace("\r\n", "\n").replace("\n", "\r\n")
     count = text.count(old)
@@ -108,6 +113,15 @@ def _edit(ctx: ToolContext, args: Mapping[str, Any]) -> str:
         raise ToolError(f"The old text {problem} {relative}. Read the file and copy it exactly.")
     _save(real, text.replace(old, new))
     return f"Changed {relative}."
+
+
+def _keep_keys(relative: str, text: str) -> None:
+    """The model sees a mark where a key is. Written back, the mark would replace the key."""
+    if clean.has_key(text):
+        raise ToolError(
+            f"{relative} holds a key, which is hidden from you as {clean.HIDDEN}. Writing that"
+            " mark would destroy the key. Use edit_file on the text around it, without the mark."
+        )
 
 
 def _any_text(args: Mapping[str, Any], name: str) -> str:

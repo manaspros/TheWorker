@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..types import Evidence, Finding, ToolContext, ToolError, ToolSpec, Usage
-from . import search
+from . import clean, search
 from .blobs import Blobs
 from .findings import CLAIM, Findings
 from .look import describe, look_tools, schema
@@ -49,6 +49,7 @@ class Spent:
             old.input_tokens + usage.input_tokens,
             old.cached_tokens + usage.cached_tokens,
             old.output_tokens + usage.output_tokens,
+            old.known and usage.known,
         )
         if self.cost_microusd is not None:
             known = cost_microusd is not None
@@ -69,11 +70,15 @@ def metered(spent: Spent) -> Iterator[None]:
         _meter.reset(token)
 
 
-def charge(spent: Spent) -> None:
-    """Add a finished search to the run it was made for, if that run is counting."""
+def charge(spent: Spent) -> bool:
+    """Add a finished search to the run it was made for. False if no run is counting here, as in
+    `worker mcp`, which is another process than the run."""
     total = _meter.get()
-    if total is not None and (spent.calls or spent.cost_microusd is None):
+    if total is None:
+        return False
+    if spent.calls or spent.cost_microusd is None:
         total.add(spent.usage, spent.cost_microusd, spent.calls)
+    return True
 
 
 def _report(_ctx: ToolContext, _args: Mapping[str, Any]) -> str:
@@ -100,6 +105,7 @@ async def find(
     """Search with a model. Raises ModelError or TimeoutError; the caller then searches by words."""
     from ..native.models import Reply
 
+    question = clean.text(question)
     looks = {tool.name: tool for tool in look_tools()}
     offered = [*looks.values(), REPORT]
     looked = [f"words {' '.join(search.words(question))}"]

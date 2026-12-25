@@ -113,7 +113,10 @@ def calendar(args: argparse.Namespace) -> int:
 
 
 def engines(args: argparse.Namespace) -> int:
-    found = [e.probe() for e in load_engines(open_home(args)).values()]
+    from . import rights
+
+    loaded = load_engines(open_home(args))
+    found = [e.probe() for e in loaded.values()]
     if args.json:
         print_json([asdict(c) for c in found])
         return OK
@@ -129,6 +132,9 @@ def engines(args: argparse.Namespace) -> int:
         ],
         ["ENGINE", "STATE", "VERSION", "DETAIL"],
     )
+    if any(e.probe().available and rights.runs_as_you(e) for e in loaded.values()):
+        say()
+        say(style(rights.ENGINES_WARNING, "yellow"))
     return OK
 
 

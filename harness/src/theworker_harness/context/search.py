@@ -19,6 +19,9 @@ from ..types import ToolError
 from .workspace import TextFile, list_paths, read_listed
 
 PATTERN_SECONDS = 20
+_PATTERN_CHARS = 4_000
+# No repeats, groups or sets: every part matches one character at most, so the time is bounded.
+_SIMPLE = re.compile(r"(?:[^\\*+?{}\[\]()]|\\[^\w]|\\[bBdDsSwW])*")
 _LINE_CHARS = 300
 _PASSAGE_LINES = 3
 _KEPT_WORKSPACES = 4
@@ -58,15 +61,13 @@ def grep(
     limit: int = 100,
 ) -> tuple[list[Hit], int]:
     """Matching lines, at most `limit`, and how many there are in all."""
-    try:
-        re.compile(pattern)
-    except re.error as error:
-        raise ToolError(f"The pattern is not a valid regular expression: {error}") from None
+    if len(pattern) > _PATTERN_CHARS:
+        raise ToolError(f"The pattern is too long. Use at most {_PATTERN_CHARS:,} characters.")
     files = list(_files(workspace, glob))
-    # A pattern with repeats can take longer than anyone will wait, and Python cannot interrupt
-    # it. In its own process it can be stopped, and it does not hold up anyone else.
-    alone = any(c in pattern for c in "*+{")
-    places = (_match_alone if alone else _match)(files, pattern, ignore_case)
+    # Compiling or matching a pattern can take longer than anyone will wait, and Python cannot
+    # interrupt either. In its own process it can be stopped.
+    simple = _SIMPLE.fullmatch(pattern)
+    places = (_match if simple else _match_alone)(files, pattern, ignore_case)
     hits = [
         Hit(files[f].path, line + 1, _around(files[f].lines[line], at))
         for f, line, at in places[:limit]
@@ -85,10 +86,17 @@ def _match(files: list[TextFile], pattern: str, ignore_case: bool) -> list[tuple
     ]
 
 
+# The timer is a thread of the interpreter itself, which ends the process even in the middle of a
+# match and when the harness that should have stopped it is gone.
 _MATCHER = """
-import json, re, sys
+import faulthandler, json, re, sys
+faulthandler.dump_traceback_later(float(sys.argv[1]), exit=True)
 files, pattern, flags = json.load(sys.stdin)
-search = re.compile(pattern, flags).search
+try:
+    search = re.compile(pattern, flags).search
+except (re.error, OverflowError, RecursionError) as error:
+    json.dump(str(error), sys.stdout)
+    sys.exit()
 json.dump([(f, n, m.start()) for f, lines in enumerate(files)
            for n, line in enumerate(lines) if (m := search(line))], sys.stdout)
 """
@@ -100,7 +108,7 @@ def _match_alone(
     asked = [[f.lines for f in files], pattern, int(re.IGNORECASE) if ignore_case else 0]
     try:
         done = subprocess.run(
-            [sys.executable, "-I", "-S", "-c", _MATCHER],
+            [sys.executable, "-I", "-S", "-c", _MATCHER, str(PATTERN_SECONDS + 1)],
             input=json.dumps(asked).encode(),
             capture_output=True,
             timeout=PATTERN_SECONDS,
@@ -112,7 +120,10 @@ def _match_alone(
         ) from None
     if done.returncode != 0:
         raise ToolError("The search failed. Try a simpler pattern.")
-    return [(f, line, at) for f, line, at in json.loads(done.stdout)]
+    found = json.loads(done.stdout)
+    if isinstance(found, str):
+        raise ToolError(f"The pattern is not a valid regular expression: {found}")
+    return [(f, line, at) for f, line, at in found]
 
 
 def _files(workspace: Path, glob: str | None) -> Iterator[TextFile]:

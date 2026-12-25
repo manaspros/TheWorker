@@ -46,7 +46,9 @@ python case-studies/paperwork/person.py pin TASK --citizen asha --local var/loca
 worker wake TASK
 ```
 
-`person.py new` is there because `worker do` has no option for a receipt check.
+`worker do --receipt` can express the same check. `person.py new` stays because it reads the office's
+key from `local.json` and allows many attempts without progress, which an office that takes days
+needs and `worker do` has no option for.
 
 ## What the recorded run shows
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -13,13 +12,13 @@ from typing import Any
 from ..home import Home
 from ..types import EngineEvent, Finished, Note, Usage
 from .process import LINE_LIMIT, ChildProcess
+from .redact import Redactor, TextGate
 
 # How an engine starts our MCP server. The command line owns the entry because it may import core.
 MCP_COMMAND = (sys.executable, "-m", "theworker_harness.cli", "mcp")
 MCP_NAME = "worker"
 OUTPUT_LIMIT = 2_000
 _NOTE_LIMIT = 50
-_SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -72,7 +71,7 @@ class JsonTranslator(Translator):
 def failure(
     outcome: Outcome, error: str | None, *, text: str = "", usage: Usage | None = None
 ) -> Finished:
-    """The finish of a run that did not succeed."""
+    """The finish of a run that did not succeed. Without `usage`, the tokens are unknown."""
     if outcome.timed_out:
         status, reason = "timeout", "the run passed its time limit and was stopped"
     else:
@@ -83,7 +82,7 @@ def failure(
     return Finished(
         status=status,  # type: ignore[arg-type]
         text=text,
-        usage=usage or Usage(),
+        usage=usage or Usage(known=False),
         exit_code=outcome.exit_code,
         error=reason,
     )
@@ -106,9 +105,11 @@ async def run_process(
 ) -> AsyncIterator[EngineEvent]:
     """Exactly one `Finished`, last, unless the caller closes the iterator or cancels.
 
-    The process tree is dead before `Finished` is yielded.
+    The process tree is dead before `Finished` is yielded. Keys are removed from everything
+    yielded (see `redact`).
     """
-    secrets = [value for name, value in env.items() if _SECRET_NAME.search(name) and len(value) > 7]
+    redactor = Redactor(env)
+    gate = TextGate(redactor)
     try:
         process = await ChildProcess.start(
             argv,
@@ -125,28 +126,22 @@ async def run_process(
         async for line in process.lines():
             if line.truncated:
                 yield Note("long_line_cut", {"limit": line_limit})
-            for event in translator.feed(line.text):
-                yield event
+            for event in translator.feed(redactor.text(line.text)):
+                for cleaned in gate.push(event):
+                    yield cleaned
             if translator.stop_reason:
                 process.kill()
                 break
         code = await process.wait()
-        outcome = Outcome(code, process.timed_out, process.stderr_tail)
+        outcome = Outcome(code, process.timed_out, redactor.text(process.stderr_tail))
     try:
         finished = translator.finish(outcome)
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         finished = failure(outcome, f"could not read the engine's result: {error}")
     if translator.stop_reason:
         finished = replace(finished, status="error", error=translator.stop_reason)
-    if finished.error:
-        finished = replace(finished, error=_redact(finished.error, secrets))
-    yield finished
-
-
-def _redact(text: str, secrets: list[str]) -> str:
-    for secret in secrets:
-        text = text.replace(secret, "[hidden]")
-    return text
+    for cleaned in gate.push(finished):
+        yield cleaned
 
 
 class Totals:
