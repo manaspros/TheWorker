@@ -2,17 +2,27 @@ import { useCallback, useEffect, useState } from "react";
 import { get, post, type Me, type Overview, type StoredEvent, type TaskDetail } from "./api";
 import { BotPage, BotsPage } from "./Bots";
 import { PeoplePage } from "./People";
-import { CardDialog, useCards, useSignInNews } from "./Connect";
+import { CardDialog, useCards, usePopup, useSignInNews } from "./Connect";
 import { ChatView, TaskView } from "./Conversation";
 import { Drawer } from "./Drawer";
 import { go, useLoad, useMedia, useMinute, useRoute } from "./hooks";
 import { Login } from "./Login";
 import { CalendarPage, EnginesPage, SkillsPage } from "./Pages";
-import { ProofPanel } from "./ProofPanel";
 import { SchedulesPage } from "./Schedules";
 import { Sidebar } from "./Sidebar";
 import { SignInsPage } from "./SignIns";
 import { CallbackPage, ConnectPage } from "./SignPages";
+
+/** "Larger text" is a remembered choice. The denser size is the usual one. */
+function useSize() {
+  const [large, setLarge] = useState(() => localStorage.getItem("size") === "large");
+  useEffect(() => {
+    localStorage.setItem("size", large ? "large" : "dense");
+    if (large) document.documentElement.dataset.size = "large";
+    else delete document.documentElement.dataset.size;
+  }, [large]);
+  return [large, setLarge] as const;
+}
 
 function useTheme() {
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "system");
@@ -45,6 +55,7 @@ export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [theme, setTheme] = useTheme();
+  const [large, setLarge] = useSize();
 
   const check = useCallback(() => {
     void enter().then(async (failed) => {
@@ -99,6 +110,8 @@ export function App() {
       me={me}
       theme={theme}
       onTheme={setTheme}
+      large={large}
+      onLarge={setLarge}
       onSignOut={() => {
         void post("/api/logout").then(() => {
           entering = null;
@@ -164,17 +177,20 @@ function Shell({
   me,
   theme,
   onTheme,
+  large,
+  onLarge,
   onSignOut,
 }: {
   me: Me;
   theme: string;
   onTheme: (theme: string) => void;
+  large: boolean;
+  onLarge: (large: boolean) => void;
   onSignOut: () => void;
 }) {
   useMinute();
   const route = useRoute();
-  const narrow = useMedia("(max-width: 759px)");
-  const medium = useMedia("(max-width: 1099px)");
+  const narrow = useMedia("(max-width: 78em)");
   const [seq, setSeq] = useState<number | null>(null);
   const stream = useStream(seq);
   const overview = useLoad("overview", () => get<Overview>("/api/overview"), stream.version);
@@ -216,13 +232,13 @@ function Shell({
     changed();
   };
 
+  const popup = usePopup(cards, asked, setAsked);
+  const popped = popup.card?.id ?? null;
   const [menu, setMenu] = useState(false);
-  const [proof, setProof] = useState(false);
   const [shownRoute, setShownRoute] = useState(route);
   if (route !== shownRoute) {
     setShownRoute(route);
     setMenu(false);
-    setProof(false);
   }
 
   const sidebar = (
@@ -232,6 +248,8 @@ function Shell({
       error={overview.error}
       theme={theme}
       onTheme={onTheme}
+      large={large}
+      onLarge={onLarge}
       onSignOut={onSignOut}
       cards={cards}
       serverAdmin={me.server_admin === true}
@@ -241,13 +259,12 @@ function Shell({
       }}
     />
   );
-  const panel = taskId && task.data ? <ProofPanel key={task.data.id} task={task.data} hosted={me.hosted} onDone={stream.changed} /> : null;
   // A card of a task that needs you is one thing to do, not two.
   const listed = new Set(overview.data?.tasks.filter((t) => t.group === "needs_you").map((t) => t.id));
   const needs = listed.size + cards.filter((c) => !c.task_id || !listed.has(c.task_id)).length;
 
   return (
-    <div className={panel && !medium ? "shell with-panel" : "shell"}>
+    <div className="shell">
       <a
         className="skip"
         href="#content"
@@ -260,10 +277,11 @@ function Shell({
       </a>
       {narrow ? (
         <header className="topbar">
-          <button type="button" className="secondary" aria-expanded={menu} onClick={() => { setMenu(true); }}>
-            Menu{needs > 0 ? ` (${String(needs)} ${needs === 1 ? "needs" : "need"} you)` : ""}
+          <span className="word">TheWorker</span>
+          <button type="button" className="link" aria-expanded={menu} onClick={() => { setMenu(true); }}>
+            Menu
+            {needs > 0 && <span className="count"> ({needs} {needs === 1 ? "needs" : "need"} you)</span>}
           </button>
-          <span>TheWorker</span>
           <Drawer open={menu} side="left" label="Tasks, chats and pages" onClose={() => { setMenu(false); }}>
             {sidebar}
           </Drawer>
@@ -284,8 +302,9 @@ function Shell({
             error={task.error}
             live={stream.live}
             cards={cards}
+            popped={popped}
+            hosted={me.hosted}
             onChanged={changed}
-            onProof={medium && panel ? () => { setProof(true); } : null}
           />
         ) : section === "schedules" ? (
           <SchedulesPage me={me} version={stream.version} onChanged={changed} />
@@ -310,20 +329,12 @@ function Shell({
             version={stream.version}
             live={stream.live}
             cards={cards}
+            popped={popped}
+            needing={overview.data?.tasks.filter((t) => t.group === "needs_you") ?? []}
             onChanged={changed}
           />
         )}
       </main>
-      {panel && !medium && (
-        <aside className="right" aria-label="Proof, next run and limits">
-          {panel}
-        </aside>
-      )}
-      {medium && (
-        <Drawer open={proof && panel !== null} side="right" label="Proof, next run and limits" onClose={() => { setProof(false); }}>
-          {panel}
-        </Drawer>
-      )}
       <p className="news" role="status">
         {news && (
           <span>
@@ -334,7 +345,7 @@ function Shell({
           </span>
         )}
       </p>
-      <CardDialog cards={cards} asked={asked} onAsked={setAsked} onChanged={changed} />
+      {popup.card && <CardDialog card={popup.card} onClose={popup.close} onChanged={changed} />}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { cost, count } from "./format";
 import { useLoad, type Loaded } from "./hooks";
 import { useAction } from "./ProofPanel";
 import { when } from "./time";
+import { Point } from "./Line";
 
 function State<T>({ loaded, what }: { loaded: Loaded<T>; what: string }) {
   if (loaded.error)
@@ -31,15 +32,14 @@ export function CalendarPage({ version }: { version: number }) {
           {loaded.data.wakes.length === 0 ? (
             <p className="muted">No task is waiting for a time. A task shows up here when it has a next run.</p>
           ) : (
-            <ul className="agenda">
-              {loaded.data.wakes.map((w) => (
-                <li key={w.task_id}>
-                  <mark>{when(w.due_at)}</mark>
-                  <div>
-                    <a href={`#/task/${w.task_id}`}>{w.title}</a>
-                    <p className="muted">{w.reason}</p>
-                  </div>
-                </li>
+            <ul className="coming">
+              {loaded.data.wakes.map((w, i) => (
+                <Point key={w.task_id} as="li" kind={i === 0 ? "later end" : "later"} at={w.due_at}>
+                  <a href={`#/task/${w.task_id}`}>{w.title}</a>
+                  <p className="muted">
+                    <mark>{when(w.due_at)}</mark>. {w.reason}
+                  </p>
+                </Point>
               ))}
             </ul>
           )}

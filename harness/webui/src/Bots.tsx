@@ -16,6 +16,7 @@ import {
   type Preset,
 } from "./api";
 import { Modal, NO_NAME } from "./Connect";
+import { Listing, useDesk, type Sheet } from "./Desk";
 import { go, useLoad, useSend } from "./hooks";
 
 const MODES: [Mode, string, string][] = [
@@ -127,6 +128,13 @@ export function BotPage({
 }) {
   const loaded = useLoad(`bot:${id}`, () => get<BotDetail>(`/api/bots/${id}`), version);
   const data = loaded.data;
+  const sheets: Sheet[] = (data?.connections ?? []).map((c) => ({
+    key: c.id,
+    title: c.name,
+    status: accountState(c),
+    body: data && <ConnectionCard connection={c} data={data} onChanged={loaded.reload} onSignIn={onSignIn} />,
+  }));
+  const { front, show, desk, beside } = useDesk(sheets, "The connection you opened", sheets[0]?.key, "Back to the list");
   if (!data)
     return (
       <div className="page">
@@ -135,14 +143,20 @@ export function BotPage({
     );
   const admin = data.bot.role === "admin";
   return (
-    <div className="page">
+    <Listing
+      title={
+        <>
+          {data.bot.name}
+          {!data.bot.enabled && <span className="tag">Off</span>}
+        </>
+      }
+      note={admin ? "You are an admin" : "You are a member"}
+      desk={desk}
+      beside={beside}
+    >
       <p>
         <a href="#/bots">All bots</a>
       </p>
-      <h1>
-        {data.bot.name}
-        {!data.bot.enabled && <span className="tag">Off</span>}
-      </h1>
       {admin ? (
         <About key={data.bot.id} bot={data.bot} onChanged={loaded.reload} />
       ) : (
@@ -155,24 +169,32 @@ export function BotPage({
             Nothing is connected. {admin ? "Add a service below to give this bot tools." : "An admin can add one."}
           </p>
         )}
-        {data.connections.map((c) => (
-          <ConnectionCard
-            key={c.id}
-            connection={c}
-            data={data}
-            onChanged={loaded.reload}
-            onSignIn={onSignIn}
-          />
-        ))}
+        <ul className="items">
+          {data.connections.map((c) => (
+            <li key={c.id}>
+              <button type="button" className="item" aria-current={front === c.id || undefined} onClick={() => { show(c.id); }}>
+                <b>{c.name}</b>
+                <span>{accountState(c)}</span>
+                <span>{c.auth === "none" ? "No sign-in" : c.mode === "shared" ? "The bot's account" : "Each person's own account"}</span>
+                <span>
+                  {c.tools.length} {c.tools.length === 1 ? "tool" : "tools"}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
         {admin && <AddConnection botId={id} presets={data.presets} onChanged={loaded.reload} />}
       </section>
       <Members data={data} onChanged={loaded.reload} />
       <p>
         <a href="#/signins">Record of calls and sign-ins</a>
       </p>
-    </div>
+    </Listing>
   );
 }
+
+const accountState = (c: Connection) =>
+  !c.enabled ? "Off" : c.auth === "none" ? "On" : c.signed_in ? "Signed in" : "Not signed in";
 
 function About({ bot, onChanged }: { bot: Bot; onChanged: () => void }) {
   const [name, setName] = useState(bot.name);
@@ -350,7 +372,7 @@ function ConnectionCard({
   };
   return (
     <article className="connection" aria-label={connection.name}>
-      <h3>
+      <h3 className="big">
         {connection.name} <span className="muted">at {new URL(connection.url).host}</span>
         {!connection.enabled && <span className="tag">Off</span>}
       </h3>

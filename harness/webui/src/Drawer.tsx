@@ -1,27 +1,35 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
-/** A side sheet on narrow screens. The native dialog traps focus, closes on Escape and gives the
-    focus back to the button that opened it. */
+/** A sheet from a side on narrow screens. The native dialog traps focus, closes on Escape and gives
+    the focus back to the button that opened it. */
 export function Drawer({
   open,
   side,
   label,
   onClose,
   children,
+  closeLabel = "Close",
+  focus,
 }: {
   open: boolean;
-  side: "left" | "right";
+  side: "left" | "bottom";
   label: string;
   onClose: () => void;
   children: ReactNode;
+  closeLabel?: string;
+  /** What gets the focus when it opens. */
+  focus?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
+    if (open && !dialog.open) {
+      dialog.showModal();
+      if (focus) dialog.querySelector<HTMLElement>(focus)?.focus();
+    }
     if (!open && dialog.open) dialog.close();
-  }, [open]);
+  }, [open, focus]);
   return (
     <dialog
       ref={ref}
@@ -34,8 +42,8 @@ export function Drawer({
     >
       {open && (
         <div className="drawer-body">
-          <button type="button" className="quiet close" onClick={onClose}>
-            Close
+          <button type="button" className="close" onClick={onClose}>
+            {closeLabel}
           </button>
           {children}
         </div>

@@ -3,6 +3,7 @@ so that each file of browser tests stays short."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -50,11 +51,14 @@ def test_HW02_a_hosted_person_gets_out_of_their_waits_within_the_operators_limit
 
         task = make("mine to judge", contract=Contract(checks=[PersonCheck()]))
         desk.show(task, "Is this done")
+        # On a narrow window the buttons are on the sheet, which the line opens.
+        page.get_by_role("button", name="Is this done?").click()
         page.get_by_role("button", name="Yes, it is done").click()
         desk.done(task)
 
         task = make("spent its tokens", limits=Limits(max_tokens=1))
         desk.show(task, "token limit is used up")
+        page.get_by_role("button", name=re.compile("token limit is used up")).click()
         expect(desk.box.get_by_text("This server allows at most")).to_be_visible()
         _check(page, "21-hosted-limit-phone")
         # More than the operator allows is not sent: the field itself refuses it.
@@ -65,6 +69,7 @@ def test_HW02_a_hosted_person_gets_out_of_their_waits_within_the_operators_limit
 
         task = make("unknown tokens", limits=Limits(max_tokens=5000))
         desk.show(task, "unknown how many")
+        page.get_by_role("button", name=re.compile("unknown how many")).click()
         desk.set_limit("Token limit", "")
         desk.done(task)
         page.close()

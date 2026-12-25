@@ -1,6 +1,8 @@
+import type { ReactNode } from "react";
 import type { Card, Group, Overview, TaskRow } from "./api";
 import { cardTitle } from "./Connect";
 import { next, state } from "./format";
+import { brief, isDue } from "./time";
 
 type Section = Group | "closed";
 
@@ -26,17 +28,38 @@ const PAGES = [
   ["/skills", "Skills"],
 ] as const;
 
+const NEEDS: Record<string, string> = { person: "Answer", approval: "Approve", budget: "Limit", connection: "Sign in" };
+
+/** The few words at the right of a row. Beside a time, what happens then is only read out. */
+function short(task: TaskRow, group: Section): ReactNode {
+  if (group === "needs_you") return NEEDS[task.waiting_kind ?? ""] ?? "Look";
+  if (group === "done" || group === "working") return `${String(task.checks_passed)} of ${String(task.checks_total)}`;
+  const line = next(task);
+  if (group === "waiting" && line && task.wake)
+    return (
+      <>
+        <span className="sr-only">{task.waiting_kind ? "checks back" : line.split(" ")[0]} </span>
+        {isDue(task.wake.due_at) ? "now" : brief(task.wake.due_at)}
+      </>
+    );
+  return state(task);
+}
+
 function TaskLink({ task, current }: { task: TaskRow; current: boolean }) {
-  const time = next(task);
+  const group = section(task);
+  const checks = `${String(task.checks_passed)} of ${String(task.checks_total)} checks`;
   return (
     <li>
-      <a href={`#/task/${task.id}`} aria-current={current ? "page" : undefined} className="row">
+      <a
+        href={`#/task/${task.id}`}
+        aria-current={current ? "page" : undefined}
+        className="row"
+        title={`${task.title}. ${next(task) ?? state(task)}. ${checks}.`}
+      >
         <span className="row-title">{task.title}</span>
         <span className="row-meta">
-          {time ? <span className="time">{time}</span> : <span>{state(task)}</span>}
-          <span className="tally">
-            {task.checks_passed} of {task.checks_total} checks
-          </span>
+          {short(task, group)}
+          <span className="sr-only">, {checks}</span>
         </span>
       </a>
     </li>
@@ -49,6 +72,8 @@ export function Sidebar({
   error,
   theme,
   onTheme,
+  large,
+  onLarge,
   onSignOut,
   cards,
   onCard,
@@ -59,6 +84,8 @@ export function Sidebar({
   error: string | null;
   theme: string;
   onTheme: (theme: string) => void;
+  large: boolean;
+  onLarge: (large: boolean) => void;
   onSignOut: () => void;
   cards: Card[];
   onCard: (card: string) => void;
@@ -69,8 +96,8 @@ export function Sidebar({
   return (
     <div className="sidebar">
       <div className="brand">
-        <span>TheWorker</span>
-        <a href="#/" className="button">
+        <span className="word">TheWorker</span>
+        <a href="#/" className="button secondary">
           New chat
         </a>
       </div>
@@ -94,7 +121,12 @@ export function Sidebar({
             <ul>
               {cards.map((c) => (
                 <li key={c.id}>
-                  <button type="button" className="row card-row" onClick={() => { onCard(c.id); }}>
+                  <button
+                    type="button"
+                    className="row card-row"
+                    title={`${cardTitle(c)}. ${c.bot}${c.mode === "shared" && c.asked_by ? `, asked by ${c.asked_by}` : ""}.`}
+                    onClick={() => { onCard(c.id); }}
+                  >
                     <span className="row-title">{cardTitle(c)}</span>
                     <span className="row-meta">
                       {c.bot}
@@ -166,7 +198,10 @@ export function Sidebar({
               <option value="dark">Dark</option>
             </select>
           </label>
-          <button type="button" className="quiet" onClick={onSignOut}>
+          <button type="button" className="link" aria-pressed={large} onClick={() => { onLarge(!large); }}>
+            Larger text
+          </button>
+          <button type="button" className="link" onClick={onSignOut}>
             Sign out
           </button>
         </div>

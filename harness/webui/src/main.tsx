@@ -1,4 +1,5 @@
-import "@fontsource-variable/atkinson-hyperlegible-next/index.css";
+import "@fontsource-variable/hanken-grotesk/index.css";
+import "@fontsource-variable/geist-mono/index.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";

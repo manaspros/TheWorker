@@ -343,51 +343,25 @@ export function CardActions({ card, onChanged, here = false }: { card: Card; onC
 }
 
 export function CardBox({ card, onChanged }: { card: Card; onChanged: () => void }) {
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => {
-    // It arrives under what was read last, where it can be out of sight.
-    ref.current?.scrollIntoView({ block: "start" });
-  }, [card.kind]);
   return (
-    <section ref={ref} className="approval open" data-card={card.kind} aria-label={cardTitle(card)}>
-      <h2>{cardTitle(card)}</h2>
+    <section data-card={card.kind} aria-label={cardTitle(card)}>
+      <h2 className="big">{cardTitle(card)}</h2>
       <CardFacts card={card} />
       <CardActions card={card} onChanged={onChanged} />
     </section>
   );
 }
 
-/** For a chat or task: what waits for this person here, and who else has to act. */
-export function Waiting({
-  cards,
-  calls,
-  scope,
-  onChanged,
-}: {
-  cards: Card[];
-  calls: WaitingCall[];
-  scope: string | null;
-  onChanged: () => void;
-}) {
-  const mine = cards.filter((c) => scope !== null && (c.task_id === scope || c.chat_id === scope));
-  const others = calls.filter((c) => !c.yours);
-  return (
-    <>
-      {mine.map((c) => (
-        <CardBox key={c.id} card={c} onChanged={onChanged} />
-      ))}
-      {others.map((c) => (
-        <OthersTurn key={c.id} call={c} onChanged={onChanged} />
-      ))}
-    </>
-  );
-}
+const othersMust = (call: WaitingCall) =>
+  call.status === "needs_sign_in" ? `sign in the bot's account at ${call.connection}` : `approve ${call.tool} on ${call.connection}`;
 
-function OthersTurn({ call, onChanged }: { call: WaitingCall; onChanged: () => void }) {
+export const othersAsk = (call: WaitingCall) => `Waiting for an admin to ${othersMust(call)}`;
+
+export function OthersTurn({ call, onChanged }: { call: WaitingCall; onChanged: () => void }) {
   const [error, setError] = useState<string | null>(null);
-  const what = call.status === "needs_sign_in" ? `sign in the bot's account at ${call.connection}` : `approve ${call.tool} on ${call.connection}`;
+  const what = othersMust(call);
   return (
-    <section className="approval" aria-label={`Waiting for an admin: ${call.connection}`}>
+    <section aria-label={`Waiting for an admin: ${call.connection}`}>
       <p>
         <strong>Waiting for an admin of the bot.</strong> {call.who.join(" or ") || "An admin"} has to {what}. You do
         not need to do anything: this goes on by itself.
@@ -428,36 +402,30 @@ export function Modal({ label, onClose, children }: { label: string; onClose: ()
   );
 }
 
-/** Opens by itself for the oldest card not put off, and goes away when that card is done. */
-export function CardDialog({
-  cards,
-  asked,
-  onAsked,
-  onChanged,
-}: {
-  cards: Card[];
-  asked: string | null;
-  onAsked: (id: string | null) => void;
-  onChanged: () => void;
-}) {
+/** The pop-up opens by itself for the oldest card not put off, and goes away when that card is done. */
+export function usePopup(cards: Card[], asked: string | null, onAsked: (id: string | null) => void) {
   const [later, setLater] = useState<Set<string>>(new Set());
   const [shown, setShown] = useState<string | null>(null);
-  const wanted =
+  const card =
     cards.find((c) => c.id === asked) ??
     cards.find((c) => c.id === shown && !later.has(c.id)) ??
-    cards.find((c) => !later.has(c.id));
-  if ((wanted?.id ?? null) !== shown) setShown(wanted?.id ?? null);
-  if (!wanted) return null;
+    cards.find((c) => !later.has(c.id)) ??
+    null;
+  if ((card?.id ?? null) !== shown) setShown(card?.id ?? null);
   const close = () => {
-    setLater(new Set([...later, wanted.id]));
+    if (card) setLater(new Set([...later, card.id]));
     onAsked(null);
   };
+  return { card, close };
+}
+
+export function CardDialog({ card, onClose, onChanged }: { card: Card; onClose: () => void; onChanged: () => void }) {
   return (
-    <Modal key={wanted.id} label={cardTitle(wanted)} onClose={close}>
-      <CardFacts card={wanted} />
-      <CardActions card={wanted} onChanged={onChanged} />
+    <Modal key={card.id} label={cardTitle(card)} onClose={onClose}>
+      <CardFacts card={card} />
+      <CardActions card={card} onChanged={onChanged} />
       <div className="modal-foot">
-        <button type="button" className="secondary" onClick={close}>
+        <button type="button" className="quiet" onClick={onClose}>
           Not now
         </button>
       </div>

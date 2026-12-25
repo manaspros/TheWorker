@@ -7,6 +7,8 @@ import { go, useLoad, useSend } from "./hooks";
 import { Proposal, scheduleAsks } from "./ProofPanel";
 import { splitCommand, TaskForm } from "./TaskForm";
 import { when } from "./time";
+import { Listing, useDesk, type Sheet } from "./Desk";
+import { Point, Ref } from "./Line";
 import { lookOf, NextTimes, WatchFields, type Watching } from "./WhenFields";
 
 const KIND = { job: "Job", watch: "Watch", agent: "Agent" };
@@ -24,6 +26,15 @@ function used(row: ScheduleRow): string {
   return `${count(row.tokens_7d)} tokens${extra}`;
 }
 
+/** The soonest first. What is paused or has ended does not come by itself, so it is last. */
+const soonest = (rows: ScheduleRow[]) => [...rows].sort((a, b) => (a.next[0] ?? "~").localeCompare(b.next[0] ?? "~"));
+
+function summary(row: ScheduleRow): string {
+  const state = row.requests.length ? "Waits for your yes. " : row.state === "paused" ? "Paused. " : "";
+  const cost = row.kind === "job" ? "Uses no model" : row.tokens_7d === null ? "Tokens not reported" : `${count(row.tokens_7d)} tokens in 7 days`;
+  return `${state}${KIND[row.kind]}. ${cost}.`;
+}
+
 export function SchedulesPage({ me, version, onChanged }: { me: Me; version: number; onChanged: () => void }) {
   const loaded = useLoad("schedules", () => get<ScheduleRow[]>("/api/schedules"), version);
   const [adding, setAdding] = useState(false);
@@ -31,9 +42,20 @@ export function SchedulesPage({ me, version, onChanged }: { me: Me; version: num
     loaded.reload();
     onChanged();
   };
+  const rows = soonest(loaded.data ?? []);
+  const next = rows.find((r) => r.state === "on" && r.next[0]);
+  const sheets: Sheet[] = rows.map((row) => ({
+    key: row.id,
+    at: row.next[0],
+    title: row.title,
+    status: row.requests.length ? "Needs you" : KIND[row.kind],
+    needs: row.requests.length > 0,
+    body: <Schedule row={row} hosted={me.hosted} version={version} onChanged={changed} />,
+  }));
+  // The pile is read from the front down, so what comes soonest lies nearest to it.
+  const { front, show, desk, beside } = useDesk([...sheets].reverse(), "The schedule you opened", rows[0]?.id, "Back to the list");
   return (
-    <div className="page">
-      <h1>Schedules</h1>
+    <Listing title="Schedules" note="What comes next. Jobs and watches call no model to look." desk={desk} beside={beside}>
       {loaded.error && (
         <div role="alert">
           <p className="error">{loaded.error}</p>
@@ -66,12 +88,26 @@ export function SchedulesPage({ me, version, onChanged }: { me: Me; version: num
       {loaded.data?.length === 0 && (
         <p className="muted">Nothing runs on a schedule yet. Add one here, or ask an agent to propose one.</p>
       )}
-      <ul className="records">
-        {loaded.data?.map((row) => (
-          <Schedule key={row.id} row={row} hosted={me.hosted} version={version} onChanged={changed} />
+      <ul className="coming">
+        {rows.map((row) => (
+          <Point
+            key={row.id}
+            as="li"
+            kind={row.requests.length || row === next ? "later end" : "later"}
+            at={row.next[0]}
+            sheet={row.id}
+            current={front === row.id}
+            onPick={() => { show(row.id); }}
+            aria-label={row.title}
+          >
+            <Ref current={front === row.id} onPick={() => { show(row.id); }}>
+              <b>{row.title}</b>
+              <small>{summary(row)}</small>
+            </Ref>
+          </Point>
         ))}
       </ul>
-    </div>
+    </Listing>
   );
 }
 
@@ -99,8 +135,8 @@ function Schedule({
     setOpen(open === what ? "" : what);
   };
   return (
-    <li data-state={row.state} aria-label={row.title} id={`schedule-${row.id}`}>
-      <h2>
+    <section data-state={row.state} aria-label={row.title} id={`schedule-${row.id}`}>
+      <h2 className="big">
         <a href={`#/task/${row.id}`}>{row.title}</a>
         <span className="tag">{KIND[row.kind]}</span>
         {row.state === "paused" && <span className="tag">Paused</span>}
@@ -144,7 +180,7 @@ function Schedule({
         </p>
       ))}
       {row.requests.map((r) => (
-        <section key={r.id} className="approval open" aria-label={scheduleAsks(r.action)}>
+        <section key={r.id} className="request" aria-label={scheduleAsks(r.action)}>
           <p>
             <strong>{scheduleAsks(r.action)}</strong> <span className="muted">expires {when(r.expires_at)}</span>
           </p>
@@ -236,7 +272,7 @@ function Schedule({
       )}
       {open === "edit" && <Edit row={row} hosted={hosted} onDone={() => { setOpen(""); onChanged(); }} />}
       {open === "history" && <History id={row.id} job={row.kind === "job"} version={version} />}
-    </li>
+    </section>
   );
 }
 

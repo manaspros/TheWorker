@@ -17,6 +17,19 @@ export function when(iso: string, now = new Date()): string {
   return `${(at.getFullYear() === now.getFullYear() ? date : dated).format(at)} ${time}`;
 }
 
+const day = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+
+/** The same moment in the narrow column beside the line. */
+export function brief(iso: string, now = new Date()): string {
+  const at = new Date(iso);
+  const days = dayNumber(at) - dayNumber(now);
+  // The column is narrow: a day and a time may take two lines, but the time itself stays whole.
+  const time = clock.format(at).replace(/\s/g, "\u00a0");
+  if (days === 0) return time;
+  if (Math.abs(days) < 7) return `${day.format(at)} ${time}`;
+  return date.format(at);
+}
+
 export const isDue = (iso: string, now = new Date()) => new Date(iso).getTime() <= now.getTime();
 
 export function toInput(iso: string): string {

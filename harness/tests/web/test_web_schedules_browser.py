@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Locator, Page, expect
 
 from theworker_harness.core.controls import EngineControls
 from theworker_harness.home import LOCAL_OWNER, Home
@@ -32,6 +32,12 @@ def server(home: Home, tmp_path: Path) -> Iterator[Running]:
         yield running
 
 
+def _sheet(page: Page, title: str) -> Locator:
+    """Presses the schedule's line and returns the sheet that it opens."""
+    page.get_by_role("listitem", name=title).get_by_role("button").click()
+    return page.get_by_role("region", name=title)
+
+
 def test_HP01_a_schedule_is_added_from_the_form_and_looked_after(
     browser: Browser,  # noqa: F811
     server: Running,
@@ -51,7 +57,7 @@ def test_HP01_a_schedule_is_added_from_the_form_and_looked_after(
     _check(page, "40-add-a-schedule-desktop")
     page.get_by_role("button", name="Add the schedule").click()
 
-    row = page.get_by_role("listitem", name="Sort the inbox folder")
+    row = _sheet(page, "Sort the inbox folder")
     expect(row.get_by_text("Watch", exact=True)).to_be_visible()
     expect(row.get_by_text("the files inbox/*")).to_be_visible()
     expect(row.get_by_text("It has not run yet")).to_be_visible()
@@ -86,6 +92,7 @@ def test_HP01_a_schedule_is_added_from_the_form_and_looked_after(
 
     page.set_viewport_size({"width": 390, "height": 780})
     _check(page, "42-schedules-phone")
+    row = _sheet(page, "Sort the inbox folder")
     row.get_by_role("button", name="Remove").click()
     row.get_by_role("button", name="Yes, remove it").click()
     expect(page.get_by_text("Nothing runs on a schedule yet.")).to_be_visible()
@@ -112,12 +119,14 @@ def test_HP04_an_agents_proposal_is_approved_on_the_page(
     tool.handler(context, {"action": "propose", "goal": "Look at the news", "when": "day 8am"})
 
     page.goto(server.url.split("/#")[0].rstrip("/") + "/#/schedules")
-    row = page.get_by_role("listitem", name="Look at the news")
+    row = _sheet(page, "Look at the news")
     shown = row.get_by_label("What you are asked to allow")
     for said in ("every day at 08:00", "Access: read only", "Done when:", "is not known yet"):
         expect(shown).to_contain_text(said)
     expect(row.get_by_text("Waits for your yes")).to_be_visible()
     _check(page, f"43-proposal-phone-{scheme}")
+    page.keyboard.press("Escape")
+    _check(page, f"43-schedules-line-phone-{scheme}")
     page.set_viewport_size({"width": 1360, "height": 860})
     _check(page, f"44-proposal-desktop-{scheme}")
 
@@ -146,7 +155,7 @@ def test_HP08_a_job_is_added_from_the_form(
     page.get_by_label("How often").fill("monday 8am")
     _check(page, "45-add-a-job-desktop-dark")
     page.get_by_role("button", name="Add the schedule").click()
-    row = page.get_by_role("listitem", name="Weekly numbers")
+    row = _sheet(page, "Weekly numbers")
     expect(row.get_by_text("Job", exact=True)).to_be_visible()
     expect(row.get_by_text("None: a job calls no model")).to_be_visible()
     page.set_viewport_size({"width": 390, "height": 780})

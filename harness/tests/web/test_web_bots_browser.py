@@ -3,6 +3,7 @@ no account, and changing where a connection goes."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -61,6 +62,7 @@ def test_HB13_a_changed_tool_is_named_as_changed_and_the_address_and_scopes_can_
     _check(page, "48-changed-tool-desktop")
     page.set_viewport_size({"width": 390, "height": 780})
     _check(page, "49-changed-tool-phone")
+    page.get_by_role("button", name=re.compile("^notes")).click()
     card.get_by_label("Policy for add_note of notes").select_option("off")
     expect(card.get_by_text("Changed by the service", exact=True)).to_have_count(0)
 
@@ -97,6 +99,7 @@ def test_HB15_a_service_that_names_no_account_and_more_tools_than_an_engine_gets
     read_tools(server.home, LOCAL_OWNER, connection, service)
     page = _open(browser, server, problems, width=390, height=780, scheme="dark")
     page.goto(bot_page(server, bot))
+    page.get_by_role("button", name=re.compile("^notes")).click()
     card = page.get_by_role("article", name="notes")
     expect(card.get_by_text("The service does not tell which account this is.")).to_be_visible()
     expect(card.get_by_text("7 tools of notes are not given to the bot.")).to_be_visible()

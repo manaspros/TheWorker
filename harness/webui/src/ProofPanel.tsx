@@ -42,6 +42,16 @@ function exact(payload: string): string {
 export const scheduleAsks = (action: string) =>
   action === "schedule" ? "An agent asks to start a schedule" : "An agent asks to change a schedule";
 
+/** The one line in the conversation: what is asked, or what became of it. */
+export function approvalWords(a: Approval): string {
+  const what = a.lines ? scheduleAsks(a.action) : a.action;
+  if (a.status === "expired" || (a.status === "asked" && a.expired)) return `${what}: the request expired`;
+  // "used" is an approval that was then acted on.
+  if (a.status === "approved" || a.status === "used") return `You approved: ${what}`;
+  if (a.status === "denied") return `You denied: ${what}`;
+  return a.lines ? what : `Approve ${what}?`;
+}
+
 /** The goal, the times, the engine, the access, the checks and what a run used, before the yes. */
 export function Proposal({ lines }: { lines: string[] }) {
   return (
@@ -55,9 +65,9 @@ export function ApprovalCard({ approval, onDone }: { approval: Approval; onDone:
   const { run, busy, error } = useAction(onDone);
   const open = approval.status === "asked" && !approval.expired;
   return (
-    <div className={open ? "approval open" : "approval"}>
+    <div className="approval">
+      <p className="big">{approval.lines ? scheduleAsks(approval.action) : approval.action}</p>
       <p>
-        <strong>{approval.lines ? scheduleAsks(approval.action) : approval.action}</strong>{" "}
         <span className="muted">
           {open ? `expires ${when(approval.expires_at)}` : approval.expired ? "expired" : approval.status}
         </span>
@@ -215,15 +225,6 @@ export function ProofPanel({ task, hosted, onDone }: { task: TaskDetail; hosted:
           </p>
         )}
       </section>
-
-      {task.approvals.length > 0 && (
-        <section aria-labelledby="h-approvals">
-          <h2 id="h-approvals">Approvals</h2>
-          {task.approvals.map((a) => (
-            <ApprovalCard key={a.id} approval={a} onDone={onDone} />
-          ))}
-        </section>
-      )}
 
       <section aria-labelledby="h-limits">
         <h2 id="h-limits">Limits</h2>

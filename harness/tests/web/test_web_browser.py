@@ -193,9 +193,19 @@ def _check(page: Page, name: str) -> None:
     assert page.evaluate(_CONTRAST) == [], name
     SCREENS.mkdir(parents=True, exist_ok=True)
     # The test folders sit under the temp folder, whose path names the person running the tests.
-    restore = page.evaluate_handle(_NEUTRAL_FOLDERS)
-    page.screenshot(path=SCREENS / f"{name}.png")
-    restore.evaluate("(undo) => undo()")
+    # A list that arrives in between draws a field again, with the real path, so look afterwards.
+    for _ in range(5):
+        restore = page.evaluate_handle(_NEUTRAL_FOLDERS)
+        page.screenshot(path=SCREENS / f"{name}.png")
+        named = page.evaluate(
+            """() => [...document.querySelectorAll('input, textarea')].map((e) => e.value)
+              .concat(document.body.innerText).some((text) => text.includes('pytest-of-'))"""
+        )
+        restore.evaluate("(undo) => undo()")
+        if not named:
+            return
+        page.wait_for_timeout(200)
+    raise AssertionError(f"a folder of this computer is in the picture {name}")
 
 
 _NEUTRAL_FOLDERS = r"""() => {
@@ -264,6 +274,8 @@ def test_HW01_chat_make_a_task_approve_and_see_the_next_wake(
     panel.get_by_role("button", name="Approve exactly this").click()
     expect(panel.get_by_text("approved", exact=True)).to_be_visible()
 
+    # The request's sheet is in front now; the proof's sheet is brought back by its top edge.
+    panel.get_by_role("button", name=re.compile("^Proof and limits")).click()
     panel.get_by_role("button", name="Change time").click()
     panel.get_by_label("Next run at").fill("2031-03-04T09:30")
     panel.get_by_role("button", name="Save time").click()
@@ -372,7 +384,11 @@ def test_HW05_the_whole_flow_works_by_keyboard(
     tab_to("Create task")
     page.keyboard.press("Enter")
     expect(page.get_by_role("heading", level=1)).to_contain_text("Made with the keyboard")
-    expect(page.get_by_role("button", name="Yes, it is done")).to_be_visible(timeout=20_000)
+    # On a narrow window the buttons are on the sheet, which the line opens.
+    expect(page.get_by_role("button", name="Is this done?")).to_be_visible(timeout=20_000)
+    tab_to("Is this done")
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("button", name="Yes, it is done")).to_be_visible()
     tab_to("Yes, it is done")
     page.keyboard.press("Enter")
     expect(page.get_by_text("Proven done").first).to_be_visible(timeout=20_000)

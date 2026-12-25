@@ -5,6 +5,8 @@ import { get, type Bot, type CallRecord, type SignIn } from "./api";
 import { useLoad } from "./hooks";
 import { useAction } from "./ProofPanel";
 import { when } from "./time";
+import { Listing, useDesk, type Sheet } from "./Desk";
+import { brightness, Point, Ref } from "./Line";
 
 const CALL: Record<string, string> = {
   asked: "Being made",
@@ -18,6 +20,9 @@ const CALL: Record<string, string> = {
   cancelled: "Not made",
 };
 
+/** Calls that never reached the service: their points are hollow. */
+const NOT_SENT = new Set(["asked", "needs_sign_in", "needs_approval", "ready", "cancelled"]);
+
 export function SignInsPage({ version }: { version: number }) {
   const signins = useLoad("signins", () => get<SignIn[]>("/api/signins"), version);
   const bots = useLoad("record-bots", () => get<{ bots: Bot[] }>("/api/bots"), version);
@@ -25,9 +30,22 @@ export function SignInsPage({ version }: { version: number }) {
   const [removing, setRemoving] = useState<string | null>(null);
   const [picked, setPicked] = useState("");
   const bot = bots.data?.bots.find((b) => b.id === picked) ?? bots.data?.bots[0];
+  const calls = useLoad(
+    `calls:${bot?.id ?? ""}`,
+    () => (bot ? get<CallRecord[]>(`/api/bots/${bot.id}/calls`) : Promise.resolve([])),
+    version,
+  );
+  const record = [...(calls.data ?? [])].sort((a, b) => a.at.localeCompare(b.at));
+  const sheets: Sheet[] = record.map((c) => ({
+    key: c.id,
+    at: c.at,
+    title: c.tool,
+    status: CALL[c.status] ?? c.status,
+    body: <Call call={c} />,
+  }));
+  const { front, show, desk, beside } = useDesk(sheets, "The call you opened", undefined, "Back to the list");
   return (
-    <div className="page">
-      <h1>My sign-ins</h1>
+    <Listing title="My sign-ins" desk={desk} beside={beside}>
       {(signins.error ?? error) && (
         <p className="error" role="alert">
           {signins.error ?? error}
@@ -91,40 +109,59 @@ export function SignInsPage({ version }: { version: number }) {
           <p className="muted">
             {bot.role === "admin" ? "Every member's calls. Results are never in the record." : "Your own calls."}
           </p>
-          <Record key={bot.id} botId={bot.id} version={version} />
+          {calls.error && <p className="error">{calls.error}</p>}
+          {calls.data?.length === 0 && <p className="muted">No call was made yet.</p>}
+          <ol className="past" aria-label="Record of calls, the newest last">
+            {record.map((c, i) => (
+              <Point
+                key={c.id}
+                as="li"
+                kind={NOT_SENT.has(c.status) ? "tools hollow" : "tools"}
+                at={c.at}
+                n={brightness(i, record.length)}
+                sheet={c.id}
+                current={front === c.id}
+                onPick={() => { show(c.id); }}
+              >
+                <Ref current={front === c.id} onPick={() => { show(c.id); }}>
+                  <b>
+                    <code>
+                      {c.connection} {c.tool}
+                    </code>
+                  </b>
+                  <small className={c.status === "error" || c.status === "unknown" ? "verdict" : undefined}>
+                    {CALL[c.status] ?? c.status}
+                  </small>
+                </Ref>
+              </Point>
+            ))}
+          </ol>
         </>
       )}
-    </div>
+    </Listing>
   );
 }
 
-function Record({ botId, version }: { botId: string; version: number }) {
-  const calls = useLoad(`calls:${botId}`, () => get<CallRecord[]>(`/api/bots/${botId}/calls`), version);
-  if (calls.error) return <p className="error">{calls.error}</p>;
-  if (calls.data?.length === 0) return <p className="muted">No call was made yet.</p>;
+function Call({ call: c }: { call: CallRecord }) {
   return (
-    <ul className="records">
-      {calls.data?.map((c) => (
-        <li key={c.id}>
-          <p>
-            <code>
-              {c.connection} {c.tool}
-            </code>
-            <span className={c.status === "ok" ? "tag pass" : c.status === "error" || c.status === "unknown" ? "tag fail" : "tag"}>
-              {CALL[c.status] ?? c.status}
-            </span>
-          </p>
-          <p className="muted">
-            {when(c.at)}, asked by {c.actor_name}, with {c.mode === "shared" ? "the bot's account" : "their own account"}
-            {c.account ? ` (${c.account})` : ""}
-            {c.decided_by ? `, approved by ${c.decided_by}` : ""}
-          </p>
-          <pre tabIndex={0} aria-label={`Arguments of ${c.tool}`}>
-            {c.arguments}
-          </pre>
-          {c.detail && c.status !== "ok" && <p className="muted">{c.detail}</p>}
-        </li>
-      ))}
-    </ul>
+    <>
+      <p>
+        <code>
+          {c.connection} {c.tool}
+        </code>
+        <span className={c.status === "ok" ? "tag pass" : c.status === "error" || c.status === "unknown" ? "tag fail" : "tag"}>
+          {CALL[c.status] ?? c.status}
+        </span>
+      </p>
+      <p className="muted">
+        {when(c.at)}, asked by {c.actor_name}, with {c.mode === "shared" ? "the bot's account" : "their own account"}
+        {c.account ? ` (${c.account})` : ""}
+        {c.decided_by ? `, approved by ${c.decided_by}` : ""}
+      </p>
+      <pre tabIndex={0} aria-label={`Arguments of ${c.tool}`}>
+        {c.arguments}
+      </pre>
+      {c.detail && c.status !== "ok" && <p className="muted">{c.detail}</p>}
+    </>
   );
 }
