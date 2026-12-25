@@ -15,7 +15,7 @@ import unicodedata
 from collections import deque
 from datetime import UTC, datetime, timedelta
 
-from ..home import Home
+from ..home import LOCAL_OWNER, Home
 from ..store.db import new_id, now, parse_time, stamp
 
 SESSION_DAYS = 14
@@ -137,7 +137,9 @@ def session_owner(home: Home, token: str | None) -> str | None:
     session = json.loads(stored)
     if parse_time(session["expires"]) <= datetime.now(UTC):
         return None
-    return str(session["owner"])
+    owner = str(session["owner"])
+    # A login that was under way while the account was disabled ends here.
+    return None if disabled(home, owner) else owner
 
 
 def close_session(home: Home, token: str | None) -> None:
@@ -154,6 +156,49 @@ def create_invite(home: Home, days: float = INVITE_DAYS) -> str:
     code = secrets.token_urlsafe(12)
     home.set_setting(f"web.invite:{digest(code)}", stamp(datetime.now(UTC) + timedelta(days=days)))
     return code
+
+
+def server_admin(home: Home) -> str | None:
+    """Who manages accounts on a hosted server: the first account, made with the operator's first
+    invite."""
+    row = home.db.read().execute(
+        "SELECT id FROM people WHERE id <> ? ORDER BY created_at, rowid LIMIT 1", (LOCAL_OWNER,)
+    )
+    found = row.fetchone()
+    return str(found["id"]) if found else None
+
+
+def accounts(home: Home) -> list[tuple[str, str, bool]]:
+    """Every account as (id, name, disabled)."""
+    rows = home.db.read().execute(
+        "SELECT id, name, password_hash IS NULL AS off FROM people WHERE id <> ? ORDER BY name",
+        (LOCAL_OWNER,),
+    )
+    return [(r["id"], r["name"], bool(r["off"])) for r in rows.fetchall()]
+
+
+def disabled(home: Home, person: str) -> bool:
+    """An account without a password cannot sign in. The local person never has one."""
+    if person == LOCAL_OWNER:
+        return False
+    row = home.db.read().execute("SELECT password_hash FROM people WHERE id = ?", (person,))
+    found = row.fetchone()
+    return found is not None and found["password_hash"] is None
+
+
+def disable(home: Home, person: str) -> None:
+    """Ends every session of the account and lets nobody sign in to it again."""
+    with home.db.tx() as tx:
+        tx.execute("UPDATE people SET password_hash = NULL WHERE id = ?", (person,))
+        tx.execute(
+            "DELETE FROM settings WHERE key LIKE 'web.session:%'"
+            " AND json_extract(value, '$.owner') = ?",
+            (person,),
+        )
+
+
+def person_named(home: Home, name: str) -> str | None:
+    return home.setting(_login_key(normal_name(name)))
 
 
 def normal_name(name: str) -> str:

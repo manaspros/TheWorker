@@ -103,6 +103,8 @@ export interface TaskDetail extends TaskRow {
   approvals: Approval[];
   messages: Message[];
   events: StoredEvent[];
+  bot: BotRef | null;
+  waiting_calls: WaitingCall[];
 }
 export interface ChatDetail {
   id: string;
@@ -114,11 +116,148 @@ export interface ChatDetail {
   events: StoredEvent[];
   runs: Run[];
   busy: boolean;
+  bot: BotRef | null;
+  waiting_calls: WaitingCall[];
+}
+export interface WaitingCall {
+  id: string;
+  connection: string;
+  tool: string;
+  status: "needs_sign_in" | "needs_approval";
+  detail: string | null;
+  /** Whether this person is one who can act. */
+  yours: boolean;
+  /** For the bot's account: the admins. */
+  who: string[];
+}
+export interface BotRef {
+  id: string;
+  name: string;
+}
+export interface Bot {
+  id: string;
+  name: string;
+  instructions: string;
+  engine: string;
+  model: string | null;
+  enabled: boolean;
+  role: "admin" | "member";
+}
+export interface Member {
+  person: string;
+  name: string;
+  role: "admin" | "member";
+  /** Manages the server from its command line, and is not changed here. */
+  operator: boolean;
+}
+export type Mode = "shared" | "per_person";
+export type Policy = "allow" | "ask" | "off";
+export interface ConnectionTool {
+  tool: string;
+  description: string;
+  pin: string;
+  read_only: boolean;
+  policy: Policy;
+}
+export interface Connection {
+  id: string;
+  name: string;
+  url: string;
+  auth: "oauth" | "key" | "none";
+  mode: Mode;
+  enabled: boolean;
+  signed_in: boolean;
+  account: string | null;
+  warnings: string[];
+  tools: ConnectionTool[];
+}
+export interface Preset {
+  name: string;
+  title: string;
+  url: string;
+  self_register: boolean;
+  scopes: string[];
+  needs: string;
+  note: string;
+  tried: boolean;
+}
+export interface BotDetail {
+  bot: Bot;
+  you: string;
+  hosted: boolean;
+  members: Member[];
+  connections: Connection[];
+  presets: Preset[];
+}
+export interface Found {
+  url: string;
+  auth: "oauth" | "key" | "none";
+  issuer: string | null;
+  self_register: boolean;
+  redirect_uri: string | null;
+  scopes: string[];
+}
+/** What a change to a connection would end. */
+export interface Effects {
+  sign_ins: { of: string | null; account: string | null; kept: boolean }[];
+  waiting_calls: number;
+  tasks: number;
+  chats: number;
+}
+/** Something one person has to do: sign in, allow, type a key, or approve one call. */
+export interface Card {
+  id: string;
+  kind: "sign_in" | "allow" | "key" | "approve";
+  bot_id: string;
+  bot: string;
+  connection_id: string;
+  connection: string;
+  mode: Mode;
+  account_words: string;
+  account: string | null;
+  /** Sent back with a yes, which is for this account only. */
+  sign_in_id: string | null;
+  server: string;
+  issuer: string | null;
+  scopes: string[];
+  tool: string | null;
+  arguments: string | null;
+  hidden: boolean;
+  asked_by: string | null;
+  task_id: string | null;
+  chat_id: string | null;
+  why: string;
+  expires_at: string;
+}
+export interface SignIn {
+  id: string;
+  shared: boolean;
+  url: string;
+  account: string | null;
+  scopes: string[];
+  made_by: string;
+  made_at: string;
+  used_by: string[];
+}
+export interface CallRecord {
+  id: string;
+  at: string;
+  connection: string;
+  mode: Mode;
+  actor_name: string;
+  account: string | null;
+  tool: string;
+  arguments: string;
+  status: string;
+  detail: string | null;
+  decided_by: string | null;
 }
 export interface Me {
   signed_in: boolean;
   hosted: boolean;
   name?: string;
+  /** The hosted account that manages the others. */
+  server_admin?: boolean;
   default_workspace?: string | null;
 }
 export interface ArmCount {

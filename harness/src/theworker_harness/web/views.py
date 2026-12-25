@@ -11,7 +11,7 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
-from ..home import Home
+from ..home import LOCAL_OWNER, Home
 from ..store.db import now, parse_time, stamp
 
 Row = dict[str, Any]
@@ -77,7 +77,13 @@ def _latest_proof(conn: sqlite3.Connection, task_id: str) -> Row | None:
 
 _TASKS = (
     "SELECT t.*, w.due_at AS wake_due, w.reason AS wake_reason, w.kind AS wake_kind,"
-    " w.tz AS wake_tz, w.rule AS wake_rule FROM tasks t LEFT JOIN wakes w ON w.id = t.next_wake_id"
+    " w.tz AS wake_tz, w.rule AS wake_rule,"
+    # A wait for a connection needs its owner only if the owner may answer it.
+    " EXISTS (SELECT 1 FROM calls c JOIN connections k ON k.id = c.connection_id"
+    " LEFT JOIN bot_members m ON m.bot_id = k.bot_id AND m.person = c.actor"
+    " WHERE c.task_id = t.id AND c.ended_at IS NULL"
+    " AND (c.mode = 'per_person' OR m.role = 'admin')) AS call_is_mine"
+    " FROM tasks t LEFT JOIN wakes w ON w.id = t.next_wake_id"
     " WHERE t.owner = ?"
 )
 
@@ -100,7 +106,12 @@ def _task_row(conn: sqlite3.Connection, row: sqlite3.Row) -> Row:
         "id": row["id"],
         "title": row["title"],
         "status": row["status"],
-        "group": group_of(row["status"], row["waiting_kind"]),
+        "group": group_of(
+            row["status"],
+            "person"
+            if row["waiting_kind"] == "connection" and row["call_is_mine"]
+            else row["waiting_kind"],
+        ),
         "waiting_kind": row["waiting_kind"],
         "waiting_on": row["waiting_on"],
         "wake": wake,
@@ -306,6 +317,8 @@ def task_detail(home: Home, owner: str, task_id: str) -> Row | None:
         (task_id,),
     )
     return {
+        "bot": _bot_of(conn, row["bot_id"]),
+        "waiting_calls": _waiting_calls(conn, task_id, owner),
         **_task_row(conn, row),
         "goal": row["goal"],
         "engine": row["engine"],
@@ -367,6 +380,97 @@ def chat_detail(home: Home, owner: str, chat_id: str) -> Row | None:
         "messages": _messages(conn, "chat_id", chat_id),
         "events": _activity(conn, owner, "chat_id", chat_id),
         "runs": [_run(r) for r in runs.fetchall()],
+        "bot": _bot_of(conn, row["bot_id"]),
+        "waiting_calls": _waiting_calls(conn, chat_id, owner),
+    }
+
+
+def _bot_of(conn: sqlite3.Connection, bot_id: str | None) -> Row | None:
+    if bot_id is None:
+        return None
+    row = conn.execute("SELECT id, name FROM bots WHERE id = ?", (bot_id,)).fetchone()
+    return None if row is None else {"id": row["id"], "name": row["name"]}
+
+
+def _waiting_calls(conn: sqlite3.Connection, scope: str, person: str) -> list[Row]:
+    """Calls of this chat or task that wait for somebody, and who that is. Only for its owner,
+    who is the actor of them all. For the bot's account that is an admin, so their names are
+    given."""
+    found = conn.execute(
+        "SELECT c.id, c.tool, c.status, c.detail, c.mode, k.name, k.bot_id FROM calls c"
+        " JOIN connections k ON k.id = c.connection_id"
+        " WHERE coalesce(c.task_id, c.chat_id) = ? AND c.actor = ? AND c.ended_at IS NULL"
+        " AND c.status IN ('needs_sign_in','needs_approval') ORDER BY c.rowid",
+        (scope, person),
+    ).fetchall()
+    waiting = []
+    for call in found:
+        admins = conn.execute(
+            "SELECT p.id, p.name FROM bot_members m JOIN people p ON p.id = m.person"
+            " WHERE m.bot_id = ? AND m.role = 'admin' ORDER BY p.name",
+            (call["bot_id"],),
+        ).fetchall()
+        shared = call["mode"] == "shared"
+        waiting.append(
+            {
+                "id": call["id"],
+                "connection": call["name"],
+                "tool": call["tool"],
+                "status": call["status"],
+                "detail": call["detail"],
+                "yours": not shared or any(a["id"] == person for a in admins),
+                "who": [_name_for(a["id"], a["name"], person) for a in admins] if shared else [],
+            }
+        )
+    return waiting
+
+
+def _name_for(person: str, name: str, viewer: str) -> str:
+    """The person at the server's own command line is stored as "You", which others are not."""
+    return "the server's operator" if person == LOCAL_OWNER != viewer else name
+
+
+def person_names(home: Home, viewer: str) -> dict[str, str]:
+    rows = home.db.read().execute("SELECT id, name FROM people").fetchall()
+    return {r["id"]: _name_for(r["id"], r["name"], viewer) for r in rows}
+
+
+def change_effects(home: Home, connection_id: str) -> Row:
+    """What changing whose account a connection uses, or removing it, ends. For its admins: it
+    names people, and counts work without naming it."""
+    conn = home.db.read()
+    signed = conn.execute(
+        "SELECT s.principal, s.account, p.name, EXISTS (SELECT 1 FROM grants o"
+        " JOIN connections c ON c.id = o.connection_id WHERE o.sign_in_id = s.id"
+        " AND o.connection_id <> g.connection_id AND c.status <> 'removed') AS elsewhere"
+        " FROM grants g JOIN sign_ins s ON s.id = g.sign_in_id"
+        " LEFT JOIN people p ON s.principal = 'person:' || p.id"
+        " WHERE g.connection_id = ? AND s.ended_at IS NULL ORDER BY p.name",
+        (connection_id,),
+    ).fetchall()
+    calls = conn.execute(
+        "SELECT count(*) FROM calls WHERE connection_id = ? AND ended_at IS NULL", (connection_id,)
+    ).fetchone()[0]
+    tasks = conn.execute(
+        "SELECT count(DISTINCT t.id) FROM calls c JOIN tasks t ON t.id = c.task_id"
+        " WHERE c.connection_id = ? AND t.status IN ('running','waiting_wake','waiting_on')",
+        (connection_id,),
+    ).fetchone()[0]
+    chats = conn.execute(
+        "SELECT count(DISTINCT chat_id) FROM calls WHERE connection_id = ?", (connection_id,)
+    ).fetchone()[0]
+    return {
+        "sign_ins": [
+            {
+                "of": r["name"],  # None: the bot's account
+                "account": r["account"],
+                "kept": bool(r["elsewhere"]),
+            }
+            for r in signed
+        ],
+        "waiting_calls": calls,
+        "tasks": tasks,
+        "chats": chats,
     }
 
 

@@ -36,6 +36,13 @@ function inputLine(input: unknown): string {
     .slice(0, 120);
 }
 
+const CALL_ENDED: Record<string, string> = {
+  ok: "the call was made",
+  error: "the call failed",
+  unknown: "sent, but nobody knows whether it was done. It is not sent again",
+  cancelled: "the call was not made",
+};
+
 /** What happened, in order, from the stored events of one chat or task. */
 export function timeline(events: StoredEvent[]): { items: Item[]; streaming: string } {
   const items: Item[] = [];
@@ -103,6 +110,14 @@ export function timeline(events: StoredEvent[]): { items: Item[]; streaming: str
     } else if (type === "contract_set" || type === "limits_set") {
       const said = type === "contract_set" ? "You changed what done means." : "You changed the limits.";
       items.push({ kind: "notice", seq, text: said, bad: false });
+    } else if (type === "connection.waiting") {
+      settle(seq);
+      items.push({ kind: "notice", seq, text: text(data.text), bad: false });
+    } else if (type === "connection.call") {
+      const status = text(data.status);
+      const said = CALL_ENDED[status] ?? status;
+      const why = status === "ok" ? "" : ` ${text(data.detail)}`;
+      items.push({ kind: "notice", seq, text: `${text(data.tool)}: ${said}.${why}`, bad: status === "error" || status === "unknown" });
     } else if (type === "proof") {
       const verdict = text(data.verdict);
       items.push({

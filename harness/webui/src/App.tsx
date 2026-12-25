@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { get, post, type Me, type Overview, type StoredEvent, type TaskDetail } from "./api";
+import { BotPage, BotsPage } from "./Bots";
+import { PeoplePage } from "./People";
+import { CardDialog, useCards, useSignInNews } from "./Connect";
 import { ChatView, TaskView } from "./Conversation";
 import { Drawer } from "./Drawer";
 import { go, useLoad, useMedia, useMinute, useRoute } from "./hooks";
@@ -7,6 +10,8 @@ import { Login } from "./Login";
 import { CalendarPage, EnginesPage, SkillsPage } from "./Pages";
 import { ProofPanel } from "./ProofPanel";
 import { Sidebar } from "./Sidebar";
+import { SignInsPage } from "./SignIns";
+import { CallbackPage, ConnectPage } from "./SignPages";
 
 function useTheme() {
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "system");
@@ -85,6 +90,9 @@ export function App() {
       </main>
     );
   if (!me.signed_in) return <Login hosted={me.hosted} message={problem} onIn={check} />;
+  const [, page, pageId] = window.location.pathname.split("/");
+  if (page === "connect" && pageId) return <ConnectPage id={pageId} />;
+  if (page === "oauth") return <CallbackPage />;
   return (
     <Shell
       me={me}
@@ -179,6 +187,34 @@ function Shell({
     stream.version,
   );
 
+  const [asked, setAsked] = useState<string | null>(null);
+  const { cards, reload: reloadCards } = useCards(stream.version, asked);
+  const [news, setNews] = useState<{ text: string; stays?: boolean } | null>(null);
+  const { changed: streamChanged } = stream;
+  const changed = useCallback(() => {
+    reloadCards();
+    streamChanged();
+  }, [reloadCards, streamChanged]);
+  useSignInNews((found) => {
+    if (found.ok) {
+      setNews(found);
+      changed();
+    }
+  });
+  useEffect(() => {
+    if (!news || news.stays) return;
+    const timer = window.setTimeout(() => {
+      setNews(null);
+    }, 8000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [news]);
+  const openCard = (card: string) => {
+    setAsked(card);
+    changed();
+  };
+
   const [menu, setMenu] = useState(false);
   const [proof, setProof] = useState(false);
   const [shownRoute, setShownRoute] = useState(route);
@@ -196,10 +232,18 @@ function Shell({
       theme={theme}
       onTheme={onTheme}
       onSignOut={onSignOut}
+      cards={cards}
+      serverAdmin={me.server_admin === true}
+      onCard={(card) => {
+        setMenu(false);
+        openCard(card);
+      }}
     />
   );
   const panel = taskId && task.data ? <ProofPanel key={task.data.id} task={task.data} hosted={me.hosted} onDone={stream.changed} /> : null;
-  const needs = overview.data?.tasks.filter((t) => t.group === "needs_you").length ?? 0;
+  // A card of a task that needs you is one thing to do, not two.
+  const listed = new Set(overview.data?.tasks.filter((t) => t.group === "needs_you").map((t) => t.id));
+  const needs = listed.size + cards.filter((c) => !c.task_id || !listed.has(c.task_id)).length;
 
   return (
     <div className={panel && !medium ? "shell with-panel" : "shell"}>
@@ -216,7 +260,7 @@ function Shell({
       {narrow ? (
         <header className="topbar">
           <button type="button" className="secondary" aria-expanded={menu} onClick={() => { setMenu(true); }}>
-            Menu{needs > 0 ? ` (${String(needs)} need you)` : ""}
+            Menu{needs > 0 ? ` (${String(needs)} ${needs === 1 ? "needs" : "need"} you)` : ""}
           </button>
           <span>TheWorker</span>
           <Drawer open={menu} side="left" label="Tasks, chats and pages" onClose={() => { setMenu(false); }}>
@@ -238,7 +282,8 @@ function Shell({
             task={task.data}
             error={task.error}
             live={stream.live}
-            onChanged={stream.changed}
+            cards={cards}
+            onChanged={changed}
             onProof={medium && panel ? () => { setProof(true); } : null}
           />
         ) : section === "calendar" ? (
@@ -247,13 +292,22 @@ function Shell({
           <EnginesPage version={stream.version} />
         ) : section === "skills" ? (
           <SkillsPage version={stream.version} />
+        ) : section === "bots" ? (
+          <BotsPage version={stream.version} />
+        ) : section === "bot" && id ? (
+          <BotPage key={id} id={id} version={stream.version} onSignIn={openCard} />
+        ) : section === "people" && me.server_admin ? (
+          <PeoplePage />
+        ) : section === "signins" ? (
+          <SignInsPage version={stream.version} />
         ) : (
           <ChatView
             me={me}
             id={section === "chat" ? (id ?? null) : null}
             version={stream.version}
             live={stream.live}
-            onChanged={stream.changed}
+            cards={cards}
+            onChanged={changed}
           />
         )}
       </main>
@@ -267,6 +321,17 @@ function Shell({
           {panel}
         </Drawer>
       )}
+      <p className="news" role="status">
+        {news && (
+          <span>
+            {news.text}{" "}
+            <button type="button" className="quiet" onClick={() => { setNews(null); }}>
+              Dismiss
+            </button>
+          </span>
+        )}
+      </p>
+      <CardDialog cards={cards} asked={asked} onAsked={setAsked} onChanged={changed} />
     </div>
   );
 }

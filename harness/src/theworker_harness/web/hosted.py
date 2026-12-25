@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
@@ -185,12 +184,9 @@ def _counting(engine: Engine, model: str | None, meter: _Meter) -> tuple[Engine,
     if not isinstance(engine, NativeEngine):
         return engine, None
     try:
-        chosen = engine._choose(model)
+        return engine.watched(model, lambda chosen: _Counting(chosen, meter))
     except ModelError:
         return engine, None  # the engine says why in its own Finished
-    counted = copy.copy(engine)
-    counted._model = _Counting(chosen, meter)
-    return counted, chosen.name
 
 
 _URL = re.compile(r"https?://[^\s'\"]+")

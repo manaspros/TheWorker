@@ -15,12 +15,14 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
+from theworker_harness.connect import bots, connections, rows, signin
 from theworker_harness.context.messages import Message
 from theworker_harness.core import approvals, tasks, tick
-from theworker_harness.home import Home
+from theworker_harness.home import LOCAL_OWNER, Home
 from theworker_harness.native.engine import NativeEngine
 from theworker_harness.native.http import ModelError
 from theworker_harness.native.models import Reply
+from theworker_harness.store.db import now
 from theworker_harness.types import (
     Capabilities,
     Engine,
@@ -31,7 +33,7 @@ from theworker_harness.types import (
     ToolSpec,
     Usage,
 )
-from theworker_harness.web import auth, views
+from theworker_harness.web import auth, backend, views
 from theworker_harness.web.app import create_app
 from theworker_harness.web.hosted import HostedLimits, Metered, workspace_for
 from theworker_harness.web.security import CSP
@@ -167,12 +169,15 @@ def test_HW02_failed_sign_ins_are_limited(person: People, hosted_app: FastAPI) -
 
 
 def test_HW02_the_hosted_page_never_offers_a_model_account_login(hosted_app: FastAPI) -> None:
-    """R11. The only sign-in is the harness's own name and password."""
+    """R11. The only sign-in to the harness is its own name and password. The one "oauth" path is
+    where a service that a bot is connected to sends the browser back."""
     paths = {r.path for r in hosted_app.routes if isinstance(r, APIRoute)}
-    assert not [p for p in paths if re.search("oauth|claude|chatgpt|openai|anthropic", p, re.I)]
+    named = [p for p in paths if re.search("oauth|claude|chatgpt|openai|anthropic", p, re.I)]
+    assert named == ["/oauth/{issuer}/callback"]
     built = Path(views.__file__).parent / "static" / "assets"
     text = "".join(p.read_text("utf-8") for p in built.glob("*.js"))
-    assert not re.search(r"claude\.ai|chatgpt|oauth", text, re.I)
+    assert not re.search(r"claude\.ai|chatgpt|auth\.openai|console\.anthropic", text, re.I)
+    assert not [p for p in backend.PRESETS if re.search("anthropic|openai|claude", p.url, re.I)]
 
 
 SECRET = "victim-zebra-7731"
@@ -192,7 +197,28 @@ BODIES: dict[str, dict[str, Any]] = {
     "/api/skills/{digest}/approve": {},
     "/api/skills/{digest}/suspend": {},
     "/api/skills/{digest}/rollback": {},
+    "/api/bots/{bot_id}": {"instructions": "take over"},
+    "/api/people/{person}/disable": {},
+    "/api/bots/{bot_id}/members": {"name": "intruder", "role": "admin"},
+    "/api/bots/{bot_id}/members/{person}/remove": {},
+    "/api/bots/{bot_id}/invite": {"role": "admin"},
+    "/api/bots/{bot_id}/look": {"url": "https://mcp.example.com/mcp"},
+    "/api/bots/{bot_id}/connections": {"name": "mine", "url": "https://mcp.example.com/mcp"},
+    "/api/connections/{connection_id}/mode": {"mode": "per_person"},
+    "/api/connections/{connection_id}/signin": {},
+    "/api/connections/{connection_id}/refresh": {},
+    "/api/connections/{connection_id}/tools": {"tool": "add_note", "policy": "allow", "pin": "p"},
+    "/api/connections/{connection_id}/turn": {"on": False},
+    "/api/connections/{connection_id}/remove": {},
+    "/api/cards/{card_id}/start": {},
+    "/api/cards/{card_id}/allow": {"sign_in_id": "x"},
+    "/api/cards/{card_id}/key": {"key": "sk-intruder-key-000000"},
+    "/api/cards/{card_id}/decide": {"yes": True, "sign_in_id": "x"},
+    "/api/calls/{call_id}/cancel": {},
+    "/api/signins/{sign_in_id}/remove": {},
 }
+# Pages of the site. They hold no data: the script in them asks the API with the cookie.
+PAGES = {"/connect/{card_id}", "/oauth/{issuer}/callback"}
 # Changing routes without an id in the path. A new one must be added here after a person has
 # checked that it cannot touch anybody else's data.
 CHECKED_POSTS = {
@@ -202,6 +228,12 @@ CHECKED_POSTS = {
     "/api/chats",
     "/api/tasks",
     "/api/calendar/rotate",
+    # Makes a bot of one's own, and only for who is an admin already.
+    "/api/bots",
+    # Ends only a sign-in that this person started in this browser (test_web_connect.py, HB04).
+    "/api/signin/finish",
+    # Answers only a sign-in that the same person made (test_web_connect.py, HB13).
+    "/api/signin/confirm",
 }
 OPEN_TO_ALL = {"/api/me", "/api/login", "/api/logout", "/api/signup"}
 
@@ -216,7 +248,39 @@ def _victim(person: People, home: Home, app: FastAPI) -> tuple[TestClient, dict[
     approval = approvals.ask(home, task, "send", {"to": SECRET})
     secret = victim.get("/api/calendar").json()["path"].split("/")[-1].removesuffix(".ics")
     ids = {"chat_id": chat, "task_id": task, "approval_id": approval, "secret": secret}
+    ids |= victims_bot(home, chat)
     return victim, ids
+
+
+def victims_bot(home: Home, chat: str) -> dict[str, str]:
+    """A bot of the victim with a connection, a sign-in, a card and a waiting call."""
+    owner = str(home.db.read().execute("SELECT id FROM people WHERE name = 'victim'").fetchone()[0])
+    bot = bots.create(home, LOCAL_OWNER, SECRET)
+    bots.add_member(home, LOCAL_OWNER, bot, owner, "admin")
+    connection = connections.add(
+        home, owner, bot, "notes", "https://mcp.example.com/mcp", auth="key"
+    )
+    card = signin.ask(home, owner, connection)
+    with home.db.tx() as tx:
+        held = rows.link(tx, connection)
+        signed = rows.record_sign_in(
+            tx, held, held.principal(owner), owner, scopes=(), account=SECRET
+        )
+        run = tx.execute("SELECT id FROM runs WHERE chat_id = ?", (chat,)).fetchone()["id"]
+        tx.execute(
+            "INSERT INTO calls(id, connection_id, epoch, mode, actor, run_id, chat_id, tool,"
+            " args_hash, args_shown, status, created_at, expires_at)"
+            " VALUES ('call_victim',?,1,'shared',?,?,?,'add_note','h',?,'needs_approval',?,?)",
+            (connection, owner, run, chat, SECRET, now(), "2999-01-01T00:00:00Z"),
+        )
+    return {
+        "bot_id": bot,
+        "connection_id": connection,
+        "card_id": card,
+        "sign_in_id": signed,
+        "call_id": "call_victim",
+        "person": owner,
+    }
 
 
 def _walk(app: FastAPI) -> list[tuple[str, str]]:
@@ -237,12 +301,16 @@ def test_HW02_nobody_reads_streams_or_changes_anothers_work(
     victim, ids = _victim(person, home, hosted_app)
     intruder = person("intruder")
     before = victim.get(f"/api/tasks/{ids['task_id']}").json()
-    leaks = [SECRET, ids["chat_id"], ids["task_id"], ids["approval_id"], ids["secret"]]
+    leaks = [value for name, value in ids.items() if name != "person"] + [SECRET]
     walked = _walk(hosted_app)
     assert len(walked) > 25
 
     for method, path in walked:
         names = re.findall(r"{(\w+)}", path)
+        if path in PAGES:
+            url = path.format(**{**ids, "issuer": "x"})
+            assert intruder.get(url).text == intruder.get("/").text, path
+            continue
         if names == ["secret"]:
             # The secret is the whole credential of the feed, so only a wrong one is tried.
             assert intruder.get(path.replace("{secret}", "wrong")).status_code == 404
@@ -281,7 +349,7 @@ def test_HW02_without_a_login_there_is_no_data(
         for method, path in _walk(hosted_app):
             if not path.startswith("/api") or path in OPEN_TO_ALL:
                 continue
-            url = path.format(**{**ids, "digest": "d"})
+            url = path.format(**{**ids, "digest": "d", "issuer": "x"})
             body = BODIES.get(path) if method == "POST" else None
             if method == "POST" and body is None:
                 body = {"goal": "x"} if path == "/api/tasks" else {}

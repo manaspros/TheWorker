@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
-import { get, post, type ChatDetail, type EngineRow, type Me, type StoredEvent, type TaskDetail } from "./api";
+import {
+  get,
+  post,
+  type ChatDetail,
+  type EngineRow,
+  type Me,
+  type StoredEvent,
+  type TaskDetail,
+  type Bot,
+  type BotRef,
+  type Card,
+} from "./api";
 import { timeline, type Item, type Kept, type Tool } from "./events";
 import { count, next, state } from "./format";
 import { go, useLoad } from "./hooks";
 import { Markdown } from "./Markdown";
 import { ApprovalCard, RunsAsYou, useAction } from "./ProofPanel";
 import { TaskForm } from "./TaskForm";
+import { Waiting } from "./Connect";
 import { needsBox, WaitingBox } from "./WaysOut";
 
 /** Stored events from the last load, plus those that arrived on the stream since. */
@@ -129,8 +141,8 @@ function Composer({
 }: {
   me: Me;
   chat: ChatDetail | null;
-  initialGoalSetter: (draft: string, engine: string, workspace: string) => void;
-  onSend: (text: string, engine: string, workspace: string) => Promise<void>;
+  initialGoalSetter: (draft: string, engine: string, workspace: string, bot: string) => void;
+  onSend: (text: string, engine: string, workspace: string, bot: string) => Promise<void>;
   busy: boolean;
   onStop: () => void;
 }) {
@@ -140,13 +152,16 @@ function Composer({
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const engines = useLoad("composer-engines", () => get<EngineRow[]>("/api/engines"));
+  const bots = useLoad("composer-bots", () => get<{ bots: Bot[] }>("/api/bots"));
+  const [bot, setBot] = useState("");
+  const usable = bots.data?.bots.filter((b) => b.enabled) ?? [];
 
   const submit = (event?: SyntheticEvent) => {
     event?.preventDefault();
     if (!text.trim() || busy || sending) return;
     setSending(true);
     setError(null);
-    onSend(text, engine, workspace)
+    onSend(text, engine, workspace, bot)
       .then(() => {
         setText("");
       })
@@ -163,6 +178,19 @@ function Composer({
       <div className="column">
         {!chat && (
           <div className="inline">
+            {usable.length > 0 && (
+              <label>
+                Bot
+                <select value={bot} onChange={(e) => { setBot(e.target.value); setEngine("auto"); }}>
+                  <option value="">No bot</option>
+                  {usable.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               Engine
               <select value={engine} onChange={(e) => { setEngine(e.target.value); }}>
@@ -206,7 +234,7 @@ function Composer({
           </p>
         )}
         <div className="actions">
-          <button type="button" className="secondary" onClick={() => { initialGoalSetter(text, engine, workspace); }}>
+          <button type="button" className="secondary" onClick={() => { initialGoalSetter(text, engine, workspace, bot); }}>
             Make it a task
           </button>
           {busy ? (
@@ -229,12 +257,14 @@ export function ChatView({
   id,
   version,
   live,
+  cards,
   onChanged,
 }: {
   me: Me;
   id: string | null;
   version: number;
   live: StoredEvent[];
+  cards: Card[];
   onChanged: () => void;
 }) {
   const loaded = useLoad(
@@ -245,7 +275,7 @@ export function ChatView({
   const chat = loaded.data;
   // A task's events have no chat id, so a new chat must not match on null.
   const events = merged(chat?.events ?? [], id ? live.filter((e) => e.chat_id === id) : []);
-  const [form, setForm] = useState<{ goal: string; engine: string; workspace: string } | null>(null);
+  const [form, setForm] = useState<{ goal: string; engine: string; workspace: string; bot: string } | null>(null);
   const { ref: flow, onScroll } = useFollow(events.length);
   const busy = chat?.busy ?? false;
   // Messages stored before events were kept still show.
@@ -254,16 +284,17 @@ export function ChatView({
     .filter((m) => !inEvents.has(m.id))
     .map((m, i) => ({ kind: "message", seq: -1000 + i, id: m.id, role: m.role, text: m.text }));
 
-  const create = async (text: string, engine: string, workspace: string) => {
+  const create = async (text: string, engine: string, workspace: string, bot: string) => {
     const made = await post<{ id: string }>("/api/chats", {
       engine,
       title: text.trim().split("\n")[0]?.slice(0, 60) ?? "",
+      ...(bot ? { bot } : {}),
       ...(me.hosted || !workspace ? {} : { workspace }),
     });
     return made.id;
   };
-  const send = async (text: string, engine: string, workspace: string) => {
-    const target = id ?? (await create(text, engine, workspace));
+  const send = async (text: string, engine: string, workspace: string, bot: string) => {
+    const target = id ?? (await create(text, engine, workspace, bot));
     await post(`/api/chats/${target}/messages`, { text });
     if (!id) go(`/chat/${target}`);
     onChanged();
@@ -275,6 +306,7 @@ export function ChatView({
         <h1>{chat?.title ?? (id ? "Chat" : "New chat")}</h1>
         {chat && (
           <p className="muted">
+            {chat.bot && <BotLink bot={chat.bot} />}
             {chat.engine}
             {chat.workspace ? ` in ${chat.workspace}` : ""}
           </p>
@@ -301,6 +333,7 @@ export function ChatView({
             </div>
           )}
           <Stream events={events} extra={older} />
+          <Waiting cards={cards} calls={chat?.waiting_calls ?? []} scope={id} onChanged={onChanged} />
           {busy && !timeline(events).streaming && (
             <p className="thinking" role="status">
               Working…
@@ -317,6 +350,7 @@ export function ChatView({
                   : await post<{ id: string }>("/api/tasks", {
                       ...body,
                       engine: form.engine,
+                      ...(form.bot ? { bot: form.bot } : {}),
                       ...(me.hosted || !form.workspace ? {} : { workspace: form.workspace }),
                     });
                 onChanged();
@@ -335,12 +369,20 @@ export function ChatView({
           onStop={() => {
             if (id) void post(`/api/chats/${id}/stop`).then(onChanged, onChanged);
           }}
-          initialGoalSetter={(goal, engine, workspace) => {
+          initialGoalSetter={(goal, engine, workspace, bot) => {
             const lastAsked = chat?.messages.findLast((m) => m.role === "person")?.text ?? "";
-            setForm({ goal: goal || lastAsked, engine, workspace });
+            setForm({ goal: goal || lastAsked, engine, workspace, bot });
           }}
         />
       )}
+    </>
+  );
+}
+
+function BotLink({ bot }: { bot: BotRef }) {
+  return (
+    <>
+      With <a href={`#/bot/${bot.id}`}>{bot.name}</a>.{" "}
     </>
   );
 }
@@ -385,12 +427,14 @@ function RunLine({ task }: { task: TaskDetail }) {
 export function TaskView({
   task,
   live,
+  cards,
   error,
   onChanged,
   onProof,
 }: {
   task: TaskDetail | null;
   live: StoredEvent[];
+  cards: Card[];
   error: string | null;
   onChanged: () => void;
   onProof: (() => void) | null;
@@ -416,7 +460,8 @@ export function TaskView({
       </div>
     );
   const closed = task.group === "done";
-  const asksPerson = task.checks.some((c) => c.status === "needs_person");
+  // While a call waits, the work is not finished, so there is nothing to confirm yet.
+  const asksPerson = task.waiting_kind !== "connection" && task.checks.some((c) => c.status === "needs_person");
   const openApprovals = task.approvals.filter((a) => a.status === "asked" && !a.expired);
   const answerForm = (
     <form
@@ -453,7 +498,10 @@ export function TaskView({
             </button>
           )}
         </div>
-        <p className="muted">{state(task)}</p>
+        <p className="muted">
+          {task.bot && <BotLink bot={task.bot} />}
+          {state(task)}
+        </p>
         <RunLine task={task} />
       </header>
       <div className="flow" ref={flow} onScroll={onScroll} tabIndex={0} role="region" aria-label="Task activity">
@@ -464,6 +512,7 @@ export function TaskView({
           </article>
           {events.length === 0 && <p className="muted">Nothing has run yet. What the agent does shows here.</p>}
           <Stream events={events} />
+          <Waiting cards={cards} calls={task.waiting_calls} scope={task.id} onChanged={onChanged} />
           {/* Beside the panel they would appear twice. */}
           {onProof && openApprovals.map((a) => (
             <ApprovalCard key={a.id} approval={a} onDone={onChanged} />

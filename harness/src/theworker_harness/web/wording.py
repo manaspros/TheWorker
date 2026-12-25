@@ -15,6 +15,12 @@ _REWRITES = [
         ),
         (rf"Run `worker cancel {_ID}`\.", "Cancel it below."),
         (
+            rf"Answer to let it ask again, or run `worker cancel {_ID}`\.",
+            "Answer to let it ask again, or cancel it.",
+        ),
+        # The person at this computer is called "You".
+        (r"\bYou has to sign in", "You have to sign in"),
+        (
             rf"Run `worker limits {_ID} --max-tokens none` to remove the limit and go on\.",
             "Remove the token limit to go on.",
         ),

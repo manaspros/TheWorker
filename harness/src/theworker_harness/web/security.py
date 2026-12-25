@@ -28,6 +28,19 @@ _HEADERS = [
     (b"cross-origin-resource-policy", b"same-origin"),
     (b"cross-origin-opener-policy", b"same-origin"),
 ]
+_OPENER = b"cross-origin-opener-policy"
+
+
+def _headers_for(path: str) -> list[tuple[bytes, bytes]]:
+    """The page keeps hold of the sign-in windows it opens, to see them close. The page a service
+    sends such a window back to says nothing about openers: a policy there, unlike the service's,
+    would cut the window off just when the sign-in ends."""
+    kept = [(name, value) for name, value in _HEADERS if name != _OPENER]
+    if path.startswith("/oauth/"):
+        return [*kept, (b"cache-control", b"no-store")]
+    if path == "/" or path.startswith("/connect/"):
+        return [*kept, (_OPENER, b"same-origin-allow-popups")]
+    return list(_HEADERS)
 
 
 class TooLarge(Exception):
@@ -86,7 +99,7 @@ class Guard:
             nonlocal started
             if message["type"] == "http.response.start":
                 started = True
-                extra = list(_HEADERS)
+                extra = _headers_for(str(scope["path"]))
                 if api:
                     extra.append((b"cache-control", b"no-store"))
                 message = {**message, "headers": [*message.get("headers", []), *extra]}

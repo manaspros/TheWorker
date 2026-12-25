@@ -24,6 +24,7 @@ const WAITING_ON: Record<string, string> = {
   budget: "Limit reached, waiting for you",
   event: "Waiting for an event",
   subtasks: "Waiting for its subtasks",
+  connection: "Waiting for a sign-in or an approval",
 };
 
 export function state(task: TaskRow): string {

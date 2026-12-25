@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-import uvicorn
 from playwright.sync_api import Browser, Page, expect, sync_playwright
 
 from theworker_harness.context.findings import Findings
@@ -25,7 +24,7 @@ from theworker_harness.skills import registry
 from theworker_harness.types import Engine, EngineEvent, Note, RunRequest, ToolContext
 from theworker_harness.web import auth
 from theworker_harness.web.app import Server as WebServer
-from theworker_harness.web.app import create_app, launch_url
+from theworker_harness.web.app import create_app, launch_url, server_config
 
 from .conftest import FakeEngine
 
@@ -63,9 +62,7 @@ def _running(
     """A real server with the core's clockwork, on a free port of this computer."""
     app = create_app(home, engines, hosted, default_workspace=folder)
     port = _free_port()
-    web = WebServer(
-        uvicorn.Config(app, port=port, log_level="warning", timeout_graceful_shutdown=2)
-    )
+    web = WebServer(server_config(app, "127.0.0.1", port))
     ready: list[bool] = []
 
     async def main() -> None:

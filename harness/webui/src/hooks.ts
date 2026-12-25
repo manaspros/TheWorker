@@ -84,3 +84,26 @@ export function useMinute(): void {
     };
   }, []);
 }
+
+export const message = (e: unknown) => (e instanceof Error ? e.message : "That did not work. Try again.");
+
+/** Sends a change, keeps the error next to where it was made. */
+export function useSend(done: () => void) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function send<T>(work: () => Promise<T>): Promise<T | null> {
+    setBusy(true);
+    setError(null);
+    try {
+      const made = await work();
+      done();
+      return made;
+    } catch (e) {
+      setError(message(e));
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { send, busy, error };
+}

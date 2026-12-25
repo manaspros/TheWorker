@@ -23,19 +23,20 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import Field, ValidationError
 from starlette.types import Receive, Scope, Send
 
 from .. import ics
 from ..home import Home
 from ..store import events
-from ..types import Access, Capabilities, Check, Contract, Engine, Limits
-from . import auth, backend, views, wording
-from .hosted import HostedLimits, allowed_engines, refused_contract, workspace_for
+from ..types import Access, Check, Contract, Engine, Limits
+from . import auth, backend, connect_routes, people_routes, views, wording
+from .deps import Body, Ctx, Owner, Short, State, Text, cookie_name, missing, need, session_of
+from .hosted import HostedLimits, refused_contract, workspace_for
 from .security import LOOPBACK, Guard
 
 STATIC = Path(__file__).parent / "static"
@@ -44,14 +45,6 @@ _LOCAL_ONLY_ENGINES = "Hosted mode cannot run Claude Code, Codex or commands on 
 
 
 # --- What the page sends --------------------------------------------------------------------------
-
-
-class Body(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-Short = Annotated[str, Field(max_length=200)]
-Text = Annotated[str, Field(min_length=1, max_length=20_000)]
 
 
 class Login(Body):
@@ -71,6 +64,7 @@ class NewChat(Body):
     model: Short | None = None
     workspace: Annotated[str, Field(max_length=1000)] | None = None
     title: Annotated[str, Field(max_length=120)] | None = None
+    bot: Short | None = None
 
 
 class NewMessage(Body):
@@ -95,6 +89,7 @@ class NewTask(TaskForm):
     engine: Short = "auto"
     model: Short | None = None
     workspace: Annotated[str, Field(max_length=1000)] | None = None
+    bot: Short | None = None
 
 
 class Schedule(Body):
@@ -132,91 +127,10 @@ class Reason(Body):
     reason: Annotated[str, Field(max_length=500)] = ""
 
 
-# --- State ----------------------------------------------------------------------------------------
-
-
-class State:
-    def __init__(
-        self,
-        home: Home,
-        engines: Mapping[str, Engine],
-        *,
-        hosted: bool,
-        token: str | None,
-        default_workspace: Path | None,
-        limits: HostedLimits,
-        proxies: Collection[str],
-    ) -> None:
-        self.home = home
-        self.hosted = hosted
-        self.limits = limits
-        self.proxies = frozenset(proxies)
-        self.engines = allowed_engines(home, engines, limits) if hosted else dict(engines)
-        self.token = None if hosted else (token or secrets.token_urlsafe(32))
-        self.default_workspace = default_workspace or Path.cwd()
-        # Local sessions live in memory, so a restart and its new token end them.
-        self.local_sessions: set[str] = set()
-        self.running: dict[str, tuple[str, asyncio.Task[None]]] = {}
-        self.streams: dict[str, int] = {}
-        self.closing = False
-        self.failures_by_name = auth.RateLimit(5, 900)
-        self.failures_by_address = auth.RateLimit(20, 900)
-        self._capabilities: tuple[float, list[Capabilities]] | None = None
-
-    def capabilities(self) -> list[Capabilities]:
-        """Probing can start a program, so the answer is kept for half a minute."""
-        if self._capabilities is None or time.monotonic() - self._capabilities[0] > 30:
-            self._capabilities = (time.monotonic(), [e.probe() for e in self.engines.values()])
-        return self._capabilities[1]
-
-
-def _state(request: Request) -> State:
-    found: State = request.app.state.web
-    return found
-
-
-def _cookie_name(request: Request) -> str:
-    if _state(request).hosted:
-        return "__Host-worker"
-    return f"worker_{request.url.port or 80}"
-
-
-def _session(request: Request) -> str | None:
-    """The owner of the request's cookie, or None."""
-    state = _state(request)
-    token = request.cookies.get(_cookie_name(request))
-    if state.hosted:
-        return auth.session_owner(state.home, token)
-    if token and auth.digest(token) in state.local_sessions:
-        return state.home.owner
-    return None
-
-
-def _owner(request: Request) -> str:
-    owner = _session(request)
-    if owner is None:
-        raise HTTPException(401, "Sign in first.")
-    return owner
-
-
-Owner = Annotated[str, Depends(_owner)]
-Ctx = Annotated[State, Depends(_state)]
-
-
-def _missing(what: str) -> HTTPException:
-    return HTTPException(404, f"There is no such {what}.")
-
-
-def _need(state: State, table: str, owner: str, ident: str) -> None:
-    """Unknown and somebody else's look the same (HW02)."""
-    if not views.owns(state.home, table, owner, ident):
-        raise _missing(table.removesuffix("s"))
-
-
 def _set_cookie(request: Request, response: Response, token: str) -> None:
-    hosted = _state(request).hosted
+    hosted: bool = request.app.state.web.hosted
     response.set_cookie(
-        _cookie_name(request),
+        cookie_name(request),
         token,
         max_age=auth.SESSION_DAYS * 86400,
         path="/",
@@ -292,6 +206,7 @@ def _new_task(
     workspace: Path,
     engine: str,
     model: str | None,
+    bot_id: str | None,
 ) -> str:
     _check_engine(state, engine)
     access = form.access
@@ -334,6 +249,7 @@ def _new_task(
         start_at=form.start_at,
         rule=form.rule or None,
         tz=form.tz,
+        bot_id=bot_id,
     )
 
 
@@ -364,12 +280,15 @@ def create_app(
     stream_lifetime_s: float = 300,
     static_dir: Path = STATIC,
     proxies: Collection[str] = (),
+    public_url: str | None = None,
 ) -> FastAPI:
     """The application. In local mode the start token is at `app.state.web.token`.
 
     `allowed_hosts` adds host names, with or without a port, to the loopback names. A hosted
     server behind a domain must list it. `proxies` adds addresses of reverse proxies, besides
     loopback, whose X-Forwarded-For names the client when failed sign-ins are counted.
+    `public_url` is the https address people reach a hosted server at; signing in to a
+    connection needs it there.
     """
     state = State(
         home,
@@ -380,6 +299,7 @@ def create_app(
         limits=hosted_limits or HostedLimits(),
         proxies=proxies,
     )
+    backend.configure_sign_in(home, hosted, public_url)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.web = state
 
@@ -399,7 +319,7 @@ def create_app(
         return JSONResponse({"detail": str(error)}, error.status)
 
     def refused(_: Request, error: Exception) -> JSONResponse:
-        status = 404 if isinstance(error, backend.NotFound) else 409
+        status = 404 if isinstance(error, backend.Missing) else 409
         return JSONResponse({"detail": str(error)}, status)
 
     for kind in backend.Errors:
@@ -410,6 +330,8 @@ def create_app(
     _task_routes(app)
     _event_routes(app, max_streams, stream_heartbeat_s, stream_lifetime_s)
     _manage_routes(app)
+    connect_routes.add_routes(app)
+    people_routes.add_routes(app)
     _page_routes(app, static_dir)
     app.add_middleware(Guard, hosts={*LOOPBACK, *allowed_hosts}, hosted=hosted)
     return app
@@ -441,7 +363,7 @@ def _is_proxy(address: str, proxies: Collection[str]) -> bool:
 def _session_routes(app: FastAPI) -> None:
     @app.get("/api/me")
     def me(request: Request, state: Ctx) -> dict[str, Any]:
-        owner = _session(request)
+        owner = session_of(request)
         if owner is None:
             return {"signed_in": False, "hosted": state.hosted}
         row = state.home.db.read().execute("SELECT name FROM people WHERE id = ?", (owner,))
@@ -449,6 +371,7 @@ def _session_routes(app: FastAPI) -> None:
             "signed_in": True,
             "hosted": state.hosted,
             "name": row.fetchone()["name"],
+            "server_admin": state.hosted and owner == auth.server_admin(state.home),
             "default_workspace": None if state.hosted else str(state.default_workspace),
         }
 
@@ -468,7 +391,7 @@ def _session_routes(app: FastAPI) -> None:
                     state.failures_by_address.hit(address)
                 raise HTTPException(401, "That name and password do not match an account.")
             state.failures_by_name.forget(name)
-            auth.close_session(state.home, request.cookies.get(_cookie_name(request)))
+            auth.close_session(state.home, request.cookies.get(cookie_name(request)))
             _set_cookie(request, response, auth.open_session(state.home, owner))
         else:
             address = request.client.host if request.client else "unknown"
@@ -485,7 +408,7 @@ def _session_routes(app: FastAPI) -> None:
     @app.post("/api/signup")
     def signup(body: Signup, request: Request, response: Response, state: Ctx) -> dict[str, bool]:
         if not state.hosted:
-            raise _missing("page")
+            raise missing("page")
         address = _address(request, state.proxies)
         if address and state.failures_by_address.blocked(address):
             raise HTTPException(429, "Too many failed attempts. Wait 15 minutes, then retry.")
@@ -495,17 +418,18 @@ def _session_routes(app: FastAPI) -> None:
             if address:
                 state.failures_by_address.hit(address)
             raise
+        backend.join_invited(state.home, body.invite, owner)
         _set_cookie(request, response, auth.open_session(state.home, owner))
         return {"ok": True}
 
     @app.post("/api/logout")
     def logout(request: Request, response: Response, state: Ctx) -> dict[str, bool]:
-        token = request.cookies.get(_cookie_name(request))
+        token = request.cookies.get(cookie_name(request))
         if token:
             state.local_sessions.discard(auth.digest(token))
             auth.close_session(state.home, token)
         response.delete_cookie(
-            _cookie_name(request), path="/", secure=state.hosted, httponly=True, samesite="strict"
+            cookie_name(request), path="/", secure=state.hosted, httponly=True, samesite="strict"
         )
         return {"ok": True}
 
@@ -535,6 +459,7 @@ def _chat_routes(app: FastAPI) -> None:
             engine=body.engine,
             model=body.model,
             title=body.title or "New chat",
+            bot_id=body.bot,
         )
         return {"id": ident}
 
@@ -542,17 +467,17 @@ def _chat_routes(app: FastAPI) -> None:
     def one_chat(chat_id: str, owner: Owner, state: Ctx) -> dict[str, Any]:
         found = views.chat_detail(state.home, owner, chat_id)
         if found is None:
-            raise _missing("chat")
+            raise missing("chat")
         if state.hosted:
             found["workspace"] = None
         found["busy"] = chat_id in state.running
-        return found
+        return dict(wording.for_page(found))
 
     @app.post("/api/chats/{chat_id}/messages", status_code=202)
     async def say(chat_id: str, body: NewMessage, owner: Owner, state: Ctx) -> dict[str, bool]:
         found = views.chat_detail(state.home, owner, chat_id)
         if found is None:
-            raise _missing("chat")
+            raise missing("chat")
         _check_engine(state, found["engine"])
         if not state.engines:
             raise HTTPException(409, "No engine is available. See the Engines page.")
@@ -572,7 +497,7 @@ def _chat_routes(app: FastAPI) -> None:
 
     @app.post("/api/chats/{chat_id}/stop")
     async def stop(chat_id: str, owner: Owner, state: Ctx) -> dict[str, bool]:
-        _need(state, "chats", owner, chat_id)
+        need(state, "chats", owner, chat_id)
         running = state.running.get(chat_id)
         if running is not None:
             running[1].cancel()
@@ -586,11 +511,14 @@ def _chat_routes(app: FastAPI) -> None:
     def chat_task(chat_id: str, body: TaskForm, owner: Owner, state: Ctx) -> dict[str, str]:
         found = views.chat_detail(state.home, owner, chat_id)
         if found is None:
-            raise _missing("chat")
+            raise missing("chat")
         workspace = (
             workspace_for(state.home, owner) if state.hosted else Path(str(found["workspace"]))
         )
-        return {"id": _new_task(state, owner, body, workspace, found["engine"], found["model"])}
+        bot_id = found["bot"]["id"] if found["bot"] else None
+        return {
+            "id": _new_task(state, owner, body, workspace, found["engine"], found["model"], bot_id)
+        }
 
 
 async def _answer(state: State, owner: str, chat_id: str, text: str) -> None:
@@ -615,13 +543,14 @@ def _task_routes(app: FastAPI) -> None:
     @app.post("/api/tasks")
     def new_task(body: NewTask, owner: Owner, state: Ctx) -> dict[str, str]:
         workspace = _folder(state, owner, body.workspace)
-        return {"id": _new_task(state, owner, body, workspace, body.engine, body.model)}
+        made = _new_task(state, owner, body, workspace, body.engine, body.model, body.bot)
+        return {"id": made}
 
     @app.get("/api/tasks/{task_id}")
     def one_task(task_id: str, owner: Owner, state: Ctx) -> dict[str, Any]:
         found = views.task_detail(state.home, owner, task_id)
         if found is None:
-            raise _missing("task")
+            raise missing("task")
         _ways_out(state, owner, found)
         if state.hosted:
             found["workspace"] = None
@@ -629,7 +558,7 @@ def _task_routes(app: FastAPI) -> None:
 
     @app.post("/api/tasks/{task_id}/limits")
     def limits(task_id: str, body: LimitChange, owner: Owner, state: Ctx) -> dict[str, bool]:
-        _need(state, "tasks", owner, task_id)
+        need(state, "tasks", owner, task_id)
         changes = {name: getattr(body, name) for name in body.model_fields_set}
         if not changes:
             raise HTTPException(400, "Give the limit to change.")
@@ -642,36 +571,36 @@ def _task_routes(app: FastAPI) -> None:
 
     @app.post("/api/tasks/{task_id}/accept")
     def accept(task_id: str, body: Seen, owner: Owner, state: Ctx) -> dict[str, bool]:
-        _need(state, "tasks", owner, task_id)
+        need(state, "tasks", owner, task_id)
         backend.accept_files(state.home, owner, task_id, body.files)
         return {"ok": True}
 
     @app.post("/api/tasks/{task_id}/wake")
     def wake(task_id: str, owner: Owner, state: Ctx) -> dict[str, bool]:
-        _need(state, "tasks", owner, task_id)
+        need(state, "tasks", owner, task_id)
         backend.wake_now(state.home, owner, task_id)
         return {"ok": True}
 
     @app.post("/api/tasks/{task_id}/cancel")
     def cancel(task_id: str, owner: Owner, state: Ctx) -> dict[str, bool]:
-        _need(state, "tasks", owner, task_id)
+        need(state, "tasks", owner, task_id)
         backend.cancel(state.home, owner, task_id)
         return {"ok": True}
 
     @app.post("/api/tasks/{task_id}/answer")
     def answer(task_id: str, body: Answer, owner: Owner, state: Ctx) -> dict[str, bool]:
-        _need(state, "tasks", owner, task_id)
+        need(state, "tasks", owner, task_id)
         backend.answer(state.home, owner, task_id, body.text)
         return {"ok": True}
 
     @app.post("/api/tasks/{task_id}/confirm")
     def confirm(task_id: str, body: Confirm, owner: Owner, state: Ctx) -> dict[str, str]:
-        _need(state, "tasks", owner, task_id)
+        need(state, "tasks", owner, task_id)
         return {"status": backend.confirm_done(state.home, owner, task_id, body.yes, body.note)}
 
     @app.post("/api/tasks/{task_id}/schedule")
     def schedule(task_id: str, body: Schedule, owner: Owner, state: Ctx) -> dict[str, bool]:
-        _need(state, "tasks", owner, task_id)
+        need(state, "tasks", owner, task_id)
         if body.at.tzinfo is None:
             raise HTTPException(400, "Give the time with a time zone.")
         backend.reschedule(state.home, owner, task_id, body.at)
@@ -679,7 +608,7 @@ def _task_routes(app: FastAPI) -> None:
 
     @app.post("/api/approvals/{approval_id}")
     def decide(approval_id: str, body: Decision, owner: Owner, state: Ctx) -> dict[str, bool]:
-        _need(state, "approvals", owner, approval_id)
+        need(state, "approvals", owner, approval_id)
         backend.decide(state.home, owner, approval_id, body.yes)
         return {"ok": True}
 
@@ -695,9 +624,9 @@ def _event_routes(app: FastAPI, max_streams: int, heartbeat_s: float, lifetime_s
         chat: str | None = None,
     ) -> StreamingResponse:
         if task is not None:
-            _need(state, "tasks", owner, task)
+            need(state, "tasks", owner, task)
         if chat is not None:
-            _need(state, "chats", owner, chat)
+            need(state, "chats", owner, chat)
         last = request.headers.get("last-event-id", "")
         start = int(last) if last.isdigit() else after
         if state.streams.get(owner, 0) >= max_streams:
@@ -712,7 +641,9 @@ def _event_routes(app: FastAPI, max_streams: int, heartbeat_s: float, lifetime_s
             deadline = time.monotonic() + lifetime_s
             beat = time.monotonic()
             yield "retry: 1000\n\n"
-            while not state.closing and time.monotonic() < deadline and _session(request) == owner:
+            while (
+                not state.closing and time.monotonic() < deadline and session_of(request) == owner
+            ):
                 found = await asyncio.to_thread(
                     events.after, state.home.db, owner, seq, task_id=task, chat_id=chat, limit=200
                 )
@@ -822,12 +753,16 @@ def _page_routes(app: FastAPI, static_dir: Path) -> None:
     def feed(secret: str, state: Ctx) -> Response:
         owner = ics.owner_for(state.home, secret)
         if owner is None:
-            raise _missing("calendar")
+            raise missing("calendar")
         return Response(ics.feed(state.home, owner), media_type="text/calendar; charset=utf-8")
 
     if (static_dir / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
 
+    # The sign-in pages are the same page. It asks the API, which checks the cookie, so that the
+    # code from a service is never acted on by a request that lacks it.
+    @app.get("/connect/{card_id}")
+    @app.get("/oauth/{issuer}/callback")
     @app.get("/")
     def page() -> Response:
         index = static_dir / "index.html"
@@ -856,6 +791,18 @@ class Server(uvicorn.Server):
         await super().shutdown(sockets)
 
 
+def server_config(app: FastAPI, host: str, port: int) -> uvicorn.Config:
+    return uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        log_level="warning",
+        access_log=False,  # the address of a sign-in callback holds a code
+        proxy_headers=False,
+        timeout_graceful_shutdown=3,
+    )
+
+
 def serve(
     home: Home,
     engines: Mapping[str, Engine],
@@ -865,6 +812,7 @@ def serve(
     host: str = "127.0.0.1",
     allowed_hosts: Collection[str] = (),
     proxies: Collection[str] = (),
+    public_url: str | None = None,
     default_workspace: Path | None = None,
     ticks: bool = True,
     open_browser: bool = False,
@@ -880,17 +828,11 @@ def serve(
         hosted,
         allowed_hosts=allowed_hosts,
         proxies=proxies,
+        public_url=public_url,
         default_workspace=default_workspace,
     )
     url = launch_url(app, port)
-    config = uvicorn.Config(
-        app,
-        host=host if hosted else "127.0.0.1",
-        port=port,
-        log_level="warning",
-        proxy_headers=False,
-        timeout_graceful_shutdown=3,
-    )
+    config = server_config(app, host if hosted else "127.0.0.1", port)
 
     async def main() -> None:
         stop = asyncio.Event()

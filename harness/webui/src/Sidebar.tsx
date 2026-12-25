@@ -1,4 +1,5 @@
-import type { Group, Overview, TaskRow } from "./api";
+import type { Card, Group, Overview, TaskRow } from "./api";
+import { cardTitle } from "./Connect";
 import { next, state } from "./format";
 
 type Section = Group | "closed";
@@ -17,6 +18,8 @@ function section(task: TaskRow): Section {
 }
 
 const PAGES = [
+  ["/bots", "Bots"],
+  ["/signins", "My sign-ins"],
   ["/calendar", "Calendar"],
   ["/engines", "Engines"],
   ["/skills", "Skills"],
@@ -46,6 +49,9 @@ export function Sidebar({
   theme,
   onTheme,
   onSignOut,
+  cards,
+  onCard,
+  serverAdmin,
 }: {
   overview: Overview | null;
   route: string;
@@ -53,6 +59,9 @@ export function Sidebar({
   theme: string;
   onTheme: (theme: string) => void;
   onSignOut: () => void;
+  cards: Card[];
+  onCard: (card: string) => void;
+  serverAdmin: boolean;
 }) {
   const tasks = overview?.tasks ?? [];
   const chats = overview?.chats ?? [];
@@ -75,6 +84,26 @@ export function Sidebar({
           <p className="muted pad">
             Nothing here yet. Start a chat, or make it a task with checks that prove it is done.
           </p>
+        )}
+        {cards.length > 0 && (
+          <section data-group="needs_you">
+            <h2>
+              Sign-ins and approvals <span className="muted">{cards.length}</span>
+            </h2>
+            <ul>
+              {cards.map((c) => (
+                <li key={c.id}>
+                  <button type="button" className="row card-row" onClick={() => { onCard(c.id); }}>
+                    <span className="row-title">{cardTitle(c)}</span>
+                    <span className="row-meta">
+                      {c.bot}
+                      {c.mode === "shared" && c.asked_by ? `, asked by ${c.asked_by}` : ""}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
         {GROUPS.map(([group, label]) => {
           const found = tasks.filter((t) => section(t) === group);
@@ -116,7 +145,7 @@ export function Sidebar({
       </nav>
       <div className="foot">
         <nav aria-label="Pages">
-          {PAGES.map(([path, label]) => (
+          {(serverAdmin ? [...PAGES, ["/people", "People"] as const] : PAGES).map(([path, label]) => (
             <a key={path} href={`#${path}`} aria-current={route === path ? "page" : undefined}>
               {label}
             </a>
