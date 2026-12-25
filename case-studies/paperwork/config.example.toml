@@ -1,0 +1,12 @@
+# Put this in config.toml in the harness data folder (`worker doctor` shows where).
+# Use full paths. The Python is the harness's own; the engine needs nothing else.
+# local.json holds the paperwork stack's tokens and the office's public key.
+
+[engines.paperwork]
+argv = [
+  "C:/path/to/TheWorker/harness/.venv/Scripts/python.exe",
+  "C:/path/to/TheWorker/case-studies/paperwork/engine.py",
+  "--local", "C:/path/to/TheWorker/var/local.json",
+  "--citizen", "asha",
+  "--web", "http://127.0.0.1:3100",
+]

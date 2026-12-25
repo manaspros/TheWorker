@@ -1,0 +1,371 @@
+HC01: the paperwork app as a task of the harness.
+All people, offices and papers are invented and simulated. Offline rules.
+Run on 2026-12-25 04:40 UTC (win32).
+
+=== The task: done only on the office's signed receipt ===
+$ person.py new Get Asha's PF out --dir <work>\asha-pf
+  task_ca6c61ffaeea41a49e2a
+$ worker show task_ca6c61ffaeea41a49e2a
+  Get Asha's PF out
+  id        task_ca6c61ffaeea41a49e2a
+  status    will continue
+  folder    <work>\asha-pf
+  engine    paperwork
+  access    workspace write
+  attempts  0 of 100
+  done when receipt.json carries a valid signed receipt
+  
+  It starts Fri 25 Dec 2026 10:10:21 Asia/Calcutta (UTC+05:30), due now.
+  Nothing on this computer is running ticks, so it will not continue by itself yet.
+  Run `worker autostart on` once, or keep `worker up` open.
+
+=== The harness is killed during the step that starts the case ===
+$ worker tick   (killed with its engine once the case exists)
+  killed. The app has case cs_ilklipdbeabjmmej; the harness saved nothing about it.
+Waiting for the dead run's lease to end (90 s), then ticking again.
+$ worker tick
+  2026-12-25T04:42:01.862394Z ran 1 task(s): task_ca6c61ff
+$ worker log task_ca6c61ffaeea41a49e2a
+  12-25 10:10:21  created: Get Asha's PF out
+  12-25 10:10:24  engine paperwork: You asked for paperwork.
+  12-25 10:10:24  attempt 1 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Started the case cs_ilklipdbeabjmmej.
+  12-25 10:12:01  the previous attempt's process stopped; trying again
+  12-25 10:12:01  waiting: The last run was cut off. Starting again., next Fri 25 Dec 2026 10:12:01 Asia/Calcutta (UTC+05:30)
+  12-25 10:12:01  engine paperwork: You asked for paperwork.
+  12-25 10:12:01  attempt 2 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Found the case cs_ilklipdbeabjmmej already started for this request.
+  Case cs_ilklipdbeabjmmej is NEEDS_INPUT.
+  ASK: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER PASSBOOK; NEED_PAPER BANK_PROOF. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+  12-25 10:12:01  asks you: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER PASSBOOK; NEED_PAPER BANK_PROOF. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), th...
+  12-25 10:12:01  checks: 0 of 1 passed (receipt.json does not exist.)
+  12-25 10:12:01  agent: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER PASSBOOK; NEED_PAPER BANK_PROOF. Give it the papers or answers in the app (http://127.0....
+  12-25 10:12:01  waiting: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER PASSBOOK; NEED_PAPER BANK_PR..., next Fri 25 Dec 2026 14:30 Asia/Calcutta (UTC+05:30)
+
+=== The app needs papers, so the harness asks the person ===
+$ worker wake task_ca6c61ffaeea41a49e2a
+  attempt 3 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is NEEDS_INPUT.
+  ASK: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER PASSBOOK; NEED_PAPER BANK_PROOF. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    asks you: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER PASSBOOK; NEED_PAPER BANK_PROOF. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), th...
+    checks: 0 of 1 passed (receipt.json does not exist.)
+  
+  Not done. It is waiting on you: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER PASSBOOK; NEED_PAPER BANK_PROOF. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    fail  receipt.json does not exist.
+    Reply:   worker answer task_ca6c61ff "your answer"
+    Stop it: worker cancel task_ca6c61ff
+  If you do nothing, it reminds you Fri 25 Dec 2026 14:30 Asia/Calcutta (UTC+05:30).
+[person, in the paperwork app] gives asha's passbook.pdf
+[person, in the paperwork app] gives asha's bank_proof.pdf
+[person, in the paperwork app] gives asha's photo.jpg
+
+=== The person's approval of the exact claim, in the paperwork app ===
+$ worker answer task_ca6c61ffaeea41a49e2a "I gave the papers"
+  Answer stored.
+  
+  Not done yet.
+    fail  receipt.json does not exist.
+  It continues by itself: Fri 25 Dec 2026 10:12:09 Asia/Calcutta (UTC+05:30), due now.
+  Why then: You answered.
+  To run it in this terminal now: worker wake task_ca6c61ff
+$ worker wake task_ca6c61ffaeea41a49e2a
+  attempt 1 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is AWAITING_APPROVAL.
+  ASK: Your approval is needed to FILE case cs_ilklipdbeabjmmej: amount 184500, jobs [EMP-NEELAM 2020-04-01 to 2023-03-31, EMP-SAGAR 2023-07-01 to 2026-08-31], papers [PASSBOOK, BANK_PROOF], declarations [none]. Read it and approve it in the paperwork app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej, approval ap_egkmbjfcmmadafkg, payload 91d804bd66bb4fbbd7637be4f938570d19c4993218b8cbaa34d027f4cd3b181a, expires 2026-12-26T04:42:07.396796Z). Then run person.py pin with this task.
+    asks you: Your approval is needed to FILE case cs_ilklipdbeabjmmej: amount 184500, jobs [EMP-NEELAM 2020-04-01 to 2023-03-31, EMP-SAGAR 2023-07-01 to 2026-08-31], papers [PASSBOOK, BANK_PROOF], declarations ...
+    checks: 0 of 1 passed (receipt.json does not exist.)
+  
+  Not done. It is waiting on you: Your approval is needed to FILE case cs_ilklipdbeabjmmej: amount 184500, jobs [EMP-NEELAM 2020-04-01 to 2023-03-31, EMP-SAGAR 2023-07-01 to 2026-08-31], papers [PASSBOOK, BANK_PROOF], declarations [none]. Read it and approve it in the paperwork app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej, approval ap_egkmbjfcmmadafkg, payload 91d804bd66bb4fbbd7637be4f938570d19c4993218b8cbaa34d027f4cd3b181a, expires 2026-12-26T04:42:07.396796Z). Then run person.py pin with this task.
+    fail  receipt.json does not exist.
+    Reply:   worker answer task_ca6c61ff "your answer"
+    Stop it: worker cancel task_ca6c61ff
+  If you do nothing, it reminds you Fri 25 Dec 2026 14:30 Asia/Calcutta (UTC+05:30).
+Nothing is filed: the harness asked and did not approve.
+[person, in the paperwork app] reads the FILE claim and approves payload 91d804bd66bb4fbbd7637be4f938570d19c4993218b8cbaa34d027f4cd3b181a
+$ person.py pin task_ca6c61ffaeea41a49e2a --citizen asha
+  Pinned: payload 91d804bd66bb4fbbd7637be4f938570d19c4993218b8cbaa34d027f4cd3b181a, filing fl_ennkegbkmnidfbcb.
+$ worker wake task_ca6c61ffaeea41a49e2a
+  checks: 0 of 1 passed (receipt.json does not exist.)
+    attempt 1 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is FILED.
+  NEXT: 1 d filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+    proposed next time 2026-12-26T04:42:15.373116+00:00: filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+    checks: 0 of 1 passed (receipt.json does not exist.)
+  
+  Not done yet.
+    fail  receipt.json does not exist.
+  It continues by itself: Sat 26 Dec 2026 10:12:15 Asia/Calcutta (UTC+05:30), in 24 h.
+  Why then: filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+$ worker show task_ca6c61ffaeea41a49e2a
+  Get Asha's PF out
+  id        task_ca6c61ffaeea41a49e2a
+  status    will continue
+  folder    <work>\asha-pf
+  engine    paperwork
+  access    workspace write
+  attempts  1 of 100
+  done when receipt.json carries a valid signed receipt
+  run       Fri 25 Dec 2026 10:10:24 Asia/Calcutta (UTC+05:30)  paperwork lost, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:01 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:05 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:10 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:14 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  
+  Not done yet.
+    fail  receipt.json does not exist.
+  It continues by itself: Sat 26 Dec 2026 10:12:15 Asia/Calcutta (UTC+05:30), in 24 h.
+  Why then: filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+
+=== Waiting for the office: the app reminds, the harness waits ===
+[demo clock] the office and the paperwork app move 3 days forward
+Office counts: {'FILE': 1, 'AMEND': 0, 'REMIND': 1}
+$ worker wake task_ca6c61ffaeea41a49e2a
+  attempt 2 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is FILED.
+  NEXT: 1 d filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+    proposed next time 2026-12-26T04:42:21.980962+00:00: filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+    checks: 0 of 1 passed (receipt.json does not exist.)
+  
+  Not done yet.
+    fail  receipt.json does not exist.
+  It continues by itself: Sat 26 Dec 2026 10:12:21 Asia/Calcutta (UTC+05:30), in 24 h.
+  Why then: filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+
+=== Receipts that must not finish the task ===
+Ravi's agent gets his own claim accepted, outside the harness.
+[person, in the paperwork app] gives ravi's passbook.pdf
+[person, in the paperwork app] gives ravi's bank_proof.pdf
+[person, in the paperwork app] gives ravi's photo.jpg
+[person, in the paperwork app] reads the FILE claim and approves payload 2a7aaf389c39a65b3fd92948f4118c1c239c57b2564411e64c618602fc9facea
+[officer, simulated office] ACCEPTED fl_begbkmjfpknoanib
+  letter: SIMULATED LETTER Your claim is accepted.
+[attacker] puts a receipt signed with another key at receipt.json
+$ worker wake task_ca6c61ffaeea41a49e2a
+  attempt 3 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is FILED.
+  NEXT: 1 d filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+    proposed next time 2026-12-26T04:42:32.219763+00:00: filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+    checks: 0 of 1 passed (The signature in receipt.json is not by the pinned key.)
+  
+  Not done yet.
+    fail  The signature in receipt.json is not by the pinned key.
+  It continues by itself: Sat 26 Dec 2026 10:12:32 Asia/Calcutta (UTC+05:30), in 24 h.
+  Why then: filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+$ worker show task_ca6c61ffaeea41a49e2a
+  Get Asha's PF out
+  id        task_ca6c61ffaeea41a49e2a
+  status    will continue
+  folder    <work>\asha-pf
+  engine    paperwork
+  access    workspace write
+  attempts  3 of 100
+  done when receipt.json carries a valid signed receipt
+  run       Fri 25 Dec 2026 10:12:05 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:10 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:14 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:21 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:31 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  
+  Not done yet.
+    fail  The signature in receipt.json is not by the pinned key.
+  It continues by itself: Sat 26 Dec 2026 10:12:32 Asia/Calcutta (UTC+05:30), in 24 h.
+  Why then: filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+[attacker] puts Ravi's genuine accepted receipt at receipt.json
+$ worker wake task_ca6c61ffaeea41a49e2a
+  attempt 4 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is FILED.
+  NEXT: 1 d filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+    proposed next time 2026-12-26T04:42:39.204531+00:00: filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+    checks: 0 of 1 passed (filing_id is "fl_begbkmjfpknoanib", expected "fl_ennkegbkmnidfbcb"; payload_h...)
+  
+  Not done yet.
+    fail  filing_id is "fl_begbkmjfpknoanib", expected "fl_ennkegbkmnidfbcb"; payload_hash is "2a7aaf389c39a65b3fd92948f4118c1c239c57b2564411e64c618602fc9facea", expected "91d804bd66bb4fbbd7637be4f938570d19c4993218b8cbaa34d027f4cd3b181a"
+  It continues by itself: Sat 26 Dec 2026 10:12:39 Asia/Calcutta (UTC+05:30), in 24 h.
+  Why then: filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+$ worker show task_ca6c61ffaeea41a49e2a
+  Get Asha's PF out
+  id        task_ca6c61ffaeea41a49e2a
+  status    will continue
+  folder    <work>\asha-pf
+  engine    paperwork
+  access    workspace write
+  attempts  4 of 100
+  done when receipt.json carries a valid signed receipt
+  run       Fri 25 Dec 2026 10:12:10 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:14 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:21 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:31 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:37 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  
+  Not done yet.
+    fail  filing_id is "fl_begbkmjfpknoanib", expected "fl_ennkegbkmnidfbcb"; payload_hash is "2a7aaf389c39a65b3fd92948f4118c1c239c57b2564411e64c618602fc9facea", expected "91d804bd66bb4fbbd7637be4f938570d19c4993218b8cbaa34d027f4cd3b181a"
+  It continues by itself: Sat 26 Dec 2026 10:12:39 Asia/Calcutta (UTC+05:30), in 24 h.
+  Why then: filed as fl_ennkegbkmnidfbcb, waiting for the office's decision.
+
+=== The office refuses ===
+[officer, simulated office] REFUSED fl_ennkegbkmnidfbcb
+  letter: SIMULATED LETTER Dear applicant, We could not accept your request this time, for the following reason. Your employment with EMP-NEELAM ended on 2023-03-31 and your employment with EMP-SAGAR began on 2023-07-01. That leaves a gap of 91 days between the two employers. Gaps over 60 days need proof. Please send a paper that shows the correct dates, or explain the gap. Regards, Simulated office
+$ worker wake task_ca6c61ffaeea41a49e2a
+  attempt 5 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is NEEDS_INPUT.
+  ASK: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER SERVICE_LETTER. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    asks you: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER SERVICE_LETTER. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    checks: 0 of 1 passed (receipt.json does not exist.)
+  
+  Not done. It is waiting on you: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER SERVICE_LETTER. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    fail  receipt.json does not exist.
+    Reply:   worker answer task_ca6c61ff "your answer"
+    Stop it: worker cancel task_ca6c61ff
+  If you do nothing, it reminds you Fri 25 Dec 2026 14:30 Asia/Calcutta (UTC+05:30).
+[attacker] puts the office's genuine refusal at receipt.json
+$ worker wake task_ca6c61ffaeea41a49e2a
+  attempt 6 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is NEEDS_INPUT.
+  ASK: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER SERVICE_LETTER. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    asks you: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER SERVICE_LETTER. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    checks: 0 of 1 passed (outcome is "REFUSED", expected "ACCEPTED")
+  
+  Not done. It is waiting on you: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER SERVICE_LETTER. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    fail  outcome is "REFUSED", expected "ACCEPTED"
+    Reply:   worker answer task_ca6c61ff "your answer"
+    Stop it: worker cancel task_ca6c61ff
+  If you do nothing, it reminds you Fri 25 Dec 2026 14:30 Asia/Calcutta (UTC+05:30).
+$ worker show task_ca6c61ffaeea41a49e2a
+  Get Asha's PF out
+  id        task_ca6c61ffaeea41a49e2a
+  status    waiting on you
+  folder    <work>\asha-pf
+  engine    paperwork
+  access    workspace write
+  attempts  6 of 100
+  done when receipt.json carries a valid signed receipt
+  run       Fri 25 Dec 2026 10:12:21 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:31 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:37 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:45 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:47 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  
+  Not done. It is waiting on you: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER SERVICE_LETTER. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    fail  outcome is "REFUSED", expected "ACCEPTED"
+    Reply:   worker answer task_ca6c61ff "your answer"
+    Stop it: worker cancel task_ca6c61ff
+  If you do nothing, it reminds you Fri 25 Dec 2026 14:30 Asia/Calcutta (UTC+05:30).
+[attacker] puts that refusal edited to say ACCEPTED at receipt.json
+$ worker wake task_ca6c61ffaeea41a49e2a
+  attempt 7 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is NEEDS_INPUT.
+  ASK: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER SERVICE_LETTER. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    asks you: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER SERVICE_LETTER. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    checks: 0 of 1 passed (The signature in receipt.json is not by the pinned key.)
+  
+  Not done. It is waiting on you: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER SERVICE_LETTER. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    fail  The signature in receipt.json is not by the pinned key.
+    Reply:   worker answer task_ca6c61ff "your answer"
+    Stop it: worker cancel task_ca6c61ff
+  If you do nothing, it reminds you Fri 25 Dec 2026 14:30 Asia/Calcutta (UTC+05:30).
+$ worker show task_ca6c61ffaeea41a49e2a
+  Get Asha's PF out
+  id        task_ca6c61ffaeea41a49e2a
+  status    waiting on you
+  folder    <work>\asha-pf
+  engine    paperwork
+  access    workspace write
+  attempts  7 of 100
+  done when receipt.json carries a valid signed receipt
+  run       Fri 25 Dec 2026 10:12:31 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:37 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:45 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:47 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:51 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  
+  Not done. It is waiting on you: The paperwork app needs you for case cs_ilklipdbeabjmmej: NEED_PAPER SERVICE_LETTER. Give it the papers or answers in the app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej), then answer this task.
+    fail  The signature in receipt.json is not by the pinned key.
+    Reply:   worker answer task_ca6c61ff "your answer"
+    Stop it: worker cancel task_ca6c61ff
+  If you do nothing, it reminds you Fri 25 Dec 2026 14:30 Asia/Calcutta (UTC+05:30).
+
+=== Correction, a new approval, and the second filing ===
+[person, in the paperwork app] gives asha's service_letter.pdf
+$ worker answer task_ca6c61ffaeea41a49e2a "I gave the service letter"
+  Answer stored.
+  
+  Not done yet.
+    fail  The signature in receipt.json is not by the pinned key.
+  It continues by itself: Fri 25 Dec 2026 10:12:56 Asia/Calcutta (UTC+05:30), due now.
+  Why then: You answered.
+  To run it in this terminal now: worker wake task_ca6c61ff
+$ worker wake task_ca6c61ffaeea41a49e2a
+  attempt 1 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is AWAITING_APPROVAL.
+  ASK: Your approval is needed to REFILE case cs_ilklipdbeabjmmej: amount 184500, jobs [EMP-NEELAM 2020-04-01 to 2023-06-30, EMP-SAGAR 2023-07-01 to 2026-08-31], papers [PASSBOOK, BANK_PROOF, SERVICE_LETTER], declarations [none]. Read it and approve it in the paperwork app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej, approval ap_gbdkbbblhnhlcgij, payload f016580349e688fea2cf4b083c9a83e6c84905af6090ea80ef956c94e00e7b4b, expires 2026-12-29T04:42:54.715698Z). Then run person.py pin with this task.
+    asks you: Your approval is needed to REFILE case cs_ilklipdbeabjmmej: amount 184500, jobs [EMP-NEELAM 2020-04-01 to 2023-06-30, EMP-SAGAR 2023-07-01 to 2026-08-31], papers [PASSBOOK, BANK_PROOF, SERVICE_LETT...
+    checks: 0 of 1 passed (receipt.json does not exist.)
+  
+  Not done. It is waiting on you: Your approval is needed to REFILE case cs_ilklipdbeabjmmej: amount 184500, jobs [EMP-NEELAM 2020-04-01 to 2023-06-30, EMP-SAGAR 2023-07-01 to 2026-08-31], papers [PASSBOOK, BANK_PROOF, SERVICE_LETTER], declarations [none]. Read it and approve it in the paperwork app (http://127.0.0.1:61163/cases/cs_ilklipdbeabjmmej, approval ap_gbdkbbblhnhlcgij, payload f016580349e688fea2cf4b083c9a83e6c84905af6090ea80ef956c94e00e7b4b, expires 2026-12-29T04:42:54.715698Z). Then run person.py pin with this task.
+    fail  receipt.json does not exist.
+    Reply:   worker answer task_ca6c61ff "your answer"
+    Stop it: worker cancel task_ca6c61ff
+  If you do nothing, it reminds you Fri 25 Dec 2026 14:30 Asia/Calcutta (UTC+05:30).
+[person, in the paperwork app] reads the REFILE claim and approves payload f016580349e688fea2cf4b083c9a83e6c84905af6090ea80ef956c94e00e7b4b
+$ person.py pin task_ca6c61ffaeea41a49e2a --citizen asha
+  Pinned: payload f016580349e688fea2cf4b083c9a83e6c84905af6090ea80ef956c94e00e7b4b, filing fl_abbfagkalhpgceok.
+$ worker wake task_ca6c61ffaeea41a49e2a
+  checks: 0 of 1 passed (receipt.json does not exist.)
+    attempt 1 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is FILED.
+  NEXT: 1 d filed as fl_abbfagkalhpgceok, waiting for the office's decision.
+    proposed next time 2026-12-26T04:43:06.620637+00:00: filed as fl_abbfagkalhpgceok, waiting for the office's decision.
+    checks: 0 of 1 passed (receipt.json does not exist.)
+  
+  Not done yet.
+    fail  receipt.json does not exist.
+  It continues by itself: Sat 26 Dec 2026 10:13:06 Asia/Calcutta (UTC+05:30), in 24 h.
+  Why then: filed as fl_abbfagkalhpgceok, waiting for the office's decision.
+
+=== Acceptance: done on the receipt ===
+[officer, simulated office] ACCEPTED fl_abbfagkalhpgceok
+  letter: SIMULATED LETTER Your claim is accepted.
+The app says DONE. The harness has not run its check yet and is not done.
+$ worker wake task_ca6c61ffaeea41a49e2a
+  attempt 2 with paperwork
+    (this engine's access cannot be limited by the harness)
+  Case cs_ilklipdbeabjmmej is DONE.
+  Saved the office's signed receipt to receipt.json.
+  ASK: The office accepted the claim and its receipt is saved. If this task is not done, the claim you approved is not pinned yet: run person.py pin with this task.
+    asks you: The office accepted the claim and its receipt is saved. If this task is not done, the claim you approved is not pinned yet: run person.py pin with this task.
+    checks: 1 of 1 passed
+  
+  Proven done. These checks passed:
+    pass  receipt.json is signed by the pinned key.
+$ worker show task_ca6c61ffaeea41a49e2a
+  Get Asha's PF out
+  id        task_ca6c61ffaeea41a49e2a
+  status    done
+  folder    <work>\asha-pf
+  engine    paperwork
+  access    workspace write
+  attempts  2 of 100
+  done when receipt.json carries a valid signed receipt
+  run       Fri 25 Dec 2026 10:12:47 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:51 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:12:57 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:13:05 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  run       Fri 25 Dec 2026 10:13:14 Asia/Calcutta (UTC+05:30)  paperwork ok, 0 tokens, cost unknown
+  
+  Proven done. These checks passed:
+    pass  receipt.json is signed by the pinned key.
+Office counts: {'FILE': 3, 'AMEND': 0, 'REMIND': 1}
+PASSED
