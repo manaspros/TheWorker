@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 LANE_TIMEOUT_S = 600
@@ -200,6 +201,25 @@ def remove_folder(folder: Path) -> None:
             pass  # something still holds it; it is in the system temp folder
 
     shutil.rmtree(folder, onexc=writable)
+
+
+def kept_run(root: Path, report: Path) -> tuple[list[Case], datetime] | str:
+    """The results of the last `check.py`, or why they do not count for the files as they are."""
+    if not report.is_file():
+        return "there is no saved run"
+    suites = ET.parse(report).getroot().iter("testsuite")  # noqa: S314 (our own file)
+    starts = [datetime.fromisoformat(s.attrib["timestamp"]) for s in suites]
+    if not starts:
+        return "the saved run has no results"
+    start = min(starts).timestamp()
+    single = [root / "pyproject.toml", root / "uv.lock"]
+    folders = [p for f in ("src", "tests", "skills", "bench") for p in (root / f).rglob("*")]
+    for path in single + folders:
+        if not path.is_file() or "__pycache__" in path.parts:
+            continue
+        if path.stat().st_mtime > start:
+            return f"{path.relative_to(root).as_posix()} changed after it started"
+    return _cases(report, root), min(starts)
 
 
 def _cases(report: Path, root: Path) -> list[Case]:

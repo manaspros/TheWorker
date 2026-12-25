@@ -64,6 +64,7 @@ class Row:
 class Report:
     rows: tuple[Row, ...]
     problems: tuple[str, ...]
+    ran_at: str = ""  # of a reused run
 
     @property
     def code(self) -> int:
@@ -239,8 +240,10 @@ def verify(
     live: set[str] | None = None,
     outside: Outside | None = None,
     python: str = sys.executable,
+    kept: Path | None = None,
 ) -> Report:
-    """`live` is the IDs to run for real; None runs none of them."""
+    """`live` is the IDs to run for real; None runs none of them. `kept` is the report of a run of
+    all offline tests to use instead of a new one, if no file has changed since."""
     spec = spec_ids(root / "SPEC.md")
     records = root / "docs" / "evidence" / "live"
     files = lanes.test_files(root)
@@ -254,8 +257,17 @@ def verify(
             written.setdefault(one, set()).update(found)
         suites.append((outside.root, str(outside.python), other))
     problems: list[str] = []
-    done = lanes.run(root, files, logs=logs, python=python)
-    cases = [c for lane in done for c in lane.cases]
+    done: list[lanes.Lane] = []
+    ran_at = ""
+    if kept:
+        found_run = lanes.kept_run(root, kept)
+        if isinstance(found_run, str):
+            raise SystemExit(f"The last run cannot be used: {found_run}. Leave out --reuse.")
+        cases, start = found_run
+        ran_at = start.isoformat(timespec="seconds")
+    else:
+        done = lanes.run(root, files, logs=logs, python=python)
+        cases = [c for lane in done for c in lane.cases]
     broken = {c.file for c in cases if c.outcome == "failed" and c.name.startswith("tests.")}
     for lane in done:
         if lane.code and not lane.count("failed"):
@@ -331,7 +343,7 @@ def verify(
                 fixture_note(root, one),
             )
         )
-    return Report(tuple(rows), tuple(problems))
+    return Report(tuple(rows), tuple(problems), ran_at)
 
 
 def table(report: Report) -> str:
@@ -373,6 +385,7 @@ def save(report: Report, root: Path) -> Path:
         "",
         ", ".join(f"{n} {name}" for name, n in totals.items()) + ".",
         "A live record is the saved result of an earlier run, not a run made now.",
+        *([f"The offline tests ran at {report.ran_at}."] if report.ran_at else []),
         "",
         "| ID | Result | How shown | Evidence |",
         "|---|---|---|---|",
@@ -473,6 +486,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Show the evidence for every SPEC test ID.")
     parser.add_argument("--live", nargs="*", metavar="ID", help="run these live tests (none: all)")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument(
+        "--reuse", action="store_true", help="use the last check.py run, if no file changed since"
+    )
     args = parser.parse_args()
     if args.self_test:
         return self_test()
@@ -489,6 +505,7 @@ def main() -> int:
         logs=ROOT / "var" / "verify",
         live=live,
         outside=Outside(repo, "case-studies/**/test_*.py", python),
+        kept=ROOT / "var" / "check" / "tests.xml" if args.reuse else None,
     )
     print(table(report))
     print(f"saved {save(report, ROOT)}")
