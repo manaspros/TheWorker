@@ -22,9 +22,10 @@ def open_home(args: argparse.Namespace) -> Home:
 
 
 def load_engines(home: Home) -> dict[str, Engine]:
+    from ..core.controls import EngineControls
     from ..engines import registry
 
     try:
-        return registry.load(home)
+        return registry.load(home, controls=EngineControls(home))
     except registry.ConfigError as error:
         raise CliError(str(error)) from error

@@ -185,6 +185,8 @@ class RunRequest:
     max_turns: int = 60
     timeout_s: float = 1800
     max_microusd: int | None = None
+    # Commands of the done contract. An engine that may write may also run exactly these.
+    allow_commands: tuple[tuple[str, ...], ...] = ()
     # Set for engines that reach harness tools through `worker mcp`.
     tool_env: Mapping[str, str] = field(default_factory=dict)
 

@@ -1,0 +1,370 @@
+"""Child processes: no shell, a clean environment, and a kill that takes the whole tree.
+
+On Windows the child starts suspended, joins a Job Object with kill-on-close, then runs, so
+nothing it starts can escape, and the tree also dies if this process dies. On POSIX the child
+leads a new process group. A POSIX descendant that starts its own session escapes the group.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+LINE_LIMIT = 4_000_000
+STDERR_TAIL = 8_000
+_CHUNK = 65_536
+_POLL_S = 0.05
+_DRAIN_S = 2.0
+
+# What a program needs to start, find its user's files and reach the network. Anything not
+# listed or asked for is dropped, including keys and the variables of a surrounding agent.
+_SYSTEM_VARS = (  # noqa: SIM905 - the words read better than a list
+    "PATH PATHEXT SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC TEMP TMP TMPDIR HOME USERPROFILE"
+    " HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA PROGRAMDATA PROGRAMFILES PROGRAMFILES(X86)"
+    " PROGRAMW6432 COMMONPROGRAMFILES ALLUSERSPROFILE PUBLIC COMPUTERNAME USERNAME"
+    " USERDOMAIN USER LOGNAME SHELL LANG LANGUAGE LC_* TERM TZ OS NUMBER_OF_PROCESSORS"
+    " PROCESSOR_ARCHITECTURE XDG_* DBUS_SESSION_BUS_ADDRESS SSL_CERT_FILE SSL_CERT_DIR"
+    " NODE_EXTRA_CA_CERTS HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY"
+).split()
+
+_SHIM_TARGET = re.compile(r'"%(?:~dp0|dp0%)\\?([^"%]+\.(?:js|cjs|mjs|exe))"', re.IGNORECASE)
+
+
+def clean_env(
+    allow: Iterable[str] = (),
+    extra: Mapping[str, str] | None = None,
+    source: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """The system variables, the names in `allow` (patterns allowed), and `extra`."""
+    patterns = [name.upper() for name in (*_SYSTEM_VARS, *allow)]
+    kept = {
+        name: value
+        for name, value in (os.environ if source is None else source).items()
+        if any(fnmatchcase(name.upper(), pattern) for pattern in patterns)
+    }
+    kept.update(extra or {})
+    return kept
+
+
+def resolve_program(name: str, env: Mapping[str, str]) -> list[str]:
+    """The argv prefix that starts `name` without a shell.
+
+    Only absolute PATH entries are searched, so a program planted in the current folder is not
+    picked up. A Windows .cmd shim is replaced by what it launches: cmd.exe would re-parse the
+    arguments.
+    """
+    if os.path.dirname(name):
+        found = shutil.which(os.path.abspath(name))
+    else:
+        folders = env.get("PATH", env.get("Path", "")).split(os.pathsep)
+        found = next(
+            (
+                hit
+                for folder in folders
+                if os.path.isabs(folder) and (hit := shutil.which(os.path.join(folder, name)))
+            ),
+            None,
+        )
+    if found is None:
+        raise FileNotFoundError(f"{name} is not installed or not on PATH")
+    if not found.lower().endswith((".cmd", ".bat")):
+        return [found]
+    folder = Path(found).parent
+    text = Path(found).read_text("utf-8", errors="replace")
+    for match in reversed(_SHIM_TARGET.findall(text)):
+        target = folder / match.replace("\\", "/")
+        if target.name.lower() == "node.exe" or not target.is_file():
+            continue
+        if target.suffix.lower() == ".exe":
+            return [str(target)]
+        local_node = folder / "node.exe"
+        node = [str(local_node)] if local_node.is_file() else resolve_program("node", env)
+        return [*node, str(target)]
+    raise FileNotFoundError(
+        f"{found} is a batch file we cannot start safely. Set the command to the program it runs."
+    )
+
+
+@dataclass(frozen=True)
+class Line:
+    text: str
+    truncated: bool = False
+
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    _CREATE_SUSPENDED = 0x4
+    _CREATE_NO_WINDOW = 0x08000000
+    _KILL_ON_JOB_CLOSE = 0x2000
+    _EXTENDED_LIMITS = 9
+    _PROCESS_ACCESS = 0x0001 | 0x0100 | 0x0800  # terminate, set quota, suspend and resume
+
+    class _BasicLimits(ctypes.Structure):
+        _fields_ = (
+            ("PerProcessUserTimeLimit", wintypes.LARGE_INTEGER),
+            ("PerJobUserTimeLimit", wintypes.LARGE_INTEGER),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        )
+
+    class _ExtendedLimits(ctypes.Structure):
+        _fields_ = (
+            ("BasicLimitInformation", _BasicLimits),
+            ("IoInfo", ctypes.c_ulonglong * 6),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        )
+
+    _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    _ntdll = ctypes.WinDLL("ntdll")
+    _kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    _kernel.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    _kernel.SetInformationJobObject.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    )
+    _kernel.OpenProcess.restype = wintypes.HANDLE
+    _kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    _kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    _kernel.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    _kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
+
+    _SPAWN_FLAGS = _CREATE_SUSPENDED | _CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+
+    class _Tree:
+        def __init__(self, pid: int) -> None:
+            self._job = _kernel.CreateJobObjectW(None, None)
+            limits = _ExtendedLimits()
+            limits.BasicLimitInformation.LimitFlags = _KILL_ON_JOB_CLOSE
+            process = _kernel.OpenProcess(_PROCESS_ACCESS, False, pid)
+            try:
+                joined = (
+                    self._job
+                    and process
+                    and _kernel.SetInformationJobObject(
+                        self._job,
+                        _EXTENDED_LIMITS,
+                        ctypes.byref(limits),
+                        ctypes.sizeof(limits),
+                    )
+                    and _kernel.AssignProcessToJobObject(self._job, process)
+                )
+                if not joined or _ntdll.NtResumeProcess(process) != 0:
+                    error = ctypes.get_last_error()
+                    self.kill()
+                    raise OSError(f"could not put the process in a job (Windows error {error})")
+            finally:
+                if process:
+                    _kernel.CloseHandle(process)
+
+        def kill(self) -> None:
+            if self._job:
+                _kernel.TerminateJobObject(self._job, 1)
+                _kernel.CloseHandle(self._job)
+                self._job = None
+
+else:
+    _SPAWN_FLAGS = 0
+
+    class _Tree:
+        def __init__(self, pid: int) -> None:
+            self._group: int | None = pid
+
+        def kill(self) -> None:
+            if self._group is not None:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(self._group, signal.SIGKILL)
+                self._group = None
+
+
+def output_of(
+    argv: Sequence[str], env: Mapping[str, str], timeout_s: float = 30
+) -> tuple[int, str]:
+    """Exit code and combined output of a short command such as `--version`."""
+    done = subprocess.run(
+        [*resolve_program(argv[0], env), *argv[1:]],
+        env=dict(env),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout_s,
+        creationflags=_CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        check=False,
+    )
+    return done.returncode, f"{done.stdout}\n{done.stderr}".strip()
+
+
+def _pipe[T](stream: T | None) -> T:
+    if stream is None:
+        raise RuntimeError("the process was started without this pipe")
+    return stream
+
+
+class ChildProcess:
+    """One program and everything it starts. Use `async with await ChildProcess.start(...)`."""
+
+    def __init__(
+        self,
+        process: asyncio.subprocess.Process,
+        tree: _Tree,
+        prompt: str | None,
+        timeout_s: float,
+        line_limit: int,
+    ) -> None:
+        self._process = process
+        self._tree = tree
+        self._limit = line_limit
+        self._stderr = bytearray()
+        self.timed_out = False
+        self._watcher = asyncio.create_task(self._watch(timeout_s))
+        self._errors = asyncio.create_task(self._drain_errors())
+        self._writer = asyncio.create_task(self._write(prompt))
+
+    @classmethod
+    async def start(
+        cls,
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        prompt: str | None = None,
+        timeout_s: float,
+        line_limit: int = LINE_LIMIT,
+    ) -> ChildProcess:
+        """`argv[0]` is looked up on the PATH of `env`. The prompt goes to stdin as UTF-8."""
+        command = [*resolve_program(argv[0], env), *argv[1:]]
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            cwd=cwd,
+            env=dict(env),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            creationflags=_SPAWN_FLAGS,
+            start_new_session=sys.platform != "win32",
+        )
+        try:
+            tree = _Tree(process.pid)
+        except OSError:
+            process.kill()
+            raise
+        return cls(process, tree, prompt, timeout_s, line_limit)
+
+    @property
+    def returncode(self) -> int | None:
+        return self._process.returncode
+
+    @property
+    def stderr_tail(self) -> str:
+        return self._stderr.decode("utf-8", errors="replace").strip()
+
+    def kill(self) -> None:
+        self._tree.kill()
+
+    async def lines(self) -> AsyncIterator[Line]:
+        """Stdout, line by line. A line over the limit is cut and marked, and its rest dropped."""
+        pending = bytearray()
+        dropping = False
+        while chunk := await self._read():
+            *complete, rest = chunk.split(b"\n")
+            for part in complete:
+                if not dropping:
+                    pending += part
+                    yield self._line(pending)
+                pending.clear()
+                dropping = False
+            if not dropping:
+                pending += rest
+                if len(pending) > self._limit:
+                    yield self._line(pending)
+                    pending.clear()
+                    dropping = True
+        if pending and not dropping:
+            yield self._line(pending)
+
+    def _line(self, raw: bytearray) -> Line:
+        text = bytes(raw[: self._limit]).decode("utf-8", errors="replace").rstrip("\r")
+        return Line(text, len(raw) > self._limit)
+
+    async def _read(self) -> bytes:
+        read = asyncio.ensure_future(_pipe(self._process.stdout).read(_CHUNK))
+        try:
+            await asyncio.wait({read, self._watcher}, return_when=asyncio.FIRST_COMPLETED)
+            # After the tree is dead, only something that escaped it can hold the pipe open.
+            return await asyncio.wait_for(read, _DRAIN_S)
+        except TimeoutError:
+            return b""
+        finally:
+            read.cancel()
+
+    async def wait(self) -> int:
+        """Wait for the exit (or the time limit), kill what is left, and collect stderr."""
+        await asyncio.shield(self._watcher)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(self._errors), _DRAIN_S)
+        code = self._process.returncode
+        return code if code is not None else -1
+
+    async def close(self) -> None:
+        self.kill()
+        try:
+            while await self._read():
+                pass
+            await self.wait()
+        finally:
+            for task in (self._watcher, self._errors, self._writer):
+                task.cancel()
+
+    async def __aenter__(self) -> ChildProcess:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.close()
+
+    async def _watch(self, timeout_s: float) -> None:
+        # Process.wait() also waits for the pipes, which a leftover grandchild keeps open.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_s
+        while self._process.returncode is None:
+            if loop.time() >= deadline and not self.timed_out:
+                self.timed_out = True
+                self.kill()
+            await asyncio.sleep(_POLL_S)
+        self.kill()
+
+    async def _drain_errors(self) -> None:
+        stderr = _pipe(self._process.stderr)
+        while chunk := await stderr.read(_CHUNK):
+            self._stderr += chunk
+            del self._stderr[:-STDERR_TAIL]
+
+    async def _write(self, prompt: str | None) -> None:
+        stdin = _pipe(self._process.stdin)
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            if prompt:
+                stdin.write(prompt.encode("utf-8", errors="replace"))
+                await stdin.drain()
+            stdin.close()

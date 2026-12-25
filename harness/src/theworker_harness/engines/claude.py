@@ -1,0 +1,336 @@
+"""Claude Code, headless: `claude -p` with stream-json output.
+
+The person's own login is used. Their settings, hooks, plugins and MCP servers are not: no
+setting source is loaded and only the harness's MCP server is configured.
+
+Access is enforced by Claude Code's permission rules, not by a sandbox:
+
+- read_only: the Read, Grep and Glob tools, plus the harness tools. `--restricted` keeps the
+  file tools inside the workspace.
+- workspace_write: also Edit and Write inside the workspace, and the exact shell commands the
+  done contract runs (`allow_commands` on the request). On Windows Claude Code has no Bash
+  sandbox. An allowed command can run code from files the engine just edited, with the person's
+  own rights.
+- full: every tool, no permission checks. The core asks the person before using it.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+import subprocess
+import tempfile
+from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
+from typing import Any
+
+from ..home import Home
+from ..types import (
+    Capabilities,
+    EngineEvent,
+    Finished,
+    Note,
+    RunRequest,
+    Started,
+    TextDelta,
+    ToolFinished,
+    ToolStarted,
+    Usage,
+)
+from .process import clean_env, output_of, resolve_program
+from .stream import (
+    MCP_COMMAND,
+    MCP_NAME,
+    JsonTranslator,
+    Outcome,
+    Totals,
+    failure,
+    run_process,
+    shorten,
+)
+
+_READ_TOOLS = ("Read", "Grep", "Glob")
+_EDIT_TOOLS = ("Edit", "Write")
+_ENV = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH")
+_SETTINGS_ENV = {
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "DISABLE_AUTOUPDATER": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+}
+_QUIET_SYSTEM = {"status", "thinking_tokens", "hook_started", "hook_progress", "hook_response"}
+
+
+class ClaudeEngine:
+    name = "claude"
+
+    def __init__(
+        self,
+        home: Home | None = None,
+        *,
+        command: str | Sequence[str] = "claude",
+        model: str | None = None,
+        effort: str | None = None,
+        pass_env: Sequence[str] = (),
+        mcp_command: Sequence[str] = MCP_COMMAND,
+    ) -> None:
+        self._command = (command,) if isinstance(command, str) else tuple(command)
+        self._model = model
+        self._effort = effort
+        self._pass_env = tuple(pass_env)
+        self._mcp_command = tuple(mcp_command)
+        self._totals = Totals(self.name, home)
+
+    def probe(self) -> Capabilities:
+        env = self._env()
+        try:
+            path = resolve_program(self._command[0], env)[-1]
+            code, version = output_of([*self._command, "--version"], env)
+            if code != 0 or not version:
+                raise OSError(f"`{self._command[0]} --version` failed")
+            _, status = output_of([*self._command, "auth", "status"], env)
+            login = json.loads(status)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            return Capabilities(name=self.name, available=False, detail=str(error))
+        logged_in = bool(login.get("loggedIn"))
+        how = f"logged in ({login.get('authMethod')})" if logged_in else "run `claude auth login`"
+        return Capabilities(
+            name=self.name,
+            available=logged_in,
+            version=version.split()[0],
+            detail=f"{how}; {path}",
+            resume=True,
+            tools=True,
+        )
+
+    async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
+        previous = self._totals.get(request.session_id) if request.session_id else None
+        translator = _Translator(
+            resumed=request.session_id is not None,
+            previous_cost=None if previous is None else previous["cost_microusd"],
+        )
+        with tempfile.TemporaryDirectory(prefix="worker-claude-") as folder:
+            events = run_process(
+                self._argv(request, Path(folder)),
+                cwd=request.cwd,
+                env=self._env(),
+                prompt=request.prompt,
+                timeout_s=request.timeout_s,
+                translator=translator,
+            )
+            try:
+                async for event in events:
+                    if isinstance(event, Finished) and translator.total_cost is not None:
+                        session = translator.session_id
+                        if session:
+                            self._totals.put(session, {"cost_microusd": translator.total_cost})
+                    yield event
+            finally:
+                await events.aclose()  # type: ignore[attr-defined]
+
+    def _env(self) -> dict[str, str]:
+        return clean_env((*_ENV, *self._pass_env), _SETTINGS_ENV)
+
+    def _argv(self, request: RunRequest, folder: Path) -> list[str]:
+        argv = [
+            *self._command,
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--permission-prompts",
+            "none",
+            "--max-turns",
+            str(request.max_turns),
+        ]
+        argv += self._access_args(request)
+        if request.tool_env:
+            config = folder / "mcp.json"
+            command, *args = self._mcp_command
+            server = {
+                "type": "stdio",
+                "command": command,
+                "args": args,
+                "env": dict(request.tool_env),
+            }
+            config.write_text(json.dumps({"mcpServers": {MCP_NAME: server}}), "utf-8")
+            argv += ["--mcp-config", str(config)]
+        if request.system:
+            system = folder / "system.md"
+            system.write_text(request.system, "utf-8")
+            argv += ["--append-system-prompt-file", str(system)]
+            if request.session_id:
+                # Otherwise a resumed session keeps the system text it was started with.
+                argv += ["--system-prompt-snapshot", "off"]
+        if model := request.model or self._model:
+            argv += ["--model", model]
+        if self._effort:
+            argv += ["--effort", self._effort]
+        if request.max_microusd is not None:
+            argv += ["--max-budget-usd", f"{request.max_microusd / 1_000_000:.6f}"]
+        if request.session_id:
+            argv += ["--resume", request.session_id]
+        return argv
+
+    def _access_args(self, request: RunRequest) -> list[str]:
+        harness = [f"mcp__{MCP_NAME}"] if request.tool_env else []
+        if request.access == "full":
+            return ["--permission-mode", "bypassPermissions"]
+        tools = list(_READ_TOOLS)
+        allowed = list(harness)
+        if request.access == "workspace_write":
+            tools += _EDIT_TOOLS
+            allowed += _EDIT_TOOLS
+            rules = _command_rules(getattr(request, "allow_commands", ()))
+            if rules:
+                tools.append("Bash")
+                allowed += rules
+        args = ["--restricted", "--permission-mode", "dontAsk", "--tools", ",".join(tools)]
+        return [*args, "--allowedTools", *allowed] if allowed else args
+
+
+def _command_rules(commands: Sequence[Sequence[str]]) -> list[str]:
+    """One exact permission rule per command. A character that would widen a rule drops it."""
+    rules = (shlex.join(argv) for argv in commands)
+    return [f"Bash({rule})" for rule in rules if not set(rule) & set("*()\r\n")]
+
+
+class _Translator(JsonTranslator):
+    def __init__(self, *, resumed: bool, previous_cost: float | None) -> None:
+        super().__init__()
+        self._resumed = resumed
+        self._previous_cost = previous_cost
+        self._streamed = False
+        self._texts: list[str] = []
+        self._result: dict[str, Any] | None = None
+        self.session_id: str | None = None
+        self.total_cost: int | None = None
+
+    def translate(self, record: dict[str, Any]) -> list[EngineEvent]:
+        kind = record.get("type")
+        if kind == "system":
+            return self._system(record)
+        if kind == "stream_event":
+            delta = record["event"].get("delta", {})
+            if delta.get("type") != "text_delta" or record.get("parent_tool_use_id"):
+                return []
+            self._streamed = True
+            return [TextDelta(delta["text"])]
+        if kind == "assistant":
+            return self._assistant(record)
+        if kind == "user":
+            return self._tool_results(record)
+        if kind == "rate_limit_event":
+            return [Note("rate_limit", record.get("rate_limit_info", {}))]
+        if kind == "result":
+            self._result = record
+            self.session_id = record.get("session_id") or self.session_id
+            cost = record.get("total_cost_usd")
+            if isinstance(cost, int | float):
+                self.total_cost = round(cost * 1_000_000)
+            return []
+        return self.note("unknown_event", type=str(kind))
+
+    def _system(self, record: dict[str, Any]) -> list[EngineEvent]:
+        subtype = record.get("subtype")
+        if subtype == "init":
+            self.session_id = record.get("session_id")
+            events: list[EngineEvent] = [Started(self.session_id, record.get("model"))]
+            for server in record.get("mcp_servers", []):
+                if server.get("name") == MCP_NAME and server.get("status") != "connected":
+                    events += self.note("harness_tools_unavailable", status=server.get("status"))
+            return events
+        if subtype == "api_retry":
+            return [Note("retry", {key: record.get(key) for key in ("attempt", "error")})]
+        if subtype == "permission_denied":
+            return [Note("permission_denied", {"tool": record.get("tool_name")})]
+        if subtype in _QUIET_SYSTEM:
+            return []
+        return self.note("unknown_event", type=f"system/{subtype}")
+
+    def _assistant(self, record: dict[str, Any]) -> list[EngineEvent]:
+        events: list[EngineEvent] = []
+        subagent = bool(record.get("parent_tool_use_id"))
+        for block in record["message"]["content"]:
+            if block["type"] == "tool_use":
+                events.append(ToolStarted(block["id"], block["name"], block.get("input") or {}))
+            elif block["type"] == "text" and not subagent:
+                self._texts.append(block["text"])
+                if not self._streamed:
+                    events.append(TextDelta(block["text"]))
+        if not subagent:
+            self._streamed = False
+        return events
+
+    def _tool_results(self, record: dict[str, Any]) -> list[EngineEvent]:
+        content = record["message"]["content"]
+        if not isinstance(content, list):
+            return []
+        events: list[EngineEvent] = []
+        for block in content:
+            if block.get("type") != "tool_result":
+                continue
+            output = block.get("content") or ""
+            if isinstance(output, list):
+                output = "\n".join(str(part.get("text", part.get("type"))) for part in output)
+            events.append(
+                ToolFinished(block["tool_use_id"], not block.get("is_error"), shorten(output))
+            )
+        return events
+
+    def finish(self, outcome: Outcome) -> Finished:
+        result = self._result
+        text = "".join(self._texts[-1:])
+        if result is None:
+            return failure(outcome, None, text=text)
+        raw = result.get("usage") or {}
+        cached = raw.get("cache_read_input_tokens") or 0
+        usage = Usage(
+            input_tokens=(raw.get("input_tokens") or 0)
+            + (raw.get("cache_creation_input_tokens") or 0)
+            + cached,
+            cached_tokens=cached,
+            output_tokens=raw.get("output_tokens") or 0,
+        )
+        if isinstance(result.get("result"), str):
+            text = result["result"]
+        ok = (
+            result.get("subtype") == "success"
+            and not result.get("is_error")
+            and outcome.exit_code == 0
+            and not outcome.timed_out
+        )
+        if not ok:
+            finished = failure(outcome, _reason(result), text=text, usage=usage)
+        else:
+            finished = Finished(status="ok", text=text, usage=usage, exit_code=0)
+        return Finished(
+            finished.status,
+            finished.text,
+            finished.usage,
+            self._run_cost(),
+            finished.exit_code,
+            finished.error,
+        )
+
+    def _run_cost(self) -> int | None:
+        """The reported total includes earlier runs of a resumed session."""
+        if self.total_cost is None:
+            return None
+        if not self._resumed:
+            return self.total_cost
+        if self._previous_cost is None:
+            return None
+        spent = self.total_cost - round(self._previous_cost)
+        return spent if spent >= 0 else self.total_cost
+
+
+def _reason(result: dict[str, Any]) -> str:
+    if result.get("subtype") == "error_max_turns":
+        return "the run reached its turn limit"
+    errors = result.get("errors")
+    detail = "; ".join(map(str, errors)) if errors else result.get("result")
+    return shorten(detail or f"Claude Code reported {result.get('subtype')}", 800)

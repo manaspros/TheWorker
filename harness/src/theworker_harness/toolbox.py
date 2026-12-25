@@ -1,0 +1,191 @@
+"""The harness tools an engine can use: context tools, skill tools and control tools.
+
+Control tools only ask. What happens is decided by the functions `core` passes in, which is
+also why no tool here can approve, change a contract, raise a limit or change a skill's status.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
+from importlib import import_module
+from typing import Any, Protocol
+
+from .home import Home
+from .types import ToolContext, ToolError, ToolSpec
+
+_PREFER_FIND = (
+    " Use this before searching with grep, glob or reading files one by one: it checks its quotes"
+    " against the files and keeps the search text out of your context."
+)
+
+
+class Controls(Protocol):
+    """Each returns the text the engine sees, or raises `ToolError` to refuse."""
+
+    def propose_next(self, context: ToolContext, at: datetime, reason: str) -> str: ...
+
+    def ask_person(self, context: ToolContext, question: str) -> str: ...
+
+    def request_done(self, context: ToolContext) -> str: ...
+
+    def add_subtask(self, context: ToolContext, goal: str, needs: list[str]) -> str: ...
+
+    def cannot_do(self, context: ToolContext, reason: str) -> str: ...
+
+    def record_skill_use(self, context: ToolContext, digest: str) -> None:
+        """Called before a skill's text is handed to the engine."""
+        ...
+
+
+def toolbox(home: Home, controls: Controls | None = None) -> list[ToolSpec]:
+    """Every tool for one run.
+
+    Without `controls` there are no control tools and no skill tools: a skill's use must be
+    recorded before its text is handed over.
+    """
+    tools = _optional(home, "context.tools", "context_tools")
+    if controls is not None:
+        tools += _optional(home, "skills.tools", "skill_tools", controls.record_skill_use)
+    tools = [
+        ToolSpec(t.name, t.description + _PREFER_FIND, t.schema, t.effect, t.handler)
+        if t.name == "find"
+        else t
+        for t in tools
+    ]
+    if controls is not None:
+        tools += control_tools(controls)
+    names = [tool.name for tool in tools]
+    if len(set(names)) != len(names):
+        raise ValueError(f"two harness tools have the same name: {sorted(names)}")
+    return tools
+
+
+def _optional(home: Home, module: str, function: str, *extra: object) -> list[ToolSpec]:
+    """The tools of a part of the harness, or none if this build does not have that part."""
+    name = f"{__package__}.{module}"
+    try:
+        loaded = import_module(name)
+    except ModuleNotFoundError as error:
+        if error.name != name:
+            raise
+        return []
+    tools: list[ToolSpec] = getattr(loaded, function)(home, *extra)
+    return list(tools)
+
+
+def control_tools(controls: Controls) -> list[ToolSpec]:
+    def propose_next(context: ToolContext, args: Mapping[str, Any]) -> str:
+        reason = _text(args, "reason")
+        return controls.propose_next(context, _when(args), reason)
+
+    def ask_person(context: ToolContext, args: Mapping[str, Any]) -> str:
+        return controls.ask_person(context, _text(args, "question"))
+
+    def request_done(context: ToolContext, args: Mapping[str, Any]) -> str:
+        return controls.request_done(context)
+
+    def add_subtask(context: ToolContext, args: Mapping[str, Any]) -> str:
+        needs = args.get("needs", [])
+        if not isinstance(needs, list) or not all(isinstance(item, str) for item in needs):
+            raise ToolError("`needs` is a list of task ids")
+        return controls.add_subtask(context, _text(args, "goal"), needs)
+
+    def cannot_do(context: ToolContext, args: Mapping[str, Any]) -> str:
+        return controls.cannot_do(context, _text(args, "reason"))
+
+    text = {"type": "string", "minLength": 1}
+    return [
+        _control(
+            "propose_next",
+            "Say when this task should be continued, when it cannot be finished now (waiting for"
+            " a build, a reply, a date). Give `in_minutes` or `at`, not both. The harness wakes"
+            " the task then; do not wait or sleep yourself. The time is kept inside the person's"
+            " limits.",
+            {
+                "in_minutes": {"type": "number", "exclusiveMinimum": 0},
+                "at": {"type": "string", "description": "ISO 8601 time with a zone or Z"},
+                "reason": text,
+            },
+            ["reason"],
+            propose_next,
+        ),
+        _control(
+            "ask_person",
+            "Ask the person who owns this task a question you cannot answer yourself. The task"
+            " waits for the answer; finish your run after asking.",
+            {"question": text},
+            ["question"],
+            ask_person,
+        ),
+        _control(
+            "request_done",
+            "Say you believe the task is finished. The harness then runs the person's checks."
+            " Only those checks can mark it done.",
+            {},
+            [],
+            request_done,
+        ),
+        _control(
+            "add_subtask",
+            "Split off a part of this task to be worked on by itself. `needs` lists the ids of"
+            " subtasks that must be done before it starts.",
+            {"goal": text, "needs": {"type": "array", "items": {"type": "string"}}},
+            ["goal"],
+            add_subtask,
+        ),
+        _control(
+            "cannot_do",
+            "Say this task cannot be done as written, and why. The person is told and decides.",
+            {"reason": text},
+            ["reason"],
+            cannot_do,
+        ),
+    ]
+
+
+def _control(
+    name: str,
+    description: str,
+    properties: Mapping[str, Any],
+    required: list[str],
+    run: Callable[[ToolContext, Mapping[str, Any]], str],
+) -> ToolSpec:
+    def handler(context: ToolContext, args: Mapping[str, Any]) -> str:
+        if context.task_id is None:
+            raise ToolError(f"{name} works inside a task. This is a chat.")
+        if extra := sorted(set(args) - set(properties)):
+            raise ToolError(f"{name} does not take {', '.join(extra)}")
+        return run(context, args)
+
+    schema = {
+        "type": "object",
+        "properties": dict(properties),
+        "required": required,
+        "additionalProperties": False,
+    }
+    return ToolSpec(name, description, schema, "control", handler)
+
+
+def _text(args: Mapping[str, Any], key: str) -> str:
+    value = args.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ToolError(f"`{key}` is needed")
+    return value.strip()
+
+
+def _when(args: Mapping[str, Any]) -> datetime:
+    minutes, at = args.get("in_minutes"), args.get("at")
+    if (minutes is None) == (at is None):
+        raise ToolError("give `in_minutes` or `at`, one of the two")
+    try:
+        if minutes is not None:
+            if not 0 < float(minutes) < float("inf"):
+                raise ValueError
+            return datetime.now(UTC) + timedelta(minutes=float(minutes))
+        moment = datetime.fromisoformat(str(at))
+    except (ValueError, TypeError, OverflowError):
+        raise ToolError("that is not a time I can read") from None
+    if moment.tzinfo is None:
+        raise ToolError("`at` needs a time zone, for example 2027-01-05T09:00:00+05:30")
+    return moment.astimezone(UTC)
