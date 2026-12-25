@@ -486,20 +486,18 @@ def set_contract(home: Home, owner: str, task_id: str, contract: Contract) -> No
     with home.db.tx() as tx:
         task = _open(tx, owner, task_id)
         _check_allowed(home, owner, task.access, contract)
-        tx.execute(
-            "UPDATE tasks SET contract = ?, contract_hash = ? WHERE id = ?",
-            (life.contract_dump(contract), life.contract_hash(contract), task_id),
-        )
-        emit(
-            tx,
-            owner,
-            CONTRACT_SET,
-            {"contract": contract.model_dump()},
-            task_id=task_id,
-        )
+        put_contract(tx, owner, task_id, contract)
         if task.status != "running" and not task.repeats:
             new_round(tx, task_id)
             life.wake(tx, task, "You changed what done means.")
+
+
+def put_contract(tx: sqlite3.Connection, owner: str, task_id: str, contract: Contract) -> None:
+    tx.execute(
+        "UPDATE tasks SET contract = ?, contract_hash = ? WHERE id = ?",
+        (life.contract_dump(contract), life.contract_hash(contract), task_id),
+    )
+    emit(tx, owner, CONTRACT_SET, {"contract": contract.model_dump()}, task_id=task_id)
 
 
 def protected_changes(task: Task) -> tuple[Contract, list[tuple[str, str | None, str | None]]]:

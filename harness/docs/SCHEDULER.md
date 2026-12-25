@@ -39,6 +39,10 @@ worker schedule suggest        # agent schedules that keep doing the same thing,
   the person did not accept it, the job waits and asks. Otherwise an engine that may write in the folder could
   decide what runs every night.
 - Jobs are refused in hosted mode, like every command.
+- Only the person changes a job (`worker schedule edit`, or the page). A change is a new thing to approve:
+  the person is shown the commands, the variable names and the script files as they are now, and the yes
+  covers exactly that. The script hashes are taken again and the history stays. Engines cannot change the
+  command of a job.
 - **R19 No model without a need.** A job never calls a model, not even to say how it went.
 
 ### From an agent schedule to a job

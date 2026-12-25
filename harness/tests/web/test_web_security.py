@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,9 +26,12 @@ from theworker_harness.store.db import now
 from theworker_harness.types import (
     Capabilities,
     Engine,
+    EngineEvent,
     Finished,
     Limits,
+    Note,
     RunRequest,
+    Started,
     TextDelta,
     ToolSpec,
     Usage,
@@ -213,6 +216,8 @@ BODIES: dict[str, dict[str, Any]] = {
     "/api/chats/{chat_id}/withdraw": {},
     "/api/schedules/{task_id}/pause": {},
     "/api/schedules/{task_id}/resume": {},
+    "/api/schedules/{task_id}/job": {"run": ["x"], "seen": "x"},
+    "/api/schedules/{task_id}/job/preview": {},
     "/api/schedules/{task_id}/run": {},
     "/api/schedules/{task_id}/remove": {},
     "/api/schedules/{task_id}/edit": {"every": "day 9am"},
@@ -618,3 +623,53 @@ def test_R10_a_hosted_run_that_reached_no_model_is_not_counted(home: Home, why: 
     asyncio.run(tick.tick(home, {"native": engine}))
     run = tasks.runs(home, owner, task)[0]
     assert (run.usage, run.cost_microusd) == (Usage(), 0), run
+
+
+_RAW = "POST https://admin:hunter2-pass@gateway.internal/v1?api_key=zz-9150-raw failed"
+
+
+class _Refuses:
+    """An engine whose provider answers with an address and a key in its words."""
+
+    name = "fake"
+    stopped: str | None = None
+
+    def probe(self) -> Capabilities:
+        return Capabilities(name="fake", available=True, version="1.0")
+
+    async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
+        yield Started(session_id="s1", model="m")
+        yield Note("engine_error", {"message": _RAW})
+        yield Note("retry", {"attempt": 1, "error": _RAW})
+        yield Note("unreadable_output", {"line": _RAW})
+        yield Finished(status="error", text="", error=_RAW, stopped=self.stopped)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("stopped", [None, "down", "key"])
+def test_HW03_a_providers_own_words_stay_in_the_log_and_off_the_page(
+    local: TestClient, home: Home, engines: dict[str, Engine], stopped: str | None
+) -> None:
+    engine = _Refuses()
+    engine.stopped = stopped
+    engines["fake"] = engine
+    form = {"goal": "Look", "every": "day 9am", "tz": "UTC", "engine": "fake"}
+    schedule = local.post("/api/tasks", json=form, headers=CHANGE).json()["id"]
+    run = local.post(f"/api/schedules/{schedule}/run", json={}, headers=CHANGE).json()["id"]
+    asyncio.run(tick.tick(home, engines))
+    chat = local.post("/api/chats", json={"engine": "fake"}, headers=CHANGE).json()["id"]
+    local.post(f"/api/chats/{chat}/messages", json={"text": "Hello"}, headers=CHANGE)
+    wait_for(lambda: not local.get(f"/api/chats/{chat}").json()["busy"])
+
+    paths = ["/api/events?after=0", "/api/overview", "/api/schedules", "/api/tasks"]
+    paths += [f"/api/tasks/{run}", f"/api/chats/{chat}", f"/api/schedules/{schedule}"]
+    replies = {path: local.get(path).text for path in paths}
+    for path, text in replies.items():
+        for secret in ("hunter2", "zz-9150", "gateway.internal"):
+            assert secret not in text, path
+    assert '"error"' in replies["/api/events?after=0"]
+    said = "does not answer" if stopped == "down" else "refused the key"
+    assert (said if stopped else "The log on the computer") in replies["/api/events?after=0"]
+    stored = "\n".join(
+        r["data"] for r in home.db.read().execute("SELECT data FROM events WHERE type = 'finished'")
+    )
+    assert "gateway.internal" in stored  # the person who runs the server can still find out

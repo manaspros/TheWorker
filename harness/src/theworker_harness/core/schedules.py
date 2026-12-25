@@ -18,7 +18,6 @@ from typing import Any, Literal
 
 from pydantic import TypeAdapter
 
-from ..context import clean
 from ..home import Home
 from ..store.db import parse_time, stamp
 from ..store.events import emit
@@ -31,7 +30,6 @@ from .schedule import anchored, next_occurrence
 PROPOSE, CHANGE = "schedule", "schedule_change"
 ACTIONS = (PROPOSE, CHANGE)
 KEPT_FOR = timedelta(days=7)
-_SCRIPT_SHOWN = 4_000
 REMIND_AFTER = timedelta(days=30)
 MAX_OPEN = 3
 _TOLD_AFTER = 3
@@ -360,7 +358,7 @@ def _rule_of(conn: sqlite3.Connection, task_id: str) -> tuple[str, str]:
 
 
 def _when(moment: datetime, tz: str) -> str:
-    from ..cli.when import describe
+    from .when import describe
 
     return describe(moment, tz)
 
@@ -430,6 +428,11 @@ def edit(
     with home.db.tx() as tx:
         task = _changeable(tx, owner, task_id)
         _edit(tx, task, anchoredrule, look, "You", only_on_change)
+
+
+def note_change(tx: sqlite3.Connection, task: Task, what: str) -> None:
+    """For the history."""
+    _note(tx, task.owner, task.id, _EDITED, {"what": what})
 
 
 def run_once(home: Home, owner: str, task_id: str) -> str:
@@ -507,7 +510,7 @@ def _edit(
     only_on_change: bool = False,
 ) -> None:
     """`rule` is anchored, `look` is checked."""
-    from ..cli.when import describe_rule
+    from .when import describe_rule
 
     assert task.wake is not None  # noqa: S101
     assert task.wake.rule is not None  # noqa: S101
@@ -688,10 +691,7 @@ def _job_shown(workspace: Path, commands: Sequence[Sequence[str]]) -> dict[str, 
     """The exact commands and the text of the script files they name, for the person's yes."""
     from . import jobs
 
-    texts = {}
-    for name in jobs.scripts(workspace, commands):
-        path = workspace / name.replace("[[]", "[")
-        texts[name] = clean.text(path.read_text("utf-8", "replace"))[:_SCRIPT_SHOWN]
+    texts = jobs.script_texts(workspace, commands)
     return {"commands": [list(argv) for argv in commands], "scripts": texts}
 
 
@@ -771,7 +771,7 @@ def _shown(
 def describe_proposal(action: str, payload: dict[str, Any]) -> list[str]:
     """What the person sees before the yes, one line each."""
     from ..cli.render import checks_in_words
-    from ..cli.when import describe_rule
+    from .when import describe_rule
 
     new = action == PROPOSE
     lines = [f"{'A new schedule' if new else 'A change to the schedule'}: {payload['goal']}"]

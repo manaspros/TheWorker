@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import sqlite3
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import suppress
@@ -24,6 +25,37 @@ from ..types import (
 )
 
 _MAX_TEXT = 20_000
+_REFUSED = {
+    "down": "The provider does not answer. The harness tries again by itself.",
+    "limited": "A limit of the provider is reached. The harness goes on by itself when it ends.",
+    "money": "The provider has no credit left, or a spending limit is reached. Put that right. The"
+    " harness also tries again every hour.",
+    "key": "The provider refused the key or the sign-in. Put that right. The harness also tries"
+    " again every hour.",
+}
+_UNTOLD = "The run stopped with an error. The log on the computer that ran it has the details."
+_PLAIN = (_UNTOLD, "It was stopped.", "error", "timeout", "cancelled")
+_OURS = re.compile(
+    r"The engine stopped without an answer\."
+    r"|It took too long and was stopped\."
+    r"|stopped after \d+ tool calls \(turn limit\)"
+    r"|That conversation is not on this machine\. Start a new one\."
+    r"|That conversation belongs to someone else\."
+    r"|The model gave no answer\. Run it again\."
+    r"|This task has a money limit, but [\w.:/ -]+ has no price in the config\."
+    r" Add its price, or remove the limit\."
+    # What the built-in engine says of the operator's own settings.
+    r"|There is no model '[\w.:/-]+'(?: on this server| in [^\n]+?)\.(?: It has: [\w.:/, -]+\.)?"
+    r"|No model is set\. (?:In [^\n]+?|On this server), add one under \[models\] and name it as"
+    r" `model` under \[engines\.native\]\."
+)
+# Notes that quote a provider or a program, and what of each the page may have.
+_WORDS_OF_OTHERS: dict[str, tuple[str, ...]] = {
+    "engine_error": (),
+    "unreadable_output": (),
+    "retry": ("attempt",),
+    "rate_limit": ("status", "resetsAt"),
+}
 _LARGEST_JSON_INT = 2**53 - 1
 
 
@@ -135,7 +167,50 @@ def as_row(event: EngineEvent) -> tuple[str, dict[str, Any]]:
                 "text": event.text,
                 "error": event.error,
                 "cost_microusd": event.cost_microusd,
+                "stopped": event.stopped,
+                "retry_at": event.retry_at.isoformat() if event.retry_at else None,
             }
+
+
+def plain_error(status: str, stopped: str | None, error: str | None) -> str | None:
+    """What the page is told about a run that did not succeed. A provider's or a program's own words
+    can hold addresses and keys, so they stay in the log. Only sentences of ours pass."""
+    if status == "ok" or not (error or stopped):
+        return None
+    if stopped in _REFUSED:
+        return _REFUSED[stopped]
+    if status == "timeout":
+        return "It took too long and was stopped."
+    if status == "cancelled":
+        return "It was stopped."
+    if error and _OURS.fullmatch(error):
+        return error
+    return _UNTOLD
+
+
+def for_reader(type_: str, data: dict[str, Any]) -> dict[str, Any]:
+    """A stored event without what a provider or a program said about a failure."""
+    if type_ == "message" and data.get("role") == "harness":
+        return data | {"text": _without_words(str(data.get("text", "")))}
+    if type_ == "notice" and data.get("about") == "engine":
+        return data | {"text": str(data.get("text", "")).partition(" It said: ")[0]}
+    if type_ == "finished":
+        why = plain_error(data.get("status", "ok"), data.get("stopped"), data.get("error"))
+        return data | {"error": why}
+    if type_ == "note" and data.get("kind") in _WORDS_OF_OTHERS:
+        inner = data.get("data") or {}
+        kept = {key: inner[key] for key in _WORDS_OF_OTHERS[data["kind"]] if key in inner}
+        return data | {"data": kept}
+    return data
+
+
+def _without_words(text: str) -> str:
+    """The harness's message that an engine did not finish, as the page may have it."""
+    engine, failed, why = text.partition(" did not finish: ")
+    if not failed or " " in engine:
+        return text
+    ours = why in _REFUSED.values() or why in _PLAIN or _OURS.fullmatch(why)
+    return text if ours else f"{engine}{failed}{_UNTOLD}"
 
 
 def _storable(value: Any) -> Any:

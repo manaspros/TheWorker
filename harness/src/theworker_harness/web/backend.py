@@ -5,13 +5,12 @@ from __future__ import annotations
 import contextlib
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from .. import ics
-from ..cli.tasks import split_command
-from ..cli.when import WhenError, describe_rule, parse_every
 from ..connect import bots, broker, connections, signin
 from ..connect.model import (
     AuthKind,
@@ -32,9 +31,22 @@ from ..connect.model import (
 )
 from ..connect.model import NotFound as NoSuch
 from ..connect.presets import PRESETS
-from ..core import approvals, chat, clock, contracts, jobs, schedules, tasks, tick, watches
+from ..core import (
+    approvals,
+    chat,
+    clock,
+    contracts,
+    jobs,
+    schedules,
+    stream,
+    tasks,
+    tick,
+    watches,
+)
+from ..core.commands import join_command, split_command
 from ..core.errors import CoreError, NotFound, Refused
 from ..core.schedule import anchored
+from ..core.when import WhenError, describe_rule, parse_every
 from ..home import Home
 from ..skills import registry as skills
 from ..types import Access, Check, Contract, Engine, EngineEvent, Limits, Look
@@ -171,6 +183,10 @@ def withdraw(home: Home, owner: str, chat_id: str, message_id: str | None = None
 # --- Schedules ------------------------------------------------------------------------------------
 
 
+def for_reader(type_: str, data: dict[str, Any]) -> dict[str, Any]:
+    return stream.for_reader(type_, data)
+
+
 def rule_of_words(words: str) -> str:
     try:
         return parse_every(words)
@@ -258,6 +274,62 @@ def commands_of(lines: Sequence[str]) -> list[list[str]]:
         raise Refused(str(error).replace("--check", "A command")) from error
 
 
+def job_view(home: Home, task: tasks.Task) -> dict[str, Any] | None:
+    """What a job runs, for the page. Variables by name: their values are never stored."""
+    job = jobs.of(home.db.read(), task)
+    if job is None:
+        return None
+    return {
+        "commands": [join_command(step.argv) for step in job.steps],
+        "env": list(job.env),
+        "tell": job.tell,
+        "if_it_fails": job.on_fail,
+        "timeout_s": job.steps[0].timeout_s,
+    }
+
+
+def plan_job(
+    home: Home,
+    owner: str,
+    task_id: str,
+    *,
+    run: Sequence[str] | None,
+    env: Sequence[str] | None,
+    tell: jobs.Tell | None,
+    on_fail: jobs.OnFail | None,
+    timeout_s: float | None,
+) -> jobs.Change:
+    return jobs.plan(
+        home,
+        owner,
+        task_id,
+        commands=None if run is None else commands_of(run),
+        env=env,
+        tell=tell,
+        on_fail=on_fail,
+        timeout_s=timeout_s,
+    )
+
+
+def change_shown(planned: jobs.Change) -> dict[str, Any]:
+    job = planned.job
+    return {
+        "commands": [join_command(step.argv) for step in job.steps],
+        "env": list(job.env),
+        "tell": job.tell,
+        "if_it_fails": job.on_fail,
+        "timeout_s": job.steps[0].timeout_s,
+        "scripts": [asdict(s) for s in planned.scripts],
+        "seen": planned.seen,
+    }
+
+
+def change_job(home: Home, owner: str, planned: jobs.Change, seen: str) -> None:
+    if planned.seen != seen:
+        raise Refused("It is not as you were shown it any more. Look again.")
+    jobs.change(home, owner, planned)
+
+
 def create_job(
     home: Home,
     owner: str,
@@ -277,8 +349,7 @@ def create_job(
     rule: str | None,
     tz: str,
 ) -> str:
-    if bad := next((name for name in env if "=" in name or not name), None):
-        raise Refused(f"Give the name of a variable only, not {bad.partition('=')[0]!r}=value.")
+    jobs.check_names(env)
     extra = [c for c in checks if c.kind != "person"]
     done = jobs.contract(workspace, commands, extra=extra, protect=protected)
     stored = jobs.settings(

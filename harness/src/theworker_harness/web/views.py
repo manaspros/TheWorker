@@ -13,6 +13,7 @@ from typing import Any
 
 from ..home import LOCAL_OWNER, Home
 from ..store.db import now, parse_time, stamp
+from . import backend
 
 Row = dict[str, Any]
 
@@ -223,7 +224,8 @@ def _messages(conn: sqlite3.Connection, column: str, ident: str) -> list[Row]:
         "chat_id": "SELECT * FROM messages WHERE chat_id = ? ORDER BY created_at, rowid",
     }[column]
     return [
-        {"id": r["id"], "role": r["role"], "text": r["text"], "at": r["created_at"]}
+        backend.for_reader("message", {"role": r["role"], "text": r["text"]})
+        | {"id": r["id"], "at": r["created_at"]}
         for r in conn.execute(query, (ident,)).fetchall()
     ]
 
@@ -258,7 +260,9 @@ def _finding_ids(type_: str, data: Row) -> list[str]:
 
 
 def with_findings(conn: sqlite3.Connection, owner: str, type_: str, data: Row) -> Row:
-    """Events name findings by id. The page shows the finding and its quotes."""
+    """An event as the page gets it: findings in full, which it names by id, and no error in a
+    provider's own words."""
+    data = backend.for_reader(type_, data)
     found = []
     for ident in _finding_ids(type_, data):
         row = conn.execute(

@@ -39,7 +39,7 @@ from ..types import (
 )
 from . import caps, clock, life, pauses, prompts, reward, tasks, unanswered
 from .errors import CoreError, NotFound, Refused
-from .stream import Recorder, drive
+from .stream import Recorder, drive, plain_error
 from .tasks import Message as Message
 from .unanswered import Waiting as Waiting
 
@@ -467,7 +467,8 @@ def _end(
     with home.db.tx() as tx:
         recorder.flush_in(tx)
         finished = with_searches(tx, run_id, finished)
-        summary = finished.error or finished.text
+        why = plain_error(finished.status, finished.stopped, finished.error)
+        summary = why or finished.text
         tx.execute(
             "UPDATE runs SET status = ?, exit_code = ?, summary = ?, usage = ?, cost_microusd = ?,"
             " engine_session = ?, ended_at = ? WHERE id = ?",
@@ -496,6 +497,8 @@ def _end(
             unanswered.cut_off(tx, chat["id"], chat["owner"], kept)
         elif finished.status != "ok":
             why = finished.error or finished.status
+            if finished.stopped:
+                why = plain_error(finished.status, finished.stopped, finished.error) or why
             life.say(
                 tx,
                 chat["owner"],

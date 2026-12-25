@@ -98,7 +98,7 @@ from .contracts import Proof
 from .life import On, Task
 from .pauses import Pause
 from .schedule import Planned, back_off, clamp, next_time, parse_proposal
-from .stream import Recorder, drive
+from .stream import Recorder, drive, plain_error
 from .workspace import fingerprint, overlap
 
 LEASE_S = 90.0
@@ -1262,7 +1262,8 @@ def _store_run(tx: sqlite3.Connection, claim: Claim, finished: Finished) -> None
     if not used.input_tokens + used.output_tokens and finished.cost_microusd is None:
         used = replace(used, known=False)  # said here, because a search below would hide it
     finished = with_searches(tx, claim.run_id, replace(finished, usage=used))
-    summary = "\n".join(part for part in (finished.error, finished.text.strip()) if part)
+    why = plain_error(finished.status, finished.stopped, finished.error)
+    summary = "\n".join(part for part in (why, finished.text.strip()) if part)
     tx.execute(
         "UPDATE runs SET status = ?, exit_code = ?, summary = ?, usage = ?, cost_microusd = ?,"
         " ended_at = ? WHERE id = ?",
@@ -1367,7 +1368,8 @@ def _next(
     planned = _plan(tx, claim, task, clock.now())
     reason = planned.reason
     if broke and planned.kind == "retry" and finished is not None:
-        reason = f"The engine did not finish: {(finished.error or finished.status)[:300]}"
+        told = plain_error(finished.status, finished.stopped, finished.error)
+        reason = f"The engine did not finish: {told or finished.status}"
     life.wait(tx, task, at=planned.at, kind=planned.kind, reason=reason)
     if planned.kind == "proposed":
         watches.follow(tx, task, claim.run_id, planned.at)

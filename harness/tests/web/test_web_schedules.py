@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from theworker_harness.core import tick
@@ -201,3 +202,85 @@ def test_HW02_a_hosted_server_runs_no_commands_and_shows_only_ones_own(person: P
     for act in ("pause", "resume", "run", "remove"):
         assert post(ben, f"/api/schedules/{made}/{act}").status_code == 404
     assert post(ben, f"/api/schedules/{made}/edit", {"every": "day 1am"}).status_code == 404
+
+
+def test_HP02_a_job_is_changed_only_as_it_was_shown(
+    local: TestClient, home: Home, workspace: Path
+) -> None:
+    (workspace / "one.py").write_text("print('one')\n", "utf-8")
+    (workspace / "two.py").write_text("print('two')\n", "utf-8")
+    python = f'"{sys.executable}"'
+    task = add(local, run=[f"{python} one.py"])
+    before = rows(local)[task]["job"]
+    assert before["commands"][0].endswith("one.py")
+
+    wanted = {"run": [f"{python} two.py"], "tell": "change"}
+    shown = post(local, f"/api/schedules/{task}/job/preview", wanted).json()
+    assert shown["commands"][0].endswith("two.py")
+    assert [(s["name"], s["changed"]) for s in shown["scripts"]] == [("two.py", True)]
+    assert "print('two')" in shown["scripts"][0]["text"]
+    assert rows(local)[task]["job"] == before
+
+    again = post(local, f"/api/schedules/{task}/job", wanted | {"seen": "something else"})
+    assert again.status_code == 409
+    (workspace / "two.py").write_text("print('other')\n", "utf-8")
+    stale = post(local, f"/api/schedules/{task}/job", wanted | {"seen": shown["seen"]})
+    assert stale.status_code == 409
+    assert rows(local)[task]["job"] == before
+
+    shown = post(local, f"/api/schedules/{task}/job/preview", wanted).json()
+    done = post(local, f"/api/schedules/{task}/job", wanted | {"seen": shown["seen"]})
+    assert done.status_code == 200, done.text
+    assert rows(local)[task]["job"]["commands"] == shown["commands"]
+    assert rows(local)[task]["job"]["tell"] == "change"
+    # The line the page is given splits back into the same command.
+    back = post(local, f"/api/schedules/{task}/job/preview", {"run": shown["commands"]}).json()
+    assert back["commands"] == shown["commands"]
+
+
+def test_HP09_the_page_gets_the_names_of_variables_and_never_a_value(
+    local: TestClient,
+    home: Home,
+    engines: dict[str, Engine],
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    value = "value-that-must-not-show-9142"
+    monkeypatch.setenv("REPORT_TOKEN", value)
+    script = "import os, sys\nprint(os.environ['REPORT_TOKEN'])\nsys.exit(1)\n"
+    (workspace / "job.py").write_text(script, "utf-8")
+    task = add(local, run=[f'"{sys.executable}" job.py'], env=["REPORT_TOKEN"], tell="always")
+    made = post(local, f"/api/schedules/{task}/run").json()["id"]
+    asyncio.run(tick.tick(home, engines))
+    assert local.get(f"/api/tasks/{made}").json()["status"] == "failed"
+    assert rows(local)[task]["job"]["env"] == ["REPORT_TOKEN"]
+
+    replies = [
+        local.get(path).text
+        for path in (
+            "/api/schedules",
+            f"/api/schedules/{task}",
+            f"/api/tasks/{task}",
+            f"/api/tasks/{made}",
+            "/api/overview",
+        )
+    ]
+    replies.append(post(local, f"/api/schedules/{task}/job/preview", {}).text)
+    for bad in ({"env": [f"NAME={value}"]}, {"env": f"NAME={value}"}, {"envs": [value]}):
+        replies.append(post(local, f"/api/schedules/{task}/job/preview", bad).text)
+    replies.append(
+        post(
+            local, "/api/tasks", {"goal": "x", "run": ["x"], "env": [f"N={value}"], "tz": "UTC"}
+        ).text
+    )
+    assert "REPORT_TOKEN" in "".join(replies)
+    assert value not in "".join(replies)
+
+
+def test_HW02_a_hosted_server_changes_no_job(person: People) -> None:
+    ann = person("ann")
+    form = {"goal": "Look", "every": "day 9am", "tz": "UTC", "engine": "native"}
+    made = post(ann, "/api/tasks", form).json()["id"]
+    for path in ("job/preview", "job"):
+        body = {"run": ["x"]} | ({"seen": "x"} if path == "job" else {})
+        assert post(ann, f"/api/schedules/{made}/{path}", body).status_code == 403

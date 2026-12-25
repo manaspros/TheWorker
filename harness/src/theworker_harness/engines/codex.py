@@ -252,6 +252,7 @@ class _Translator(JsonTranslator):
                 arguments = item.get("arguments") or {}
             elif type_ == "tool_call":
                 name = str(item.get("tool"))
+                arguments = item.get("arguments") or item.get("input") or {}
             elif type_ == "command_execution":
                 arguments = {"command": item.get("command")}
             elif type_ == "file_change":

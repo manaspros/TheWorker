@@ -6,10 +6,12 @@ The rules live in core/schedules.py, which the tool `schedule` and the page use 
 from __future__ import annotations
 
 import argparse
+import sys
 from typing import TYPE_CHECKING, Any
 
 from .context import load_engines, open_home
 from .output import (
+    NEEDS_YOU,
     OK,
     USAGE,
     WILL_CONTINUE,
@@ -86,6 +88,7 @@ def register(commands: Commands) -> None:
         if name == "edit":
             one.add_argument("--every", metavar="WHEN")
             watch_options(one)
+            job_edit_options(one)
         if name in ("show", "history"):
             one.add_argument("--json", action="store_true")
         if name == "pause":
@@ -100,6 +103,19 @@ def register(commands: Commands) -> None:
         "preview",
     )
     preview_.add_argument("words")
+
+
+def job_edit_options(parser: argparse.ArgumentParser) -> None:
+    job = parser.add_argument_group("a job: you are shown what will run before it changes")
+    job.add_argument("--run", action="append", metavar="CMD", help="the commands, all of them")
+    env = job.add_mutually_exclusive_group()
+    env.add_argument("--env", action="append", metavar="NAME", help="all the variables it gets")
+    env.add_argument("--no-env", action="store_true", help="it gets no variable")
+    job.add_argument("--tell", choices=("always", "change", "failure"))
+    job.add_argument("--if-it-fails", choices=("tell", "agent"))
+    job.add_argument("--timeout", metavar="TIME", help="for each command, as 90s or 10m")
+    job.add_argument("--protect", action="append", default=[], metavar="GLOB")
+    job.add_argument("--yes", action="store_true", help="do not ask; it is as you want it")
 
 
 def watch_options(parser: argparse.ArgumentParser) -> None:
@@ -207,7 +223,8 @@ def _say_suggestion(found: Any) -> None:
 
 
 def say_times(times: list[datetime] | tuple[datetime, ...], tz: str, head: str = "Next") -> None:
-    from . import render, when
+    from ..core import when
+    from . import render
 
     for number, at in enumerate(times):
         label = f"{head}: " if number == 0 else " " * (len(head) + 2)
@@ -233,8 +250,7 @@ def say_state(home: Home, task: Task, count: int = 3) -> None:
     """Where a schedule stands: what runs it, and the next exact times."""
     from datetime import timedelta
 
-    from ..core import schedules
-    from . import when
+    from ..core import schedules, when
 
     found = schedules.get(home, task.owner, task.id)
     words = f"{when.describe_rule(found.rule)} ({found.tz})"
@@ -299,8 +315,7 @@ def _schedule(args: argparse.Namespace) -> tuple[Home, Schedule]:
 
 def list_(args: argparse.Namespace) -> int:
     def work() -> int:
-        from ..core import schedules
-        from . import when
+        from ..core import schedules, when
 
         home = open_home(args)
         found = schedules.list_(home, home.owner)
@@ -398,8 +413,8 @@ def show(args: argparse.Namespace) -> int:
     def work() -> int:
         from dataclasses import asdict
 
-        from ..core import schedules
-        from . import render, when
+        from ..core import schedules, when
+        from . import render
 
         home, s = _schedule(args)
         task = s.task
@@ -467,8 +482,7 @@ def _say_job(home: Home, task: Task) -> Any:
 
 
 def _say_entry(entry: Any, tz: str) -> None:
-    from ..core import schedules
-    from . import when
+    from ..core import schedules, when
 
     say(f"{when.describe(entry.at, tz)}")
     text = clean(entry.text)
@@ -502,31 +516,92 @@ def history(args: argparse.Namespace) -> int:
 
 def edit(args: argparse.Namespace) -> int:
     def work() -> int:
-        from ..core import schedules
-        from . import when
+        from ..core import jobs, schedules, when
 
         home, task = _find(args)
         rule = when.parse_every(args.every) if args.every else None
-        schedules.edit(
-            home,
-            home.owner,
-            task.id,
-            rule=rule,
-            look=look_from(args),
-            only_on_change=args.only_on_change,
-        )
+        look = look_from(args)
+        planned = _plan_job(args, home, task)
+        if planned:
+            _say_change(planned)
+            if not args.yes and not _agreed():
+                return NEEDS_YOU
+            jobs.change(home, home.owner, planned)
+        if rule or look or args.only_on_change or not planned:
+            schedules.edit(
+                home,
+                home.owner,
+                task.id,
+                rule=rule,
+                look=look,
+                only_on_change=args.only_on_change,
+            )
         say("Changed, from the next time on. The history stays.")
         _warn_first(home)
-        say_state(home, schedules.get(home, home.owner, task.id).task)
+        now = tasks_of(home, task.id)
+        if now.repeats:
+            say_state(home, now)
         return OK
 
     return _guarded(work)
 
 
+def tasks_of(home: Home, task_id: str) -> Task:
+    from ..core import tasks
+
+    return tasks.get(home, home.owner, task_id)
+
+
+def _plan_job(args: argparse.Namespace, home: Home, task: Task) -> Any:
+    """The job as these options would make it, or None if they are not about a job."""
+    given = (args.run, args.env, args.no_env, args.tell, args.if_it_fails, args.timeout)
+    if not any(given) and not args.protect:
+        return None
+    from ..core import jobs
+    from .tasks import _seconds, split_command
+
+    return jobs.plan(
+        home,
+        home.owner,
+        task.id,
+        commands=[split_command(c) for c in args.run] if args.run else None,
+        env=[] if args.no_env else args.env,
+        tell=args.tell,
+        on_fail=args.if_it_fails,
+        timeout_s=_seconds(args.timeout) if args.timeout else None,
+        protect=args.protect,
+    )
+
+
+def _say_change(planned: Any) -> None:
+    import shlex
+
+    job = planned.job
+    say("It would run, without a shell and with no model:")
+    for step in job.steps:
+        say(f"  {clean(shlex.join(step.argv))}  (at most {step.timeout_s:g} s)")
+    say(f"  gets: {', '.join(job.env) or 'no variable'}")
+    say(f"  tells you {job.tell}; if it fails: {job.on_fail}")
+    for script in planned.scripts:
+        note = " (changed since you last accepted it)" if script.changed else ""
+        say(f"{script.name}{note} says:")
+        for line in clean(script.text).splitlines():
+            say(f"  | {line}")
+
+
+def _agreed() -> bool:
+    if not sys.stdin.isatty():
+        say("Nothing was changed. Read the above, then run this in a terminal, or add --yes.")
+        return False
+    if input("Change it to this? [y/N] ").strip().lower() == "y":
+        return True
+    say("Nothing was changed.")
+    return False
+
+
 def pause(args: argparse.Namespace) -> int:
     def work() -> int:
-        from ..core import schedules
-        from . import when
+        from ..core import schedules, when
 
         home, s = _schedule(args)
         until = when.parse_at(args.until, s.tz) if args.until else None
@@ -582,9 +657,8 @@ def remove(args: argparse.Namespace) -> int:
 
 def preview(args: argparse.Namespace) -> int:
     def work() -> int:
-        from ..core import clock, schedules
+        from ..core import clock, schedules, when
         from ..core.schedule import anchored
-        from . import when
 
         tz = when.local_zone()
         now = clock.now()

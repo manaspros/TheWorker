@@ -49,7 +49,8 @@ about paperwork.
 - **R13 to R15 Connections**: the right account or none, tokens stay in the harness, one request is one
   call. See `docs/CONNECTIONS.md`.
 - **R16 and R17 Always on**: no engine without a reason, and an outage is a pause. See `docs/ALWAYS-ON.md`.
-- **R18 An agent proposes a schedule, a person starts it.** See `docs/SCHEDULER.md`.
+- **R18 An agent proposes a schedule, a person starts it,** and only a person changes what a job runs.
+  See `docs/SCHEDULER.md`.
 - **R19 No model without a need.** A job runs a command at its times and never calls a model. See `docs/SCHEDULER.md`.
 
 ## 3. Life of a task

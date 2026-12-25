@@ -103,10 +103,13 @@ def _look(conn: sqlite3.Connection, schedule: schedules.Schedule) -> Suggestion 
 
 def _steps(conn: sqlite3.Connection, run_id: str, folder: str) -> list[list[str]] | str:
     """The commands of a run in their order, or why they cannot stand for it."""
-    rows = conn.execute(
-        "SELECT data FROM events WHERE task_id = ? AND type = 'tool_started' ORDER BY seq",
-        (run_id,),
-    ).fetchall()
+    rows = _without_wrappers(
+        conn.execute(
+            "SELECT type, data FROM events WHERE task_id = ? AND type IN"
+            " ('tool_started', 'tool_finished') ORDER BY seq",
+            (run_id,),
+        ).fetchall()
+    )
     if not rows:
         return "cannot tell: the engine recorded no tool steps"
     commands = []
@@ -123,6 +126,27 @@ def _steps(conn: sqlite3.Connection, run_id: str, folder: str) -> list[list[str]
         elif name not in _READS:
             return f"cannot tell what the step `{name}` did"
     return commands
+
+
+def _without_wrappers(rows: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """The started steps. Codex has an `exec` step around the commands and tools that it runs, each
+    of which it reports too. One with nothing inside stays: what it did is not known."""
+    events = [(row, json.loads(row["data"])) for row in rows]
+    started = []
+    for index, (row, data) in enumerate(events):
+        if row["type"] != "tool_started":
+            continue
+        if data["name"] == "exec":
+            inside = []
+            for later, other in events[index + 1 :]:
+                if later["type"] == "tool_finished" and other["id"] == data["id"]:
+                    break
+                if later["type"] == "tool_started":
+                    inside.append(other)
+            if inside:
+                continue
+        started.append(row)
+    return started
 
 
 def _argv(given: Any, folder: str) -> list[str] | None:
@@ -174,7 +198,7 @@ def _one_part(runs: list[list[list[str]]]) -> str:
 
 def command_line(found: Suggestion) -> str:
     """The `worker schedule add` that would do the same."""
-    from ..cli.when import describe_rule
+    from .when import describe_rule
 
     def quoted(text: str) -> str:
         return '"' + text.replace('"', '\\"') + '"'

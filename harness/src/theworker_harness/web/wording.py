@@ -44,6 +44,7 @@ _REWRITES = [
             "Look at what changed, then accept it, or put the file back and press Run now.",
         ),
         # The person at this computer is called "You".
+        (r' `worker schedule add "goal" --run CMD` makes a job\.', ""),
         (r"\bYou has to sign in", "You have to sign in"),
         (
             rf"Run `worker limits {_ID} --max-tokens none` to remove the limit and go on\.",

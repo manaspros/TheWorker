@@ -7,6 +7,8 @@ Access is enforced by Claude Code's permission rules, not by a sandbox:
 
 - read_only: the Read, Grep and Glob tools, plus the harness tools. `--restricted` keeps the
   file tools inside the workspace.
+- A run with many connection tools also gets `ToolSearch`, so that their definitions are loaded
+  when needed. The harness's own tools are always loaded.
 - workspace_write: also Edit and Write inside the workspace, and the exact shell commands the
   done contract runs (`allow_commands` on the request). On Windows Claude Code has no Bash
   sandbox. An allowed command can run code from files the engine just edited, with the person's
@@ -26,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ..connect.tools import for_run
 from ..home import Home
 from ..types import (
     Capabilities,
@@ -54,6 +57,11 @@ from .stream import (
 
 _READ_TOOLS = ("Read", "Grep", "Glob")
 _EDIT_TOOLS = ("Edit", "Write")
+# Claude Code sends every MCP tool definition with each request unless `ToolSearch` is in `--tools`.
+# With it, they are found when needed, which costs one more step for each search. Its documentation
+# says that below about 10 tools, loading all of them is the faster way
+# (https://code.claude.com/docs/en/agent-sdk/tool-search).
+_MANY_TOOLS = 10
 _ENV = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH")
 _SETTINGS_ENV = {
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
@@ -91,6 +99,7 @@ class ClaudeEngine:
         self._effort = effort
         self._pass_env = tuple(pass_env)
         self._mcp_command = tuple(mcp_command)
+        self._home = home
         self._totals = Totals(self.name, home)
 
     def probe(self) -> Capabilities:
@@ -201,8 +210,19 @@ class ClaudeEngine:
             if rules:
                 tools.append("Bash")
                 allowed += rules
+        if request.tool_env and self._connection_tools(request.run_id) >= _MANY_TOOLS:
+            # It only reads definitions. A call of a tool found this way is checked like any other.
+            tools.append("ToolSearch")
+            allowed.append("ToolSearch")
         args = ["--restricted", "--permission-mode", "dontAsk", "--tools", ",".join(tools)]
         return [*args, "--allowedTools", *allowed] if allowed else args
+
+    def _connection_tools(self, run_id: str) -> int:
+        """How many tools of the bot's connections this run is given. The ones that are off are not
+        among them."""
+        if self._home is None:
+            return 0
+        return len(for_run(self._home, run_id))
 
 
 def _command_rules(commands: Sequence[Sequence[str]]) -> list[str]:

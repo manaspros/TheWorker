@@ -11,8 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from theworker_harness.cli import when
-from theworker_harness.core import clock, pauses, schedules, tasks, watches
+from theworker_harness.core import clock, pauses, schedules, tasks, watches, when
 from theworker_harness.home import Home
 from theworker_harness.types import Finished, ToolContext
 
@@ -371,3 +370,35 @@ def test_HP03_tokens_that_were_not_reported_are_not_shown_as_none(cli: Run, home
     assert "1,200 tokens, and 3 runs that did not report theirs" in listed, listed
     (found,) = json.loads(cli("schedule", "list", "--json")[1])
     assert (found["tokens_7d"], found["unreported_7d"]) == (1200, 3)
+
+
+def test_HP02_a_job_edit_shows_what_will_run_and_needs_a_yes(
+    cli: Run, home: Home, workspace: Path
+) -> None:
+    (workspace / "one.py").write_text("print('one')\n", encoding="utf-8")
+    (workspace / "two.py").write_text("print('two, as shown')\n", encoding="utf-8")
+    python = f'"{sys.executable}"'
+    code, out = cli("schedule", "add", "Numbers", "--every", "day 9am", "--run", f"{python} one.py")
+    assert code == 0, out
+    (found,) = schedules.list_(home, home.owner)
+    name, before = schedules.short(found.task.id), found.task.contract
+
+    new = ("--run", f"{python} two.py", "--env", "REPORT_TOKEN", "--tell", "always")
+    code, out = cli("schedule", "edit", name, *new)
+    assert code == 3, out  # no terminal to say yes in
+    for said in ("two.py", "print('two, as shown')", "REPORT_TOKEN", "add --yes"):
+        assert said in out, said
+    assert tasks.get(home, home.owner, found.task.id).contract == before
+
+    code, out = cli("schedule", "edit", name, *new, "--every", "day 10am", "--yes")
+    assert code == 0, out
+    changed = schedules.get(home, home.owner, found.task.id)
+    assert changed.task.contract != before
+    assert changed.rule != found.rule
+    code, out = cli("schedule", "show", name)
+    assert "two.py" in out
+    assert "REPORT_TOKEN" in out
+
+    code, out = cli("schedule", "edit", name, "--env", "A=the-value-9141", "--yes")
+    assert code != 0
+    assert "the-value" not in out

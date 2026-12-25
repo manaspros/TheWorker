@@ -14,10 +14,11 @@ from core_support import Clock, Fake, check_rules, make, writes
 from theworker_harness import ics
 from theworker_harness.core import approvals, jobs, notices, schedules, suggest, tasks, tick
 from theworker_harness.core.controls import EngineControls
+from theworker_harness.core.errors import Refused
 from theworker_harness.home import Home
 from theworker_harness.store.events import emit
 from theworker_harness.toolbox import control_tools
-from theworker_harness.types import CommandCheck, Limits, PersonCheck, ToolContext
+from theworker_harness.types import CommandCheck, Limits, PersonCheck, ToolContext, ToolError
 
 pytest_plugins = ("core_fixtures",)
 
@@ -363,3 +364,140 @@ async def test_HP13_every_kind_of_schedule_is_in_the_feed_with_its_last_result(
     assert "In 7 days: no tokens" in feed
     assert "Last: " in feed
     assert "numbers are in" not in feed  # the calendar may be kept on another server
+
+
+NEW = "open('runs.txt', 'a').write('n')\nprint('new numbers')\n"
+
+
+def commands_of(one: tasks.Task) -> list[list[str]]:
+    return [c.argv for c in one.contract.checks if isinstance(c, CommandCheck)]
+
+
+async def test_HP02_a_changed_command_is_shown_then_runs_and_the_history_stays(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    task_id = job(home, workspace)
+    await hours(home, clock, 1)
+    (workspace / "new.py").write_text(NEW, "utf-8")
+    before = tasks.get(home, "local", task_id).contract
+
+    planned = jobs.plan(home, "local", task_id, commands=[[sys.executable, "new.py"]])
+    assert [(s.name, s.changed) for s in planned.scripts] == [("new.py", True)]
+    assert "new numbers" in planned.scripts[0].text
+    assert tasks.get(home, "local", task_id).contract == before  # planning stores nothing
+    jobs.change(home, "local", planned)
+
+    await hours(home, clock, 1)
+    old, new = occurrences(home, task_id)
+    assert (workspace / "runs.txt").read_text("utf-8") == "xn"
+    assert commands_of(old) == [[sys.executable, "job.py"]]
+    assert commands_of(new) == [[sys.executable, "new.py"]]
+    assert [s.argv for s in jobs.of(home.db.read(), old).steps] == commands_of(old)  # type: ignore[union-attr]
+    assert list(new.contract.protected) == ["new.py"]  # job.py is not watched any more
+    text = "\n".join(e.text for e in schedules.history(home, "local", task_id))
+    assert "You changed the job" in text
+    assert len([e for e in schedules.history(home, "local", task_id) if e.kind == "run"]) == 2
+    check_rules(home)
+
+
+async def test_HP10_a_change_takes_the_script_hashes_again_and_frees_a_held_run(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    task_id = job(home, workspace)
+    (workspace / "job.py").write_text(NEW, "utf-8")
+    await hours(home, clock, 1)
+    assert [t.status for t in occurrences(home, task_id)] == ["waiting_on"]
+
+    planned = jobs.plan(home, "local", task_id)  # the same command, the file as it is now
+    assert [s.changed for s in planned.scripts] == [True]
+    jobs.change(home, "local", planned)
+    await hours(home, clock, 1)
+    assert [t.status for t in occurrences(home, task_id)] == ["cancelled", "done"]
+    assert ran(workspace) == 1
+
+
+async def test_HP10_a_script_that_changes_after_it_was_shown_is_not_accepted(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    task_id = job(home, workspace)
+    planned = jobs.plan(home, "local", task_id, tell="always")
+    (workspace / "job.py").write_text(NEW, "utf-8")
+    with pytest.raises(Refused, match="changed since you looked"):
+        jobs.change(home, "local", planned)
+    assert jobs.of(home.db.read(), tasks.get(home, "local", task_id)).tell == "failure"  # type: ignore[union-attr]
+
+
+async def test_HP09_other_settings_change_alone_and_a_value_is_refused(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    task_id = job(home, workspace, env=["OLD_NAME"])
+    jobs.change(home, "local", jobs.plan(home, "local", task_id, env=["NEW_NAME"], on_fail="agent"))
+    found = jobs.of(home.db.read(), tasks.get(home, "local", task_id))
+    assert found is not None
+    assert (found.env, found.on_fail, found.tell) == (("NEW_NAME",), "agent", "failure")
+    assert [s.argv for s in found.steps] == [[sys.executable, "job.py"]]
+    with pytest.raises(Refused) as refused:
+        jobs.plan(home, "local", task_id, env=["NAME=the-value-9140"])
+    assert "the-value" not in str(refused.value)
+
+
+async def test_HP04_only_the_person_changes_a_job(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    task_id = job(home, workspace)
+    await hours(home, clock, 1)
+    (done,) = occurrences(home, task_id)
+    context = ToolContext("run_x", "local", workspace, "workspace_write", task_id=done.id)
+    (tool,) = [t for t in control_tools(EngineControls(home)) if t.name == "schedule"]
+    before = tasks.get(home, "local", task_id).contract
+    with pytest.raises(ToolError, match="`change` takes"):
+        tool.handler(context, {"action": "change", "run": "python other.py"})
+    assert tasks.get(home, "local", task_id).contract == before
+
+    with pytest.raises(Refused, match="not a job that will run again"):
+        jobs.plan(home, "local", done.id)
+    agent = make(home, workspace, rule="FREQ=DAILY;BYHOUR=9")
+    with pytest.raises(Refused, match="no command to change"):
+        jobs.plan(home, "local", agent)
+
+
+async def test_HP02_a_job_that_is_running_is_not_changed_under_it(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    task_id = job(home, workspace)
+    planned = jobs.plan(home, "local", task_id, tell="always")
+    with home.db.tx() as tx:
+        child = schedules.start_one(tx, tasks.get(home, "local", task_id))
+        tx.execute(
+            "UPDATE tasks SET status = 'running', next_wake_id = NULL, lease_owner = 'w',"
+            " lease_until = '9999' WHERE id = ?",
+            (child,),
+        )
+    with pytest.raises(Refused, match="running now"):
+        jobs.change(home, "local", planned)
+
+
+async def test_HP12_codexs_exec_step_is_read_through_to_the_commands_inside(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    """The order of `tests/engines/fixtures/codex_resume.jsonl`: `exec` starts, the command starts
+    and ends inside it, `exec` ends."""
+    _, *runs = await agent_schedule(home, workspace, clock)
+    for run_id in runs:
+        with home.db.tx() as tx:
+            for type_, data in (
+                ("tool_started", {"id": "item_1", "name": "exec", "input": {}}),
+                (
+                    "tool_started",
+                    {
+                        "id": "item_2",
+                        "name": "command_execution",
+                        "input": {"command": 'powershell.exe -Command "python report.py"'},
+                    },
+                ),
+                ("tool_finished", {"id": "item_2", "ok": True, "output": ""}),
+                ("tool_finished", {"id": "item_1", "ok": True, "output": ""}),
+            ):
+                emit(tx, "local", type_, data, task_id=run_id)
+    (found,) = suggest.find(home, "local")
+    assert (found.commands, found.why_not) == (("python report.py",), "")

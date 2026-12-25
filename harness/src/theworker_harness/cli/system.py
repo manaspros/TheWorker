@@ -350,7 +350,7 @@ def _folder(home: Home) -> Finding:
 
 
 def _time_zone() -> Finding:
-    from . import when
+    from ..core import when
 
     try:
         return Finding("time zone", "ok", when.local_zone())

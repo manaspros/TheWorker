@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from pydantic import Field
@@ -30,6 +30,20 @@ class Edit(Body):
     watch: Look | None = None
     only_on_change: bool = False
     every_time: bool = False  # watch nothing from now on
+
+
+class JobEdit(Body):
+    """What is not given stays."""
+
+    run: Annotated[list[Annotated[str, Field(max_length=2000)]], Field(max_length=10)] | None = None
+    env: Annotated[list[Short], Field(max_length=20)] | None = None
+    tell: Literal["always", "change", "failure"] | None = None
+    if_it_fails: Literal["tell", "agent"] | None = None
+    timeout_s: Annotated[float, Field(ge=1, le=3600)] | None = None
+
+
+class JobChange(JobEdit):
+    seen: Short  # from the preview: the yes covers exactly what was shown
 
 
 class Pause(Body):
@@ -67,6 +81,7 @@ def _row(state: State, found: Any) -> dict[str, Any]:
         "not_judged": found.not_judged,
         "awaiting": found.awaiting,
         "folder": None if state.hosted else str(task.workspace),
+        "job": backend.job_view(state.home, task),
     }
 
 
@@ -128,6 +143,30 @@ def add_routes(app: FastAPI) -> None:
     def remove(task_id: str, owner: Owner, state: Ctx) -> dict[str, bool]:
         need(state, "tasks", owner, task_id)
         backend.remove_schedule(state.home, owner, task_id)
+        return {"ok": True}
+
+    def planned(state: State, owner: str, task_id: str, body: JobEdit) -> Any:
+        need(state, "tasks", owner, task_id)
+        if state.hosted:
+            raise HTTPException(403, "Hosted mode cannot run commands on the server.")
+        return backend.plan_job(
+            state.home,
+            owner,
+            task_id,
+            run=body.run,
+            env=body.env,
+            tell=body.tell,
+            on_fail=body.if_it_fails,
+            timeout_s=body.timeout_s,
+        )
+
+    @app.post("/api/schedules/{task_id}/job/preview")
+    def job_preview(task_id: str, body: JobEdit, owner: Owner, state: Ctx) -> dict[str, Any]:
+        return backend.change_shown(planned(state, owner, task_id, body))
+
+    @app.post("/api/schedules/{task_id}/job")
+    def job_change(task_id: str, body: JobChange, owner: Owner, state: Ctx) -> dict[str, bool]:
+        backend.change_job(state.home, owner, planned(state, owner, task_id, body), body.seen)
         return {"ok": True}
 
     @app.post("/api/schedules/{task_id}/edit")

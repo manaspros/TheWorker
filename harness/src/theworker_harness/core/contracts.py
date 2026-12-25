@@ -114,6 +114,14 @@ def record(
     return Contract(checks=list(checks) or [PersonCheck()], protected=protected)
 
 
+def matches(workspace: Path, pattern: str) -> bool:
+    """Whether a protected pattern still names a file."""
+    try:
+        return bool(_matching(workspace, pattern))
+    except (ValueError, OSError, NotImplementedError):
+        return False
+
+
 def make(
     task: Task, run_id: str | None, results: Sequence[CheckResult], contract: Contract | None = None
 ) -> Proof:

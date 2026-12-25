@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:
         if os.environ.get("WORKER_DEBUG"):
             raise
-        from .when import WhenError
+        from ..core.when import WhenError
 
         if isinstance(error, WhenError):
             complain(str(error))

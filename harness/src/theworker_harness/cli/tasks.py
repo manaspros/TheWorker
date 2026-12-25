@@ -229,34 +229,12 @@ def _json_ready(value: Any) -> Any:
 
 
 def split_command(text: str) -> list[str]:
-    """Split a --check the way this system does, without a shell."""
-    if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
+    from ..core import commands
 
-        split = ctypes.windll.shell32.CommandLineToArgvW
-        split.restype = ctypes.POINTER(wintypes.LPWSTR)
-        count = ctypes.c_int()
-        found = split(text, ctypes.byref(count)) if text.strip() else None
-        argv = [found[i] for i in range(count.value)] if found else []
-        if found:
-            ctypes.windll.kernel32.LocalFree(found)
-    else:
-        import shlex
-
-        try:
-            argv = shlex.split(text)
-        except ValueError as error:
-            raise CliError(f"--check {text!r}: {error}", USAGE) from error
-    if not argv:
-        raise CliError("--check needs a command.", USAGE)
-    if any(a in ("&&", "||", "|", ";", ">", ">>", "<") for a in argv):
-        raise CliError(
-            "--check runs one command without a shell. Use --check once per command, "
-            "or put the steps in a script.",
-            USAGE,
-        )
-    return argv
+    try:
+        return commands.split_command(text)
+    except ValueError as error:
+        raise CliError(str(error), USAGE) from error
 
 
 def _http_check(text: str) -> Any:
@@ -344,7 +322,7 @@ def _schedule(args: argparse.Namespace) -> tuple[datetime | None, str | None, st
 
     if not args.at and not args.every:
         return None, None, "UTC"
-    from . import when
+    from ..core import when
 
     tz = when.local_zone()
     now = datetime.now(UTC)

@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import glob
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -22,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from ..context import clean
 from ..home import Home
 from ..store.db import canonical, stamp
 from ..store.events import emit
@@ -42,6 +44,7 @@ _SCRIPTS |= {".rb", ".pl", ".php", ".r", ".jl"}
 _MANIFESTS = {"npm": ["package.json"], "pnpm": ["package.json"], "yarn": ["package.json"]}
 _MANIFESTS["make"] = ["Makefile", "makefile", "GNUmakefile"]
 _TRIES = 2  # the run, and one more if it was cut off
+_SHOWN = 4_000  # characters of a script that the person is shown
 _NOISE = re.compile(r"\d{4}-\d\d-\d\d|\d{1,2}:\d\d(:\d\d)?|\d+(\.\d+)?\s*(ms|s)\b|0x[0-9a-f]+")
 
 
@@ -79,15 +82,15 @@ def of(conn: sqlite3.Connection, task: Task) -> Job | None:
     """The job that this schedule, run or task is."""
     if task.engine != JOB:
         return None
+    # An occurrence keeps the settings it was made with, so a later change does not reach it.
     row = conn.execute(
-        "SELECT json_extract(data, '$.steps') AS steps, data FROM events"
-        " WHERE type = ? AND task_id IN (?, ?) ORDER BY seq DESC LIMIT 1",
-        (SET, task.id, task.parent_id or task.id),
+        "SELECT data FROM events WHERE type = ? AND (task_id = ? OR (task_id = ? AND seq <"
+        " coalesce((SELECT min(seq) FROM events WHERE task_id = ?), seq + 1)))"
+        " ORDER BY seq DESC LIMIT 1",
+        (SET, task.id, task.parent_id or task.id, task.id),
     ).fetchone()
     if row is None:
         return None
-    import json
-
     data = json.loads(row["data"])
     steps = tuple(c for c in task.contract.checks[: data["steps"]] if isinstance(c, CommandCheck))
     return Job(
@@ -132,6 +135,150 @@ def contract(
 ) -> Contract:
     steps = [CommandCheck(argv=list(argv), timeout_s=timeout_s) for argv in commands]
     return contracts.record(workspace, [*steps, *extra], [*scripts(workspace, commands), *protect])
+
+
+@dataclass(frozen=True)
+class Script:
+    name: str
+    text: str
+    changed: bool  # since the person last accepted it, or new to the job
+
+
+def script_texts(workspace: Path, commands: Sequence[Sequence[str]]) -> dict[str, str]:
+    """The text of the script files that the commands name, for the person to read."""
+    texts = {}
+    for pattern in scripts(workspace, commands):
+        name = pattern.replace("[[]", "[")
+        text = clean.text((workspace / name).read_text("utf-8", "replace"))
+        if len(text) > _SHOWN:
+            text = f"{text[:_SHOWN]}\n... ({len(text) - _SHOWN} characters more: read the file)"
+        texts[name] = text
+    return texts
+
+
+@dataclass(frozen=True)
+class Change:
+    """A job as it would be after a change: exactly what the person says yes to."""
+
+    task_id: str
+    job: Job
+    contract: Contract
+    scripts: tuple[Script, ...]
+    seen: str  # changes when any of it does
+
+
+def plan(
+    home: Home,
+    owner: str,
+    task_id: str,
+    *,
+    commands: Sequence[Sequence[str]] | None = None,
+    env: Sequence[str] | None = None,
+    tell: Tell | None = None,
+    on_fail: OnFail | None = None,
+    write: bool | None = None,
+    timeout_s: float | None = None,
+    protect: Sequence[str] = (),
+) -> Change:
+    """Nothing is stored. What is not given stays. The script files are read again."""
+    conn = home.db.read()
+    task = life.load(conn, task_id, owner)
+    old = _changeable(home, conn, task)
+    folder = task.workspace.resolve()
+    argvs = [list(a) for a in commands] if commands is not None else [s.argv for s in old.steps]
+    if not argvs or not all(argvs):
+        raise Refused("A job needs a command.")
+    names = list(dict.fromkeys(env)) if env is not None else list(old.env)
+    check_names(names)
+    seconds = timeout_s or old.steps[0].timeout_s
+    # A file that only the old command named is no longer watched.
+    dropped = set(scripts(folder, [s.argv for s in old.steps]))
+    kept = [p for p in task.contract.protected if p not in dropped and contracts.matches(folder, p)]
+    extra = task.contract.checks[len(old.steps) :]
+    done = contract(folder, argvs, timeout_s=seconds, extra=extra, protect=[*kept, *protect])
+    stored = settings(
+        len(argvs),
+        env=names,
+        tell=tell or old.tell,
+        on_fail=on_fail or old.on_fail,
+        write=old.write if write is None else write,
+        engine=old.engine,
+    )
+    recorded = {n: h for files in task.contract.protected.values() for n, h in files.items()}
+    now = {n: h for files in done.protected.values() for n, h in files.items()}
+    shown = tuple(
+        Script(name, text, recorded.get(name) != now.get(name))
+        for name, text in script_texts(folder, argvs).items()
+    )
+    job = Job(
+        tuple(c for c in done.checks[: len(argvs)] if isinstance(c, CommandCheck)),
+        tuple(names),
+        stored["tell"],
+        stored["on_fail"],
+        stored["write"],
+        stored["engine"],
+    )
+    seen = hashlib.sha256(canonical([life.contract_hash(done), stored]).encode())
+    return Change(task.id, job, done, shown, seen.hexdigest()[:32])
+
+
+def change(home: Home, owner: str, planned: Change) -> None:
+    """The person says yes to `planned`. The history stays. It holds from the next run on."""
+    from . import schedules, tasks
+
+    with home.db.tx() as tx:
+        task = life.load(tx, planned.task_id, owner)
+        _changeable(home, tx, task)
+        if contracts._changed(task.workspace.resolve(strict=True), planned.contract):
+            raise Refused("A script file changed since you looked. Look again.")
+        waiting = [task] if not task.repeats else []
+        waiting += life.select(tx, f"t.parent_id = ? AND t.status IN {life.OPEN}", (task.id,))
+        if any(t.status == "running" for t in waiting):
+            raise Refused("It is running now. Change it when that run has ended.")
+        for run_ in waiting if task.repeats else []:
+            life.close(tx, run_, "cancelled", "The job was changed before this ran.")
+        tasks.put_contract(tx, owner, task.id, planned.contract)
+        job = planned.job
+        stored = settings(
+            len(job.steps),
+            env=job.env,
+            tell=job.tell,
+            on_fail=job.on_fail,
+            write=job.write,
+            engine=job.engine,
+        )
+        emit(tx, owner, SET, stored, task_id=task.id)
+        said = "; ".join(shlex.join(s.argv) for s in job.steps)
+        schedules.note_change(tx, task, f"You changed the job: it runs {said}.")
+        if not task.repeats and task.waiting_kind == "person":
+            life.wake(tx, task, "You changed the job.")
+
+
+def check_names(names: Sequence[str]) -> None:
+    """Variables are passed by name, so that no value is stored or shown."""
+    for name in names:
+        if not name or "=" in name:
+            said = name.partition("=")[0]
+            raise Refused(f"Give the name of a variable only, not {said!r}=value.")
+
+
+def _changeable(home: Home, conn: sqlite3.Connection, task: Task) -> Job:
+    if task.owner != home.owner:
+        raise Refused("Jobs run commands, so they work only on your own computer.")
+    job = of(conn, task)
+    if job is None:
+        raise Refused(
+            "That starts an engine, so it has no command to change. `worker schedule add"
+            ' "goal" --run CMD` makes a job.'
+        )
+    if not task.open or task.parent_id:
+        raise Refused("That is not a job that will run again. Change the schedule, or add one.")
+    if task.waiting_kind == "approval":
+        name = task.id[:12]
+        raise Refused(
+            f"This is a proposal. `worker approve {name}` or `worker deny {name}` it first."
+        )
+    return job
 
 
 def create(

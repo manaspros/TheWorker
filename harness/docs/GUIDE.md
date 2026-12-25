@@ -185,6 +185,18 @@ $ worker schedule add "Backup check" --every "day 23:00" --run "python verify.py
 - A job that is cut off (the computer stops, say) runs once more, so write it to bear that.
 - Jobs work only on your own computer.
 
+To change a job, give `edit` what should be different. What is not given stays.
+
+```
+$ worker schedule edit 3f9a --run "python report.py --weekly" --env REPORT_TOKEN --tell always
+```
+
+It first shows what would run: the commands, the variable names, and the text of the script files, marking the
+ones that changed since you last accepted them. It changes only after you say yes (`--yes` where there is no
+terminal). The history stays. `--run` and `--env` replace the whole list; `--no-env` takes all variables away.
+A run that waits because a script changed is dropped, and a job that is running now cannot be changed. An
+agent cannot change the command of a job; it can propose a new job, which waits for your yes.
+
 `worker schedule suggest` looks at agent schedules whose last five proven runs ran the same commands and
 wrote no file themselves, and prints the `schedule add` line that does the same without a model. It calls no
 model. Where an engine does not record what it ran, it says that it cannot tell. The line appears once under
@@ -459,6 +471,10 @@ and prints the command to run: `worker signin ID`, or `worker calls approve ID`.
 support the harness's tools; a command engine cannot use connections. `do --bot` and `chat --bot`
 were tested with a stand-in engine, not with Claude Code, Codex or a model.
 
+With 10 or more connection tools that are on, Claude Code gets its `ToolSearch` tool, so that it reads a
+tool's definition when it needs it and not at every request. The harness's own tools are always loaded. A
+tool that is off is not listed at all, and "ask first" asks as before. Not tried with a real Claude Code run.
+
 ## Limits and budgets
 
 A task stops and asks you when it reaches a limit: 12 attempts, or 3 runs in a row with no progress.
@@ -481,6 +497,10 @@ worker retry claude                            # try a paused engine now
 
 `worker doctor` and `worker autostart on` show the same seven days, the cap and any paused engine, with what
 the provider said and when it is tried again.
+
+The page does not show a provider's or a program's own words about a failure, because they can hold
+addresses and keys. It says what kind of refusal it was and what happens next. The words are in the event
+log on the computer that ran the work (`worker log ID`), and `worker doctor` shows them for a paused engine.
 
 A money limit works only when the engine reports cost. Codex and command engines do not, so
 `worker do --max-usd` refuses them. A command engine reports no tokens either, so a token limit

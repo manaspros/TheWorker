@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from . import when
+from ..core import when
 from .output import (
     ERROR,
     NEEDS_YOU,

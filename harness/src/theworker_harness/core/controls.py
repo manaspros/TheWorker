@@ -6,7 +6,7 @@ a limit or an access level (R3).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
@@ -81,7 +81,7 @@ class EngineControls:
             return self._ask(context, action, asked)
 
     def _mine(self, context: ToolContext) -> str:
-        from ..cli.when import describe, describe_rule
+        from .when import describe, describe_rule
 
         lines = []
         for s in schedules.mine(self._home, context):
@@ -94,13 +94,13 @@ class EngineControls:
         return "\n".join(lines) or "There is no schedule of yours."
 
     def _ask(self, context: ToolContext, action: str, asked: Mapping[str, Any]) -> str:
-        from ..cli import when as words
-        from ..cli.tasks import split_command
+        from . import when as words
+        from .commands import split_command
 
         tz = words.local_zone()
         try:
             rule = words.parse_every(asked["when"]) if "when" in asked else None
-            checks = [_check(c, split_command) for c in asked.get("checks", [])]
+            checks = [_check(c) for c in asked.get("checks", [])]
         except (words.WhenError, ValueError) as error:
             raise ToolError(str(error)) from error
         look = _look(asked.get("if_changed", []))
@@ -140,10 +140,12 @@ class EngineControls:
         skills.record_use(self._home, context, digest)
 
 
-def _check(given: str, split: Callable[[str], list[str]]) -> Any:
+def _check(given: str) -> Any:
     """A command that must exit 0, or `file:PATH[:TEXT]`."""
+    from .commands import split_command
+
     if not given.startswith("file:"):
-        return CommandCheck(argv=split(given))
+        return CommandCheck(argv=split_command(given))
     path, _, contains = given.removeprefix("file:").partition(":")
     return FileCheck(path=path, contains=contains or None)
 

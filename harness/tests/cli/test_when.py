@@ -4,8 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from theworker_harness.cli import when
-from theworker_harness.core import schedule
+from theworker_harness.core import schedule, when
 
 # Friday 25 December 2026, 09:00 in Kolkata.
 NOW = datetime(2026, 12, 25, 3, 30, tzinfo=UTC)

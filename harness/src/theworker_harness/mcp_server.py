@@ -32,6 +32,7 @@ from .types import Access, ToolContext, ToolError, ToolSpec
 
 TOKEN_VAR = "WORKER_RUN_TOKEN"  # noqa: S105 - a variable name
 _PREFIX = "mcp.token."
+_ALWAYS_LOAD = "anthropic/alwaysLoad"  # https://code.claude.com/docs/en/mcp#per-tool-alwaysload
 _INSTRUCTIONS = (
     "Tools of the harness that runs you. To look for anything in the workspace, call `find`"
     " before using your own search tools. To continue later, call `propose_next`; to ask the"
@@ -100,13 +101,22 @@ def _key(token: str) -> str:
     return _PREFIX + hashlib.sha256(token.encode()).hexdigest()
 
 
-def build_server(home: Home, token: str, specs: list[ToolSpec]) -> Server[Any]:
+def build_server(
+    home: Home, token: str, specs: list[ToolSpec], *, on_demand: frozenset[str] = frozenset()
+) -> Server[Any]:
+    """Claude Code may load the definitions named in `on_demand` when it needs them, and is asked
+    to load all others at the start."""
     by_name = {spec.name: spec for spec in specs}
 
     async def list_tools(_context: Any, _params: Any) -> types.ListToolsResult:
         return types.ListToolsResult(
             tools=[
-                types.Tool(name=s.name, description=s.description, input_schema=dict(s.schema))
+                types.Tool(
+                    name=s.name,
+                    description=s.description,
+                    input_schema=dict(s.schema),
+                    _meta=None if s.name in on_demand else {_ALWAYS_LOAD: True},
+                )
                 for s in specs
             ]
         )
@@ -154,8 +164,9 @@ def serve(
         tools = [tool for tool in tools if tool.name not in hidden]
     elif not in_schedule(home, context):
         tools = without_change(tools)
-    tools += for_run(home, context.run_id)
-    server = build_server(home, token, tools)
+    connected = for_run(home, context.run_id)
+    on_demand = frozenset(spec.name for spec in connected)
+    server = build_server(home, token, tools + connected, on_demand=on_demand)
 
     async def run() -> None:
         async with stdio_server() as (read, write):
