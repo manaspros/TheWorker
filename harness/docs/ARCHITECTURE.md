@@ -1,0 +1,74 @@
+# How the harness is put together
+
+Python 3.12, one SQLite file, no server needed. `types.py` and `store/schema.sql` are the shared
+contract; change them only through the coordinator.
+
+```
+worker CLI ─┐                       ┌─ native loop ── models (OpenAI-compatible, Anthropic, scripted)
+web page ───┼─ core (tasks, wakes, ─┼─ claude CLI ─┐
+OS timer ───┘  proofs, approvals)   ├─ codex CLI ──┼─ worker mcp ── toolbox (find, recall, propose_next…)
+                    │               └─ any command ┘
+                 SQLite
+```
+
+## Modules and their public functions
+
+Synchronous unless marked. `Db` comes from `store/db.py`.
+
+| Module | Owner | Public surface |
+|---|---|---|
+| `store/db.py` | core | `Db(path)`; `db.tx()` context manager (`BEGIN IMMEDIATE`, returns a connection with dict-like rows); `db.read()`; `now()`; `new_id(prefix)`; `canonical(obj)`. WAL only on SQLite versions without the known WAL bug, else rollback journal; `foreign_keys=ON`, `synchronous=FULL` |
+| `store/events.py` | core | `emit(conn, owner, type, data, task_id=, chat_id=, run_id=)`, `after(db, owner, seq, task_id=, chat_id=, limit=)` |
+| `home.py` | core | `Home.open(path=None)`: `WORKER_HOME` or the platform's data folder; `.db`, `.config`, `.owner` (the local person) |
+| `core/tasks.py` | core | `create(home, owner, goal, workspace, *, title, engine, model, access, contract, limits, task_class, start_at, rule, tz, parent_id, needs) -> id`, `get`, `list_`, `cancel`, `wake_now`, `answer(home, owner, task_id, text)`, `confirm_done(home, owner, task_id, yes, note)`, `set_contract`, `raise_limits` |
+| `core/tick.py` | core | `async tick(home, engines, max_parallel) -> list[task_id]`: claim due wakes, run, prove, store the next state; sweeper. `async serve(home, engines, stop)` repeats it |
+| `core/contracts.py` | core | `record(workspace, checks, protected_globs) -> Contract`, `async prove(home, task, run_id) -> Proof` |
+| `core/schedule.py` | core | `next_time(...)`, `clamp(...)`, `next_occurrence(rule, tz, after)`, `propose(home, task_id, at, reason)` |
+| `core/approvals.py` | core | `ask`, `decide` (person only), `consume(conn, task_id, action, payload)` |
+| `core/reward.py` | core | `record(conn, proof, ...)`, `counts(db, task_class, arm_kind)`, `choose(home, task_class, candidates) -> Choice` |
+| `core/orchestrate.py` | core | subtasks, git worktrees, merge after proof |
+| `core/chat.py` | core | `create_chat`, `async send(home, engines, owner, chat_id, text)` yields `EngineEvent`, stores messages and events; `to_task(...)` |
+| `context/` | context | `ledger.py` (`Session`: append-only ledger, view, marks, cut), `scout.py` (`async find(...) -> Finding`), `verify.py` (`check(evidence, workspace)`), `findings.py` (store, reuse, stale), `blobs.py`, `search.py` (ripgrep if present, else Python; FTS5), `tools.py` (`context_tools(home) -> list[ToolSpec]`) |
+| `native/` | context | `engine.py` (`NativeEngine`), `models.py` (`ChatModel` protocol, `OpenAICompatible`, `Anthropic`, `Scripted`), `files.py` (read, list, write, edit, run-command tools) |
+| `toolbox.py` | engines | `toolbox(home) -> list[ToolSpec]`: joins context, skill and control tools (`propose_next`, `ask_person`, `request_done`, `add_subtask`) |
+| `engines/` | engines | `registry.py` (`load(home) -> dict[str, Engine]`), `claude.py`, `codex.py`, `command.py`, `process.py` (process tree, Job Object on Windows, clean environment) |
+| `mcp_server.py` | engines | `worker mcp`: stdio MCP server over `toolbox`, scoped by a run token in the environment |
+| `skills/` | skills | `package.py` (read, digest, scan), `registry.py` (add, approve, status, rollback, revoke, search, evidence), `sign.py`, `index.py` (publish and fetch: folder, git), `place.py` (Claude Code and Codex folders), `tools.py` (`skill_tools(home)`) |
+| `cli/` | cli | argparse; one file per command group; `main() -> int` |
+| `autostart/` | cli | `windows.py`, `macos.py`, `linux.py`, `current()`: `on`, `off`, `status` |
+| `ics.py` | cli | `feed(home, owner) -> bytes` |
+| `web/` | web | `app.py` (`create_app(home, engines, hosted)`), `auth.py`, `static/` (built page, shipped in the wheel) |
+| `webui/` (outside `src`) | web | Vite, React, TypeScript; builds into `web/static` |
+
+Imports go one way: `cli`, `web` → `core` → `engines`, `context`, `skills` → `store`, `types`.
+`context`, `skills` and `engines` never import `core`; where control tools need it, `core` passes
+functions in.
+
+## One run
+
+1. `tick` claims a due wake: in one transaction the wake becomes `fired`, the task becomes `running`
+   with a lease and `fence + 1`, and a run row is written.
+2. The prompt is built from the goal, the contract in words, the last proof's failures, answers from the
+   person, current findings and the names of active skills. Not from the old transcript.
+3. The engine runs. The lease is renewed while it does. Events are stored as they arrive.
+4. `prove` runs the checks. Rewards are written with the proof.
+5. One transaction, guarded by the fence, stores the run result **and** the next state: `done`, or a
+   wait with its wake.
+
+A crash at any step leaves a `running` task with an expired lease. The next tick marks the run `lost`
+and gives the task a retry wake.
+
+## Web API
+
+JSON under `/api`, cookies or a local token for auth, `X-Worker: 1` required on every change.
+
+| Method and path | Meaning |
+|---|---|
+| `GET /api/me`, `POST /api/login`, `POST /api/logout`, `POST /api/signup` (hosted, invite code) | session |
+| `GET /api/overview` | open tasks, what needs the person, next wakes |
+| `GET/POST /api/chats`, `GET /api/chats/{id}`, `POST /api/chats/{id}/messages`, `POST /api/chats/{id}/task` | chat |
+| `GET/POST /api/tasks`, `GET /api/tasks/{id}`, `POST /api/tasks/{id}/{wake,cancel,answer,confirm,schedule}` | tasks |
+| `POST /api/approvals/{id}` `{ "yes": bool }` | decide |
+| `GET /api/events?after=&task=&chat=` | server-sent events, resumes by `seq` |
+| `GET /api/engines`, `GET /api/skills`, `POST /api/skills/{digest}/{approve,suspend,rollback}`, `GET /api/rewards` | manage |
+| `GET /calendar/{secret}.ics` | calendar feed |

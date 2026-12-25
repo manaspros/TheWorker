@@ -1,0 +1,267 @@
+-- Times are UTC ISO-8601 text with a trailing Z. Money is integer micro-USD. JSON is canonical text.
+
+CREATE TABLE people (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  password_hash TEXT,                       -- hosted only
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE tasks (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL REFERENCES people(id),
+  parent_id TEXT REFERENCES tasks(id),
+  title TEXT NOT NULL,
+  goal TEXT NOT NULL,
+  task_class TEXT NOT NULL DEFAULT 'general',
+  workspace TEXT NOT NULL,
+  engine TEXT NOT NULL DEFAULT 'auto',
+  model TEXT,
+  access TEXT NOT NULL DEFAULT 'read_only' CHECK (access IN ('read_only','workspace_write','full')),
+  contract TEXT NOT NULL,                   -- types.Contract
+  limits TEXT NOT NULL,                     -- types.Limits
+  status TEXT NOT NULL CHECK (status IN
+    ('running','waiting_wake','waiting_on','done','failed','cancelled','expired')),
+  waiting_kind TEXT CHECK (waiting_kind IN ('person','approval','budget','event','subtasks')),
+  waiting_on TEXT,
+  next_wake_id TEXT REFERENCES wakes(id) DEFERRABLE INITIALLY DEFERRED,
+  proof_id TEXT REFERENCES proofs(id) DEFERRABLE INITIALLY DEFERRED,
+  lease_owner TEXT,
+  lease_until TEXT,
+  fence INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  no_progress INTEGER NOT NULL DEFAULT 0,
+  progress_hash TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK ((status IN ('waiting_wake','waiting_on')) = (next_wake_id IS NOT NULL)),
+  CHECK ((status = 'waiting_on') = (waiting_kind IS NOT NULL)),
+  CHECK ((status = 'running') = (lease_owner IS NOT NULL AND lease_until IS NOT NULL)),
+  CHECK ((status = 'done') = (proof_id IS NOT NULL))
+) STRICT;
+CREATE INDEX tasks_owner ON tasks(owner, updated_at);
+
+CREATE TABLE task_deps (
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  needs_id TEXT NOT NULL REFERENCES tasks(id),
+  PRIMARY KEY (task_id, needs_id),
+  CHECK (task_id <> needs_id)
+) STRICT;
+
+CREATE TABLE wakes (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) DEFERRABLE INITIALLY DEFERRED,
+  occurrence_key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('start','retry','proposed','schedule','check_back','event','manual')),
+  reason TEXT NOT NULL,
+  rule TEXT,                                -- RFC 5545 RRULE for repeating work
+  tz TEXT NOT NULL DEFAULT 'UTC',
+  due_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','fired','cancelled')),
+  created_at TEXT NOT NULL,
+  fired_at TEXT
+) STRICT;
+CREATE UNIQUE INDEX one_pending_wake ON wakes(task_id) WHERE status = 'pending';
+CREATE INDEX wakes_due ON wakes(due_at) WHERE status = 'pending';
+
+CREATE TABLE runs (
+  id TEXT PRIMARY KEY,
+  task_id TEXT REFERENCES tasks(id),
+  chat_id TEXT REFERENCES chats(id),
+  fence INTEGER NOT NULL DEFAULT 0,
+  engine TEXT NOT NULL,
+  engine_version TEXT,
+  model TEXT,
+  engine_session TEXT,
+  status TEXT NOT NULL CHECK (status IN ('running','ok','error','cancelled','timeout','lost')),
+  exit_code INTEGER,
+  summary TEXT,
+  usage TEXT NOT NULL DEFAULT '{}',         -- types.Usage
+  cost_microusd INTEGER,                    -- NULL means unknown
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  CHECK ((task_id IS NULL) <> (chat_id IS NULL))
+) STRICT;
+
+CREATE TABLE proofs (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  run_id TEXT REFERENCES runs(id),
+  contract_hash TEXT NOT NULL,
+  passed INTEGER NOT NULL CHECK (passed IN (0,1)),
+  results TEXT NOT NULL,                    -- list of types.CheckResult
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE approvals (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  action TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('asked','approved','denied','used','expired')),
+  asked_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  decided_by TEXT REFERENCES people(id),
+  decided_at TEXT,
+  used_at TEXT
+) STRICT;
+
+CREATE TABLE chats (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL REFERENCES people(id),
+  title TEXT NOT NULL,
+  engine TEXT NOT NULL,
+  model TEXT,
+  workspace TEXT NOT NULL,
+  engine_session TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE messages (
+  id TEXT PRIMARY KEY,
+  chat_id TEXT REFERENCES chats(id),
+  task_id TEXT REFERENCES tasks(id),
+  role TEXT NOT NULL CHECK (role IN ('person','agent','harness')),
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  CHECK ((task_id IS NULL) <> (chat_id IS NULL))
+) STRICT;
+
+-- What people watch: append-only.
+CREATE TABLE events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  task_id TEXT,
+  chat_id TEXT,
+  run_id TEXT,
+  type TEXT NOT NULL,
+  data TEXT NOT NULL
+) STRICT;
+CREATE INDEX events_task ON events(task_id, seq);
+CREATE INDEX events_chat ON events(chat_id, seq);
+
+-- Context store.
+CREATE TABLE blobs (
+  id TEXT PRIMARY KEY,                      -- sha256 of the text
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE TABLE blob_refs (                    -- who may recall a blob
+  blob_id TEXT NOT NULL REFERENCES blobs(id),
+  owner TEXT NOT NULL,
+  scope TEXT NOT NULL,                      -- task or chat id
+  tool TEXT NOT NULL,
+  args TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (blob_id, scope, tool, args)
+) STRICT;
+CREATE TABLE findings (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL,
+  workspace TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  question TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('found','absent','unsure')),
+  evidence TEXT NOT NULL,                   -- list of types.Evidence
+  searched TEXT NOT NULL,
+  blob_ids TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX findings_ws ON findings(owner, workspace);
+
+-- Skills.
+CREATE TABLE skills (
+  digest TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  description TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  publisher TEXT,
+  signature TEXT,
+  status TEXT NOT NULL CHECK (status IN
+    ('draft','candidate','supported','suspended','expired','revoked')),
+  status_reason TEXT,
+  scripts_allowed INTEGER NOT NULL DEFAULT 0 CHECK (scripts_allowed IN (0,1)),
+  approved_at TEXT,
+  expires_at TEXT,
+  scan TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  UNIQUE (name, version)
+) STRICT;
+CREATE TABLE skill_active (name TEXT PRIMARY KEY, digest TEXT NOT NULL REFERENCES skills(digest)) STRICT;
+CREATE TABLE skill_uses (                   -- written before the outcome is known
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  digest TEXT NOT NULL REFERENCES skills(digest),
+  PRIMARY KEY (run_id, digest)
+) STRICT;
+CREATE TABLE skill_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  prev_hash TEXT NOT NULL,
+  entry TEXT NOT NULL,
+  hash TEXT NOT NULL UNIQUE
+) STRICT;
+
+-- One row per proof and arm; counts are always derived, never stored.
+CREATE TABLE rewards (
+  proof_id TEXT NOT NULL REFERENCES proofs(id),
+  task_class TEXT NOT NULL,
+  arm_kind TEXT NOT NULL CHECK (arm_kind IN ('engine','skill','search')),
+  arm TEXT NOT NULL,
+  passed INTEGER NOT NULL CHECK (passed IN (0,1)),
+  cost_microusd INTEGER,
+  tokens INTEGER NOT NULL DEFAULT 0,
+  at TEXT NOT NULL,
+  PRIMARY KEY (proof_id, arm_kind, arm)
+) STRICT;
+
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+
+-- R1: a waiting task points at its own pending wake, and that wake cannot be retired under it.
+CREATE TRIGGER task_wake_insert BEFORE INSERT ON tasks WHEN NEW.next_wake_id IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT, 'R1: insert the wake before the task, in one transaction')
+  WHERE NOT EXISTS (SELECT 1 FROM wakes
+    WHERE id = NEW.next_wake_id AND task_id = NEW.id AND status = 'pending');
+END;
+CREATE TRIGGER task_wake_update BEFORE UPDATE ON tasks WHEN NEW.next_wake_id IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT, 'R1: the next wake must be a pending wake of this task')
+  WHERE NOT EXISTS (SELECT 1 FROM wakes
+    WHERE id = NEW.next_wake_id AND task_id = NEW.id AND status = 'pending');
+END;
+CREATE TRIGGER wake_in_use BEFORE UPDATE ON wakes
+WHEN OLD.status = 'pending' AND (NEW.status <> 'pending' OR NEW.task_id <> OLD.task_id OR NEW.id <> OLD.id)
+BEGIN
+  SELECT RAISE(ABORT, 'R1: a waiting task depends on this wake')
+  WHERE EXISTS (SELECT 1 FROM tasks WHERE next_wake_id = OLD.id);
+END;
+CREATE TRIGGER wake_delete BEFORE DELETE ON wakes
+BEGIN SELECT RAISE(ABORT, 'wakes are kept'); END;
+
+-- R2: done needs a passing proof of this task, made for the contract it has now.
+CREATE TRIGGER task_done BEFORE UPDATE ON tasks WHEN NEW.proof_id IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT, 'R2: done needs a passing proof of this task')
+  WHERE NOT EXISTS (SELECT 1 FROM proofs
+    WHERE id = NEW.proof_id AND task_id = NEW.id AND passed = 1);
+END;
+CREATE TRIGGER task_done_insert BEFORE INSERT ON tasks WHEN NEW.proof_id IS NOT NULL OR NEW.status = 'done'
+BEGIN SELECT RAISE(ABORT, 'R2: a task cannot start done'); END;
+CREATE TRIGGER task_closed BEFORE UPDATE OF status ON tasks
+WHEN OLD.status IN ('done','failed','cancelled','expired') AND NEW.status <> OLD.status
+BEGIN SELECT RAISE(ABORT, 'a closed task stays closed'); END;
+
+-- Records that must not be rewritten.
+CREATE TRIGGER proofs_fixed BEFORE UPDATE ON proofs BEGIN SELECT RAISE(ABORT, 'proofs are fixed'); END;
+CREATE TRIGGER proofs_kept BEFORE DELETE ON proofs BEGIN SELECT RAISE(ABORT, 'proofs are kept'); END;
+CREATE TRIGGER events_fixed BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'events are fixed'); END;
+CREATE TRIGGER rewards_fixed BEFORE UPDATE ON rewards BEGIN SELECT RAISE(ABORT, 'rewards are fixed'); END;
+CREATE TRIGGER approval_payload BEFORE UPDATE ON approvals
+WHEN NEW.payload <> OLD.payload OR NEW.payload_hash <> OLD.payload_hash OR NEW.action <> OLD.action
+  OR NEW.task_id <> OLD.task_id OR OLD.status IN ('used','denied','expired')
+BEGIN SELECT RAISE(ABORT, 'R4: this approval is fixed'); END;

@@ -1,0 +1,145 @@
+# The harness: specification
+
+One place to give work to any agent (Claude Code, Codex, a plain command, or the built-in loop), which
+keeps going until code has proven the work is done.
+
+Install: one command, no Docker, no database server. Use: `worker` in a terminal, or a chat page.
+The paperwork app in this repository is a case study that uses the harness; the harness knows nothing
+about paperwork.
+
+## 1. Words
+
+| Word | Meaning |
+|---|---|
+| Task | A goal, a workspace folder, a done contract, limits, and a status |
+| Run | One attempt at a task by one engine |
+| Engine | Something that can take a prompt and work: `native`, `claude`, `codex`, or a command |
+| Done contract | The checks that code runs to decide whether a task is done. Fixed by the person |
+| Wake | A stored time or event at which the harness continues a task by itself |
+| Finding | The short answer to a search, with file, lines, exact quote and file hash |
+| Skill | A folder with `SKILL.md`, pinned by digest, with a status earned on this machine |
+| Reward | A pass or fail from a done contract, counted per engine and per skill |
+
+## 2. Rules that always hold
+
+- **R1 No silent stop.** A task that is waiting has exactly one pending wake. The database refuses
+  anything else. Chats are not tasks and are exempt.
+- **R2 Done is proven.** A task is `done` only with a passing proof made by code. A check that errors,
+  times out or cannot run is a failure. An engine saying "done" is a request to run the checks.
+- **R3 The person owns the contract.** An engine cannot change a done contract, a protected file's
+  recorded hash, an approval, a limit, or a skill's status.
+- **R4 Approval is exact.** An approval covers one action with one exact payload, once, until it expires.
+- **R5 Search does not linger.** The text a search read never enters the main conversation, or is cut
+  from it once the finding is stored. The full text stays recallable from disk.
+- **R6 History before the cut is untouched.** A cut only removes the tail, never crosses a write, a
+  person's message or an approval, and never splits a tool call from its result.
+- **R7 A finding is checked.** Code compares every quote to the file. A finding whose file changed is
+  marked stale and not presented as current.
+- **R8 Reward comes from proofs.** Claims, self-grades and likes are never counted. Counts are shown
+  with every recommendation.
+- **R9 Skills and page text are data.** A signature says who, not whether it is safe. Changed bytes need
+  a new approval. Scripts in a downloaded skill do not run by default.
+- **R10 Limits are enforced in code**: attempts, runs without progress, time, tokens, money.
+- **R11 Hosted is not local.** Hosted mode needs a login, separates people, and cannot run Claude Code,
+  Codex or any command on the server. It never takes a claude.ai or ChatGPT login.
+- **R12 Say what ran.** Every run records engine, version, model, exit status, usage. Unknown cost is
+  shown as unknown, never as zero.
+
+## 3. Life of a task
+
+```
+waiting_wake -> running                       claimed: lease and fence taken in one transaction
+running -> done                               a passing proof exists
+running -> waiting_wake                       not done: next time is stored in the same transaction
+running -> waiting_on                         person, approval, budget or event, plus a check-back wake
+waiting_on -> waiting_wake                    the person answered, or the check-back time came
+any open -> cancelled | failed | expired      person, or a limit the person set
+```
+
+New tasks start in `waiting_wake`, due now. `failed` is only set by a person or by an expiry rule the
+person chose. Running out of attempts, progress or budget asks the person; it does not end the task.
+
+Next time, in this order: what the engine proposed (clamped to the limits), then the back-off table
+(5 min, 30 min, 2 h, next morning 09:00, then daily). Quiet hours move notifications, not work.
+
+## 4. Acceptance tests
+
+Test names contain the ID. "Live" tests use a real CLI or API and are run on purpose, not by default.
+
+### Life cycle
+- **HL01** The database refuses a waiting task without a pending wake, and refuses to retire a wake that a waiting task depends on.
+- **HL02** A process killed at each stage of a run (before start, during, after the engine ends, before the status is stored): the next tick continues the task, and no two workers hold it at once.
+- **HL03** A wake missed while the computer was off fires once, not once per missed interval.
+- **HL04** Attempts, no progress and budget each stop the loop and ask the person, with a check-back time.
+- **HL05** An engine may propose the next time; code clamps it to the limits.
+- **HL06** Calendar rules keep local time across a daylight-saving change.
+- **HL07** `worker autostart on` registers with the operating system, `status` sees it, `off` removes it.
+- **HL08** The calendar feed is valid iCalendar, has one event per pending wake, and needs its secret link.
+
+### Done
+- **HD01** Engine says done, check fails: not done, next wake set, the failure text goes to the next run.
+- **HD02** A check that errors or times out is a failure.
+- **HD03** Editing a protected file (for example the tests) makes the proof invalid and asks the person.
+- **HD04** The same contract gives the same verdict for every engine.
+- **HD05** With no contract, only the person can mark the task done.
+- **HD06** The database refuses `done` without a passing proof of that task.
+
+### Approvals
+- **HA01** An approval used twice, changed by one byte, expired, or taken from another task is refused.
+- **HA02** No engine-facing tool can approve, change a contract, or raise a limit.
+- **HA03** Full access needs a person's approval for that task.
+
+### Context
+- **HX01** After `find`, none of the text the search read is in the main conversation; the finding is.
+- **HX02** A finding with a quote that is not in the file is refused.
+- **HX03** A finding goes stale when its file changes, and is not reused as current.
+- **HX04** A cut never crosses a write, a person's message or an approval.
+- **HX05** After a cut, every tool call has its result, and the bytes before the cut are unchanged.
+- **HX06** `recall` returns the original stored text.
+- **HX07** A question already answered by a current finding is answered from the store, with no search.
+- **HX08** The benchmark reports tokens and correct answers for each arm as raw counts, including where we lose.
+
+### Engines
+- **HE01** Claude Code completes a task end to end (live).
+- **HE02** Codex completes a task end to end (live).
+- **HE03** A plain command works as an engine.
+- **HE04** Cancel or timeout leaves no child process.
+- **HE05** Claude Code and Codex each call `find` and `propose_next` through the harness's tools (live).
+- **HE06** Every run ends with exactly one finish event, even if the process dies.
+- **HE07** An engine run gets only the environment variables it needs; no unrelated secret is passed.
+
+### Skills
+- **HS01** One changed byte makes a skill unusable until approved again.
+- **HS02** A downloaded skill starts as a candidate whatever it claims.
+- **HS03** Failed proofs suspend a skill, and every open task that uses it is woken.
+- **HS04** Rollback returns to the newest earlier version that is still allowed.
+- **HS05** Scripts in a downloaded skill are off by default, and hidden instructions, binaries and outside paths are flagged.
+- **HS06** An installed skill can be placed where Claude Code and Codex read skills, and removed cleanly.
+- **HS07** `supported` always shows its counts, and publisher counts never promote a skill.
+- **HS08** Publish, search and install work between two machines' homes through a plain folder or git index.
+
+### Reward and routing
+- **HR01** Only proofs change counts; an engine's claim does not.
+- **HR02** A named engine is always used. `auto` keeps the default until the evidence rule is met.
+- **HR03** `worker why` shows the counts behind a choice.
+
+### Many agents
+- **HO01** Subtasks with dependencies run in order; independent ones run at the same time.
+- **HO02** Two engines working on one repository get separate worktrees.
+- **HO03** Work is merged only after its proof passes, and never over uncommitted changes.
+
+### Web
+- **HW01** A person can chat, see the answer arrive, turn a chat into a task, approve, and see the next wake.
+- **HW02** Hosted: no login, no data. One person cannot read, stream or change another's work.
+- **HW03** Hosted: command, Claude Code and Codex engines are refused.
+- **HW04** Local: requests from another site or host name are refused.
+- **HW05** Usable at phone width, by keyboard, with readable contrast.
+
+### Install and case study
+- **HI01** The built wheel installs in a clean environment, and `worker demo` runs with no key and no network.
+- **HC01** The paperwork agent runs as a task: the harness wakes it, waits with it, and accepts only the office's signed receipt.
+
+## 5. Not claimed
+
+Others already run several agents from one place, prune context, schedule agents and sign skills. We do
+not say "first" or "only". `docs/research/harness-landscape.md` lists who does what.

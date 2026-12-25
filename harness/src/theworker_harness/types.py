@@ -1,0 +1,273 @@
+"""Shared types. Every module imports these; none redefines them."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Any, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Access = Literal["read_only", "workspace_write", "full"]
+TaskStatus = Literal[
+    "running", "waiting_wake", "waiting_on", "done", "failed", "cancelled", "expired"
+]
+WaitingKind = Literal["person", "approval", "budget", "event", "subtasks"]
+WakeKind = Literal["start", "retry", "proposed", "schedule", "check_back", "event", "manual"]
+RunStatus = Literal["running", "ok", "error", "cancelled", "timeout", "lost"]
+SkillStatus = Literal["draft", "candidate", "supported", "suspended", "expired", "revoked"]
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+# --- Done contracts -------------------------------------------------------------------------------
+
+
+class CommandCheck(Model):
+    """Passes when the command exits with `expect_exit`. Runs without a shell."""
+
+    kind: Literal["command"] = "command"
+    argv: list[str] = Field(min_length=1)
+    expect_exit: int = 0
+    timeout_s: float = Field(default=300, gt=0, le=3600)
+
+
+class FileCheck(Model):
+    """Passes when the workspace file exists and, if given, contains the text."""
+
+    kind: Literal["file"] = "file"
+    path: str
+    contains: str | None = None
+
+
+class HttpCheck(Model):
+    """Passes when a GET returns `status` and, if given, `json_equals` (dotted path to value)."""
+
+    kind: Literal["http"] = "http"
+    url: str
+    status: int = 200
+    json_equals: dict[str, str | int | bool | None] = Field(default_factory=dict)
+    timeout_s: float = Field(default=20, gt=0, le=120)
+
+
+class ReceiptCheck(Model):
+    """Passes when the JSON file carries a valid Ed25519 signature by the pinned key and the
+    expected fields. The signature covers the RFC 8785 form of the object without `signature`."""
+
+    kind: Literal["receipt"] = "receipt"
+    path: str
+    public_key: str
+    fields: dict[str, str | int | bool | None] = Field(default_factory=dict)
+
+
+class PersonCheck(Model):
+    """Passes only when the task's owner says so in the CLI or the web page."""
+
+    kind: Literal["person"] = "person"
+    question: str = "Is this done?"
+
+
+Check = Annotated[
+    CommandCheck | FileCheck | HttpCheck | ReceiptCheck | PersonCheck, Field(discriminator="kind")
+]
+
+
+def _person_decides() -> list[Check]:
+    return [PersonCheck()]
+
+
+class Contract(Model):
+    checks: list[Check] = Field(default_factory=_person_decides, min_length=1)
+    # Workspace glob -> hashes recorded when the person set the contract. A change fails the proof.
+    protected: dict[str, dict[str, str]] = Field(default_factory=dict)
+
+
+class CheckResult(Model):
+    kind: str
+    status: Literal["pass", "fail", "error", "needs_person", "tampered"]
+    detail: str  # short, safe to show and to give to the next run
+
+
+class Limits(Model):
+    max_attempts: int = Field(default=12, ge=1)
+    max_no_progress: int = Field(default=3, ge=1)
+    run_timeout_s: float = Field(default=1800, gt=0)
+    max_turns: int = Field(default=60, ge=1)
+    max_tokens: int | None = None
+    max_microusd: int | None = None
+    min_wait_s: int = Field(default=60, ge=1)
+    max_wait_s: int = Field(default=7 * 24 * 3600, ge=60)
+    expires_at: datetime | None = None
+
+
+# --- Engines --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Usage:
+    input_tokens: int = 0
+    cached_tokens: int = 0  # part of input_tokens
+    output_tokens: int = 0
+
+
+@dataclass(frozen=True)
+class Started:
+    session_id: str | None
+    model: str | None = None
+
+
+@dataclass(frozen=True)
+class TextDelta:
+    text: str
+
+
+@dataclass(frozen=True)
+class ToolStarted:
+    id: str
+    name: str
+    input: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolFinished:
+    id: str
+    ok: bool
+    output: str  # shortened for display
+
+
+@dataclass(frozen=True)
+class Note:
+    """Anything worth showing that is not text or a tool: a cut, a rate limit, an unknown event."""
+
+    kind: str
+    data: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Finished:
+    """Exactly one per run, last. Usage is for this run only."""
+
+    status: Literal["ok", "error", "cancelled", "timeout"]
+    text: str
+    usage: Usage = Usage()
+    cost_microusd: int | None = None
+    exit_code: int | None = None
+    error: str | None = None
+
+
+EngineEvent = Started | TextDelta | ToolStarted | ToolFinished | Note | Finished
+
+
+@dataclass(frozen=True)
+class Capabilities:
+    name: str
+    available: bool
+    version: str | None = None
+    detail: str = ""  # why it is unavailable, or how it is logged in
+    resume: bool = False
+    tools: bool = False  # can call harness tools
+    local_only: bool = True  # refused in hosted mode (R11)
+
+
+@dataclass(frozen=True)
+class RunRequest:
+    run_id: str
+    prompt: str
+    cwd: Path
+    access: Access
+    model: str | None = None
+    session_id: str | None = None  # resume this engine session
+    system: str = ""
+    max_turns: int = 60
+    timeout_s: float = 1800
+    max_microusd: int | None = None
+    # Set for engines that reach harness tools through `worker mcp`.
+    tool_env: Mapping[str, str] = field(default_factory=dict)
+
+
+class Engine(Protocol):
+    name: str
+
+    def probe(self) -> Capabilities: ...
+
+    def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
+        """Yield events. Closing the iterator or cancelling the task kills all child processes."""
+        ...
+
+
+# --- Harness tools (the same set for the native loop and for `worker mcp`) ------------------------
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    run_id: str
+    owner: str
+    workspace: Path
+    access: Access
+    task_id: str | None = None
+    chat_id: str | None = None
+
+    @property
+    def scope(self) -> str:
+        return self.task_id or self.chat_id or self.run_id
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """`effect`: 'read' may be cut from the conversation, 'write' and 'control' may not."""
+
+    name: str
+    description: str
+    schema: Mapping[str, Any]
+    effect: Literal["read", "write", "control"]
+    handler: Callable[[ToolContext, Mapping[str, Any]], str]
+
+
+class ToolError(Exception):
+    """Shown to the engine as a failed tool call."""
+
+
+# --- Context --------------------------------------------------------------------------------------
+
+
+class Evidence(Model):
+    path: str  # relative to the workspace, forward slashes
+    start: int = Field(ge=1)
+    end: int = Field(ge=1)
+    quote: str = Field(min_length=1)
+    file_sha256: str
+
+
+class Finding(Model):
+    id: str
+    question: str
+    answer: str
+    status: Literal["found", "absent", "unsure"]
+    evidence: list[Evidence]
+    searched: list[str]
+    blob_ids: list[str] = Field(default_factory=list)
+    stale: bool = False  # computed when read
+
+
+# --- Reward ---------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ArmCount:
+    arm: str
+    passed: int
+    failed: int
+    known_cost_microusd: int
+    unknown_cost_runs: int
+    tokens: int
+
+
+@dataclass(frozen=True)
+class Choice:
+    engine: str
+    reason: str  # one plain sentence
+    counts: tuple[ArmCount, ...]
