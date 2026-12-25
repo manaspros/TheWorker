@@ -8,10 +8,10 @@
 
 | Screen | Address |
 |---|---|
-| First start: agent found, app still starting, no agent | `#first`, `#first/look`, `#first/none` |
+| First start in nine states, described in [FIRST-START.md](FIRST-START.md) | `#first`, `#first/start`, `#first/none`, `#first/run`, `#first/result`, `#first/fail`, `#first/fail-signin`, `#first/fail-limit`, `#first/again` |
 | Places, pairing, a new server | `#places-page`, `#places-page/add` |
 | Bots, and a new bot that starts empty | `#bots` |
-| Services: search, address, command, JSON, take over, failed test, program | `#services/local`, `#services/server` |
+| Services: search, address, command, JSON, bring in, failed test, program | `#services/local`, `#services/server` |
 | Skills: a changed one, a new one | `#skills`, `#skills/tone` |
 | How it works, code mode | `#how` |
 | A program that stops and asks | `#stop` |
@@ -25,15 +25,15 @@
 
 | Person and goal | Clicks before | Clicks now | Typed | Technical words before | Now |
 |---|---|---|---|---|---|
-| Designer: from no agent to the first task | 4 | 4 | 0 | 4 | 4 |
+| Designer: from nothing there to the first task | 4 | 4 | 0 | 4 | 1 |
 | Designer: give a bot the notes service | 7 | 7 | 2 (was 1) | 11 | 6 |
-| Developer: take over 5 from Claude Code | 9 | 8 | 0 | 14 | 13 |
+| Developer: bring in 5 from Claude Code | 9 | 8 | 0 | 14 | 13 |
 | Developer: repair the failed service | 4 | 4 | 0 | 11 | 10 |
 | Developer: paste JSON with one program | 3 | 3 | 1 | 11 | 9 |
 | Admin: a service with each person's own account, then a person | 12 | 12 | 2 | 11 | 10 |
 | Admin: let this computer work for the server | 3 | 3 | 0 | 7 | 7 |
 
-What these numbers do not contain: the real installer of Claude Code, and the real sign-in pages. Each of those is one click in the mock-up and more in life. If Claude Code is already there and signed in, the first task takes 2 clicks. "Take over 5" ends with 4, because one was already in the list. Two of the 4 need a sign-in, and each sign-in is 2 clicks.
+What these numbers do not contain: the real installer of Claude Code, and the real sign-in pages. Each of those is one click in the mock-up and more in life. If Claude is already there and signed in, the first task takes one press of Enter. "Bring in 5" ends with 4, because one was already in the list. Two of the 4 need a sign-in, and each sign-in is 2 clicks.
 
 **Worst step for the designer:** the Services page. It showed 11 technical words, "JSON" in the first field, and somebody else's broken service. Now the field says "Add a service: its name, or paste what you were given", and it still understands an address, a command and JSON. This second walk makes a new bot, which starts empty, so before and now are not quite the same task. Part of the drop comes from that.
 
@@ -45,12 +45,7 @@ What these numbers do not contain: the real installer of Claude Code, and the re
 
 ## The important sentences
 
-**First start**
-- "What should get done first? Say it below, and the agent starts. Everything above it is ready or can wait."
-- "The app needs one agent to do the work. Claude Code or Codex. One is enough, and each needs an account with its maker."
-- "Opens Anthropic's own sign-in. This app never sees your password."
-- "New and empty. The agent starts here and asks before it changes files elsewhere."
-- "You can write it now. It starts when an agent is ready."
+**First start:** see [FIRST-START.md](FIRST-START.md).
 
 **Places and pairing**
 - "Let this computer work for the server? Your tasks on Shop team can then use your own Claude Code, your files and your programs."
@@ -65,7 +60,7 @@ What these numbers do not contain: the real installer of Claude Code, and the re
 - Program: "It can do everything you can do here: open your files and this app's keys, use the internet, change things. Rules for the bot don't bind the program itself. Add it if you trust who made it."
 - Program without a version: "No version is named, so tomorrow it could be another program. The version of today is 1.4.2."
 - Failed test: "There is a website at this address, but no service for bots. Most of these addresses end in /mcp. Trying it changes nothing."
-- Take over: "Claude Code keeps its own. Nothing there is changed." and "Sign-ins and keys are not copied. You sign in here once."
+- Bring in: "Claude Code keeps its own. Nothing there is changed." and "Sign-ins and keys are not copied. You sign in here once."
 - Tools: "'Read' and 'Change' are the service's own words. A tool that it adds or changes later starts as Off."
 - On a server: "Programs are not possible on a server. They run only on a person's own computer."
 
@@ -92,7 +87,7 @@ I looked at the web routes and the core on 25 December, while others were buildi
 
 | Screen | Exists | Missing |
 |---|---|---|
-| First start | `/api/engines`: found, version, signed in or not | Start an engine's own sign-in, open its install page, look again by itself, choose a folder, a task that waits for an engine, a page that shows before the server answers |
+| First start | `/api/engines`: found, version, signed in or not | See the table in [FIRST-START.md](FIRST-START.md) |
 | Places | Sessions and members on each server | The list of places in the app, a separate session for each, "is this a worker server" for an address |
 | Pairing | Tasks belong to a person | The whole runner: pairing code, orders, rules by folder kept on the computer, yes on the computer, ending it on either side |
 | Services | Add by address, look, sign in, read the tools, allow / ask first / off with the approved version, new tools off, record of calls | Search beyond the four presets, reading JSON and commands, reading the files of Claude Code and Codex, a stored test result with time and answer, programs with an approved exact command, a fixed version and only named keys |
@@ -104,27 +99,27 @@ I looked at the web routes and the core on 25 December, while others were buildi
 | Last night | Missed schedules in the history | The time away itself: when the computer went to sleep and came back |
 | Tray, notices | Nothing on the server | Counts for the tray and one short text without private words for each notice. The rest belongs to the app. `harness/desktop` is being built now, and I did not read it |
 
-## Decisions the owner or the builders should look at
+## Decided
 
-- **What goes to the server.** `DESKTOP.md` lets chat texts go there. `local-and-hosted.md` advises to keep conversations on the computer. The mock-up follows the second, the more careful one.
-- **A yes for each paired task.** The mock-up always asks. The research also allows a standing yes for work that only reads. That would save clicks and is not drawn.
-- **How a tool starts.** `DESKTOP.md` says "off". `CONNECTIONS.md` says that on first adding, reading tools start as allow and the others ask, and only later ones arrive off. The mock-up follows `CONNECTIONS.md`.
-- **When code mode is on.** A new bot starts with it off, because the research found that it can cost more with few tools.
-- **The order Allow, Ask first, Off** is one choice for all reading tools and one for all changing tools. Single tools are one click deeper.
+- Conversations stay on the computer. The server gets the state, the final answer and which checks passed.
+- Start values of tools are those of `CONNECTIONS.md`: reading tools allow, the others ask first, later ones arrive off.
+- Each paired task asks for a yes on the computer, in the first version.
+- "Take over" is now "Bring in", because nothing is removed from Claude Code.
+- A new bot starts with code mode off, because the research found that it can cost more with few tools.
 
 ## Checked
 
-- 189 screen states: 21 screens in dark and light at 1440 × 900 and 390 × 844, and in dark at 320, 720, 1280 and 1920 px and with larger text. No sideways scrolling, nothing cut off, no network use.
+- 225 screen states: 25 screens in dark and light at 1440 × 900 and 390 × 844, and in dark at 320, 720, 1280 and 1920 px and with larger text. No sideways scrolling, nothing cut off, no network use.
 - Lowest computed text contrast: 5.04 to 1.
 - Touch targets on the phone at least 44 px high.
-- 86 behaviour checks with mouse, touch and keyboard (45 desktop, 41 phone): Escape, focus coming back, visible focus, broken JSON, a key that is not shown again, a server that refuses programs.
-- Yellow is at most 0.14 % of the pixels on seven screens.
+- 150 behaviour checks with mouse, touch and keyboard: 82 on the pages, 68 on the first start. Among them: Escape, focus coming back, visible focus, broken JSON, a key that is not shown again, a server that refuses programs.
+- Yellow is at most 0.14 % of the pixels on eight screens.
 
 ## Not verified
 
 - No real person has used this. The click counts say nothing about whether people understand the sentences.
 - Only Chromium was used. No Safari, no Firefox, no real phone, no screen reader, no Electron window.
 - Nothing is connected: no real sign-in, test, program, skill or token was involved. The code mode numbers are invented.
-- The time of the first start (about 15 seconds) comes from `desktop-shell.md`, measured there on one busy computer.
+- The length of the first start (about 15 seconds) comes from `desktop-shell.md`, measured there on one busy computer.
 - The tray and the notices are drawings. Windows, macOS and Linux will show them differently.
 - Making a new bot empties Services and Skills only. Its other pages still show some example content.
