@@ -48,6 +48,7 @@ about paperwork.
   shown as unknown, never as zero.
 - **R13 to R15 Connections**: the right account or none, tokens stay in the harness, one request is one
   call. See `docs/CONNECTIONS.md`.
+- **R16 and R17 Always on**: no engine without a reason, and an outage is a pause. See `docs/ALWAYS-ON.md`.
 
 ## 3. Life of a task
 
@@ -138,6 +139,16 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HW03** Hosted: command, Claude Code and Codex engines are refused.
 - **HW04** Local: requests from another site or host name are refused.
 - **HW05** Usable at phone width, by keyboard, with readable contrast.
+
+### Always on
+- **HT01** An idle hour, and a look that finds no change, make no model call and add no rows.
+- **HT02** A change during a run, or before a run that failed, is found by the next look.
+- **HT03** A look that fails counts as neither changed nor unchanged; the person is told once after an hour.
+- **HT04** Checks that now pass finish a waiting task without an engine; checks that always passed do not.
+- **HT05** A provider down for three hours: no attempt is used, no schedule stops, one task at a time tries, and work goes on within 15 minutes of its return.
+- **HT06** No credit or a bad key tells the person at once; `auto` may use another engine, a named engine waits.
+- **HT07** A day's cap stops timed work at its share, leaves the rest for the person, and counts unknown use as an assumption that is shown.
+- **HT08** On the simulated days: calm, no missed event and at most 5% needless runs; rough, nothing missed that ended after the provider was back, and no task lost.
 
 ### Bots and connections (against a stand-in sign-in server and MCP server)
 - **HB01** Shared: an admin signs in once; two members' calls use that one sign-in, and the record names each actor.

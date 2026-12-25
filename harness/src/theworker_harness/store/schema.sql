@@ -24,7 +24,7 @@ CREATE TABLE tasks (
   limits TEXT NOT NULL,                     -- types.Limits
   status TEXT NOT NULL CHECK (status IN
     ('running','waiting_wake','waiting_on','done','failed','cancelled','expired')),
-  waiting_kind TEXT CHECK (waiting_kind IN ('person','approval','budget','event','subtasks','connection')),
+  waiting_kind TEXT CHECK (waiting_kind IN ('person','approval','budget','event','subtasks','connection','engine')),
   waiting_on TEXT,
   next_wake_id TEXT REFERENCES wakes(id) DEFERRABLE INITIALLY DEFERRED,
   proof_id TEXT REFERENCES proofs(id) DEFERRABLE INITIALLY DEFERRED,
@@ -220,6 +220,34 @@ CREATE TABLE rewards (
   tokens INTEGER NOT NULL DEFAULT 0,
   at TEXT NOT NULL,
   PRIMARY KEY (proof_id, arm_kind, arm)
+) STRICT;
+
+CREATE INDEX runs_started ON runs(started_at);  -- for the sums of a day
+
+-- Code looks for a change, so that an engine starts only when there is one (docs/ALWAYS-ON.md).
+CREATE TABLE watches (
+  task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+  look TEXT NOT NULL,                       -- types.Look
+  set_by TEXT NOT NULL CHECK (set_by IN ('person','engine')),
+  every_s INTEGER CHECK (every_s >= 60),    -- for a wait; a schedule looks at its rule's times
+  until TEXT,                               -- for a wait: start then in any case
+  full_every_s INTEGER DEFAULT 86400 CHECK (full_every_s >= 3600), -- NULL: only on a change
+  seen TEXT,                                -- hash from which the last finished work started
+  taken TEXT,                               -- hash from which the open work started
+  started_at TEXT,
+  looked_at TEXT,
+  looks INTEGER NOT NULL DEFAULT 0,
+  failing_since TEXT,
+  problem TEXT
+) STRICT;
+CREATE TABLE engine_pauses (
+  engine TEXT PRIMARY KEY,
+  why TEXT NOT NULL CHECK (why IN ('down','limited','money','key')),
+  detail TEXT NOT NULL,
+  since TEXT NOT NULL,
+  probe_at TEXT NOT NULL,                   -- moved forward in the claim, so only one task tries
+  tries INTEGER NOT NULL DEFAULT 0,
+  told_at TEXT
 ) STRICT;
 
 -- Bots and connections (docs/CONNECTIONS.md).

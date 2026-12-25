@@ -14,7 +14,7 @@ Access = Literal["read_only", "workspace_write", "full"]
 TaskStatus = Literal[
     "running", "waiting_wake", "waiting_on", "done", "failed", "cancelled", "expired"
 ]
-WaitingKind = Literal["person", "approval", "budget", "event", "subtasks"]
+WaitingKind = Literal["person", "approval", "budget", "event", "subtasks", "connection", "engine"]
 WakeKind = Literal["start", "retry", "proposed", "schedule", "check_back", "event", "manual"]
 RunStatus = Literal["running", "ok", "error", "cancelled", "timeout", "lost"]
 SkillStatus = Literal["draft", "candidate", "supported", "suspended", "expired", "revoked"]
@@ -102,6 +102,45 @@ class Limits(Model):
     min_wait_s: int = Field(default=60, ge=1)
     max_wait_s: int = Field(default=7 * 24 * 3600, ge=60)
     expires_at: datetime | None = None
+    # For a repeating task: over all its occurrences of a day, in its own time zone.
+    day_tokens: int | None = None
+    day_microusd: int | None = None
+
+
+# --- Watches: code looks, an engine starts only on a change ---------------------------------------
+
+
+class FilesLook(Model):
+    """Changed when the bytes of these files, or of their lines that match, are different."""
+
+    kind: Literal["files"] = "files"
+    patterns: list[str] = Field(min_length=1)
+    lines: str | None = None  # an expression for the lines that count
+
+
+class HttpLook(Model):
+    """Changed when a GET gives another body, or another value at `value` (dotted path)."""
+
+    kind: Literal["http"] = "http"
+    url: str
+    value: str | None = None
+
+
+class CommandLook(Model):
+    """Changed when the exit code or the output is different. Only on the person's own computer."""
+
+    kind: Literal["command"] = "command"
+    argv: list[str] = Field(min_length=1)
+    timeout_s: float = Field(default=60, gt=0, le=600)
+
+
+class ChecksLook(Model):
+    """There is work when the task's own checks do not pass."""
+
+    kind: Literal["checks"] = "checks"
+
+
+Look = Annotated[FilesLook | HttpLook | CommandLook | ChecksLook, Field(discriminator="kind")]
 
 
 # --- Engines --------------------------------------------------------------------------------------
@@ -158,6 +197,9 @@ class Finished:
     cost_microusd: int | None = None
     exit_code: int | None = None
     error: str | None = None
+    # Why the provider would not answer, and until when if it said so. Pauses the engine for all.
+    stopped: Literal["down", "limited", "money", "key"] | None = None
+    retry_at: datetime | None = None
 
 
 EngineEvent = Started | TextDelta | ToolStarted | ToolFinished | Note | Finished

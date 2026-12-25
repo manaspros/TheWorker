@@ -1,0 +1,90 @@
+# Always on, for few tokens
+
+The part that is always on is code: it looks, waits, counts and wakes, and spends no tokens. A worker (any
+engine) starts only when there is work. `bench/DAY.md` measures it on a simulated day.
+
+- **R16 No engine without a reason.** A timed wake with a watch starts an engine only if something changed,
+  the person asked, or the daily safety start is due.
+- **R17 An outage is a pause.** A provider that does not answer uses up no attempts, stops no schedule, and
+  is reported to the person once.
+
+## 1. A watch: code looks, and an engine starts only on a change
+
+A watch belongs to a repeating task or to a task that waits. There are four kinds of look:
+
+| Look | A change is | Who may set it |
+|---|---|---|
+| `files`: patterns in the workspace, and optionally an expression for the lines that count | other bytes in these files or lines, never a file time | person; an engine for its own wait |
+| `http`: an address, and optionally a path into its JSON | not a 304, and another body or value | person |
+| `command`: a program without a shell | another exit code or output | person, on their own computer only |
+| `checks`: the task's own checks | they do not pass | person |
+
+Behaviour:
+
+1. The schedule's rule says when to look. Each look is claimed with a lease and fence like any work, but
+   makes no run, no occurrence and no event. The pending wake is **moved**, not replaced, so that a look
+   every minute adds no rows.
+2. No change: nothing else happens. A change: the occurrence is made as today. The reason given to the
+   engine names the files or the address that changed, as data and not as instructions.
+3. The hash is taken **before** the work starts and becomes the known one only when that occurrence is
+   done. So a change during the run, or a run that failed, is found by the next look.
+4. The first look always starts the work. After 24 hours without a start it starts once anyway, in case
+   the look misses something. The person can change this or switch it off.
+5. A look that fails is neither "changed" nor "unchanged". It is tried again at the next time. After an
+   hour of failures the person is told once, and the looking goes on.
+6. A waiting task gets the same: `propose_next` may name files of the workspace. The harness looks at them
+   every minute and starts the task on a change, or at the proposed time at the latest.
+
+For this day: the mailbox would use `checks`, the status page `files`, and the price page `files` with an
+expression for its price lines. Without one, the 40 saves that change only the time would wake it. At most
+the 342,833 tokens of needless runs can be saved this way.
+
+## 2. Checks before a timed or a retry wake
+
+When a `retry`, `proposed` or `check_back` wake is due and the task has run before, its checks run first,
+in the same claim.
+
+- They pass and had failed before: the task is done, without an engine.
+- They pass and had already passed before the first run, as for a refactor: this says nothing, so the
+  engine starts.
+- They fail: the engine starts at once, with the fresh results in its prompt.
+- Only a person can decide, or the checks could not run: as today.
+
+No schema is needed.
+
+## 3. A pause while a provider is down
+
+- Engines say why they stopped, not only in words: `down`, `limited`, `money` (no credit, or a spending
+  cap) or `key`, and until when if the provider said so.
+- Such a run pauses that engine for all tasks. If it got no answer at all, it uses no attempt and no
+  no-progress count. One that got some answers counts as an attempt, so that it stays bounded.
+- `down` and `limited`: **one** task tries again after 1, 2, 5 and 10 minutes and then every 15, or at the
+  time the provider named. The others wait for the engine and start when that try succeeds.
+- `money` and `key`: the person is told at once. It is tried again once an hour, or when they say so.
+- A task with engine `auto` may use another engine meanwhile. One with a named engine waits.
+- A chat message is always tried, and a success ends the pause. After 30 minutes of pause the person is
+  told once.
+
+On this day the standing jobs would go on within 15 minutes of 14:00.
+
+## 4. Caps for a day
+
+- **For everything on this computer:** `day_tokens` and `day_microusd`, with a part kept for the person
+  (20% by default). Schedules, retries and proposed times stop at 80%. Chat, and a task that the person
+  has just made, woken or answered, may use the rest.
+- **For a schedule:** the same two limits over all its occurrences of a day. Today a schedule's limits
+  apply to each occurrence alone.
+- Checked when work is claimed. What is reached stops new runs, not those already working, so the
+  overshoot is at most one run for each run at work.
+- A day is the schedule's day in its own time zone, and the computer's for the cap over everything. Work
+  that is held waits until the next midnight, and the person is told once.
+- Looks and checks cost no tokens and go on.
+
+## Decided
+
+- Unknown token use under a day's cap is charged with the largest measured run of that engine, and shown as
+  an assumption.
+- There is no default cap. `worker autostart on` and `worker doctor` show what the last seven days used and
+  how to set one.
+- An engine may set a `files` watch for its own wait: it can only start its own task, only for files it can
+  read already, and never later than without it.
