@@ -49,6 +49,7 @@ about paperwork.
 - **R13 to R15 Connections**: the right account or none, tokens stay in the harness, one request is one
   call. See `docs/CONNECTIONS.md`.
 - **R16 and R17 Always on**: no engine without a reason, and an outage is a pause. See `docs/ALWAYS-ON.md`.
+- **R18 An agent proposes a schedule, a person starts it.** See `docs/SCHEDULER.md`.
 
 ## 3. Life of a task
 
@@ -150,6 +151,14 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HT07** A day's cap stops timed work at its share, leaves the rest for the person, and counts unknown use as an assumption that is shown.
 - **HT08** On the simulated days: calm, no missed event and at most 5% needless runs; rough, nothing missed that ended after the provider was back, and no task lost.
 
+### Scheduler
+- **HP01** `worker schedule` adds, lists, shows, edits, pauses, resumes, runs, previews and removes, and each answer names the exact next times and zone.
+- **HP02** A paused schedule keeps one wake, starts nothing, and resumes at the right time; an edit keeps the history.
+- **HP03** The history explains every time that was due: looked, started, skipped and why, proven or not, and what it used.
+- **HP04** An agent's proposal starts nothing until the person says yes to exactly what was shown; it never has more access or higher limits than its run, and at most 3 are open.
+- **HP05** With nothing running due work, `add` and the list say so first.
+- **HP06** Three failures in a row for one reason are told once, and the schedule goes on.
+
 ### Bots and connections (against a stand-in sign-in server and MCP server)
 - **HB01** Shared: an admin signs in once; two members' calls use that one sign-in, and the record names each actor.
 - **HB02** Per person: each person's call carries only their own token; no tool argument can choose the account.
@@ -175,3 +184,5 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 
 Others already run several agents from one place, prune context, schedule agents and sign skills. We do
 not say "first" or "only". `docs/research/harness-landscape.md` lists who does what.
+
+Planned and not built: `docs/FUTURE.md`.
