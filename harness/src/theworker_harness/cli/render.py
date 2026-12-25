@@ -259,6 +259,14 @@ def event_line(type_: str, data: Mapping[str, Any]) -> str | None:
         return f"still waiting: {one_line(str(data.get('text', '')), 160)}"
     if type_ == "person_confirmed":
         return f"you said it is {'done' if data.get('yes') else 'not done'}"
+    if type_ == "checks_before":
+        if data.get("passed"):
+            return "the checks passed before any work was done"
+        return None
+    if type_ == "steering_files":
+        return None  # a changed one is named in the checks
+    if type_ == "occurrence_moved":
+        return "you moved this time"
     if type_ == "limits_set":
         return "you changed the limits"
     if type_ == "contract_set":

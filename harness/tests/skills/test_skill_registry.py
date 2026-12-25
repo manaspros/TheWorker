@@ -96,6 +96,16 @@ def test_HS07_supported_needs_three_separate_tasks_and_shows_counts(
     assert "3 tasks passed, 0 failed" in load(home, "tidy-notes")
 
 
+def test_HR01_an_unearned_pass_never_counts_for_a_skill(home: Home, tmp_path: Path) -> None:
+    digest = approved(home, make_skill(tmp_path))
+    for _ in range(3):
+        task = new_task(home)
+        prove(home, task, new_run(home, task, digest), "pass", earned=False)
+    attempt(home, digest, "pass")  # an earned one makes the counts be read again
+    skill = registry.show(home, digest)
+    assert (skill.counts.passed, skill.status) == (1, "candidate")
+
+
 def test_HS07_subtasks_count_as_one_task(home: Home, tmp_path: Path) -> None:
     digest = approved(home, make_skill(tmp_path))
     parent = new_task(home)

@@ -70,8 +70,10 @@ def new_run(home: Home, task: str, *digests: str) -> str:
     return run
 
 
-def prove(home: Home, task: str, run: str | None, outcome: str) -> list[str]:
-    """outcome: 'pass', 'fail', 'error' or 'needs_person'."""
+def prove(
+    home: Home, task: str, run: str | None, outcome: str, *, earned: bool = True
+) -> list[str]:
+    """outcome: 'pass', 'fail', 'error' or 'needs_person'. Core rewards only an earned pass."""
     proof, passed = new_id("proof"), outcome == "pass"
     results = json.dumps([{"kind": "command", "status": outcome, "detail": ""}])
     with home.db.tx() as tx:
@@ -80,6 +82,12 @@ def prove(home: Home, task: str, run: str | None, outcome: str) -> list[str]:
             " VALUES (?,?,?,'h',?,?,?)",
             (proof, task, run, passed, results, now()),
         )
+        if passed and earned and run:
+            tx.execute(
+                "INSERT INTO rewards(proof_id, task_class, arm_kind, arm, passed, at)"
+                " VALUES (?,'general','engine','native',1,?)",
+                (proof, now()),
+            )
         return registry.on_proof(tx, proof, task, run, passed)
 
 

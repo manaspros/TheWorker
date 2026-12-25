@@ -539,7 +539,8 @@ def counts(conn: sqlite3.Connection, digest: str, owner: str | None = None) -> C
 
     A task counts once, by its latest proof made after it loaded the skill. Subtasks count as
     their top task, so that splitting work cannot raise the numbers. A proof that failed only
-    because a check could not run, or waits for the person, says nothing about the skill.
+    because a check could not run, or waits for the person, says nothing about the skill. Nor does
+    a pass the run did not earn (it broke, or the checks passed before the work): it has no reward.
     With `owner`, only that person's tasks are counted.
     """
     name = conn.execute("SELECT name FROM skills WHERE digest = ?", (digest,)).fetchone()
@@ -562,6 +563,8 @@ def counts(conn: sqlite3.Connection, digest: str, owner: str | None = None) -> C
             # A run that loaded another version of this skill instead is that version's proof.
             "SELECT p.passed, p.results, p.created_at FROM proofs p"
             " WHERE p.task_id = ? AND p.created_at >= ?"
+            " AND (p.passed = 0 OR p.run_id IS NULL OR EXISTS (SELECT 1 FROM rewards w"
+            "   JOIN proofs q ON q.id = w.proof_id WHERE q.run_id = p.run_id AND w.passed = 1))"
             " AND (EXISTS (SELECT 1 FROM skill_uses m WHERE m.run_id = p.run_id AND m.digest = ?)"
             "   OR NOT EXISTS (SELECT 1 FROM skill_uses o JOIN skills s ON s.digest = o.digest"
             "     WHERE o.run_id = p.run_id AND s.name = ?))"
