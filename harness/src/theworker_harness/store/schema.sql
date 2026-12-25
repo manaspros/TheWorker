@@ -241,7 +241,7 @@ CREATE TABLE watches (
   problem TEXT
 ) STRICT;
 CREATE TABLE engine_pauses (
-  engine TEXT PRIMARY KEY,
+  engine TEXT PRIMARY KEY,                  -- or engine/model, if the work names a model
   why TEXT NOT NULL CHECK (why IN ('down','limited','money','key')),
   detail TEXT NOT NULL,
   since TEXT NOT NULL,
@@ -307,6 +307,7 @@ CREATE TABLE sign_ins (
   principal TEXT NOT NULL,                  -- person:<id> or bot:<id>
   url TEXT NOT NULL,
   client_id TEXT NOT NULL DEFAULT '',
+  auth TEXT NOT NULL CHECK (auth IN ('oauth','key')),
   account TEXT,                             -- the vendor's name for it, to show
   scopes TEXT NOT NULL,
   made_by TEXT NOT NULL REFERENCES people(id),
@@ -314,7 +315,7 @@ CREATE TABLE sign_ins (
   ended_at TEXT,
   ended_why TEXT
 ) STRICT;
-CREATE UNIQUE INDEX one_sign_in ON sign_ins(principal, url, client_id) WHERE ended_at IS NULL;
+CREATE UNIQUE INDEX one_sign_in ON sign_ins(principal, url, client_id, auth) WHERE ended_at IS NULL;
 CREATE TABLE grants (                       -- which connection may use which sign-in
   connection_id TEXT NOT NULL REFERENCES connections(id),
   sign_in_id TEXT NOT NULL REFERENCES sign_ins(id),

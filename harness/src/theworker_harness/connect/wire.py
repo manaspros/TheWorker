@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -18,9 +20,12 @@ from mcp.client.oauth import (
     BearerAuth,
     OAuthApp,
     OAuthError,
+    OAuthSteps,
     RegisteredClient,
     ServerSettings,
+    StepContext,
     StoredTokens,
+    Tokens,
 )
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -37,6 +42,8 @@ OPEN_S = 60.0  # to connect, sign and read the tool list
 _PAGES = 20
 _MOST_TOOLS = 500
 _MOST_CHARS = 30_000  # of one tool's description and schema
+_MOST_IN_ALL = 4_000_000  # of all of them
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -93,6 +100,27 @@ class Nobody(httpx2.Auth):
             raise AuthorizationRequiredError(reason="no_tokens")
 
 
+class _Steps(OAuthSteps):
+    """Notes what a refresh gave before the SDK stores it. The SDK forgets it if the person signs
+    out in between, and then nobody could revoke it."""
+
+    def __init__(self, home: Home, held: Link) -> None:
+        self._home, self._held = home, held
+
+    async def refresh(self, ctx: StepContext, tokens: Tokens, /, **params: str | None) -> Tokens:
+        renewed = await super().refresh(ctx, tokens, **params)
+
+        def note() -> None:
+            with self._home.db.tx() as tx:
+                rows.keep_renewed(tx, Vault(self._home), ctx, tokens, renewed, self._held.id)
+
+        try:
+            await asyncio.to_thread(note)
+        except Exception as error:  # the old tokens are used up, so the SDK must get the new ones
+            _log.warning("a renewed sign-in could not be noted: %s", type(error).__name__)
+        return renewed
+
+
 def app(home: Home, held: Link, base_url: str | None = None) -> OAuthApp:
     """The SDK's client for this one connection."""
     conn = home.db.read()
@@ -118,6 +146,7 @@ def app(home: Home, held: Link, base_url: str | None = None) -> OAuthApp:
         redirect_uri=None if base_url is None else base_url + CALLBACK,
         server_settings={held.url: settings},
         http_client_factory=lambda: Net(held.url, hosted=hosted).client(),
+        steps=_Steps(home, held),
     )
 
 
@@ -139,13 +168,15 @@ async def session(
         transport = streamable_http_client(
             held.url, http_client=http, keep_open_on_network_error=True
         )
-        async with Client(transport, cache=None) as client:
+        # A check of results would run patterns that the server chose, which can take for ever.
+        async with Client(transport, cache=None, validate_tool_results=False) as client:
             yield client.session, wire
 
 
 async def offers(of: ClientSession) -> dict[str, Offer]:
     """The server's tools by name. One that is too large to show to an admin is left out."""
     found: dict[str, Offer] = {}
+    room = _MOST_IN_ALL
     cursor: str | None = None
     for _ in range(_PAGES):
         params = types.PaginatedRequestParams(cursor=cursor) if cursor else None
@@ -159,8 +190,11 @@ async def offers(of: ClientSession) -> dict[str, Offer]:
                 bool(hints and hints.read_only_hint),
             )
             size = len(offer.description) + len(json.dumps(offer.schema))
-            if size <= _MOST_CHARS and len(offer.name) <= 128 and len(found) < _MOST_TOOLS:
+            if size <= min(_MOST_CHARS, room) and len(offer.name) <= 128:
                 found[offer.name] = offer
+                room -= size
+            if len(found) == _MOST_TOOLS:
+                return found
         cursor = page.next_cursor
         if not cursor:
             break

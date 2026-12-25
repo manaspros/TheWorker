@@ -23,6 +23,8 @@ CallStatus = Literal[
     "cancelled",
 ]
 
+UNSAID = "unsaid"  # for a `sign_in_id` that the caller did not say
+
 ACCOUNT_WORDS: Mapping[Mode, str] = {
     "shared": "The bot's account",
     "per_person": "Each person's own account",
@@ -161,7 +163,8 @@ class Card:
     connection: str
     mode: Mode
     account_words: str  # whose account, in words
-    account: str | None  # known only when signed in
+    account: str | None  # the one that will be used; None if there is none, or it has no name
+    sign_in_id: str | None  # that sign-in: give it back to `broker.decide` and `signin.allow`
     server: str  # host of the service
     issuer: str | None  # host where the sign-in happens
     scopes: tuple[str, ...]
@@ -176,6 +179,16 @@ class Card:
 
 
 @dataclass(frozen=True)
+class OtherAccount:
+    """Someone signed in with another account than the one in use. Nothing has changed yet: show
+    both names, and give the answer to `signin.confirm`."""
+
+    id: str
+    before: str | None  # None: the service gave no name for it
+    now: str | None
+
+
+@dataclass(frozen=True)
 class Done:
     """After a sign-in: where to send the person back to."""
 
@@ -183,6 +196,7 @@ class Done:
     task_id: str | None
     chat_id: str | None
     repeated: bool  # the same callback was loaded before
+    other: OtherAccount | None = None  # not done yet: this has to be confirmed
 
 
 @dataclass(frozen=True)

@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
-import os
 import socket
 from collections.abc import AsyncIterator, Iterable
 from typing import Any
@@ -24,15 +23,16 @@ from urllib.parse import urlsplit
 import httpcore2
 import httpx2
 
-from ..home import Home
-from .model import Refused
+from .site import ALLOW_VAR as ALLOW_VAR
+from .site import Address, allowed_networks, is_public
+from .site import check_url as check_url
+from .site import is_hosted as is_hosted
 
-ALLOW_VAR = "WORKER_CONNECT_ALLOW"  # networks the operator allows in hosted mode, with commas
-SITE = "connect.site"
 _MOST_BYTES = 8 * 1024 * 1024  # of one answer
 _TIMES = httpx2.Timeout(30.0, read=120.0)
 
-Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+_public = is_public
 
 
 class PrivateAddress(httpx2.ConnectError):
@@ -48,6 +48,7 @@ class Net:
         self._home_is_private: bool | None = None
         self.call_left = False  # a tools/call request was handed to an open connection
         self.call_status: int | None = None  # of the last answer to one
+        self.call_type = ""  # and its content type
 
     def client(self, auth: httpx2.Auth | None = None) -> httpx2.AsyncClient:
         return httpx2.AsyncClient(
@@ -65,7 +66,7 @@ class Net:
         return [str(a) for a in found]
 
     async def _may_be_private(self, host: str, port: int, private: list[Address]) -> bool:
-        if all(any(a in network for network in _allowed()) for a in private):
+        if all(any(a in network for network in allowed_networks()) for a in private):
             return True
         if self._hosted:
             return False
@@ -73,7 +74,8 @@ class Net:
             return True
         if self._home_is_private is None:
             own = await _resolve(self._host, port)
-            self._home_is_private = any(not _public(a) for a in own)
+            # One private address among public ones does not make it a service at home.
+            self._home_is_private = all(not _public(a) for a in own)
         return self._home_is_private
 
 
@@ -87,9 +89,11 @@ class _Transport(httpx2.AsyncHTTPTransport):
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         calls = _is_call(request)
+        request.headers["Accept-Encoding"] = "identity"
         try:
             if calls:
                 self._net.call_left, self._net.call_status = True, None
+                self._net.call_type = ""
             response = await super().handle_async_request(request)
         except (httpx2.ConnectError, httpx2.ConnectTimeout):
             if calls:
@@ -97,6 +101,13 @@ class _Transport(httpx2.AsyncHTTPTransport):
             raise
         if calls:
             self._net.call_status = response.status_code
+            kind = response.headers.get("content-type", "").partition(";")[0]
+            self._net.call_type = kind.strip().lower()
+        packed = response.headers.get("content-encoding", "").strip().lower()
+        if packed not in ("", "identity"):
+            # Its size is only known once it is unpacked, which would be after the limit.
+            await response.aclose()
+            raise httpx2.ReadError("The answer is packed, which was not asked for")
         if isinstance(response.stream, httpx2.AsyncByteStream):
             response.stream = _Bounded(response.stream)
         return response
@@ -148,59 +159,6 @@ class _Backend(httpcore2.AsyncNetworkBackend):
         await asyncio.sleep(seconds)
 
 
-def is_hosted(home: Home) -> bool:
-    """As the page said when it started. A home where people have passwords is always hosted, so
-    that forgetting to say so does not open the network."""
-    site = json.loads(home.setting(SITE) or "{}")
-    if site.get("hosted"):
-        return True
-    row = home.db.read().execute("SELECT 1 FROM people WHERE password_hash IS NOT NULL LIMIT 1")
-    return row.fetchone() is not None
-
-
-def own_address(home: Home, base_url: str) -> str:
-    """Where browsers reach this harness: the public address, or this computer's own."""
-    site = json.loads(home.setting(SITE) or "{}")
-    if public := site.get("public_url"):
-        return str(public)
-    if is_hosted(home):
-        raise Refused("Start the server with --public-url https://... so that people can sign in.")
-    parts = urlsplit(base_url)
-    number = _number(parts.hostname or "")
-    if parts.scheme != "http" or not (number and number.is_loopback):
-        raise Refused("Open the page at http://127.0.0.1 to sign in. Other addresses need https.")
-    return f"{parts.scheme}://{parts.netloc}"
-
-
-def check_url(url: str, *, hosted: bool) -> str:
-    """The address an admin gave, tidied, or `Refused`."""
-    url = url.strip()
-    try:
-        parts = urlsplit(url)
-        host, _port = parts.hostname or "", parts.port
-    except ValueError:
-        raise Refused(f"{url} is not a web address.") from None
-    if parts.scheme not in ("http", "https") or not host:
-        raise Refused(f"{url} is not a web address. It starts with https://")
-    if "@" in parts.netloc or parts.fragment or any(c.isspace() for c in url) or "\\" in url:
-        raise Refused("Give the address without a name, password, space or # part.")
-    number = _number(host)
-    allowed = number is not None and any(number in network for network in _allowed())
-    loopback = host == "localhost" or (number is not None and number.is_loopback)
-    if parts.scheme == "http" and not (loopback and (allowed or not hosted)):
-        raise Refused(
-            "Use an https:// address. Without it, others on the way can read the sign-in."
-        )
-    if hosted and not allowed and (host == "localhost" or (number and not _public(number))):
-        raise Refused("This server does not connect to private addresses.")
-    return url
-
-
-def host_of(url: str) -> str:
-    """The host and port, to show."""
-    return urlsplit(url).netloc
-
-
 def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").lower()
 
@@ -212,34 +170,6 @@ async def _resolve(host: str, port: int) -> list[Address]:
         raise httpx2.ConnectError(f"{host} was not found") from error
     texts = dict.fromkeys(str(row[4][0]).partition("%")[0] for row in rows)
     return [ipaddress.ip_address(text) for text in texts]
-
-
-def _number(host: str) -> Address | None:
-    try:
-        # `inet_aton` also reads short and hexadecimal forms, as the system's resolver does.
-        return ipaddress.ip_address(host if ":" in host else socket.inet_aton(host))
-    except (OSError, ValueError):
-        return None
-
-
-_NAT64 = ipaddress.ip_network("64:ff9b::/96")
-
-
-def _public(address: Address) -> bool:
-    if isinstance(address, ipaddress.IPv6Address):
-        inner = address.ipv4_mapped or address.sixtofour
-        if address in _NAT64:
-            inner = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
-        if inner is not None:
-            return _public(inner)
-        if address.teredo is not None:
-            return False
-    return address.is_global and not address.is_multicast
-
-
-def _allowed() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
-    given = os.environ.get(ALLOW_VAR, "")
-    return [ipaddress.ip_network(part.strip()) for part in given.split(",") if part.strip()]
 
 
 def _is_call(request: httpx2.Request) -> bool:

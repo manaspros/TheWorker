@@ -6,7 +6,7 @@ import sqlite3
 
 from ..home import LOCAL_OWNER, Home
 from ..store.db import new_id, now, parse_time
-from . import net, rows
+from . import rows, site
 from .model import Bot, Member, NotFound, Refused, Role
 from .vault import Vault
 
@@ -25,7 +25,7 @@ def create(
 ) -> str:
     """The maker becomes its admin. Hosted: only the operator or an admin of another bot may."""
     bot_id = new_id("bot")
-    hosted = net.is_hosted(home)
+    hosted = site.is_hosted(home)
     with home.db.tx() as tx:
         _person(tx, by)
         if (

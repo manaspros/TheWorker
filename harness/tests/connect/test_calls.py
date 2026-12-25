@@ -319,7 +319,7 @@ async def test_HB13_a_yes_does_not_count_for_another_account(team: Team) -> None
     assert team.service.notes == []
     (again,) = team.cards("ben")
     assert (again.id, again.account) == (card.id, "ada@service.example")
-    broker.decide(team.home, "ben", card.id, True)
+    broker.decide(team.home, "ben", card.id, True, again.sign_in_id)
     await team.step(engine)
     assert team.service.notes == [{"account": "ada", "text": "x"}]
 

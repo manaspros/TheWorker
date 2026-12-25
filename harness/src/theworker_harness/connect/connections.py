@@ -10,14 +10,14 @@ import asyncio
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
-from dataclasses import replace
-
-from mcp.client.oauth import OAuthError, OAuthUnavailableError, issuer_hash
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from ..home import Home
 from ..store.db import canonical, new_id, now, parse_time
-from . import names, net, rows, vault, wire
+from . import late, names, rows, site, vault
 from .model import (
     AuthKind,
     ClientApp,
@@ -32,20 +32,31 @@ from .model import (
 from .rows import Link
 from .vault import Vault
 
+if TYPE_CHECKING:
+    from .wire import Offer
+
 _NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?")
+_MOST_TOOLS = 128  # of all connections of a bot, in every request to its engine
+_MOST_CHARS = 200_000  # of their descriptions and schemas, together
+MOST_WORDS = 4_000  # of one description
 _SCOPE = re.compile(r"[\x21\x23-\x5b\x5d-\x7e]+")  # RFC 6749, section 3.3
 
 
 async def look(home: Home, by: str, bot_id: str, url: str, *, base_url: str) -> Found:
     """Ask the server how people sign in. Stores nothing. `base_url` is the page's own address."""
     rows.need_admin(home.db.read(), bot_id, by)
-    url = net.check_url(url, hosted=net.is_hosted(home))
+    url = site.check_url(url, hosted=site.is_hosted(home))
     held = Link("", bot_id, "", url, "oauth", "shared", 1, (), None, "on", now())
+    await late.load()
+    from mcp.client.oauth import OAuthError, OAuthUnavailableError, issuer_hash
+
+    from . import wire
+
     try:
         async with asyncio.timeout(wire.OPEN_S):
             found = await wire.app(home, held).auth(url, user_id="look").discover()
     except (OAuthUnavailableError, TimeoutError) as error:
-        raise Refused(f"{net.host_of(url)}: {wire.plainly(error)}.") from error
+        raise Refused(f"{site.host_of(url)}: {wire.plainly(error)}.") from error
     except OAuthError:
         return Found(url, await _without_oauth(home, held), None, False, None, ())
     server = found.authorization_server
@@ -55,19 +66,21 @@ async def look(home: Home, by: str, bot_id: str, url: str, *, base_url: str) -> 
         auth="oauth",
         issuer=server.issuer,
         self_register=server.registration_endpoint is not None,
-        redirect_uri=net.own_address(home, base_url) + callback,
+        redirect_uri=site.own_address(home, base_url) + callback,
         scopes=found.scopes,
     )
 
 
 async def _without_oauth(home: Home, held: Link) -> AuthKind:
+    from . import wire
+
     try:
         async with asyncio.timeout(wire.OPEN_S), wire.session(home, held, None, None) as (of, _):
             await wire.offers(of)
     except Exception as error:
         if wire.needs_sign_in(error):
             return "key"
-        raise Refused(f"{net.host_of(held.url)}: {wire.plainly(error)}.") from error
+        raise Refused(f"{site.host_of(held.url)}: {wire.plainly(error)}.") from error
     return "none"
 
 
@@ -85,8 +98,8 @@ def add(
     client: ClientApp | None = None,
 ) -> str:
     """`issuer` is what `look` found and the admin confirmed. Returns the connection's id."""
-    hosted = net.is_hosted(home)
-    url = net.check_url(url, hosted=hosted)
+    hosted = site.is_hosted(home)
+    url = site.check_url(url, hosted=hosted)
     if auth not in ("oauth", "key", "none") or mode not in ("shared", "per_person"):
         raise Refused("Choose oauth, key or none, and shared or per_person.")
     if not _NAME.fullmatch(name):
@@ -95,6 +108,8 @@ def add(
         raise Refused("This server knows no accounts, so each person cannot have their own.")
     issuer = _issuer(issuer, client, auth, hosted)
     connection_id = new_id("conn")
+    rows.need_admin(home.db.read(), bot_id, by)
+    Vault(home).ready()
     with home.db.tx() as tx:
         rows.need_admin(tx, bot_id, by)
         if tx.execute(
@@ -117,7 +132,6 @@ def add(
                 now(),
             ),
         )
-        Vault(home).ready(tx)
         _store_app(tx, home, connection_id, issuer, client)
     return connection_id
 
@@ -159,10 +173,13 @@ def tools(home: Home, person: str, connection_id: str) -> list[Tool]:
 
 async def refresh_tools(home: Home, by: str, connection_id: str) -> list[str]:
     """Read the tool list with the admin's sign-in or the bot's. Returns the names now switched off
-    because they are new or changed."""
+    because they are new or changed, or were gone for a while."""
     conn = home.db.read()
     held = rows.link_to_change(conn, connection_id, by)
     sign_in = rows.usable(conn, held, by)
+    await late.load()
+    from . import wire
+
     try:
         async with (
             asyncio.timeout(wire.OPEN_S),
@@ -174,37 +191,64 @@ async def refresh_tools(home: Home, by: str, connection_id: str) -> list[str]:
             ) as (of, _),
         ):
             offers = await wire.offers(of)
+            described = await asyncio.to_thread(lambda: [describe(o) for o in offers.values()])
     except Exception as error:
         if wire.needs_sign_in(error):
             raise Refused(f"Sign in to {held.name} first, then its tools can be read.") from error
-        raise Refused(f"{net.host_of(held.url)}: {wire.plainly(error)}.") from error
+        raise Refused(f"{site.host_of(held.url)}: {wire.plainly(error)}.") from error
     with home.db.tx() as tx:
         if rows.link_to_change(tx, connection_id, by).epoch != held.epoch:
             raise Refused("The connection was changed meanwhile. Read its tools again.")
-        known = {
-            r["tool"]: r
+        pins = {
+            r["tool"]: r["pin"]
             for r in tx.execute(
-                "SELECT * FROM connection_tools WHERE connection_id = ?", (held.id,)
+                "SELECT tool, pin FROM connection_tools WHERE connection_id = ?", (held.id,)
             )
         }
-        for gone in known.keys() - offers.keys():
-            tx.execute(
-                "DELETE FROM connection_tools WHERE connection_id = ? AND tool = ?", (held.id, gone)
-            )
+        for gone in pins.keys() - offers.keys():
+            forget_tool(tx, held.id, gone)
+        # Only the first list is taken as it is. A tool that was gone counts as new.
+        again = rows.setting(tx, rows.READ + held.id) is not None
         off = []
-        for name, offer in sorted(offers.items()):
-            if name in known and known[name]["pin"] == offer.pin:
+        for tool in described:
+            if pins.get(tool.name) == tool.pin:
                 continue
-            first: Policy = "allow" if offer.read_only else "ask"
-            keep_tool(tx, held.id, offer, "off" if known else first)
-            if known:
-                off.append(name)
-    return off
+            first: Policy = "allow" if tool.read_only else "ask"
+            keep_tool(tx, held.id, tool, "off" if again else first)
+            if again:
+                off.append(tool.name)
+        rows.set_setting(tx, rows.READ + held.id, now())
+    return sorted(off)
 
 
-def keep_tool(
-    tx: sqlite3.Connection, connection_id: str, offer: wire.Offer, policy: Policy
-) -> None:
+@dataclass(frozen=True)
+class Described:
+    """A tool as it is stored. Made before the transaction, because a long list takes a while."""
+
+    name: str
+    description: str
+    schema: str
+    pin: str
+    read_only: bool
+
+
+def describe(offer: Offer) -> Described:
+    return Described(
+        offer.name,
+        offer.description.encode("utf-8", "replace").decode(),
+        json.dumps(offer.schema, sort_keys=True),
+        offer.pin,
+        offer.read_only,
+    )
+
+
+def forget_tool(tx: sqlite3.Connection, connection_id: str, tool: str) -> None:
+    tx.execute(
+        "DELETE FROM connection_tools WHERE connection_id = ? AND tool = ?", (connection_id, tool)
+    )
+
+
+def keep_tool(tx: sqlite3.Connection, connection_id: str, tool: Described, policy: Policy) -> None:
     tx.execute(
         "INSERT INTO connection_tools(connection_id, tool, description, schema, pin, read_only,"
         " policy) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET"
@@ -212,14 +256,46 @@ def keep_tool(
         " read_only = excluded.read_only, policy = excluded.policy",
         (
             connection_id,
-            offer.name,
-            offer.description.encode("utf-8", "replace").decode(),
-            json.dumps(offer.schema, sort_keys=True),
-            offer.pin,
-            int(offer.read_only),
+            tool.name,
+            tool.description,
+            tool.schema,
+            tool.pin,
+            int(tool.read_only),
             policy,
         ),
     )
+
+
+def given(
+    conn: sqlite3.Connection, connection_ids: Iterable[str]
+) -> tuple[list[tuple[Link, sqlite3.Row]], Counter[str]]:
+    """The tools that an engine gets from these connections, without their schemas, and how many of
+    each are left out. They go into every request, so there is a limit for all together, and each
+    connection gets a share. No two have one name, or the engine could not tell them apart."""
+    found = []
+    for connection_id in connection_ids:
+        row = conn.execute("SELECT * FROM connections WHERE id = ?", (connection_id,)).fetchone()
+        tools = conn.execute(
+            "SELECT tool, policy, read_only, substr(description, 1, ?) AS words,"
+            " length(schema) AS size FROM connection_tools WHERE connection_id = ?"
+            " AND policy <> 'off' ORDER BY tool",
+            (MOST_WORDS, connection_id),
+        )
+        found += [(place, Link.of(row), tool) for place, tool in enumerate(tools)]
+    found.sort(key=lambda entry: (entry[0], entry[1].id))
+    kept: list[tuple[Link, sqlite3.Row]] = []
+    left, taken, room = Counter[str](), set[str](), _MOST_CHARS
+    for _, held, tool in found:
+        name = names.engine_name(held.name, tool["tool"])
+        size = len(tool["words"]) + tool["size"]
+        if name in taken or len(kept) == _MOST_TOOLS or size > room:
+            left[held.id] += 1
+            continue
+        taken.add(name)
+        room -= size
+        kept.append((held, tool))
+    kept.sort(key=lambda entry: (entry[0].id, entry[1]["tool"]))
+    return kept, left
 
 
 def set_policy(
@@ -278,12 +354,12 @@ def change(
     client: ClientApp | None = None,
 ) -> None:
     """Ends every sign-in of this connection that no other one uses."""
-    hosted = net.is_hosted(home)
+    hosted = site.is_hosted(home)
     with home.db.tx() as tx:
         held = rows.link_to_change(tx, connection_id, by)
         new = replace(
             held,
-            url=held.url if url is None else net.check_url(url, hosted=hosted),
+            url=held.url if url is None else site.check_url(url, hosted=hosted),
             scopes=held.scopes if scopes is None else tuple(_scopes(scopes)),
             client_id=client.client_id.strip() if client else held.client_id,
         )
@@ -306,7 +382,7 @@ def change(
             (new.url, canonical(list(new.scopes)), new.client_id, new.epoch, held.id),
         )
         if new.url != held.url:
-            tx.execute("DELETE FROM connection_tools WHERE connection_id = ?", (held.id,))
+            _forget_tools(tx, held.id)
         _store_app(tx, home, held.id, chosen, client)
         rows.changed(tx, new, why)
 
@@ -329,10 +405,15 @@ def remove(home: Home, by: str, connection_id: str) -> None:
         tx.execute(
             "UPDATE connections SET status = 'removed', epoch = epoch + 1 WHERE id = ?", (held.id,)
         )
-        tx.execute("DELETE FROM connection_tools WHERE connection_id = ?", (held.id,))
+        _forget_tools(tx, held.id)
         vault.drop(tx, f"client/{held.id}")
         rows.drop_setting(tx, rows.ISSUER + held.id)
         rows.changed(tx, held, why)
+
+
+def _forget_tools(tx: sqlite3.Connection, connection_id: str) -> None:
+    tx.execute("DELETE FROM connection_tools WHERE connection_id = ?", (connection_id,))
+    rows.drop_setting(tx, rows.READ + connection_id)
 
 
 def _store_app(
@@ -359,7 +440,7 @@ def _issuer(
         if client is not None:
             raise Refused("Say which sign-in address the app is registered at.")
         return None
-    return net.check_url(issuer, hosted=hosted)
+    return site.check_url(issuer, hosted=hosted)
 
 
 def _scopes(scopes: Sequence[str]) -> list[str]:
@@ -368,13 +449,26 @@ def _scopes(scopes: Sequence[str]) -> list[str]:
     return sorted(set(scopes))
 
 
+def _left_out(conn: sqlite3.Connection, held: Link) -> int:
+    on = conn.execute(
+        "SELECT id FROM connections WHERE bot_id = ? AND status = 'on'", (held.bot_id,)
+    ).fetchall()
+    return given(conn, [r["id"] for r in on])[1][held.id]
+
+
 def _view(conn: sqlite3.Connection, held: Link, person: str) -> Connection:
     sign_in = rows.usable(conn, held, person)
     warnings = []
+    admin = rows.role(conn, held.bot_id, person) == "admin"
+    if admin and held.status == "on" and (count := _left_out(conn, held)):
+        warnings.append(
+            f"{count} tools of {held.name} are not given to the bot. Together its tools are too"
+            " many or too long, or two have one name. Switch off those that it does not need."
+        )
     if (
         sign_in is not None
         and held.mode == "shared"
-        and rows.role(conn, held.bot_id, person) == "admin"
+        and admin
         and rows.role(conn, held.bot_id, sign_in["made_by"]) is None
     ):
         who = rows.name_of(conn, sign_in["made_by"])

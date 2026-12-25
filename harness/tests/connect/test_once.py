@@ -238,7 +238,8 @@ async def test_random_walk_keeps_R13_R14_R15(team: Team, seed: int) -> None:
         for person in people:
             for card in team.cards(person):
                 if card.kind == "approve":
-                    broker.decide(team.home, person, card.id, chance.random() < 0.8)
+                    yes = chance.random() < 0.8
+                    broker.decide(team.home, person, card.id, yes, card.sign_in_id)
                 elif card.kind == "allow":
                     signin.allow(team.home, person, card.id)
 

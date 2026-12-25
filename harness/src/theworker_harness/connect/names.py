@@ -10,7 +10,7 @@ _LONGEST = 64 - len("mcp__worker__")  # Claude Code puts that in front, and allo
 
 def engine_name(connection: str, tool: str) -> str:
     """`<connection>__<tool>`. A name that engines would not take is changed, and marked with a
-    hash so that no two become the same."""
+    hash so that two are hardly ever the same. For those a service makes so: `connections.given`."""
     whole = f"{connection}__{tool}"
     plain = re.sub(r"[^A-Za-z0-9_-]", "_", whole)
     if plain == whole and len(whole) <= _LONGEST:

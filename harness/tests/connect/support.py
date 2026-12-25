@@ -177,8 +177,10 @@ class Team:
         return await signin.finish(self.home, person, back, session_id=f"browser-{person}")
 
     async def sign_in(self, person: str, account: str, card_id: str | None = None) -> Done:
+        """To the end: if it is another account than before, the person says yes to that."""
         card_id = card_id or signin.ask(self.home, person, self.link)
-        return await self.finish(person, await self.begin(person, card_id, account))
+        done = await self.finish(person, await self.begin(person, card_id, account))
+        return signin.confirm(self.home, person, done.other.id, True) if done.other else done
 
     def task(self, person: str, **options: Any) -> str:
         options = {"contract": DONE, "access": "read_only", "bot_id": self.bot, **options}

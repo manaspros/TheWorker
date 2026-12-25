@@ -4,10 +4,15 @@ A sign-in is always for one connection as it is set now. What is remembered whil
 away names the person who started it, the principal it is for, and the connection's epoch. All
 three are checked again when the browser comes back, and the person comes from the cookie. If
 anything differs, nothing is stored.
+
+The service's tokens first go to a row of their own. They take the place of older ones in the
+transaction that records the sign-in, so until then every call goes on with the account it had. A
+sign-in with another account than the one in use waits for `confirm`.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
@@ -15,36 +20,37 @@ import logging
 import re
 import sqlite3
 from collections.abc import Callable, Mapping
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
-
-from mcp.client.oauth import (
-    AuthorizationFailedError,
-    Challenge,
-    OAuthError,
-    OAuthSteps,
-    OAuthUnavailableError,
-    PreRegistrationRequiredError,
-    RegisteredClient,
-    ServerSettings,
-    StepContext,
-    StoredTokens,
-)
 
 from ..engines.redact import Redactor
 from ..home import Home
 from ..store.db import canonical, new_id, now, parse_time, stamp
-from . import connections, net, rows, vault, wire
-from .model import ACCOUNT_WORDS, Card, CardKind, Done, NeedsApp, NotFound, Refused, SignIn
-from .net import Net
+from . import connections, late, rows, site, vault
+from .model import (
+    ACCOUNT_WORDS,
+    UNSAID,
+    Card,
+    CardKind,
+    Done,
+    NeedsApp,
+    NotFound,
+    OtherAccount,
+    Refused,
+    SignIn,
+)
 from .rows import ASK, FLOW, Link
 from .vault import Vault
 
+if TYPE_CHECKING:
+    from mcp.client.oauth import AuthorizationFailedError, Challenge, Tokens
+
 ASK_LASTS = timedelta(hours=72)
 _FLOW_LASTS = timedelta(hours=1)
+_REVOKE_S = 20.0  # for one sign-in
+_REVOKE_TOGETHER = 4
 _KEY = re.compile(r"[\x21-\x7e]{8,4096}")
 _log = logging.getLogger(__name__)
 
@@ -56,9 +62,8 @@ def configure(home: Home, *, hosted: bool, public_url: str | None = None) -> Non
         if parts.scheme != "https" or not parts.netloc or parts.path.strip("/") or parts.query:
             raise Refused("--public-url is the server's https address without a path.")
         public_url = f"https://{parts.netloc}"
-    home.set_setting(net.SITE, canonical({"hosted": hosted, "public_url": public_url}))
-    with home.db.tx() as tx:
-        Vault(home).ready(tx)
+    home.set_setting(site.SITE, canonical({"hosted": hosted, "public_url": public_url}))
+    Vault(home).ready()
 
 
 # --- What a person is asked -----------------------------------------------------------------------
@@ -111,7 +116,10 @@ def card(home: Home, person: str, card_id: str) -> Card:
         kind = "approve"
         sign_in = rows.usable(conn, held, call["actor"])
     else:
-        kind = _kind(conn, held, _principal(held, person, switch), call, new=call is None)
+        principal = _principal(held, person, switch)
+        kind = _kind(conn, held, principal, call, new=call is None)
+        if kind == "allow":
+            sign_in = rows.existing(conn, held, principal)
     bot = conn.execute("SELECT name FROM bots WHERE id = ?", (held.bot_id,)).fetchone()
     mode = "shared" if switch else held.mode
     shown = call["args_shown"] if call else None
@@ -126,8 +134,9 @@ def card(home: Home, person: str, card_id: str) -> Card:
         mode=mode,
         account_words="Your own account" if mode == "per_person" else ACCOUNT_WORDS["shared"],
         account=sign_in["account"] if sign_in else None,
-        server=net.host_of(held.url),
-        issuer=net.host_of(issuer) if issuer else None,
+        sign_in_id=sign_in["id"] if sign_in else None,
+        server=site.host_of(held.url),
+        issuer=site.host_of(issuer) if issuer else None,
         scopes=tuple(sorted({*held.scopes, *_more_scopes(home, conn, call)})),
         tool=call["tool"] if call else None,
         arguments=shown,
@@ -206,7 +215,11 @@ def _refusal(home: Home, conn: sqlite3.Connection, call: sqlite3.Row | None) -> 
     """What the server answered when it refused this call."""
     text = call and Vault(home).get(conn, f"challenge/{call['id']}")
     kept = json.loads(text)["challenge"] if text else None
-    return Challenge.model_validate_json(kept) if kept else None
+    if not kept:
+        return None
+    from mcp.client.oauth import Challenge
+
+    return Challenge.model_validate_json(kept)
 
 
 def _more_scopes(home: Home, conn: sqlite3.Connection, call: sqlite3.Row | None) -> tuple[str, ...]:
@@ -225,8 +238,14 @@ async def start(home: Home, person: str, card_id: str, *, session_id: str, base_
         raise Refused("This does not need a sign-in in the browser.")
     principal = _principal(held, person, switch)
     there = rows.existing(conn, held, principal)
-    user = wire.app(home, held, net.own_address(home, base_url)).auth(
-        held.url, user_id=principal, account=held.client_id
+    attempt = new_id("attempt")
+    await late.load()
+    from mcp.client.oauth import OAuthError, OAuthUnavailableError, PreRegistrationRequiredError
+
+    from . import wire
+
+    user = wire.app(home, held, site.own_address(home, base_url)).auth(
+        held.url, user_id=principal, account=attempt
     )
     try:
         request = await user.start_authorization(
@@ -239,7 +258,7 @@ async def start(home: Home, person: str, card_id: str, *, session_id: str, base_
         raise NeedsApp(error.issuer, error.redirect_uri) from error
     except OAuthUnavailableError as error:
         raise Refused(
-            f"{net.host_of(held.url)}: {wire.plainly(error)}. Try again later."
+            f"{site.host_of(held.url)}: {wire.plainly(error)}. Try again later."
         ) from error
     except OAuthError as error:
         raise Refused(f"The sign-in could not start: {wire.plainly(error)}.") from error
@@ -255,10 +274,11 @@ async def start(home: Home, person: str, card_id: str, *, session_id: str, base_
                 "principal": principal,
                 "switch": switch,
                 "url": held.url,
-                "client": held.client_id,
+                "attempt": attempt,
                 "task": call["task_id"] if call else None,
                 "chat": call["chat_id"] if call else None,
                 "at": now(),
+                "over": None,  # the sign-in of another account that this one would replace
                 "done": False,
             },
         )
@@ -266,7 +286,8 @@ async def start(home: Home, person: str, card_id: str, *, session_id: str, base_
 
 
 async def finish(home: Home, person: str, callback_url: str, *, session_id: str) -> Done:
-    """`callback_url` as the browser asked for it. `person` and `session_id` from the cookie."""
+    """`callback_url` as the browser asked for it. `person` and `session_id` from the cookie. If
+    the answer has `other`, nothing has changed yet: ask the person, then call `confirm`."""
     state = parse_qs(urlsplit(callback_url).query).get("state", [""])[0]
     conn = home.db.read()
     flow = rows.setting(conn, _flow(state))
@@ -275,6 +296,11 @@ async def finish(home: Home, person: str, callback_url: str, *, session_id: str)
     held = rows.link_for(conn, flow["connection"], person)
     if not flow["done"]:
         _still_wanted(conn, held, flow)
+    await late.load()
+    from mcp.client.oauth import AuthorizationFailedError, OAuthError
+
+    from . import wire
+
     try:
         await wire.app(home, held).finish_authorization(
             callback_url, user_id=flow["principal"], session_id=session_id
@@ -285,42 +311,121 @@ async def finish(home: Home, person: str, callback_url: str, *, session_id: str)
         raise Refused(
             f"The sign-in could not be finished: {wire.plainly(error)}. Try again."
         ) from error
-    done = Done(flow["connection"], flow["task"], flow["chat"], repeated=False)
-    store = Vault(home)
-    refused: Refused | NotFound | None = None
+    return _settle(home, _flow(state), flow, over=None)
+
+
+def confirm(home: Home, person: str, other_id: str, yes: bool) -> Done:
+    """The answer to `Done.other`. After a no everything stays as it was, and the new sign-in is
+    ended at the service too."""
+    key = FLOW + other_id
+    flow = rows.setting(home.db.read(), key)
+    if flow is None or flow["person"] != person or flow["done"] or not flow["over"]:
+        raise NotFound("sign-in")
+    if yes:
+        return _settle(home, key, flow, over=flow["over"])
     with home.db.tx() as tx:
-        flow = rows.setting(tx, _flow(state)) or flow
-        if flow["done"]:
-            return Done(done.connection_id, done.task_id, done.chat_id, repeated=True)
-        record = store.get(tx, vault.tokens_id(flow["principal"], held.url, held.client_id or ""))
-        tokens = StoredTokens.model_validate_json(record).tokens if record else None
-        try:
-            current = rows.link_for(tx, held.id, person)
-            _still_wanted(tx, current, flow)
-            if tokens is None:
-                raise Refused("The service took the sign-in back at once. Start again.")
-        except (Refused, NotFound) as error:
-            # The service gave tokens for something that is not wanted any more.
-            if rows.existing(tx, held, flow["principal"]) is None:
-                rows.put_aside(tx, store, held, flow["principal"])
-            rows.drop_setting(tx, _flow(state))
-            refused = error
-        else:
-            _complete(
-                tx,
-                store,
-                current,
-                person,
-                flow["principal"],
-                flow["card"],
-                switch=flow["switch"],
-                scopes=tokens.scopes or tokens.requested_scopes,
-                account=_account(tokens.extra),
-            )
-            rows.set_setting(tx, _flow(state), {**flow, "done": True})
-    if refused:
-        raise refused
-    return done
+        kept = rows.setting(tx, key)
+        waits = kept is not None and not kept["done"]
+        if waits:
+            _give_up(tx, Vault(home), kept)
+            rows.set_setting(tx, key, {**kept, "done": True})
+    return _done(flow, repeated=not waits)
+
+
+def _settle(home: Home, key: str, flow: Mapping[str, Any], *, over: str | None) -> Done:
+    """The tokens are here. Record the sign-in and let calls use it, in one transaction."""
+    from mcp.client.oauth import StoredTokens
+
+    store = Vault(home)
+    attempt = vault.tokens_id(flow["principal"], flow["url"], flow["attempt"])
+    record = store.get(home.db.read(), attempt)
+    tokens = StoredTokens.model_validate_json(record).tokens if record else None
+    account = _account(tokens.extra) if tokens else None
+    try:
+        with home.db.tx() as tx:
+            kept = rows.setting(tx, key)
+            if kept is not None and kept["done"]:
+                return _done(kept, repeated=True)
+            held = rows.link_for(tx, flow["connection"], flow["person"])
+            _still_wanted(tx, held, flow)
+            if kept is None or tokens is None or store.get(tx, attempt) != record:
+                raise Refused("This sign-in is too old, or was taken back. Start again.")
+            if flow["switch"]:
+                held = connections.switch(tx, store, held, "shared")
+            _replace(tx, store, held, flow, attempt, tokens, account, over)
+            rows.drop_setting(tx, ASK + flow["card"])
+            rows.set_setting(tx, key, {**kept, "done": True})
+            return _done(kept)
+    except rows.AnotherAccount as error:
+        before = error.before
+        other = OtherAccount(key.removeprefix(FLOW), before["account"], account)
+        with home.db.tx() as tx:
+            if kept := rows.setting(tx, key):
+                rows.set_setting(tx, key, {**kept, "over": before["id"], "at": now()})
+        return _done(flow, other=other)
+    except (Refused, NotFound):
+        # The service gave tokens for something that is not wanted any more.
+        with home.db.tx() as tx:
+            _give_up(tx, store, flow)
+            rows.drop_setting(tx, key)
+        raise
+
+
+def _replace(
+    tx: sqlite3.Connection,
+    store: Vault,
+    held: Link,
+    flow: Mapping[str, Any],
+    attempt: str,
+    tokens: Tokens,
+    account: str | None,
+    over: str | None,
+) -> None:
+    principal = flow["principal"]
+    before = rows.existing(tx, held, principal)
+    rows.record_sign_in(
+        tx,
+        held,
+        principal,
+        flow["person"],
+        scopes=tokens.scopes or tokens.requested_scopes,
+        account=account,
+        over=over,
+    )
+    old = vault.tokens_id(principal, held.url, held.client_id or "")
+    if before is None or before["account"] != account:
+        rows.put_aside(tx, store, old, held.id)
+    else:
+        rows.retire(tx, store, old, attempt, held.id)
+    rows.move_tokens(tx, store, held, principal, attempt)
+
+
+def _give_up(tx: sqlite3.Connection, store: Vault, flow: Mapping[str, Any]) -> None:
+    """End the tokens of an attempt, if it got any, and nothing that is in use."""
+    _end_attempt(tx, store, vault.tokens_id(flow["principal"], flow["url"], flow["attempt"]))
+
+
+def _end_attempt(tx: sqlite3.Connection, store: Vault, key: str) -> None:
+    record = store.get(tx, key)
+    if record is None:
+        return
+    from mcp.client.oauth import StoredTokens
+
+    old = StoredTokens.model_validate_json(record)
+    at, client = old.context, old.tokens.client if old.tokens else None
+    client_id = client.client_id if client else ""
+    app = tx.execute(
+        "SELECT id FROM connections WHERE url = ? AND client_id = ? AND status <> 'removed'",
+        (at.server_url, client_id),
+    ).fetchone()
+    in_use = vault.tokens_id(at.user_id, at.server_url, client_id if app else "")
+    rows.retire(tx, store, key, in_use, app["id"] if app else None)
+
+
+def _done(
+    flow: Mapping[str, Any], *, repeated: bool = False, other: OtherAccount | None = None
+) -> Done:
+    return Done(flow["connection"], flow["task"], flow["chat"], repeated, other)
 
 
 def _still_wanted(conn: sqlite3.Connection, held: Link, flow: Mapping[str, Any]) -> None:
@@ -343,8 +448,8 @@ def _flow(state: str) -> str:
 
 
 def _account(extra: Mapping[str, Any]) -> str | None:
-    """The service's own name for the account, to show. It decides nothing, and it came straight
-    from the token endpoint, so the signature of an ID token is not checked."""
+    """The service's own name for the account, to show, and to ask when it is another than before.
+    It came straight from the token endpoint, so the signature of an ID token is not checked."""
     claims: dict[str, Any] = {}
     try:
         part = str(extra["id_token"]).split(".")[1]
@@ -366,13 +471,16 @@ def _account(extra: Mapping[str, Any]) -> str | None:
 # --- Without one ----------------------------------------------------------------------------------
 
 
-def allow(home: Home, person: str, card_id: str) -> Done:
-    """They are signed in there already. This connection may use that from now on."""
+def allow(home: Home, person: str, card_id: str, sign_in_id: str | None = UNSAID) -> Done:
+    """They are signed in there already. This connection may use that from now on. `sign_in_id` is
+    the one of the card that they saw."""
 
     def use(tx: sqlite3.Connection, held: Link, principal: str) -> None:
         there = rows.existing(tx, held, principal)
         if there is None:
             raise Refused("There is no sign-in to use. Sign in instead.")
+        if sign_in_id not in (UNSAID, there["id"]):
+            raise Refused("The account is another one now. Load the page again.")
         rows.grant(tx, held, there["id"])
 
     return _at_once(home, person, card_id, ("allow",), use)
@@ -414,24 +522,6 @@ def _at_once(
         return Done(
             held.id, call["task_id"] if call else None, call["chat_id"] if call else None, False
         )
-
-
-def _complete(
-    tx: sqlite3.Connection,
-    store: Vault,
-    held: Link,
-    person: str,
-    principal: str,
-    card_id: str,
-    *,
-    switch: bool,
-    scopes: tuple[str, ...],
-    account: str | None,
-) -> None:
-    if switch:
-        held = connections.switch(tx, store, held, "shared")
-    rows.record_sign_in(tx, held, principal, person, scopes=scopes, account=account)
-    rows.drop_setting(tx, ASK + card_id)
 
 
 # --- What there is, and ending it -----------------------------------------------------------------
@@ -487,23 +577,57 @@ def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> SignIn:
 
 
 async def revoke_ended(home: Home) -> None:
-    """Tell the services about sign-ins that were ended here. What fails is tried again until it is
-    a day old; it cannot be used for anything else meanwhile."""
-    _sweep_flows(home)
-    conn, store = home.db.read(), Vault(home)
-    for row in conn.execute("SELECT id FROM secrets WHERE substr(id, 1, 7) = 'revoke/'").fetchall():
-        text = store.get(home.db.read(), row["id"])
-        if text is not None:
-            try:
-                await _revoke(home, json.loads(text))
-            except (OAuthError, OSError) as error:
-                _log.warning("a sign-in could not be revoked yet: %s", type(error).__name__)
-                continue
-        with home.db.tx() as tx:
-            vault.drop(tx, row["id"])
+    """Tell the services about sign-ins that were ended here. What fails is tried again, less and
+    less often, until it is a day old. It cannot be used for anything else meanwhile."""
+    _sweep(home)
+    found = home.db.read().execute("SELECT id FROM secrets WHERE substr(id, 1, 7) = 'revoke/'")
+    turn = asyncio.Semaphore(_REVOKE_TOGETHER)
+
+    async def one(id_: str) -> None:
+        async with turn:
+            await _revoke_one(home, id_)
+
+    await asyncio.gather(*(one(row["id"]) for row in found.fetchall()))
+
+
+async def _revoke_one(home: Home, id_: str) -> None:
+    store = Vault(home)
+    text = store.get(home.db.read(), id_)
+    old = json.loads(text) if text else {}
+    if old.get("after", "") > now():
+        return
+    failed = False
+    if old:
+        try:
+            async with asyncio.timeout(_REVOKE_S):
+                await _revoke(home, old)
+        except Exception as error:  # one of them must not stop the others
+            _log.warning("a sign-in could not be revoked yet: %s", type(error).__name__)
+            failed = True
+    with home.db.tx() as tx:
+        row = tx.execute("SELECT expires_at FROM secrets WHERE id = ?", (id_,)).fetchone()
+        if not failed:
+            vault.drop(tx, id_)
+        elif row is not None:
+            tries = old.get("tries", 0) + 1
+            after = stamp(datetime.now(UTC) + timedelta(minutes=min(2**tries, 60)))
+            again = canonical({**old, "tries": tries, "after": after})
+            store.put(tx, id_, again, expires_at=row["expires_at"])
 
 
 async def _revoke(home: Home, old: Mapping[str, Any]) -> None:
+    await late.load()
+    from mcp.client.oauth import (
+        OAuthSteps,
+        RegisteredClient,
+        ServerSettings,
+        StepContext,
+        StoredTokens,
+    )
+
+    from .net import Net
+    from .wire import CLIENT_NAME
+
     tokens = StoredTokens.model_validate_json(old["record"]).tokens
     if tokens is None:
         return
@@ -515,35 +639,51 @@ async def _revoke(home: Home, old: Mapping[str, Any]) -> None:
                 issuer=client.issuer, client_id=client.client_id, client_secret=old["app"] or None
             )
         )
-    hosted = net.is_hosted(home)
+    hosted = site.is_hosted(home)
     context = StepContext(
         server_url=old["url"],
         user_id=old["principal"],
         settings=settings,
-        client_name=wire.CLIENT_NAME,
+        client_name=CLIENT_NAME,
         http_client_factory=lambda: Net(old["url"], hosted=hosted).client(),
         tokens=tokens,
     )
     await OAuthSteps().revoke(context, tokens)
 
 
-def _sweep_flows(home: Home) -> None:
-    """Sign-ins that never came back. If the service gave tokens but we died before we could note
-    them, those tokens are ended too."""
-    old = stamp(datetime.now(UTC) - _FLOW_LASTS)
-    stale = (
-        "SELECT key, value FROM settings WHERE substr(key, 1, ?) = ?"
-        " AND json_extract(value, '$.at') < ?"
-    )
-    if not home.db.read().execute(stale, (len(FLOW), FLOW, old)).fetchone():
+def _sweep(home: Home) -> None:
+    """Requests that ran out, sign-ins that never came back, and tokens that no sign-in names: we
+    died, or the connection was changed, before they could be recorded."""
+    if not any(_left_over(home.db.read())):
         return
+    store = Vault(home)
     with home.db.tx() as tx:
-        for row in tx.execute(stale, (len(FLOW), FLOW, old)).fetchall():
-            flow = json.loads(row["value"])
-            row_now = tx.execute(
-                "SELECT * FROM connections WHERE id = ?", (flow["connection"],)
-            ).fetchone()
-            held = replace(Link.of(row_now), url=flow["url"], client_id=flow["client"])
-            if not flow["done"] and rows.existing(tx, held, flow["principal"]) is None:
-                rows.put_aside(tx, Vault(home), held, flow["principal"])
-            rows.drop_setting(tx, row["key"])
+        settings, _ = _left_over(tx)
+        for key in settings:
+            rows.drop_setting(tx, key)
+        _, tokens = _left_over(tx)  # some more, now that those are gone
+        for key in tokens:
+            _end_attempt(tx, store, key)
+
+
+def _left_over(conn: sqlite3.Connection) -> tuple[list[str], list[str]]:
+    """Keys of settings, and ids of token rows."""
+    settings = conn.execute(
+        "SELECT key FROM settings WHERE substr(key, 1, ?) = ? AND json_extract(value, '$.expires')"
+        " <= ? UNION ALL SELECT key FROM settings WHERE substr(key, 1, ?) = ?"
+        " AND json_extract(value, '$.at') < ?",
+        (len(ASK), ASK, now(), len(FLOW), FLOW, stamp(datetime.now(UTC) - _FLOW_LASTS)),
+    ).fetchall()
+    named = {
+        vault.tokens_id(r["principal"], r["url"], r["client_id"])
+        for r in conn.execute("SELECT * FROM sign_ins WHERE ended_at IS NULL AND auth = 'oauth'")
+    }
+    for row in conn.execute(
+        "SELECT value FROM settings WHERE substr(key, 1, ?) = ?", (len(FLOW), FLOW)
+    ):
+        flow = json.loads(row["value"])
+        named.add(vault.tokens_id(flow["principal"], flow["url"], flow["attempt"]))
+    held = conn.execute(
+        "SELECT id FROM secrets WHERE substr(id, 1, 6) = 'oauth/' AND instr(id, '/tokens/') > 0"
+    ).fetchall()
+    return [r["key"] for r in settings], [r["id"] for r in held if r["id"] not in named]

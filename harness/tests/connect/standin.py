@@ -22,7 +22,7 @@ import secrets
 import socket
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import asdict, dataclass, field
 from html import escape
 from typing import Any
@@ -87,6 +87,7 @@ class Standin:
     issued: list[str] = field(default_factory=list)  # every secret it ever gave out
     asked: list[dict[str, str]] = field(default_factory=list)  # authorization requests
     token_requests: list[dict[str, str]] = field(default_factory=list)
+    during_refresh: Callable[[], None] | None = None
     _server: uvicorn.Server | None = None
     _thread: threading.Thread | None = None
 
@@ -265,6 +266,8 @@ class Standin:
             made.family = secrets.token_hex(4)
         else:
             await asyncio.sleep(0.05)
+            if self.during_refresh:
+                self.during_refresh()
             old = self.refresh.pop(form["refresh_token"], None)
             if old is None or form.get("resource") != self.url:
                 return JSONResponse({"error": "invalid_grant"}, 400)

@@ -11,6 +11,7 @@ that needs the public half of a key pair whose other half comes from the vault's
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -19,10 +20,12 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import anyio.to_thread
 from cryptography.exceptions import InvalidTag
@@ -31,19 +34,23 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from mcp.client.oauth import AuthContext, StoreKey
 
+from ..engines.process import SECRET_KEY_VARS, clean_env
 from ..home import Home
 from ..store.db import canonical, now, stamp
 from .model import ConnectError
 
-KEY_VAR = "WORKER_SECRET_KEY"
-OLD_KEY_VAR = "WORKER_SECRET_KEY_OLD"  # set beside the new one while `rotate` runs
+if TYPE_CHECKING:
+    from mcp.client.oauth import StoreKey
+
+KEY_VAR, OLD_KEY_VAR = SECRET_KEY_VARS  # the old one is set beside the new one while `rotate` runs
 FILE = "connect.key"
 _SHORTEST = 32
 _SEALED = "sealed:"
 _SEAL_KEY = "connect.seal"
+RENEWED = "renewed/"  # + a token row's id: what a refresh gave, until the SDK has stored it
 _NONCE = 12
+_DRAFT_S = 3600  # a new key file that is older than this was left by a process that died
 _PUBLIC = 32
 
 
@@ -96,9 +103,16 @@ class Vault:
         ).fetchone()
         return None if row is None else self._open(row, self._keys())
 
-    def ready(self, tx: sqlite3.Connection) -> None:
-        """Make the key if there is none, so that calls can be sealed."""
-        self._current(tx)
+    def ready(self) -> None:
+        """Make the key if there is none, so that calls can be sealed. Not in a transaction: on
+        Windows it takes two programs to make the file private."""
+        made = None if self._keys() else self._draft([_fresh()])
+        try:
+            with self._home.db.tx() as tx:
+                self._current(tx, made)
+        finally:
+            if made:
+                made.unlink(missing_ok=True)  # someone else was faster
 
     def rotate(self) -> int:
         """Encrypt everything again under a new key, and forget the old one.
@@ -107,10 +121,10 @@ class Vault:
         WORKER_SECRET_KEY_OLD. Returns how many values were encrypted again.
         """
         if KEY_VAR not in os.environ:
-            with self._home.db.tx() as tx:
-                self._current(tx)
-                # Both keys are on disk before any value uses the new one.
-                self._write([_fresh(), *self._from_file()])
+            self.ready()
+            # Both keys are on disk before any value uses the new one.
+            before = self._from_file()
+            self._replace(before, [_fresh(), *before])
         with self._home.db.tx() as tx:
             keys = self._keys()
             rows = tx.execute("SELECT * FROM secrets").fetchall()
@@ -119,13 +133,14 @@ class Vault:
                 self.put(tx, row["id"], text, expires_at=row["expires_at"])
             self._offer_seal(tx, next(iter(keys.values())))
         if KEY_VAR not in os.environ:
-            with self._home.db.tx():
-                self._write(self._from_file()[:1])
+            before = self._from_file()
+            self._replace(before, before[:1])
         return len(rows)
 
     # --- Keys ---------------------------------------------------------------------------------
 
-    def _current(self, tx: sqlite3.Connection) -> _Key:
+    def _current(self, tx: sqlite3.Connection, made: Path | None = None) -> _Key:
+        """`made` is a file with a new key, to use if there is none."""
         keys = self._keys()
         if not keys:
             if tx.execute("SELECT 1 FROM secrets LIMIT 1").fetchone():
@@ -133,7 +148,8 @@ class Vault:
                     f"The key that opens the stored sign-ins is missing. Put {self.file} back, or"
                     f" set {KEY_VAR} as it was."
                 )
-            self._write([_fresh()])
+            # Without `made`, someone took the file away after `ready`.
+            (made or self._draft([_fresh()])).replace(self.file)
             keys = self._keys()
         key = next(iter(keys.values()))
         self._offer_seal(tx, key)
@@ -160,10 +176,24 @@ class Vault:
         except FileNotFoundError:
             return []
 
-    def _write(self, keys: list[str]) -> None:
-        """Always inside a transaction: the database's lock is also this file's lock."""
-        new = self.file.with_suffix(".new")
-        new.unlink(missing_ok=True)
+    def _replace(self, before: list[str], keys: list[str]) -> None:
+        """The database's lock is also this file's lock, and is held for the last step only."""
+        new = self._draft(keys)
+        try:
+            with self._home.db.tx():
+                if self._from_file() != before:
+                    raise VaultError("The key was changed by someone else just now. Try again.")
+                new.replace(self.file)
+        finally:
+            new.unlink(missing_ok=True)
+
+    def _draft(self, keys: list[str]) -> Path:
+        """A private file with these keys, to put in the place of the real one."""
+        for left in self.file.parent.glob(f"{self.file.name}.*.new"):
+            with contextlib.suppress(OSError):  # by a process that died
+                if time.time() - left.stat().st_mtime > _DRAFT_S:
+                    left.unlink()
+        new = self.file.with_name(f"{self.file.name}.{secrets.token_hex(8)}.new")
         handle = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(handle, "w", encoding="ascii") as file:
@@ -171,10 +201,10 @@ class Vault:
                 file.write("\n".join(keys) + "\n")
                 file.flush()
                 os.fsync(file.fileno())
-            new.replace(self.file)
         except BaseException:
             new.unlink(missing_ok=True)
             raise
+        return new
 
     def _open(self, row: sqlite3.Row, keys: Mapping[str, _Key]) -> str:
         sealed = str(row["key_id"]).startswith(_SEALED)
@@ -223,13 +253,24 @@ def drop(tx: sqlite3.Connection, id_: str) -> None:
 
 
 def oauth_id(key: StoreKey) -> str:
+    if key.kind == "tokens" and (at := key.context):
+        return tokens_id(at.user_id, at.server_url, at.account or "")
     return f"oauth/{key}"
 
 
-def tokens_id(principal: str, url: str, client_id: str) -> str:
-    """The row of a principal's tokens at one server with one client."""
-    context = AuthContext(server_url=url, user_id=principal, account=client_id or None)
-    return oauth_id(StoreKey(kind="tokens", context=context))
+def tokens_id(principal: str, url: str, account: str) -> str:
+    """The row of a principal's tokens at one server. `account` is the client's id, or while they
+    are signing in, the name of that attempt."""
+    whose = hashlib.sha256(principal.encode()).hexdigest()[:32]
+    where = hashlib.sha256(canonical([principal, url, account]).encode()).hexdigest()
+    return f"oauth/{whose}/tokens/{where}"
+
+
+def for_account(record: str, account: str) -> str:
+    """A token row as it has to be under another `account`: the SDK wants it to say where it is."""
+    value = json.loads(record)
+    value["context"]["account"] = account or None
+    return json.dumps(value)
 
 
 class OAuthRecords:
@@ -258,6 +299,7 @@ class OAuthRecords:
                     return True
                 ends = None if ttl is None else stamp(datetime.now(UTC) + timedelta(seconds=ttl))
                 self._vault.put(tx, id_, value, expires_at=ends)
+                drop(tx, RENEWED + id_)
                 tx.execute("DELETE FROM secrets WHERE expires_at <= ?", (now(),))
                 return True
 
@@ -292,16 +334,16 @@ def _only_owner(path: Path) -> None:
     if sys.platform != "win32":
         return
     system = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32"
-    quiet = subprocess.CREATE_NO_WINDOW
+    quiet, env = subprocess.CREATE_NO_WINDOW, clean_env()
     try:
         who = subprocess.run(
             [system / "whoami.exe", "/user", "/fo", "csv", "/nh"],
-            capture_output=True, text=True, check=True, timeout=20, creationflags=quiet,
+            capture_output=True, text=True, check=True, timeout=20, creationflags=quiet, env=env,
         ).stdout  # fmt: skip
         sid = who.strip().rsplit(",", 1)[-1].strip('"')
         subprocess.run(
             [system / "icacls.exe", path, "/inheritance:r", "/grant:r", f"*{sid}:F"],
-            capture_output=True, check=True, timeout=20, creationflags=quiet,
+            capture_output=True, check=True, timeout=20, creationflags=quiet, env=env,
         )  # fmt: skip
     except (OSError, subprocess.SubprocessError) as error:
         raise VaultError(f"Could not make {path} private, so no key was written.") from error
