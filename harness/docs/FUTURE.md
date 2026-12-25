@@ -66,7 +66,90 @@ How others choose models from their own results (routers, evaluation tools, shad
 workspace cheaply (git objects, file-system copies); whether playing cases twice is enough; which of Claude Code,
 Codex and the built-in loop can be compared fairly.
 
-## F2. Smaller parts, known and not built
+## F2. Memory that lasts for years and does not get worse
+
+### What it is for
+
+Two problems share the word memory, and an agent that runs all the time meets both.
+
+1. **The program grows.** The owner has seen an agent's process reach 8 to 9 GB on a long run. We have not measured
+   this, neither there nor here. A harness that is on for months must stay small.
+2. **The knowledge decays.** What an agent keeps about its work is usually notes in text. They pile up, contradict
+   each other, and get summarised again and again, and each summary loses something. After a year nobody knows
+   which note is true. We want the opposite: knowledge that is as exact after a year as on the first day, and
+   easier to find because it is connected.
+
+### How it should work
+
+**The program stays small.** Everything that must last is on disk, and a process keeps only what the present run
+needs. A run ends its engine process, so whatever that process held is given back. A limit on memory for each engine
+process ends a run that passes it, keeps its work, and goes on in a fresh one. `worker doctor` shows the sizes.
+
+**Knowledge is facts in a graph, not a pile of notes.** This is the ontology: a small, fixed set of kinds of things
+and of relations between them.
+
+| Part | Example |
+|---|---|
+| Thing: person, project, file, service, task, decision, term | the service `billing` |
+| Relation: owns, depends on, decided, replaces, is part of, is called | `billing` depends on `ledger` |
+| Source of each fact | the file and line, the run or the message it came from, with a hash |
+| Time, twice | when it was true in the world, and when we learned it |
+| State | checked by code, said by a person, or only claimed by a model |
+
+- **Nothing is rewritten.** A new fact closes an old one and names it. The old one can still be read, so "what did
+  we believe in March, and why" has an answer.
+- **A summary is a view and never the source.** It is made from facts, says which, and can be thrown away and made
+  again. So summaries of summaries, which lose a little each time, do not exist.
+- **Facts are checked again.** A fact from a file is stale when the hash of the file changes, as findings are today.
+  One that a model only claimed ranks below one that was checked, and is never shown as certain.
+- **Recall costs a fixed number of tokens.** Start from the things that the task names, follow relations for one or two
+  steps, rank, and stop at a budget. The size of the store must not change the size of the prompt.
+- **New kinds are proposed.** The harness may suggest a kind or relation, and a person accepts it. Otherwise the
+  ontology becomes a pile as well.
+- **It belongs to someone.** Each fact has an owner and a scope (a person, a bot, a project), with the rules of
+  `CONNECTIONS.md`. What came through one person's sign-in never becomes a fact for another.
+- **Forgetting is a decision.** Raw records may be packed or deleted after a time that the person sets, but not the
+  facts drawn from them. Asked to forget a person or a project, it removes the facts, their history and their sources.
+
+### What is there already
+
+Findings with quotes that code checks and that go stale with their file, large texts stored once by hash, a log of
+events, notes, and a text index (FTS5) in SQLite. A graph fits in the same database, so no graph server is needed to
+begin. Missing are things and relations, the two times, conflicts between facts, packing of old events, and limits on
+the memory of processes.
+
+### What could go wrong
+
+| Risk | Rule |
+|---|---|
+| A wrong fact spreads through its relations | Each fact keeps its source and state; closing one marks all that were drawn from it for a new check |
+| Text in a file or an answer plants a "fact" (poisoning) | Such text is data; it can only become a claim with its source shown, never an instruction or a checked fact |
+| Two names for one thing, or one name for two | Merging is proposed with evidence, can be undone, and keeps both names |
+| The ontology grows until nobody understands it | A small fixed core; a new kind needs a person's yes and at least a few real facts |
+| Building the graph costs more tokens than it saves | Code first: files, git, tasks and tools give many facts without a model; the rest is measured against plain search |
+| It is no better than searching the raw text | Compare with plain full-text search first, and do not build what does not win |
+
+### Acceptance
+
+- **HF07** On a simulated year, answers about facts from month 1 are as often right in month 12 as in month 1, with raw
+  counts, and against plain text search over the same records.
+- **HF08** The prompt for a recall stays within its budget for 1,000 facts and for 1,000,000.
+- **HF09** When a fact changes, the old one is never given as present, and can still be found as past.
+- **HF10** Every fact shown leads to its source, and a claim never appears as checked.
+- **HF11** 1,000 runs in one harness process: its memory at the end is within 10% of that after run 50, and an engine that
+  passes its limit is ended with its work kept.
+- **HF12** Forgetting a person leaves nothing about them in the database file, the index or the packed records.
+- **HF13** One person's facts cannot be reached by another, by any path through the graph.
+
+### To find out first
+
+- Measure the growth: which process, after how long, on what work. It may be the engine, our harness, or both.
+- What the known designs reach on public tests of long-term memory, and how fair those tests are: graphs with two times,
+  notes in files, summaries in levels, search by vectors.
+- Whether a small ontology for software work can be taken from an existing standard.
+- Whether SQLite is fast enough at a million facts with two steps of relations.
+
+## F3. Smaller parts, known and not built
 
 - Engines that may run commands in a container or under another computer user, so that they cannot act as the
   person. Until then `worker` says that they can.
