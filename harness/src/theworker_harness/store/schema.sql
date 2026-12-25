@@ -19,6 +19,7 @@ CREATE TABLE tasks (
   model TEXT,
   access TEXT NOT NULL DEFAULT 'read_only' CHECK (access IN ('read_only','workspace_write','full')),
   contract TEXT NOT NULL,                   -- types.Contract
+  contract_hash TEXT NOT NULL DEFAULT '',   -- of that text; a proof names the same hash
   limits TEXT NOT NULL,                     -- types.Limits
   status TEXT NOT NULL CHECK (status IN
     ('running','waiting_wake','waiting_on','done','failed','cancelled','expired')),
@@ -246,10 +247,14 @@ BEGIN SELECT RAISE(ABORT, 'wakes are kept'); END;
 -- R2: done needs a passing proof of this task, made for the contract it has now.
 CREATE TRIGGER task_done BEFORE UPDATE ON tasks WHEN NEW.proof_id IS NOT NULL
 BEGIN
-  SELECT RAISE(ABORT, 'R2: done needs a passing proof of this task')
+  SELECT RAISE(ABORT, 'R2: done needs a passing proof of this task and its present contract')
   WHERE NOT EXISTS (SELECT 1 FROM proofs
-    WHERE id = NEW.proof_id AND task_id = NEW.id AND passed = 1);
+    WHERE id = NEW.proof_id AND task_id = NEW.id AND passed = 1
+      AND contract_hash = NEW.contract_hash);
 END;
+CREATE TRIGGER task_contract BEFORE UPDATE ON tasks
+WHEN NEW.contract <> OLD.contract AND NEW.contract_hash = OLD.contract_hash
+BEGIN SELECT RAISE(ABORT, 'R2: a changed contract needs its own hash'); END;
 CREATE TRIGGER task_done_insert BEFORE INSERT ON tasks WHEN NEW.proof_id IS NOT NULL OR NEW.status = 'done'
 BEGIN SELECT RAISE(ABORT, 'R2: a task cannot start done'); END;
 CREATE TRIGGER task_closed BEFORE UPDATE OF status ON tasks

@@ -6,6 +6,10 @@ Protected files are compared before the checks run, and again after the commands
 The person's yes is bound to the work they saw: the contract, the workspace's content and the last
 run. If any of these changed since, the yes no longer counts and they are asked again.
 
+A command's exit code is not the whole story: code under test can end a test run early, and files
+that no contract names can steer it. So a pass shows the end of what the command printed, and new
+or changed files known to steer commands need the person's yes (see steering.py).
+
 An HTTP check connects only to addresses it has looked up and judged itself. Private addresses are
 refused, unless the contract of the person at this computer names one as the host: `localhost` or
 the address. A public-looking name that leads to a private address is always refused.
@@ -15,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
 import ipaddress
 import json
 import re
@@ -24,7 +27,7 @@ import socket
 import sqlite3
 import ssl
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -49,13 +52,15 @@ from ..types import (
     PersonCheck,
     ReceiptCheck,
 )
-from . import clock
+from . import clock, steering
 from .errors import Refused
-from .life import Task
+from .life import Task, contract_hash
 from .workspace import CACHES, file_hash, fingerprint, inside
 
 Verdict = Literal["pass", "fail", "needs_person", "tampered"]
 CONFIRMED = "person_confirmed"
+BEFORE = "checks_before"
+STEERED = "steering"  # the kind of a result
 _DETAIL = 1_500
 _MAX_FILE = 10_000_000
 _MAX_BODY = 1_000_000
@@ -88,15 +93,6 @@ class Proof:
     @property
     def problems(self) -> tuple[CheckResult, ...]:
         return tuple(r for r in self.results if r.status != "pass")
-
-
-def dump(contract: Contract) -> str:
-    # Not `mode="json"`: that writes True as 1 in `fields` and `json_equals`.
-    return canonical(contract.model_dump())
-
-
-def contract_hash(contract: Contract) -> str:
-    return hashlib.sha256(dump(contract).encode()).hexdigest()
 
 
 def record(
@@ -155,17 +151,15 @@ def store(tx: sqlite3.Connection, owner: str, proof: Proof) -> None:
 
 async def prove(home: Home, task: Task, run_id: str | None) -> Proof:
     """Run every check. Whatever goes wrong here is a failed check, never an exception."""
-    state = ""
-
-    def person(check: PersonCheck) -> CheckResult:
-        return _person(home, task, run_id, state, check)
+    yes = False
 
     try:
-        if any(isinstance(c, PersonCheck) for c in task.contract.checks):
-            # Taken before the commands run, because they may write files of their own.
+        # Both are taken before the commands run, because they may write files of their own.
+        steered = await asyncio.to_thread(_steered, home, task)
+        if steered or any(isinstance(c, PersonCheck) for c in task.contract.checks):
             workspace = await asyncio.to_thread(task.workspace.resolve, True)
-            state = await asyncio.to_thread(fingerprint, workspace)
-        return make(task, run_id, await _results(home, task, person))
+            yes = _said_yes(home, task, run_id, await asyncio.to_thread(fingerprint, workspace))
+        return make(task, run_id, await _results(home, task, yes, steered))
     except Exception as error:
         return make(task, run_id, [_broken(error)])
 
@@ -173,12 +167,9 @@ async def prove(home: Home, task: Task, run_id: str | None) -> Proof:
 async def trial(home: Home, task: Task) -> list[CheckResult]:
     """What the checks say now, for the engine at work. Proves nothing, and does not tell what the
     person said."""
-
-    def person(check: PersonCheck) -> CheckResult:
-        return CheckResult(kind="person", status="needs_person", detail=_short(check.question))
-
     try:
-        return await _results(home, task, person)
+        steered = await asyncio.to_thread(_steered, home, task)
+        return await _results(home, task, False, steered)
     except Exception as error:
         return [_broken(error)]
 
@@ -187,9 +178,41 @@ def _broken(error: Exception) -> CheckResult:
     return CheckResult(kind="contract", status="error", detail=_short(_why(error)))
 
 
-async def _results(
-    home: Home, task: Task, person: Callable[[PersonCheck], CheckResult]
-) -> list[CheckResult]:
+async def look_before(home: Home, task: Task, longest_s: float) -> None:
+    """Try the checks before an engine starts, once for each contract. If they pass already, a
+    pass after the run does not show that the run did anything."""
+    wanted = contract_hash(task.contract)
+    if all(isinstance(c, PersonCheck) for c in task.contract.checks):
+        return
+    if _before(home.db.read(), task.id, wanted) is not None:
+        return
+    passed, text = False, "The checks do not pass yet."
+    try:
+        async with asyncio.timeout(longest_s):
+            results = await trial(home, task)
+        if all(r.status == "pass" for r in results):
+            passed, text = True, "The checks pass already, before any work on the task."
+    except TimeoutError:
+        text = f"The checks took longer than {longest_s:g} s, so it is not known if they pass."
+    with home.db.tx() as tx:
+        data = {"contract": wanted, "passed": passed, "text": text}
+        emit(tx, task.owner, BEFORE, data, task_id=task.id)
+
+
+def passed_before(conn: sqlite3.Connection, task_id: str, contract: str) -> bool:
+    return bool(_before(conn, task_id, contract))
+
+
+def _before(conn: sqlite3.Connection, task_id: str, contract: str) -> bool | None:
+    row = conn.execute(
+        "SELECT json_extract(data, '$.passed') AS passed FROM events WHERE task_id = ?"
+        " AND type = ? AND json_extract(data, '$.contract') = ?",
+        (task_id, BEFORE, contract),
+    ).fetchone()
+    return None if row is None else bool(row["passed"])
+
+
+async def _results(home: Home, task: Task, yes: bool, steered: str) -> list[CheckResult]:
     contract = task.contract
     workspace = await asyncio.to_thread(task.workspace.resolve, True)
     before = await asyncio.to_thread(_changed, workspace, contract)
@@ -204,9 +227,11 @@ async def _results(
     results = []
     for check in contract.checks:
         if isinstance(check, PersonCheck):
-            results.append(person(check))
+            results.append(_person(yes, check.question))
         else:
             results.append(await _run(check, workspace, local))
+    if steered:
+        results.append(_person(yes, steered).model_copy(update={"kind": STEERED}))
     after = await asyncio.to_thread(_changed, workspace, contract)
     return [*results, after] if after else results
 
@@ -276,9 +301,25 @@ def _changed(workspace: Path, contract: Contract) -> CheckResult | None:
 # --- The person -----------------------------------------------------------------------------------
 
 
-def _person(
-    home: Home, task: Task, run_id: str | None, state: str, check: PersonCheck
-) -> CheckResult:
+def _person(yes: bool, question: str) -> CheckResult:
+    if yes:
+        return CheckResult(
+            kind="person", status="pass", detail=_short(f"You confirmed it: {question}")
+        )
+    return CheckResult(kind="person", status="needs_person", detail=_short(question))
+
+
+def _steered(home: Home, task: Task) -> str:
+    names = steering.changes(home.db.read(), task.id, task.workspace, task.contract)
+    if not names:
+        return ""
+    return (
+        f"These files can change what a command check does, and they are not as they were before"
+        f" the first run: {names}. Look at them. Does the result count?"
+    )
+
+
+def _said_yes(home: Home, task: Task, run_id: str | None, state: str) -> bool:
     row = (
         home.db.read()
         .execute(
@@ -288,9 +329,7 @@ def _person(
         .fetchone()
     )
     said = json.loads(row["data"]) if row else {}
-    if said.get("yes") is True and said.get("seen") == seen(task, run_id, state):
-        return CheckResult(kind="person", status="pass", detail="You confirmed it.")
-    return CheckResult(kind="person", status="needs_person", detail=_short(check.question))
+    return said.get("yes") is True and said.get("seen") == seen(task, run_id, state)
 
 
 def seen(task: Task, run_id: str | None, workspace_state: str) -> dict[str, str | None]:
@@ -325,7 +364,7 @@ async def _command(check: CommandCheck, workspace: Path) -> tuple[bool, str]:
             if child.timed_out:
                 raise TimeoutError(f"{shown} did not finish in {check.timeout_s:g} s. {tail}")
     if code == check.expect_exit:
-        return True, f"{shown} exited with {code}."
+        return True, f"{shown} exited with {code}.\n{tail}".strip()
     return False, f"{shown} exited with {code}, expected {check.expect_exit}.\n{tail}"
 
 

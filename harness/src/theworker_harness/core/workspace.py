@@ -25,6 +25,12 @@ def inside(workspace: Path, relative: str) -> Path:
     return path
 
 
+def overlap(one: Path, other: Path) -> bool:
+    """Whether one folder is the other, or lies in it. Upper and lower case count as the same."""
+    a, b = (Path(str(p).casefold()) for p in (one, other))
+    return a.is_relative_to(b) or b.is_relative_to(a)
+
+
 def file_hash(path: Path) -> str:
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
@@ -33,7 +39,7 @@ def file_hash(path: Path) -> str:
 def fingerprint(workspace: Path) -> str:
     """Changes when a file is added, removed or edited. Links count as their target's name."""
     total = hashlib.sha256()
-    for count, (name, path) in enumerate(_files(workspace)):
+    for count, (name, path) in enumerate(files(workspace)):
         total.update(f"\0{name}\0{_state(path, count < _MAX_FILES)}".encode(errors="replace"))
     return total.hexdigest()
 
@@ -50,7 +56,8 @@ def _state(path: Path, read: bool) -> str:
         return f"unreadable {type(error).__name__}"
 
 
-def _files(root: Path) -> Iterator[tuple[str, Path]]:
+def files(root: Path) -> Iterator[tuple[str, Path]]:
+    """Name and path of each file. Links are not followed, and `CACHES` are left out."""
     folders = [root]
     while folders:
         folder = folders.pop()

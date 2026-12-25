@@ -5,6 +5,9 @@ the person counts as nothing: nobody has judged the work yet. Their yes or no th
 that counts, because the person's check is part of the contract. A tampered proof is a fail: the
 engine changed what it must not touch. A check that could not run fails the proof, and so counts
 for the engine, which must leave work that can be checked. It says nothing about a skill.
+
+A pass is earned only by a run that ended well and found the checks not passing. If the run broke,
+or the checks passed before it, the pass counts for nobody.
 """
 
 from __future__ import annotations
@@ -25,13 +28,26 @@ from .life import Task
 ArmKind = Literal["engine", "skill", "search"]
 MIN_TRIALS = 10
 _TAIL = 0.05  # each side of a 90% interval
+_TAIL_SIDE = 1.645  # the same for a normal curve, which a Beta of many trials is close to
+_MANY = 1_000
 
 
 def settle(tx: sqlite3.Connection, task: Task, proof: Proof) -> list[str]:
     """Store a proof with everything that follows from it. Returns the skills it suspended."""
     contracts.store(tx, task.owner, proof)
+    if proof.passed and not _earned(tx, proof):
+        return []
     record(tx, proof, task_class=task.task_class)
     return skills.on_proof(tx, proof.id, task.id, proof.run_id, proof.passed)
+
+
+def _earned(conn: sqlite3.Connection, proof: Proof) -> bool:
+    if proof.run_id is None:
+        return True  # `record` leaves it out
+    run = conn.execute("SELECT status FROM runs WHERE id = ?", (proof.run_id,)).fetchone()
+    return run["status"] == "ok" and not contracts.passed_before(
+        conn, proof.task_id, proof.contract_hash
+    )
 
 
 def record(conn: sqlite3.Connection, proof: Proof, *, task_class: str) -> None:
@@ -129,6 +145,10 @@ def choose(
 def interval(arm: ArmCount) -> tuple[float, float]:
     """The middle 90% of Beta(passed + 1, failed + 1)."""
     a, b = arm.passed + 1, arm.failed + 1
+    if a + b > _MANY:  # the exact sum grows with every run, and this is worked out in a claim
+        middle = a / (a + b)
+        side = _TAIL_SIDE * math.sqrt(middle * (1 - middle) / (a + b + 1))
+        return max(0.0, middle - side), min(1.0, middle + side)
     return _beta_quantile(a, b, _TAIL), _beta_quantile(a, b, 1 - _TAIL)
 
 

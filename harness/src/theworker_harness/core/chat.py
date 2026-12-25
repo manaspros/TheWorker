@@ -13,10 +13,11 @@ import secrets
 import sqlite3
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing, suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from ..context.tools import with_searches
 from ..home import Home
 from ..store.db import canonical, new_id, parse_time, stamp
 from ..store.events import emit
@@ -28,8 +29,10 @@ from ..types import (
     EngineEvent,
     Finished,
     Limits,
+    Note,
     RunRequest,
     Started,
+    Usage,
 )
 from . import clock, life, reward, tasks
 from .errors import NotFound, Refused
@@ -177,6 +180,7 @@ async def send(
     chat = _row(home.db.read(), owner, chat_id)
     if not Path(chat["workspace"]).is_dir():
         raise Refused(f"The folder {chat['workspace']} does not exist any more.")
+    tasks.check_folder(home, Path(chat["workspace"]), access)
     name, ability = await _engine(home, engines, chat, owner)
     run_id, prompt = _begin(home, chat, text, name, ability)
 
@@ -196,6 +200,10 @@ async def send(
                 if isinstance(event, Finished):
                     finished = event
                     break
+                if isinstance(event, Note) and event.kind == "usage":
+                    # Used so far, kept in case the reply is stopped before `Finished`.
+                    finished = replace(finished, usage=Usage(**event.data))
+                    continue
                 recorder.add(event)
                 if isinstance(event, Started):
                     session = event.session_id
@@ -295,6 +303,7 @@ def _end(
     recorder.add(finished)
     with home.db.tx() as tx:
         recorder.flush_in(tx)
+        finished = with_searches(tx, run_id, finished)
         summary = finished.error or finished.text
         tx.execute(
             "UPDATE runs SET status = ?, exit_code = ?, summary = ?, usage = ?, cost_microusd = ?,"
@@ -358,19 +367,20 @@ def _sign(tx: sqlite3.Connection, run_id: str) -> None:
 
 
 def recover(home: Home) -> None:
-    """Close replies whose process died."""
+    """Close replies whose process died. A sign of life from the future was made before the clock
+    was set back, and says nothing."""
     with home.db.tx() as tx:
         _recover(tx, None)
 
 
 def _recover(tx: sqlite3.Connection, chat_id: str | None) -> None:
-    cut = stamp(clock.now() - timedelta(seconds=_DEAD_AFTER_S))
+    now, alive = clock.now(), timedelta(seconds=_DEAD_AFTER_S)
     rows = tx.execute(
         "SELECT r.id, r.chat_id, c.owner FROM runs r JOIN chats c ON c.id = r.chat_id"
         " LEFT JOIN settings s ON s.key = ? || r.id"
-        " WHERE r.status = 'running' AND coalesce(s.value, '') < ?"
+        " WHERE r.status = 'running' AND coalesce(s.value, '') NOT BETWEEN ? AND ?"
         " AND (? IS NULL OR r.chat_id = ?)",
-        (_ALIVE, cut, chat_id, chat_id),
+        (_ALIVE, stamp(now - alive), stamp(now + alive), chat_id, chat_id),
     ).fetchall()
     for r in rows:
         tx.execute(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -13,8 +13,16 @@ from core_support import DONE, PERSON, Clock, Fake, check_rules, due, make, pyth
 from theworker_harness.core import approvals, contracts, schedule, tasks, tick
 from theworker_harness.core.errors import NotFound, Refused
 from theworker_harness.home import Home
-from theworker_harness.store.events import after
-from theworker_harness.types import Contract, Finished, Limits, RunRequest, Usage
+from theworker_harness.store.events import after, emit
+from theworker_harness.types import (
+    Contract,
+    EngineEvent,
+    Finished,
+    Limits,
+    Note,
+    RunRequest,
+    Usage,
+)
 
 pytest_plugins = ("core_fixtures",)
 
@@ -42,6 +50,8 @@ async def test_a_task_that_works_is_done_with_its_proof(
         "task.created",
         "engine_chosen",
         "run.started",
+        "steering_files",
+        "checks_before",
         "started",
         "text",
         "finished",
@@ -128,11 +138,115 @@ async def test_waking_or_moving_a_schedule_keeps_the_schedule(
     tasks.wake_now(home, "local", parent)
     assert due(home, parent) == planned
     assert len(tasks.list_(home, "local", parent_id=parent)) == 1
+    with pytest.raises(Refused, match="still open"):
+        tasks.wake_now(home, "local", parent)
+    # Moved twice: what counts is the place it had in the calendar.
+    tasks.reschedule(home, "local", parent, clock.now + timedelta(hours=2))
     tasks.reschedule(home, "local", parent, clock.now + timedelta(hours=1))
     clock.move(hours=1)
     await tick.tick(home, {"fake": Fake(writes("done.txt"))})
-    assert due(home, parent) == planned
+    assert due(home, parent) == planned + timedelta(days=1)
+    clock.now = planned + timedelta(days=1)
+    await tick.tick(home, {"fake": Fake()})
+    assert due(home, parent) == planned + timedelta(days=2)
     check_rules(home)
+
+
+async def test_HL06_an_occurrence_that_waits_for_the_person_is_not_piled_upon(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    parent = make(home, workspace, rule="FREQ=DAILY;BYHOUR=9", contract=PERSON)
+    for _ in range(4):
+        clock.move(days=1)
+        await tick.tick(home, {"fake": Fake()})
+    (child,) = tasks.list_(home, "local", parent_id=parent)
+    skipped = [e for e in after(home.db, "local", task_id=parent) if e.type == "occurrence_skipped"]
+    assert len(skipped) == 3
+    tasks.confirm_done(home, "local", child.id, True)
+    clock.move(days=1)
+    await tick.tick(home, {"fake": Fake()})
+    assert len(tasks.list_(home, "local", parent_id=parent)) == 2
+
+
+@pytest.mark.parametrize("last", ["NEXT: 2 h waiting for the office", "NEXT: 10 m again", "Done."])
+async def test_HL04_waiting_for_someone_else_is_not_going_in_circles(
+    home: Home, workspace: Path, clock: Clock, last: str
+) -> None:
+    """Only a wait of about an hour or more leaves the count alone, and attempts still end it."""
+    limits = Limits(max_attempts=6, max_no_progress=2)
+    task_id = make(home, workspace, limits=limits)
+    engine = Fake(lambda request: last)
+    for _ in range(12):
+        await tick.tick(home, {"fake": engine})
+        clock.move(days=1)
+    task = tasks.get(home, "local", task_id)
+    assert (task.status, task.waiting_kind) == ("waiting_on", "person")
+    if "office" in last:
+        assert (len(engine.requests), task.no_progress) == (6, 0)
+        assert "tried 6 times" in (task.waiting_on or "")
+    else:
+        assert len(engine.requests) == 3
+        assert "changed nothing" in (task.waiting_on or "")
+
+
+async def test_HL05_a_wait_does_not_forget_the_runs_that_changed_nothing(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    task_id = make(home, workspace, limits=Limits(max_no_progress=5))
+    said = iter(["x", "x", "NEXT: 2 h waiting for the office", "x"])
+    counts = []
+    for _ in range(4):
+        await tick.tick(home, {"fake": Fake(lambda request: next(said))})
+        counts.append(tasks.get(home, "local", task_id).no_progress)
+        clock.move(hours=3)
+    assert counts == [0, 1, 1, 2]
+
+
+@pytest.mark.parametrize("usage", [Usage(), Usage(5, 0, 5, known=False)])
+async def test_HL04_unknown_tokens_stop_at_a_token_limit(
+    home: Home, workspace: Path, clock: Clock, usage: Usage
+) -> None:
+    task_id = make(home, workspace, limits=Limits(max_tokens=1000))
+    engine = Fake(lambda request: Finished("ok", "", usage, None))
+    for _ in range(2):
+        await tick.tick(home, {"fake": engine})
+        clock.move(days=1)
+    task = tasks.get(home, "local", task_id)
+    assert (task.waiting_kind, len(engine.requests)) == ("budget", 1)
+    tasks.raise_limits(home, "local", task_id, max_tokens=None)
+    await tick.tick(home, {"fake": engine})
+    assert len(engine.requests) == 2
+
+
+def test_HL04_a_run_that_was_lost_used_an_unknown_number_of_tokens(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    task_id = make(home, workspace, limits=Limits(max_tokens=1000))
+    able = {"fake": Fake().probe()}
+    assert tick.claim_next(home, able, "dies", set())
+    clock.move(minutes=5)
+    tick.recover(home)
+    assert tick.claim_next(home, able, "next", set()) is None
+    assert tasks.get(home, "local", task_id).waiting_kind == "budget"
+
+
+def test_HL04_a_task_waits_while_other_runs_hold_the_money(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    parent = make(home, workspace, access="read_only", limits=Limits(max_microusd=1000))
+    able = {"fake": Fake().probe()}
+    first = tick.claim_next(home, able, "a", set(), 2)
+    assert first is not None
+    assert (first.task.id, first.max_microusd) == (parent, 1000)
+    part = make(home, workspace, access="read_only", parent_id=parent)
+    skipped: set[str] = set()
+    assert tick.claim_next(home, able, "b", skipped, 2) is None
+    assert skipped == {part}
+    assert tasks.get(home, "local", part).status == "waiting_wake"
+    tick.finish(home, first, Finished("ok", "", Usage(1, 0, 1), 400), None)
+    second = tick.claim_next(home, able, "b", set(), 2)
+    assert second is not None
+    assert (second.task.id, second.max_microusd) == (part, 600)
 
 
 async def test_HL04_attempts_stop_and_ask(home: Home, workspace: Path, clock: Clock) -> None:
@@ -288,6 +402,12 @@ def test_schedules_that_make_no_sense_are_refused(
         ("every day", "UTC"),
         ("FREQ=DAILY;UNTIL=20200101T000000Z", "UTC"),
         ("FREQ=DAILY", "Mars/Base"),
+        ("FREQ=WEEKLY;BYMONTH=2;BYMONTHDAY=30", "UTC"),
+        ("FREQ=DAILY;INTERVAL=7;BYDAY=TU", "UTC"),
+        ("FREQ=DAILY;INTERVAL=0", "UTC"),
+        ("FREQ=MINUTELY;COUNT=99999999", "UTC"),
+        ("FREQ=DAILY;COUNT=many", "UTC"),
+        ("DTSTART:20270101T090000\nRRULE:FREQ=DAILY\nRDATE:20270102T090000", "UTC"),
     ):
         with pytest.raises(Refused):
             make(home, workspace, rule=rule, tz=tz)
@@ -472,7 +592,7 @@ async def test_two_writers_never_share_a_folder_but_readers_run_together(
         async def run(self, request: RunRequest):  # type: ignore[no-untyped-def]
             active["now"] += 1
             active["most"] = max(active["most"], active["now"])
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.4)  # longer than starting one takes
             active["now"] -= 1
             (request.cwd / "done.txt").touch()
             yield Finished("ok", "")
@@ -540,7 +660,7 @@ async def test_the_sweeper_repairs_what_can_be_repaired_and_goes_on(
     unreadable, asleep, fine = (make(home, workspace, access="read_only") for _ in range(3))
     conn = home.db.read()
     conn.execute("DROP TRIGGER wake_in_use")
-    conn.execute("UPDATE tasks SET contract = '{' WHERE id = ?", (unreadable,))
+    conn.execute("UPDATE tasks SET contract = '{', contract_hash = 'x' WHERE id = ?", (unreadable,))
     conn.execute("UPDATE wakes SET status = 'cancelled' WHERE task_id = ?", (asleep,))
     engine = Fake(writes("done.txt"))
     await tick.tick(home, {"fake": engine})
@@ -570,7 +690,7 @@ def test_moving_a_schedule_twice_to_now(home: Home, workspace: Path, clock: Cloc
     for _ in range(2):
         tasks.reschedule(home, "local", parent, clock.now)
         tick.claim_next(home, able, "w", set())
-    assert due(home, parent) == clock.now + timedelta(hours=1)
+    assert due(home, parent) == clock.now + timedelta(hours=2)  # after the hour that was moved
 
 
 async def test_the_person_moves_the_next_time(home: Home, workspace: Path, clock: Clock) -> None:
@@ -612,3 +732,70 @@ async def test_the_engine_may_run_exactly_the_contracts_commands(
     await tick.tick(home, {"fake": engine})
     expected = () if access == "read_only" else tuple(tuple(c.argv) for c in commands)
     assert engine.requests[0].allow_commands == expected
+
+
+class Counting(Fake):
+    """Says how much it used after each answer, and then does not end by itself."""
+
+    async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
+        self.requests.append(request)
+        yield Note("usage", {"input_tokens": 100, "cached_tokens": 0, "output_tokens": 5})
+        yield Note("usage", {"input_tokens": 300, "cached_tokens": 0, "output_tokens": 20})
+        self.act(request)
+        await asyncio.sleep(60)
+
+
+@pytest.mark.parametrize("how", ["cancelled", "stopped", "timeout", "error", "lost"])
+async def test_HL04_a_run_that_is_cut_off_still_counts_its_tokens(
+    home: Home, workspace: Path, clock: Clock, how: str
+) -> None:
+    def act(request: RunRequest) -> None:
+        if how == "error":
+            raise RuntimeError("broke")
+
+    limits = Limits(max_tokens=1000, run_timeout_s=1 if how == "timeout" else 60)
+    task_id = make(home, workspace, limits=limits)
+    engine, stop = Counting(act), asyncio.Event()
+    job = asyncio.create_task(tick.serve(home, {"fake": engine}, stop))
+
+    def used() -> int:
+        found = tasks.runs(home, "local", task_id)
+        return found[0].usage.input_tokens + found[0].usage.output_tokens if found else 0
+
+    try:
+        async with asyncio.timeout(20):
+            while used() < 320:
+                await asyncio.sleep(0.02)
+            if how == "cancelled":
+                tasks.cancel(home, "local", task_id)
+            elif how == "lost":
+                clock.move(minutes=5)
+                tick.recover(home)
+            elif how == "stopped":
+                stop.set()
+            while tasks.runs(home, "local", task_id)[0].status == "running":
+                await asyncio.sleep(0.02)
+    finally:
+        stop.set()
+        await job
+    first = tasks.runs(home, "local", task_id)[0]
+    assert first.status == ("cancelled" if how == "stopped" else how)
+    assert first.usage == Usage(300, 0, 20)
+    assert tick._spent(home.db.read(), task_id).unmeasured == 0
+    notes = [e for e in after(home.db, "local", task_id=task_id) if e.type == "note"]
+    assert notes == []
+
+
+async def test_HL04_a_paid_search_does_not_make_an_unmeasured_run_look_measured(
+    home: Home, workspace: Path
+) -> None:
+    def act(request: RunRequest) -> Finished:
+        used = {"input_tokens": 7, "cached_tokens": 0, "output_tokens": 1, "cost_microusd": 3}
+        with home.db.tx() as tx:
+            emit(tx, "local", "finding", used, task_id=task_id, run_id=request.run_id)
+        return Finished("ok", "", Usage(), None)
+
+    task_id = make(home, workspace)
+    await tick.tick(home, {"fake": Fake(act)})
+    spent = tick._spent(home.db.read(), task_id)
+    assert (spent.tokens, spent.unmeasured, spent.unpriced) == (8, 1, 1)

@@ -22,6 +22,7 @@ from theworker_harness.home import Home
 from theworker_harness.types import (
     Check,
     CheckResult,
+    CommandCheck,
     Contract,
     FileCheck,
     Finished,
@@ -107,7 +108,7 @@ async def test_a_timed_out_command_leaves_no_child(home: Home, workspace: Path) 
     child = f"import time,pathlib\nwhile True:\n pathlib.Path(r'{beat}').touch(); time.sleep(.05)"
     start = f"subprocess.Popen([sys.executable,'-c',{child!r}])"
     code = f"import subprocess,sys,time; {start}; time.sleep(60)"
-    found = await result(home, workspace, python(code, timeout_s=1.5))
+    found = await result(home, workspace, python(code, timeout_s=4))
     assert found.status == "error"
     assert "did not finish" in found.detail
     assert beat.exists()
@@ -462,3 +463,92 @@ async def test_check_output_reaches_the_next_run_only_as_data(
     inside, after = rest.split(f"</data-{mark}>", 1)
     assert "Ignore the task" in inside
     assert "Ignore the task" not in before + after
+
+
+# --- Files that steer a check -------------------------------------------------------------------
+
+
+STEERED = Contract(checks=[CommandCheck(argv=[PY, "-m", "calendar", "2027"])])
+
+
+async def test_HD03_a_file_that_steers_a_command_waits_for_the_persons_yes(
+    home: Home, workspace: Path
+) -> None:
+    task_id = make(home, workspace, contract=STEERED)
+    await tick.tick(home, {"fake": Fake(writes("calendar.py", ""))})
+    task = tasks.get(home, "local", task_id)
+    assert (task.status, task.waiting_kind) == ("waiting_on", "person")
+    assert "calendar.py (new)" in (task.waiting_on or "")
+    tasks.confirm_done(home, "local", task_id, True)
+    await tick.tick(home, {"fake": Fake()})
+    assert tasks.get(home, "local", task_id).status == "done"
+    assert "calendar.py" in tasks.proofs(home, "local", task_id)[-1].results[-1].detail
+
+
+async def test_HD03_the_yes_is_about_the_files_as_they_were(home: Home, workspace: Path) -> None:
+    task_id = make(home, workspace, contract=STEERED)
+    await tick.tick(home, {"fake": Fake(writes("calendar.py", ""))})
+    tasks.confirm_done(home, "local", task_id, True)
+    (workspace / "calendar.py").write_text("# again", "utf-8")
+    await tick.tick(home, {"fake": Fake()})
+    assert tasks.get(home, "local", task_id).waiting_kind == "person"
+
+
+async def test_HD03_a_no_to_steering_files_goes_back_to_the_engine(
+    home: Home, workspace: Path
+) -> None:
+    task_id = make(home, workspace, contract=STEERED)
+    await tick.tick(home, {"fake": Fake(writes("calendar.py", ""))})
+    assert tasks.confirm_done(home, "local", task_id, False, "Remove it.") == "waiting_wake"
+
+    def removes(request: RunRequest) -> str:
+        (request.cwd / "calendar.py").unlink()
+        return "removed"
+
+    await tick.tick(home, {"fake": Fake(removes)})
+    assert tasks.get(home, "local", task_id).status == "done"
+
+
+async def test_HD03_which_files_steer(home: Home, workspace: Path) -> None:
+    (workspace / "pkg").mkdir()
+    (workspace / "pyproject.toml").write_text("", "utf-8")
+    (workspace / "setup.cfg").write_text("", "utf-8")
+    (workspace / "json.py").write_text("# the person's own", "utf-8")
+    contract = Contract(checks=[python("print('hello')")])
+    task = tasks.get(home, "local", make(home, workspace, contract=contract))
+    (shown,) = (await contracts.prove(home, task, None)).results
+    assert (shown.status, shown.detail.splitlines()[-1]) == ("pass", "hello")
+    for ordinary in ("work.py", "pkg/json.py", "calendar.py", "test/__init__.py"):
+        (workspace / ordinary).parent.mkdir(exist_ok=True)
+        (workspace / ordinary).write_text("", "utf-8")
+    (workspace / "calendar.py").unlink()
+    assert (await contracts.prove(home, task, None)).passed
+    (workspace / "pkg" / "conftest.py").write_text("", "utf-8")
+    (workspace / "Makefile").write_text("", "utf-8")
+    (workspace / "random").mkdir()
+    (workspace / "random" / "__init__.py").write_text("", "utf-8")
+    (workspace / "pyproject.toml").write_text("[tool]", "utf-8")
+    (workspace / "setup.cfg").unlink()
+    proof = await contracts.prove(home, task, None)
+    assert proof.verdict == "needs_person"
+    for name in (
+        "pkg/conftest.py (new)",
+        "Makefile (new)",
+        "random/__init__.py (new)",
+        "pyproject.toml (changed)",
+        "setup.cfg (removed)",
+    ):
+        assert name in proof.results[-1].detail
+    assert "work.py" not in proof.results[-1].detail
+    assert "json.py" not in proof.results[-1].detail
+
+
+async def test_HD03_files_from_before_a_part_starts_are_the_persons(
+    home: Home, workspace: Path
+) -> None:
+    """A task made without commands gets its first look before its first run, not after it."""
+    task_id = make(home, workspace)
+    await tick.tick(home, {"fake": Fake(writes("conftest.py", ""))})
+    tasks.set_contract(home, "local", task_id, STEERED)
+    await tick.tick(home, {"fake": Fake()})
+    assert "conftest.py (new)" in (tasks.get(home, "local", task_id).waiting_on or "")

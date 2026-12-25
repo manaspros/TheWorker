@@ -51,3 +51,18 @@ def test_HD06_done_needs_a_passing_proof_of_this_task(home: Home) -> None:
             tx.execute(done, (proof,))
     with pytest.raises(sqlite3.IntegrityError), home.db.tx() as tx:
         tx.execute("UPDATE proofs SET passed = 1")
+
+
+def test_HD06_a_proof_of_other_checks_does_not_count(home: Home) -> None:
+    add_task(home)
+    done = "UPDATE tasks SET status='done', next_wake_id=NULL, proof_id='p1'"
+    with home.db.tx() as tx:
+        tx.execute("INSERT INTO proofs VALUES ('p1','t1',NULL,'h',1,'[]',?)", (now(),))
+        tx.execute("UPDATE tasks SET contract = '{\"a\":1}', contract_hash = 'new'")
+    with pytest.raises(sqlite3.IntegrityError, match="present contract"), home.db.tx() as tx:
+        tx.execute(done)
+    with pytest.raises(sqlite3.IntegrityError, match="own hash"), home.db.tx() as tx:
+        tx.execute("UPDATE tasks SET contract = '{}'")
+    with home.db.tx() as tx:
+        tx.execute("UPDATE tasks SET contract = '{}', contract_hash = 'h'")
+        tx.execute(done)

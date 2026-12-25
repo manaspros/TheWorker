@@ -14,9 +14,17 @@ a new contract, ended subtasks or a merge that was blocked first run only the ch
 
 A money limit cannot be kept if a run's cost is unknown. Unknown is not zero: after such a run the
 task waits for the person, until they remove the money limit. Tokens and money spent by subtasks
-count against their parents too.
+count against their parents too. Tokens follow the same rule.
 
-One writing task at a time works in a folder. Others with the same folder wait their turn.
+Runs at the same time share a money limit. Each is given its part when it is claimed, and that part
+counts as spent until the run ends. A task that finds everything given out waits its turn.
+
+One writing task at a time works in a folder and in what is inside it. Others wait their turn.
+
+A run that changes nothing counts towards `max_no_progress`. One that only waits for someone else,
+such as an office that has not replied, is no sign of going in circles: if it changed nothing and
+asks to be started again in an hour or more, the count stays as it is. It stays bounded, because
+each run is still an attempt, and `max_attempts`, the budgets and the end date hold as always.
 """
 
 from __future__ import annotations
@@ -30,16 +38,28 @@ import sqlite3
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext, suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
+from typing import NamedTuple
 
+from ..context.tools import with_searches
 from ..home import Home
 from ..skills import place
 from ..skills import registry as skills
 from ..store.db import canonical, new_id, stamp
 from ..store.events import emit
-from ..types import Capabilities, CommandCheck, Engine, Finished, RunRequest, Started
+from ..types import (
+    Capabilities,
+    CommandCheck,
+    Engine,
+    Finished,
+    Note,
+    RunRequest,
+    Started,
+    Usage,
+)
 from . import (
     approvals,
     chat,
@@ -49,6 +69,7 @@ from . import (
     orchestrate,
     prompts,
     reward,
+    steering,
     tasks,
     trials,
 )
@@ -56,7 +77,7 @@ from .contracts import Proof
 from .life import On, Task
 from .schedule import Planned, back_off, clamp, next_time, parse_proposal
 from .stream import Recorder, drive
-from .workspace import fingerprint
+from .workspace import fingerprint, overlap
 
 LEASE_S = 90.0
 _WATCH_S = 0.5  # how often a worker stores new events and looks whether the task is still its own
@@ -64,6 +85,12 @@ _POLL_S = 1.0  # how often new due work is looked for
 _SWEEP_S = 30.0
 _PROBE_S = 300.0
 _MAX_MOVES = 5
+_LOOK_S = 120.0  # how long the checks may take when they are tried before the first run
+_REAL_WAIT = timedelta(minutes=45)  # an hour, less the time since the engine asked
+_TREE = (
+    "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL"
+    " SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id)"
+)
 _CHECKS_FIRST = (
     contracts.CONFIRMED,
     tasks.CONTRACT_SET,
@@ -85,6 +112,7 @@ class Claim:
     engine: str
     reason: str
     last_message: int  # rowid of the newest message when the run started
+    max_microusd: int | None = None  # this run's part of the money limits
 
 
 async def tick(home: Home, engines: Mapping[str, Engine], max_parallel: int = 2) -> list[str]:
@@ -120,7 +148,7 @@ async def _work(
             skip: set[str] = set()
             while len(active) < max_parallel:
                 try:
-                    claim = claim_next(home, abilities, worker, skip)
+                    claim = claim_next(home, abilities, worker, skip, max_parallel - len(active))
                 except sqlite3.OperationalError:
                     _log.warning("the database is busy; looking again soon")
                     claim = None
@@ -190,7 +218,14 @@ def _withdraw_skills(home: Home) -> None:
 
 def recover(home: Home) -> None:
     now = clock.stamp()
-    _each(home, "t.status = 'running' AND t.lease_until < ?", (now,), _recover_lost)
+    # No lease is that long. One from the future was made before the clock was set back.
+    unreal = stamp(clock.now() + timedelta(seconds=2 * LEASE_S))
+    _each(
+        home,
+        "t.status = 'running' AND (t.lease_until < ? OR t.lease_until > ?)",
+        (now, unreal),
+        _recover_lost,
+    )
     # The database forbids the next two. If one is ever found, it is repaired and logged.
     _each(
         home,
@@ -271,9 +306,14 @@ def _recover_lost(tx: sqlite3.Connection, task: Task) -> None:
 
 
 def claim_next(
-    home: Home, abilities: Mapping[str, Capabilities], worker: str, skip: set[str]
+    home: Home,
+    abilities: Mapping[str, Capabilities],
+    worker: str,
+    skip: set[str],
+    slots: int = 1,
 ) -> Claim | None:
-    """Handle due wakes until one needs a worker. `skip` collects tasks that must wait a little."""
+    """Handle due wakes until one needs a worker. `skip` collects tasks that must wait a little.
+    `slots` is how many runs can start now, which then share the money that is left."""
     while True:
         with home.db.tx() as tx:
             due = [
@@ -292,10 +332,11 @@ def claim_next(
                 task = life.load(tx, task_id)
                 if task.wake is None or task.wake.due_at > clock.now():
                     continue  # another process was quicker
-                if _folder_busy(tx, task):
+                money = _allowance(tx, task, slots)
+                if money == 0 or _folder_busy(tx, task):
                     skip.add(task_id)
                     continue
-                claim = _fire(tx, home, abilities, worker, task)
+                claim = _fire(tx, home, abilities, worker, task, money)
         except Exception:
             # One broken task must not stop the others.
             _log.exception("could not start task %s", task_id)
@@ -306,16 +347,12 @@ def claim_next(
 
 
 def _folder_busy(tx: sqlite3.Connection, task: Task) -> bool:
-    return (
-        not task.repeats
-        and task.access != "read_only"
-        and tx.execute(
-            "SELECT 1 FROM tasks WHERE status = 'running' AND access <> 'read_only'"
-            " AND workspace = ?",
-            (str(task.workspace),),
-        ).fetchone()
-        is not None
+    if task.repeats or task.access == "read_only":
+        return False
+    writing = tx.execute(
+        "SELECT workspace FROM tasks WHERE status = 'running' AND access <> 'read_only'"
     )
+    return any(overlap(task.workspace, Path(r["workspace"])) for r in writing)
 
 
 def _fire(
@@ -324,6 +361,7 @@ def _fire(
     abilities: Mapping[str, Capabilities],
     worker: str,
     task: Task,
+    money: int | None,
 ) -> Claim | None:
     """The wake is due. Either take the task, or store why it waits on."""
     if task.wake is None:
@@ -355,7 +393,7 @@ def _fire(
         if task.access == "full" and (on := approvals.full_access(tx, task)):
             life.wait_on(tx, task, on, fired=True)
             return None
-    return _take(tx, worker, task, engine, abilities.get(engine))
+    return _take(tx, worker, task, engine, abilities.get(engine), money)
 
 
 def _still_waiting(tx: sqlite3.Connection, task: Task) -> On | None:
@@ -417,7 +455,12 @@ def _choose(
 
 
 def _take(
-    tx: sqlite3.Connection, worker: str, task: Task, engine: str, ability: Capabilities | None
+    tx: sqlite3.Connection,
+    worker: str,
+    task: Task,
+    engine: str,
+    ability: Capabilities | None,
+    money: int | None,
 ) -> Claim:
     if task.wake is None:
         raise ValueError("this task has no wake")
@@ -451,14 +494,19 @@ def _take(
             tx,
             task.owner,
             "run.started",
-            {"engine": engine, "attempt": taken.attempts, "reason": task.wake.reason},
+            {
+                "engine": engine,
+                "attempt": taken.attempts,
+                "reason": task.wake.reason,
+                "max_microusd": money,
+            },
             task_id=task.id,
             run_id=run_id,
         )
     last = tx.execute(
         "SELECT coalesce(max(rowid), 0) FROM messages WHERE task_id = ?", (task.id,)
     ).fetchone()[0]
-    return Claim(taken, worker, run_id, engine, task.wake.reason, last)
+    return Claim(taken, worker, run_id, engine, task.wake.reason, last, money)
 
 
 def _expired(task: Task) -> bool:
@@ -482,9 +530,15 @@ def _limit_reached(tx: sqlite3.Connection, task: Task) -> On | None:
             "Answer with advice to let it go on, or cancel it.",
         )
     for spender in _budgets(tx, task):
-        tokens, money, unknown = _spent(tx, spender.id)
+        tokens, money, unmeasured, unpriced = _spent(tx, spender.id)
         limits = spender.limits
         whose = "" if spender.id == task.id else f" of {spender.title!r}"
+        if limits.max_tokens is not None and unmeasured:
+            return On(
+                "budget",
+                f"It is unknown how many tokens {unmeasured} run(s) used, so the token limit{whose}"
+                " cannot be kept. Remove the token limit to go on.",
+            )
         if limits.max_tokens is not None and tokens >= limits.max_tokens:
             return On(
                 "budget",
@@ -493,10 +547,10 @@ def _limit_reached(tx: sqlite3.Connection, task: Task) -> On | None:
             )
         if limits.max_microusd is None:
             continue
-        if unknown:
+        if unpriced:
             return On(
                 "budget",
-                f"The cost of {unknown} run(s) is unknown, so the money limit{whose} cannot be "
+                f"The cost of {unpriced} run(s) is unknown, so the money limit{whose} cannot be "
                 "kept. Remove the money limit to go on, or use a token limit instead.",
             )
         if money >= limits.max_microusd:
@@ -521,28 +575,59 @@ def _budgets(tx: sqlite3.Connection, task: Task) -> list[Task]:
     return found
 
 
-def _spent(tx: sqlite3.Connection, task_id: str) -> tuple[int, int, int]:
-    """Tokens, known money and the number of runs of unknown cost, with all subtasks."""
+class Spent(NamedTuple):
+    tokens: int
+    money: int
+    unmeasured: int  # runs that used an unknown number of tokens
+    unpriced: int  # runs of unknown cost
+
+
+def _spent(tx: sqlite3.Connection, task_id: str) -> Spent:
+    """What the ended runs of a task and its subtasks used. A run without tokens and without a cost
+    was not measured, whatever its engine says."""
     row = tx.execute(
-        "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL"
-        " SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id)"
-        " SELECT coalesce(sum(coalesce(json_extract(r.usage, '$.input_tokens'), 0)"
-        "   + coalesce(json_extract(r.usage, '$.output_tokens'), 0)), 0) AS tokens,"
-        " coalesce(sum(r.cost_microusd), 0) AS money,"
-        " coalesce(sum(r.cost_microusd IS NULL), 0) AS unknown"
-        " FROM runs r JOIN tree ON r.task_id = tree.id WHERE r.status <> 'running'",
+        f"{_TREE}, used AS (SELECT r.cost_microusd AS cost,"  # noqa: S608
+        " coalesce(json_extract(r.usage, '$.input_tokens'), 0)"
+        "   + coalesce(json_extract(r.usage, '$.output_tokens'), 0) AS tokens,"
+        " coalesce(json_extract(r.usage, '$.known'), 1) AS known"
+        " FROM runs r JOIN tree ON r.task_id = tree.id WHERE r.status <> 'running')"
+        " SELECT coalesce(sum(tokens), 0), coalesce(sum(cost), 0),"
+        " coalesce(sum(NOT known OR (tokens = 0 AND cost IS NULL)), 0),"
+        " coalesce(sum(cost IS NULL), 0) FROM used",
         (task_id,),
     ).fetchone()
-    return row["tokens"], row["money"], row["unknown"]
+    return Spent(*row)
 
 
-def _money_left(tx: sqlite3.Connection, task: Task) -> int | None:
-    left = [
-        b.limits.max_microusd - _spent(tx, b.id)[1]
-        for b in _budgets(tx, task)
-        if b.limits.max_microusd is not None
-    ]
-    return max(0, min(left)) if left else None
+def _allowance(tx: sqlite3.Connection, task: Task, slots: int) -> int | None:
+    """What a run of this task may cost: its part of what is left of each money limit above it.
+
+    None means no limit, and 0 that other runs hold all that is left for now. When a limit is used
+    up or cannot be kept, `_limit_reached` says so, not this.
+    """
+    parts = []
+    for spender in _budgets(tx, task):
+        limit = spender.limits.max_microusd
+        if limit is None:
+            continue
+        left = limit - _spent(tx, spender.id).money
+        held = tx.execute(
+            f"{_TREE} SELECT sum(coalesce(json_extract(e.data, '$.max_microusd'), ?))"  # noqa: S608
+            " FROM runs r JOIN tree ON r.task_id = tree.id JOIN events e ON e.task_id = r.task_id"
+            " AND e.run_id = r.id AND e.type = 'run.started' WHERE r.status = 'running'",
+            (spender.id, limit),
+        ).fetchone()[0]
+        if held is None and left <= 0:
+            continue
+        others = tx.execute(
+            f"{_TREE} SELECT count(*) FROM tree JOIN tasks t ON t.id = tree.id"  # noqa: S608
+            " JOIN wakes w ON w.id = t.next_wake_id"
+            " WHERE t.status = 'waiting_wake' AND w.rule IS NULL AND w.due_at <= ? AND t.id <> ?",
+            (spender.id, clock.stamp(), task.id),
+        ).fetchone()[0]
+        free = max(0, left - (held or 0))
+        parts.append(max(min(free, 1), free // max(1, min(slots, 1 + others))))
+    return min(parts) if parts else None
 
 
 # --- Working --------------------------------------------------------------------------------------
@@ -617,13 +702,19 @@ async def _hold(home: Home, claim: Claim, recorder: Recorder) -> None:
             _log.warning("task %s: the database is busy", claim.task.id)
 
 
-def renew(home: Home, claim: Claim) -> None:
+def renew(home: Home, claim: Claim) -> Task:
     with home.db.tx() as tx:
-        fenced(tx, claim)
+        task = fenced(tx, claim)
         tx.execute(
             "UPDATE tasks SET lease_until = ? WHERE id = ?",
             (stamp(clock.now() + timedelta(seconds=LEASE_S)), claim.task.id),
         )
+    return task
+
+
+def _nothing_shown(conn: sqlite3.Connection, proof: Proof) -> bool:
+    """The checks passed before the first run, so their pass says nothing about a run."""
+    return contracts.passed_before(conn, proof.task_id, proof.contract_hash)
 
 
 async def _attempt(
@@ -638,10 +729,15 @@ async def _attempt(
     if blocked is None and not task.workspace.is_dir():
         blocked = orchestrate.Blocked(f"The folder {task.workspace} does not exist any more.")
     if blocked is not None:
-        finish(home, claim, Finished(status="error", text="", error=blocked.text), None, blocked)
+        # No engine started, so the cost is known: nothing.
+        nothing = Finished(status="error", text="", error=blocked.text, cost_microusd=0)
+        finish(home, claim, nothing, None, blocked)
         return
+    if task.owner == home.owner:  # nobody else's checks can be commands
+        await asyncio.to_thread(steering.remember_first, home, task.owner, task.id, task.workspace)
     finished = None
     if claim.run_id is not None:
+        await contracts.look_before(home, task, _LOOK_S)
         ability = abilities.get(claim.engine)
         tools = ability is not None and ability.tools
         request = _request(home, claim, tools=tools)
@@ -651,13 +747,17 @@ async def _attempt(
 
         async with trials.offered(home, claim.run_id, current) if tools else nullcontext():
             async for event in drive(engines[claim.engine], request):
+                if isinstance(event, Note) and event.kind == "usage":
+                    _note_usage(home, claim, event)
+                    continue
                 recorder.add(event)
                 if isinstance(event, Started):
                     _note_start(home, claim, event)
                 if isinstance(event, Finished):
                     finished = event
         recorder.flush()
-    proof, blocked = await _prove_and_land(home, claim)
+    broke = finished is not None and finished.status != "ok"
+    proof, blocked = await _prove_and_land(home, claim, broke)
     progress = await asyncio.to_thread(_progress, task, proof)
     finish(home, claim, finished, proof, blocked, progress)
 
@@ -672,8 +772,6 @@ def _request(home: Home, claim: Claim, *, tools: bool) -> RunRequest:
         from ..mcp_server import tool_env as run_token  # slow to import, and only needed here
 
         tool_env = run_token(home, claim.run_id, workspace=task.workspace, access=task.access)
-    with home.db.tx() as tx:
-        money = _money_left(tx, fenced(tx, claim))
     return RunRequest(
         run_id=claim.run_id,
         prompt=prompt,
@@ -683,11 +781,13 @@ def _request(home: Home, claim: Claim, *, tools: bool) -> RunRequest:
         system=system,
         max_turns=task.limits.max_turns,
         timeout_s=task.limits.run_timeout_s,
-        max_microusd=money,
+        max_microusd=claim.max_microusd,
         allow_commands=()
         if task.access == "read_only"
         else tuple(tuple(c.argv) for c in task.contract.checks if isinstance(c, CommandCheck)),
         tool_env=tool_env,
+        task_id=task.id,
+        goal=task.goal,
     )
 
 
@@ -700,7 +800,20 @@ def _note_start(home: Home, claim: Claim, event: Started) -> None:
         )
 
 
-async def _prove_and_land(home: Home, claim: Claim) -> tuple[Proof, orchestrate.Blocked | None]:
+def _note_usage(home: Home, claim: Claim, event: Note) -> None:
+    """Used so far. Stored at once, because a run that is cancelled or whose process dies never
+    says how much it used. Then only the answer that was cut off is missing from the count."""
+    with home.db.tx() as tx:
+        fenced(tx, claim)
+        tx.execute(
+            "UPDATE runs SET usage = ? WHERE id = ?",
+            (canonical(asdict(Usage(**event.data))), claim.run_id),
+        )
+
+
+async def _prove_and_land(
+    home: Home, claim: Claim, broke: bool
+) -> tuple[Proof, orchestrate.Blocked | None]:
     task = claim.task
     run_id = claim.run_id or tasks.last_run(home.db.read(), task.id)
     if tasks.worktree_root(home, task) is None:
@@ -708,11 +821,13 @@ async def _prove_and_land(home: Home, claim: Claim) -> tuple[Proof, orchestrate.
     for _ in range(_MAX_MOVES):
         commit = await orchestrate.bring_up_to_date(home, task)
         proof = await contracts.prove(home, task, run_id)
-        if not proof.passed:
+        if not proof.passed or (broke and _nothing_shown(home.db.read(), proof)):
             return proof, None
         if isinstance(commit, orchestrate.Blocked):
             return proof, commit
-        renew(home, claim)  # the last look before something outside the database changes
+        # The last look before something outside the database changes.
+        if life.contract_hash(renew(home, claim).contract) != proof.contract_hash:
+            return proof, None  # `finish` sees this too, and starts again with the new checks
         landed = await orchestrate.land(home, task, commit)
         if not isinstance(landed, orchestrate.Moved):
             return proof, landed
@@ -769,17 +884,17 @@ def finish(
         if finished is not None and claim.run_id is not None:
             _store_run(tx, claim, finished)
         # Proven against checks that the person has replaced since: it says nothing now.
-        outdated = proof is not None and proof.contract_hash != contracts.contract_hash(
-            task.contract
-        )
+        outdated = proof is not None and proof.contract_hash != life.contract_hash(task.contract)
         suspended: list[str] = []
         if proof is not None and not outdated:
             suspended = reward.settle(tx, task, proof)
         if claim.run_id is not None and progress is not None:
-            same = progress == task.progress_hash
+            count = 0
+            if progress == task.progress_hash:
+                count = task.no_progress + (not _really_waits(tx, claim, task, finished))
             tx.execute(
                 "UPDATE tasks SET progress_hash = ?, no_progress = ? WHERE id = ?",
-                (progress, task.no_progress + 1 if same else 0, task.id),
+                (progress, count, task.id),
             )
             task = life.load(tx, task.id)
         if outdated:
@@ -792,6 +907,15 @@ def finish(
 
 
 def _store_run(tx: sqlite3.Connection, claim: Claim, finished: Finished) -> None:
+    if claim.run_id is None:
+        raise ValueError("this claim started no engine")
+    row = tx.execute("SELECT usage FROM runs WHERE id = ?", (claim.run_id,)).fetchone()
+    noted = Usage(**json.loads(row["usage"]))
+    # A run that broke or took too long may end without the count it had given before.
+    used = max(finished.usage, noted, key=lambda u: u.input_tokens + u.output_tokens)
+    if not used.input_tokens + used.output_tokens and finished.cost_microusd is None:
+        used = replace(used, known=False)  # said here, because a search below would hide it
+    finished = with_searches(tx, claim.run_id, replace(finished, usage=used))
     summary = "\n".join(part for part in (finished.error, finished.text.strip()) if part)
     tx.execute(
         "UPDATE runs SET status = ?, exit_code = ?, summary = ?, usage = ?, cost_microusd = ?,"
@@ -819,9 +943,16 @@ def _next(
     blocked: orchestrate.Blocked | None,
 ) -> None:
     """The one place that decides what follows a run."""
+    broke = finished is not None and finished.status != "ok"
     if proof is not None and proof.passed and blocked is None:
-        life.close(tx, task, "done", "Its checks passed.", proof_id=proof.id)
-        return
+        why = "Its checks passed."
+        nothing_shown = _nothing_shown(tx, proof)
+        if nothing_shown:
+            why += " They passed already before the first run, so they do not show that it did"
+            why += " anything."
+        if not (broke and nothing_shown):
+            life.close(tx, task, "done", why, proof_id=proof.id)
+            return
     if _expired(task):
         life.close(tx, task, "expired", "Its end date passed.")
         return
@@ -854,7 +985,6 @@ def _next(
     if life.open_subtasks(tx, task.id):
         life.wait_on(tx, task, On("subtasks", "Waiting for its subtasks."))
         return
-    broke = finished is not None and finished.status != "ok"
     if proof is not None and proof.verdict == "needs_person" and not broke:
         questions = [r.detail for r in proof.results if r.status == "needs_person"]
         life.wait_on(tx, task, On("person", " ".join(questions)))
@@ -883,6 +1013,16 @@ def _engine_wants(tx: sqlite3.Connection, claim: Claim, task: Task) -> On | None
     text = row["text"] if row["type"] == tasks.QUESTION else f"It says it cannot: {row['text']}"
     life.say(tx, task.owner, "agent", text, task_id=task.id)
     return On("person", text)
+
+
+def _really_waits(
+    tx: sqlite3.Connection, claim: Claim, task: Task, finished: Finished | None
+) -> bool:
+    if finished is None or finished.status != "ok":
+        return False
+    now = clock.now()
+    planned = _plan(tx, claim, task, now)
+    return planned.kind == "proposed" and planned.at >= now + _REAL_WAIT
 
 
 def _plan(tx: sqlite3.Connection, claim: Claim, task: Task, now: datetime) -> Planned:

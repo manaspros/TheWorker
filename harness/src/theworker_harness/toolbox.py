@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from importlib import import_module
 from typing import Any, Protocol
 
+from .engines.redact import Redactor
 from .home import Home
 from .types import ToolContext, ToolError, ToolSpec
 
@@ -189,7 +190,8 @@ def _text(args: Mapping[str, Any], key: str) -> str:
     value = args.get(key)
     if not isinstance(value, str) or not value.strip():
         raise ToolError(f"`{key}` is needed")
-    return value.strip()
+    # The text is stored by the core, so it is cleaned like everything an engine says.
+    return Redactor().text(value.strip())
 
 
 def _when(args: Mapping[str, Any]) -> datetime:

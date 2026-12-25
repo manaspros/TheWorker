@@ -356,3 +356,34 @@ async def test_a_passing_proof_counts_for_the_skill(
     await tick.tick(home, {"fake": engine})
     (count,) = reward.counts(home.db, "general", "skill")
     assert (count.arm, count.passed, count.failed) == (digest, 1, 0)
+
+
+def test_HR02_the_interval_of_many_trials_is_quick_and_the_same() -> None:
+    """It is worked out while a task is claimed, with the database locked."""
+    exact = reward.interval(ArmCount("a", 700, 298, 0, 0, 0))
+    close = reward.interval(ArmCount("a", 702, 298, 0, 0, 0))
+    assert all(abs(x - y) < 0.002 for x, y in zip(exact, close, strict=True))
+    assert reward.interval(ArmCount("a", 10**9, 0, 0, 0, 0))[0] > 0.999
+
+
+async def test_HR01_only_a_run_that_ended_well_earns_a_pass(home: Home, workspace: Path) -> None:
+    def breaks(request: RunRequest) -> Finished:
+        (request.cwd / "done.txt").touch()
+        return Finished("error", "", error="the connection was lost")
+
+    task_id = make(home, workspace)
+    await tick.tick(home, {"fake": Fake(breaks)})
+    assert tasks.get(home, "local", task_id).status == "done"  # the work is there
+    assert reward.counts(home.db, "general") == ()
+
+
+async def test_HR01_checks_that_passed_before_earn_nothing(home: Home, workspace: Path) -> None:
+    (workspace / "done.txt").touch()
+    task_id = make(home, workspace)
+    await tick.tick(home, {"fake": Fake()})
+    assert tasks.get(home, "local", task_id).status == "done"
+    assert reward.counts(home.db, "general") == ()
+    (closed,) = home.db.read().execute(
+        "SELECT json_extract(data, '$.reason') AS why FROM events WHERE type = 'task.closed'"
+    )
+    assert "already before the first run" in closed["why"]

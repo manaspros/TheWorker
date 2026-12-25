@@ -7,8 +7,12 @@ branch. Then the checks run. If they pass, the parent moves forward to exactly t
 proven, and only then is the subtask done. If the parent moved meanwhile, this starts over.
 
 The person decides whenever git cannot go forward cleanly: a conflict, or uncommitted changes in
-the parent's folder. We resolve nothing, stash nothing and force nothing. Git hooks do not run for
-these steps, because a hook is code that no contract names.
+the parent's folder. We resolve nothing, stash nothing and force nothing. What git may start in a
+folder an engine has written to is in git.py.
+
+A merge brings only what is committed. If a file or receipt check needs a file that git ignores,
+the subtask waits for the person instead of being done without it. What a command reads cannot be
+known, so a command that passes only because of an ignored file is not noticed.
 
 Subtasks in a folder that is not a git repository share it. `tick` runs only one writer per folder
 at a time.
@@ -20,19 +24,16 @@ import asyncio
 import os
 import sqlite3
 import subprocess
-import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
-from functools import cache
 from hashlib import sha256
 from pathlib import Path
 
-from ..engines.process import clean_env, resolve_program
 from ..home import Home
 from ..store.db import new_id
 from ..store.events import emit
-from ..types import Access, Contract, Limits, PersonCheck
-from . import life, tasks
+from ..types import Access, Contract, FileCheck, Limits, PersonCheck, ReceiptCheck
+from . import git, life, tasks
 from .errors import Refused
 from .life import OPEN, Task
 from .locks import held
@@ -41,7 +42,9 @@ from .workspace import CACHES
 MAX_OPEN_SUBTASKS = 20
 MAX_DEPTH = 3
 _KEPT = "worktree_kept"
-_GIT_TIMEOUT_S = 300
+_SHALLOW = "--ignore-submodules=dirty"  # do not run git inside submodules
+_PLAIN = ("--no-ext-diff", "--no-textconv", _SHALLOW)
+_QUIET = ("--no-verify", "--no-gpg-sign")
 _ACCESS: tuple[Access, ...] = ("read_only", "workspace_write", "full")
 
 
@@ -177,15 +180,14 @@ def _repo_for_subtasks(home: Home, parent: Task) -> Path | None:
             f"The folder {parent.workspace} does not exist yet. Let the task start first."
         )
     try:
-        code, out, _ = _git(parent.workspace, "rev-parse", "--show-toplevel", "HEAD")
+        repo = git.find(parent.workspace)
     except (OSError, subprocess.SubprocessError):
+        return None  # git is not installed
+    if repo is None:
         return None
-    if not out:
-        return None
-    if code != 0:
+    if git.run(repo.top, "rev-parse", "--verify", "--quiet", "HEAD")[0] != 0:
         raise Refused("This git repository has no commits. Commit once, then add subtasks.")
-    top = Path(out.splitlines()[0]).resolve()
-    return top if parent.workspace.resolve().is_relative_to(top) else None
+    return repo.top
 
 
 # --- One subtask's worktree -----------------------------------------------------------------------
@@ -196,25 +198,41 @@ async def prepare(home: Home, task: Task) -> Blocked | None:
     root = tasks.worktree_root(home, task)
     if root is None:
         return None
-    repo = _parent_folder(home, task)
-    return await asyncio.to_thread(_prepare, home, root, repo, _branch(task))
+    folder = _parent_folder(home, task)
+    return await asyncio.to_thread(_prepare, home, root, folder, _branch(task))
 
 
-def _prepare(home: Home, root: Path, repo: Path, branch: str) -> Blocked | None:
-    if root.exists():
-        code, top, _ = _git(root, "rev-parse", "--show-toplevel")
-        if code == 0 and Path(top).resolve() == root.resolve():
+def _prepare(home: Home, root: Path, folder: Path, branch: str) -> Blocked | None:
+    try:
+        repo = _repo(folder)
+        if root.exists():
+            _own(root, repo)
             return None
-        return Blocked(f"The work folder {root} is damaged. Save what you need and delete it.")
+    except git.Unsafe as unsafe:
+        return Blocked(str(unsafe))
     root.parent.mkdir(parents=True, exist_ok=True)
     with held(_lock(home, repo)):
-        code, _, error = _git(repo, "worktree", "add", "-b", branch, str(root), "HEAD")
+        code, _, error = git.run(repo.top, "worktree", "add", "-b", branch, str(root), "HEAD")
         if code != 0:
             # The branch may be left from a folder that is gone. Its commits are kept.
-            _git(repo, "worktree", "prune")
-            code, _, again = _git(repo, "worktree", "add", str(root), branch)
+            git.run(repo.top, "worktree", "prune")
+            code, _, again = git.run(repo.top, "worktree", "add", str(root), branch)
             error = f"{error} {again}"
     return None if code == 0 else Blocked(f"Git could not make a work folder: {error[:500]}")
+
+
+def _repo(folder: Path) -> git.Repo:
+    found = git.find(folder)
+    if found is None:
+        raise git.Unsafe(f"{folder} is not in a git repository any more. Restore it.")
+    return found
+
+
+def _own(root: Path, repo: git.Repo) -> None:
+    """The engine could have pointed its folder at another repository."""
+    found = git.find(root)
+    if found != git.Repo(root.resolve(), repo.common):
+        raise git.Unsafe(f"The work folder {root} is damaged. Save what you need and delete it.")
 
 
 async def bring_up_to_date(home: Home, task: Task) -> str | Blocked:
@@ -225,52 +243,84 @@ async def bring_up_to_date(home: Home, task: Task) -> str | Blocked:
     return await asyncio.to_thread(_up_to_date, root, _parent_folder(home, task), task.title)
 
 
-def _up_to_date(root: Path, repo: Path, title: str) -> str | Blocked:
-    unfinished = _git(root, "diff", "--name-only", "--diff-filter=U")[1]
+def _up_to_date(root: Path, folder: Path, title: str) -> str | Blocked:
+    try:
+        repo = _repo(folder)
+        _own(root, repo)
+        git.refuse_nested(root)
+    except git.Unsafe as unsafe:
+        return Blocked(str(unsafe))
+    unfinished = _conflicts(root)
     if unfinished:
         return Blocked(f"A merge in {root} is not finished: {_names(unfinished)}. Finish it there.")
-    _must(root, "add", "-A")
-    if _git(root, "diff", "--cached", "--quiet")[0] != 0:
-        _must(root, "commit", "--no-verify", "-m", title or "Subtask")
-    base = _must(repo, "rev-parse", "HEAD")
-    code, _, error = _git(root, "merge", "--no-verify", "--no-edit", base)
+    git.must(root, "add", "-A")
+    if git.run(root, "diff", *_PLAIN, "--cached", "--quiet")[0] != 0:
+        git.must(root, "commit", *_QUIET, "-m", title or "Subtask")
+    base = git.must(repo.top, "rev-parse", "HEAD")
+    code, _, error = git.run(root, "merge", *_QUIET, "--no-edit", "--no-stat", base)
     if code != 0:
-        files = _git(root, "diff", "--name-only", "--diff-filter=U")[1]
-        _git(root, "merge", "--abort")
+        files = _conflicts(root)
+        git.run(root, "merge", "--abort")
         what = f"in {_names(files)}" if files else f"({error[:300]})"
         return Blocked(
             f"This work conflicts with newer work {what}. Merge {base[:12]} in {root} yourself and "
             "wake the task, or answer to let the engine do it."
         )
-    return _must(root, "rev-parse", "HEAD")
+    return git.must(root, "rev-parse", "HEAD")
+
+
+def _conflicts(root: Path) -> str:
+    return git.run(root, "diff", *_PLAIN, "--name-only", "--diff-filter=U")[1]
 
 
 async def land(home: Home, task: Task, commit: str) -> Blocked | Moved | None:
     """Move the parent forward to the proven commit. None means it is there."""
-    repo = _parent_folder(home, task)
+    root = tasks.worktree_root(home, task)
+    if root is None:
+        raise ValueError("this task has no worktree")
+    folder = _parent_folder(home, task)
 
     def locked() -> Blocked | Moved | None:
+        try:
+            repo = _repo(folder)
+            _own(root, repo)
+        except git.Unsafe as unsafe:
+            return Blocked(str(unsafe))
+        if left := _left_behind(root, task):
+            return Blocked(
+                f"The checks pass in {root}, but they need {left}, which git ignores, so a merge"
+                " would not bring it. Commit it there with `git add -f`, or change the check. Then"
+                " wake the task."
+            )
         # While one merge writes files, another would take them for uncommitted changes.
         with held(_lock(home, repo)):
-            return _land(repo, commit)
+            return _land(repo.top, commit)
 
     return await asyncio.to_thread(locked)
 
 
-def _land(repo: Path, commit: str) -> Blocked | Moved | None:
-    # Untracked files are safe: git refuses to move forward over them.
-    if _must(repo, "status", "--porcelain", "--untracked-files=no"):
+def _left_behind(root: Path, task: Task) -> str:
+    inner = task.workspace.relative_to(root)
+    needed = [c.path for c in task.contract.checks if isinstance(c, FileCheck | ReceiptCheck)]
+    return ", ".join(p for p in needed if not git.carries(root, (inner / p).as_posix()))
+
+
+def _land(top: Path, commit: str) -> Blocked | Moved | None:
+    # Git refuses to go over untracked files, and over ignored ones only if told so.
+    if git.must(top, "status", "--porcelain", "--untracked-files=no", _SHALLOW):
         return Blocked(
-            f"The work is proven, but {repo} has uncommitted changes. Commit or stash them, then "
+            f"The work is proven, but {top} has uncommitted changes. Commit or stash them, then "
             "wake the task."
         )
     # Also succeeds when the commit is there already, merged just before a crash.
-    code, _, error = _git(repo, "merge", "--ff-only", "--no-verify", commit)
+    code, _, error = git.run(
+        top, "merge", "--ff-only", "--no-overwrite-ignore", *_QUIET, "--no-stat", commit
+    )
     if code == 0:
         return None
-    if _git(repo, "merge-base", "--is-ancestor", "HEAD", commit)[0] != 0:
+    if git.run(top, "merge-base", "--is-ancestor", "HEAD", commit)[0] != 0:
         return Moved()
-    return Blocked(f"The work is proven, but git could not merge it into {repo}: {error[:500]}")
+    return Blocked(f"The work is proven, but git could not merge it into {top}: {error[:500]}")
 
 
 # --- Cleaning up ----------------------------------------------------------------------------------
@@ -300,11 +350,15 @@ async def tidy(home: Home) -> None:
                 emit(tx, row["owner"], _KEPT, {"path": str(root), "why": kept}, task_id=root.name)
 
 
-def _remove(root: Path, repo: Path, branch: str) -> str | None:
+def _remove(root: Path, folder: Path, branch: str) -> str | None:
     """None when removed, else why it was kept."""
-    code, status, error = _git(root, "status", "--porcelain", "--ignored")
-    if code != 0:
-        return f"Git cannot read it: {error[:300]}"
+    try:
+        repo = _repo(folder)
+        _own(root, repo)
+        git.refuse_nested(root)
+    except git.Unsafe as unsafe:
+        return str(unsafe)
+    status = git.must(root, "status", "--porcelain", "--ignored", _SHALLOW)
     left = [
         name
         for line in status.splitlines()
@@ -313,14 +367,14 @@ def _remove(root: Path, repo: Path, branch: str) -> str | None:
     if left:
         return f"It has files that were never merged: {_names(chr(10).join(left))}"
     # Without --force git refuses if anything changed since we looked.
-    code, _, error = _git(repo, "worktree", "remove", str(root))
+    code, _, error = git.run(repo.top, "worktree", "remove", str(root))
     if code != 0:
         return f"Git did not remove it: {error[:300]}"
-    _git(repo, "branch", "-d", branch)  # refuses while the branch has commits nobody merged
+    git.run(repo.top, "branch", "-d", branch)  # refuses while it has commits nobody merged
     return None
 
 
-# --- Git ------------------------------------------------------------------------------------------
+# --- Small things ---------------------------------------------------------------------------------
 
 
 def _branch(task: Task) -> str:
@@ -333,51 +387,10 @@ def _parent_folder(home: Home, task: Task) -> Path:
     return life.load(home.db.read(), task.parent_id).workspace
 
 
-@cache
-def _top(repo: Path) -> str:
-    return _must(repo, "rev-parse", "--show-toplevel")
-
-
-def _lock(home: Home, repo: Path) -> Path:
-    name = sha256(os.path.normcase(_top(repo)).encode()).hexdigest()[:16]
+def _lock(home: Home, repo: git.Repo) -> Path:
+    name = sha256(os.path.normcase(repo.common).encode()).hexdigest()[:16]
     return home.path / "locks" / f"{name}.lock"
 
 
 def _names(lines: str) -> str:
     return ", ".join(lines.splitlines()[:5])
-
-
-def _must(folder: Path, *args: str) -> str:
-    code, out, error = _git(folder, *args)
-    if code != 0:
-        raise RuntimeError(f"git {args[0]} failed in {folder}: {error[:500]}")
-    return out
-
-
-@cache
-def _program() -> tuple[str, ...]:
-    return tuple(resolve_program("git", clean_env()))
-
-
-def _git(folder: Path, *args: str) -> tuple[int, str, str]:
-    env = clean_env(extra={"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
-    done = subprocess.run(
-        [
-            *_program(),
-            "-C",
-            str(folder),
-            *("-c", "user.name=TheWorker", "-c", "user.email=worker@localhost"),
-            *("-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false"),
-            *("-c", f"core.hooksPath={os.devnull}", "-c", "core.quotepath=false"),
-            *args,
-        ],
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=_GIT_TIMEOUT_S,
-        creationflags=0x08000000 if sys.platform == "win32" else 0,  # no console window
-        check=False,
-    )
-    return done.returncode, done.stdout.strip("\r\n"), done.stderr.strip()

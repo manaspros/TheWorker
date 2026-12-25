@@ -17,7 +17,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..home import Home
-from ..store.db import canonical, new_id, parse_time
+from ..store.db import canonical, new_id, parse_time, stamp
 from ..store.events import emit
 from ..types import (
     Access,
@@ -30,12 +30,12 @@ from ..types import (
     TaskStatus,
     Usage,
 )
-from . import clock, contracts, life, reward
+from . import clock, contracts, life, reward, steering
 from .errors import NotFound, Refused
 from .life import Task as Task
 from .life import Wake as Wake
 from .schedule import anchored, next_occurrence, zone
-from .workspace import fingerprint
+from .workspace import fingerprint, overlap
 
 QUESTION = "question"
 CANNOT = "cannot_do"
@@ -43,6 +43,7 @@ CLAIMED = "claimed_done"
 RECHECK = "recheck"  # the person must put something right; then the checks run first
 CONTRACT_SET = "contract_set"
 MAX_TEXT = 20_000
+_FOR_WORK = (("workspaces",), ("worktrees",))
 
 
 @dataclass(frozen=True)
@@ -100,18 +101,26 @@ def create(
     folder = Path(workspace).expanduser()
     if not folder.is_dir():
         raise Refused(f"The folder {folder} does not exist. Create it, or choose another one.")
+    folder = folder.resolve()
+    check_folder(home, folder, access)
+    contract = contract or Contract()
+    steers = None
+    if any(isinstance(c, CommandCheck) for c in contract.checks):
+        steers = steering.look(folder)
+    if rule:
+        rule, start_at = _first(rule, tz, start_at)
     with home.db.tx() as tx:
-        return insert(
+        task_id = insert(
             tx,
             home,
             owner,
             goal,
-            folder.resolve(),
+            folder,
             title=title,
             engine=engine,
             model=model,
             access=access,
-            contract=contract or Contract(),
+            contract=contract,
             limits=limits or Limits(),
             task_class=task_class,
             start_at=start_at,
@@ -120,6 +129,34 @@ def create(
             parent_id=parent_id,
             needs=needs,
         )
+        if steers is not None:
+            steering.remember(tx, owner, task_id, steers)
+        return task_id
+
+
+def _first(rule: str, tz: str, start_at: datetime | None) -> tuple[str, datetime]:
+    """The rule as it is stored, and its first time. Done before the transaction: it is work."""
+    start = start_at or clock.now()
+    if start.tzinfo is None:
+        raise Refused("A time needs a time zone.")
+    rule = anchored(rule, tz, start)
+    first = next_occurrence(rule, tz, start - timedelta(microseconds=1))
+    if first is None:
+        raise Refused("This schedule never happens again. Check its dates.")
+    return rule, first
+
+
+def check_folder(home: Home, folder: Path, access: Access) -> None:
+    """The harness's own folder names the commands it starts and holds its records, so no engine
+    may write there. The folders it makes for work are the exception."""
+    if access == "read_only" or not overlap(folder, own := home.path.resolve()):
+        return
+    if folder.is_relative_to(own) and folder.relative_to(own).parts[:1] in _FOR_WORK:
+        return
+    raise Refused(
+        f"The harness keeps its own data in {own}, so nothing may write in {folder}. Choose a"
+        " folder that does not contain it, or give read access only."
+    )
 
 
 def insert(
@@ -143,7 +180,8 @@ def insert(
     needs: Sequence[str] = (),
     task_id: str | None = None,
 ) -> str:
-    """`create` inside a transaction, for a folder that may not exist yet."""
+    """`create` inside a transaction, for a folder that may not exist yet. A rule must be
+    `anchored`, and `start_at` its first time."""
     if tx.execute("SELECT 1 FROM people WHERE id = ?", (owner,)).fetchone() is None:
         raise NotFound("person")
     goal = goal.strip()
@@ -160,14 +198,7 @@ def insert(
         life.load(tx, other, owner)
     if rule and needs:
         raise Refused("A repeating task cannot wait for other tasks.")
-    now = clock.now()
-    due = start_at or now
-    if rule:
-        rule = anchored(rule, tz, due)
-        first = next_occurrence(rule, tz, due - timedelta(microseconds=1))
-        if first is None:
-            raise Refused("This schedule never happens again. Check its dates.")
-        due = first
+    due = start_at or clock.now()
     task_id = task_id or new_id("task")
     life.insert(
         tx,
@@ -290,12 +321,15 @@ def fail(home: Home, owner: str, task_id: str, reason: str) -> None:
 
 
 def wake_now(home: Home, owner: str, task_id: str) -> None:
-    """Continue now. For a repeating task: one extra occurrence now, the schedule stays."""
+    """Continue now. For a repeating task: one extra occurrence now, the schedule stays. Not while
+    the last one is open, as for a planned one."""
     with home.db.tx() as tx:
         task = _open(tx, owner, task_id)
         if task.status == "running":
             raise Refused("This task is already working.")
         if task.repeats:
+            if life.open_occurrence(tx, task_id):
+                raise Refused("The last one is still open. Finish or cancel it first.")
             life.occurrence(tx, task, "You started it.")
         else:
             life.wake(tx, task, "You woke it.", "manual")
@@ -319,6 +353,10 @@ def reschedule(home: Home, owner: str, task_id: str, at: datetime) -> datetime:
         at = max(at, clock.now())
         if task.limits.expires_at is not None:
             at = min(at, task.limits.expires_at)
+        if task.repeats:
+            place = life.moved_from(tx, task_id) if task.wake.kind == "manual" else None
+            data = {"from": stamp(place or task.wake.due_at), "to": stamp(at)}
+            emit(tx, owner, life.MOVED, data, task_id=task_id)
         life.wait(
             tx,
             task,
@@ -352,19 +390,20 @@ def answer(home: Home, owner: str, task_id: str, text: str) -> None:
 def confirm_done(home: Home, owner: str, task_id: str, yes: bool, note: str = "") -> TaskStatus:
     """The person's own check. Returns the task's new status.
 
+    It is also the answer when files that steer a check have changed (see steering.py).
     If only the person decides, a yes makes the passing proof at once. If there are other checks,
     they run again first, so the task is due now. A no is a failed proof, and its note goes to the
     next run.
     """
     before = get(home, owner, task_id)
-    _confirmable(before)
+    _confirmable(home.db.read(), before)
     try:
         state = fingerprint(before.workspace.resolve(strict=True))
     except OSError as error:
         raise Refused(f"The folder {before.workspace} cannot be read.") from error
     with home.db.tx() as tx:
         task = _open(tx, owner, task_id)
-        _confirmable(task)
+        _confirmable(tx, task)
         run_id = last_run(tx, task_id)
         emit(
             tx,
@@ -391,14 +430,20 @@ def confirm_done(home: Home, owner: str, task_id: str, yes: bool, note: str = ""
         return "done" if yes else "waiting_wake"
 
 
-def _confirmable(task: Task) -> None:
+def _confirmable(conn: sqlite3.Connection, task: Task) -> None:
     if task.status == "running":
         raise Refused("The task is working right now. Confirm when it stops.")
     if not task.open:
         raise Refused(f"This task has already ended: {task.status}.")
     if task.repeats:
         raise Refused("This is a schedule. Confirm the task it created instead.")
-    if not any(isinstance(c, PersonCheck) for c in task.contract.checks):
+    if any(isinstance(c, PersonCheck) for c in task.contract.checks):
+        return
+    last = conn.execute(
+        "SELECT results FROM proofs WHERE task_id = ? ORDER BY rowid DESC LIMIT 1", (task.id,)
+    ).fetchone()
+    results = json.loads(last["results"]) if last else []
+    if not any(r["kind"] == contracts.STEERED for r in results):
         raise Refused("This task is done when its checks pass. Change the contract to decide it.")
 
 
@@ -416,8 +461,8 @@ def set_contract(home: Home, owner: str, task_id: str, contract: Contract) -> No
         task = _open(tx, owner, task_id)
         _check_allowed(home, owner, task.access, contract)
         tx.execute(
-            "UPDATE tasks SET contract = ? WHERE id = ?",
-            (contracts.dump(contract), task_id),
+            "UPDATE tasks SET contract = ?, contract_hash = ? WHERE id = ?",
+            (life.contract_dump(contract), life.contract_hash(contract), task_id),
         )
         emit(
             tx,

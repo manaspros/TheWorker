@@ -8,7 +8,9 @@ child task with the same goal and contract, and that child is proven on its own.
 in `waiting_wake` for the next occurrence (R1), and is never `done`, because no single proof could
 cover work that has no end (R2). When its rule runs out it becomes `expired`, the end the person
 chose. Occurrences missed while the computer was off collapse into one. An occurrence is skipped,
-and the skip recorded, while the one before it is still being worked on.
+and the skip recorded, while the one before it is open, also when that waits for the person: work
+that nobody looks at must not pile up. When the person moves an occurrence, the next one is the
+first after its old place in the calendar.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
@@ -34,6 +37,7 @@ from .errors import NotFound
 from .schedule import next_morning, next_occurrence
 
 OPEN = ("running", "waiting_wake", "waiting_on")
+MOVED = "occurrence_moved"
 
 
 @dataclass(frozen=True)
@@ -135,6 +139,15 @@ def from_row(r: sqlite3.Row) -> Task:
     )
 
 
+def contract_dump(contract: Contract) -> str:
+    # Not `mode="json"`: that writes True as 1 in `fields` and `json_equals`.
+    return canonical(contract.model_dump())
+
+
+def contract_hash(contract: Contract) -> str:
+    return sha256(contract_dump(contract).encode()).hexdigest()
+
+
 def select(conn: sqlite3.Connection, where: str, values: tuple[object, ...]) -> list[Task]:
     return [from_row(r) for r in conn.execute(f"{_SELECT} WHERE {where}", values)]
 
@@ -172,8 +185,8 @@ def insert(
     wake_id = _add_wake(tx, task_id, due, kind, reason, rule, tz)
     tx.execute(
         "INSERT INTO tasks(id, owner, parent_id, title, goal, task_class, workspace, engine, model,"
-        " access, contract, limits, status, next_wake_id, created_at, updated_at)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'waiting_wake',?,?,?)",
+        " access, contract, contract_hash, limits, status, next_wake_id, created_at, updated_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'waiting_wake',?,?,?)",
         (
             task_id,
             owner,
@@ -185,8 +198,8 @@ def insert(
             engine,
             model,
             access,
-            # Not `mode="json"`: that writes True as 1 in `fields` and `json_equals`.
-            canonical(contract.model_dump()),
+            contract_dump(contract),
+            contract_hash(contract),
             canonical(limits.model_dump(mode="json")),
             wake_id,
             at,
@@ -354,17 +367,14 @@ def fire_schedule(tx: sqlite3.Connection, task: Task) -> None:
     """The repeating task is due: make this occurrence, then plan the next one."""
     if task.wake is None or task.wake.rule is None:
         raise ValueError("this task does not repeat")
-    now = clock.now()
-    busy = tx.execute(
-        "SELECT id FROM tasks WHERE parent_id = ? AND (status IN ('running','waiting_wake')"
-        " OR waiting_kind IN ('event','subtasks'))",
-        (task.id,),
-    ).fetchone()
-    if busy:
-        emit(tx, task.owner, "occurrence_skipped", {"still_open": busy["id"]}, task_id=task.id)
+    after = clock.now()
+    if task.wake.kind != "schedule" and (moved := moved_from(tx, task.id)):
+        after = max(after, moved)
+    if busy := open_occurrence(tx, task.id):
+        emit(tx, task.owner, "occurrence_skipped", {"still_open": busy}, task_id=task.id)
     else:
         occurrence(tx, task, "Its scheduled time came.")
-    upcoming = next_occurrence(task.wake.rule, task.wake.tz, now)
+    upcoming = next_occurrence(task.wake.rule, task.wake.tz, after)
     if upcoming is None:
         close(tx, task, "expired", "The schedule has ended.", fired=True)
     else:
@@ -373,10 +383,25 @@ def fire_schedule(tx: sqlite3.Connection, task: Task) -> None:
             task,
             at=upcoming,
             kind="schedule",
-            reason=task.wake.reason,
+            reason="Its scheduled time.",
             rule=task.wake.rule,
             fired=True,
         )
+
+
+def open_occurrence(conn: sqlite3.Connection, task_id: str) -> str | None:
+    found = select(conn, f"t.parent_id = ? AND t.status IN {OPEN} LIMIT 1", (task_id,))
+    return found[0].id if found else None
+
+
+def moved_from(conn: sqlite3.Connection, task_id: str) -> datetime | None:
+    """The place in the calendar of the occurrence that the person moved last."""
+    row = conn.execute(
+        "SELECT json_extract(data, '$.from') AS place FROM events WHERE task_id = ? AND type = ?"
+        " ORDER BY seq DESC LIMIT 1",
+        (task_id, MOVED),
+    ).fetchone()
+    return parse_time(row["place"]) if row else None
 
 
 def occurrence(tx: sqlite3.Connection, task: Task, reason: str) -> str:

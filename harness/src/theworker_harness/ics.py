@@ -65,9 +65,10 @@ def feed(home: Home, owner: str) -> bytes:
     for row in rows.fetchall():
         waiting = row["waiting_kind"]
         summary = f"Waiting on you: {row['title']}" if waiting in _NEEDS_PERSON else row["title"]
-        description = [row["reason"]]
+        # A check-back's reason is usually the waiting text itself.
+        description = [] if row["reason"] == row["waiting_on"] else [row["reason"]]
         if waiting and row["waiting_on"]:
-            description.append(f"Waiting on {waiting}: {row['waiting_on']}")
+            description.append(row["waiting_on"])
         description.append(f"Task {row['task_id']}: worker show {row['task_id']}")
         lines += [
             "BEGIN:VEVENT",

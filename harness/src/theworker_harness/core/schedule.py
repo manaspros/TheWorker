@@ -8,12 +8,12 @@ happens twice means the first one. An hourly rule therefore skips the repeated h
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
-from dateutil.rrule import rrulestr
+from dateutil.rrule import DAILY, HOURLY, rrule, rrulestr
 
 from ..home import Home
 from ..store.db import parse_time, stamp
@@ -25,6 +25,17 @@ from .errors import NotFound, Refused
 MORNING = time(9, 0)
 _STEPS = (timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2))
 _UNTIL = re.compile(r"UNTIL=(\d{8}T\d{6})Z", re.IGNORECASE)
+_DTSTART = re.compile(r"DTSTART[^:\s]*:(\d{8}(?:T\d{6})?)", re.IGNORECASE)
+_UNITS = {
+    "MINUTELY": timedelta(minutes=1),
+    "HOURLY": timedelta(hours=1),
+    "DAILY": timedelta(days=1),
+    "WEEKLY": timedelta(weeks=1),
+}
+_MAX_TRIED = 100_000
+_MAX_INTERVAL = 1_000
+_MAX_COUNT = 1_000
+_MAX_TIMES_A_DAY = 96
 
 
 @dataclass(frozen=True)
@@ -90,6 +101,8 @@ def anchored(rule: str, tz: str, start: datetime) -> str:
     """The rule with its first moment fixed, so that INTERVAL and COUNT keep their meaning.
 
     A rule without a time of day starts at the next full minute, and that counts as the first.
+    Refuses a rule that has no occurrence within reach (see `next_occurrence`). This is work: call
+    it before a transaction, not in one.
     """
     text = rule.strip()
     if "DTSTART" not in text.upper():
@@ -98,15 +111,28 @@ def anchored(rule: str, tz: str, start: datetime) -> str:
             text += ";BYMINUTE=0"  # "at 9" means 9:00, not the minute of asking
         body = text if text.upper().startswith("RRULE:") else f"RRULE:{text}"
         text = f"DTSTART:{local:%Y%m%dT%H%M}00\n{body}"
+    parts = _parts(text)
+    count = parts.get("COUNT", "1")
+    if not count.isdecimal() or int(count) > _MAX_COUNT:
+        raise Refused(f"COUNT can be at most {_MAX_COUNT}. Leave it out, or use UNTIL.")
+    a_day = len(parts.get("BYHOUR", "").split(",")) * len(parts.get("BYMINUTE", "").split(","))
+    if parts.get("FREQ") in ("YEARLY", "MONTHLY") and a_day > _MAX_TIMES_A_DAY:
+        raise Refused("That is too many times a day for this kind of schedule. Use FREQ=HOURLY.")
     if next_occurrence(text, tz, start - timedelta(microseconds=1)) is None:
-        raise Refused("This schedule never happens again. Check its dates.")
+        raise Refused("This schedule never comes, or not for a very long time. Check its dates.")
     return text
 
 
 def next_occurrence(rule: str, tz: str, after: datetime) -> datetime | None:
-    """The first occurrence later than `after`, in UTC, or None when the rule has ended."""
+    """The first occurrence later than `after`, in UTC, or None when the rule has ended.
+
+    The search takes a bounded number of steps, because a rule can describe a day that never
+    comes, such as 30 February. What lies beyond them, which is at least fifty years unless the
+    rule repeats within a day, counts as ended. An old rule costs no more than a new one.
+    """
     where = zone(tz)
-    if "FREQ=SECONDLY" in rule.upper():
+    parts = _parts(rule)
+    if parts.get("FREQ") == "SECONDLY" or "," in parts.get("BYSECOND", ""):
         raise Refused("A schedule cannot repeat every few seconds. Use minutes or longer.")
     local = after.astimezone(where).replace(tzinfo=None)
     # The rule works in wall-clock time, so its end must too.
@@ -120,15 +146,98 @@ def next_occurrence(rule: str, tz: str, after: datetime) -> datetime | None:
         ),
         rule,
     )
+    # A clock change can move an occurrence by an hour or two, so start looking a little early.
+    early = local - timedelta(hours=3)
     try:
         parsed = rrulestr(text, dtstart=local.replace(microsecond=0))
-        # A clock change can move an occurrence by an hour or two, so start looking a little early.
-        moments: Iterator[datetime] = iter(parsed.xafter(local - timedelta(hours=3), inc=True))
-        return next((at for m in moments if (at := _instant(m, where)) > after), None)
-    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        if not isinstance(parsed, rrule):
+            raise Refused("A schedule is one RRULE, without RDATE, EXDATE or a second rule.")
+        interval = int(parts.get("INTERVAL", 1))
+        if not 1 <= interval <= _MAX_INTERVAL:
+            raise Refused(f"INTERVAL must be between 1 and {_MAX_INTERVAL}.")
+        counted = _Counted(interval)
+        counted.left = _reach(parts, interval)
+        changes: dict[str, Any] = {"interval": counted, **_coarser(parts, interval)}
+        if (first := _DTSTART.search(rule)) and "COUNT" not in parts:
+            start = datetime.fromisoformat(first[1])
+            changes["dtstart"] = _nearer(start, parts["FREQ"], interval, early)
+        for tried, moment in enumerate(parsed.replace(**changes)):
+            if tried > _MAX_TRIED:
+                return None
+            if moment >= early and (at := _instant(moment, where)) > after:
+                return at
+    except _TooFar:
+        return None
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as error:
         raise Refused(
             f"{rule!r} is not a schedule we can read. Example: FREQ=WEEKLY;BYDAY=MO;BYHOUR=9"
         ) from error
+    return None
+
+
+class _TooFar(Exception):
+    pass
+
+
+class _Counted(int):
+    """An interval that counts how often it is added. `dateutil` adds it once for each period it
+    looks at, and has no other way to stop a search that finds nothing."""
+
+    left = 0
+
+    def __radd__(self, other: int) -> int:
+        self.left -= 1
+        if self.left < 0:
+            raise _TooFar
+        return other + int(self)
+
+
+def _parts(rule: str) -> dict[str, str]:
+    line = next((x for x in rule.upper().split() if "FREQ=" in x), "").removeprefix("RRULE:")
+    return dict(p.partition("=")[::2] for p in line.split(";") if p)
+
+
+def _reach(parts: dict[str, str], interval: int) -> int:
+    """How many periods to look at: about a hundred years of days, or more of longer periods."""
+    freq = parts["FREQ"]
+    if freq in ("YEARLY", "MONTHLY", "WEEKLY"):
+        return {"YEARLY": 400, "MONTHLY": 2_400, "WEEKLY": 2_600}[freq]
+    a_day = 2  # a day that does not match is left in one or two steps, unless hours are named too
+    if "BYHOUR" in parts or "BYMINUTE" in parts:
+        a_day = max(a_day, {"MINUTELY": 1440, "HOURLY": 24}.get(freq, 1) // interval)
+    return min(36_500 * a_day, 1_000_000)
+
+
+def _coarser(parts: dict[str, str], interval: int) -> dict[str, Any]:
+    """Every minute of the hours 9 and 10 is also: daily, at each of these minutes. The second form
+    is found without trying each minute."""
+    named = "BYHOUR" in parts or "BYMINUTE" in parts
+    if interval != 1 or "BYSETPOS" in parts or not named:
+        return {}
+    if parts["FREQ"] not in ("MINUTELY", "HOURLY"):
+        return {}
+    changes: dict[str, Any] = {"freq": DAILY if "BYHOUR" in parts else HOURLY}
+    if parts["FREQ"] == "MINUTELY" and "BYMINUTE" not in parts:
+        changes["byminute"] = range(60)
+    return changes
+
+
+def _nearer(start: datetime, freq: str, interval: int, target: datetime) -> datetime:
+    """A later start with the same occurrences from `target` on: whole intervals are left out."""
+    if interval < 1 or start >= target:
+        return start
+    if freq in _UNITS:
+        step = _UNITS[freq] * interval
+        return start + step * max((target - start) // step - 1, 0)
+    months = interval * (12 if freq == "YEARLY" else 1)
+    apart = (target.year - start.year) * 12 + target.month - start.month
+    for skipped in range(apart // months - 1, 0, -1):
+        year, month = divmod(start.year * 12 + start.month - 1 + skipped * months, 12)
+        try:
+            return start.replace(year=year, month=month + 1)
+        except ValueError:
+            continue  # that month has no such day
+    return start
 
 
 def _instant(local: datetime, where: ZoneInfo) -> datetime:

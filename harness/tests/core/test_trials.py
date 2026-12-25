@@ -157,20 +157,20 @@ async def test_HD03_a_trial_sees_changed_protected_files_and_runs_nothing(
     home: Home, workspace: Path
 ) -> None:
     (workspace / "check.py").write_text("raise SystemExit(1)", "utf-8")
-    check = python("import pathlib,runpy; pathlib.Path('ran').touch(); runpy.run_path('check.py')")
+    check = python("open('ran','a').write('x'); import runpy; runpy.run_path('check.py')")
     contract = contracts.record(workspace, [check], ["check.py"])
     said: list[str] = []
 
     async def work(request: RunRequest, attempt: Try) -> None:
         (request.cwd / "check.py").write_text("", "utf-8")
         said.append(await attempt())
-        said.append(str((request.cwd / "ran").exists()))  # an assert here would only end the run
+        said.append((request.cwd / "ran").read_text("utf-8"))  # an assert would only end the run
 
     task_id = make(home, workspace, contract=contract)
     await tick.tick(home, {"fake": Trier(home, work)})
     assert "[protected: tampered]" in said[0]
     assert "check.py" in said[0]
-    assert said[1] == "False"
+    assert said[1] == "x"  # from the look before the run
     task = tasks.get(home, "local", task_id)
     assert (task.status, task.waiting_kind) == ("waiting_on", "person")
     assert task.contract == contract
@@ -286,11 +286,11 @@ async def test_HD01_the_end_of_a_run_kills_its_trial(
     home: Home, workspace: Path, kind: str, how: str
 ) -> None:
     ran, beat = workspace / "ran", workspace / "beat"
-    # Only the first start goes on for long, so that the proof after a time limit is quick.
+    # The look before the run is quick, and so is the proof after a time limit.
     code = (
         "import pathlib,sys,time\n"
-        "ran = pathlib.Path('ran')\n"
-        "if ran.exists(): sys.exit(1)\n"
+        "ran, looked = pathlib.Path('ran'), pathlib.Path('looked')\n"
+        "if ran.exists() or not looked.exists(): looked.touch(); sys.exit(1)\n"
         "ran.touch()\n"
         "while True: pathlib.Path('beat').touch(); time.sleep(.05)"
     )

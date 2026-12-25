@@ -188,6 +188,15 @@ class Walk:
             ).fetchall()
             == []
         )
+        # Runs at the same time were never given more than a limit, together.
+        for task in life.select(conn, "json_extract(t.limits, '$.max_microusd') IS NOT NULL", ()):
+            held = conn.execute(
+                f"{tick._TREE} SELECT sum(json_extract(e.data, '$.max_microusd'))"
+                " FROM runs r JOIN tree ON r.task_id = tree.id JOIN events e ON e.run_id = r.id"
+                " AND e.type = 'run.started' WHERE r.status = 'running'",
+                (task.id,),
+            ).fetchone()[0]
+            assert (held or 0) <= (task.limits.max_microusd or 0)
         # One writer per folder.
         writers = conn.execute(
             "SELECT count(*) FROM tasks WHERE status = 'running' AND access <> 'read_only'"
@@ -229,6 +238,8 @@ def test_HL01_HL02_random_operations_never_break_the_rules(
         "t.status LIKE 'waiting%' AND w.due_at <= ?",
         (stamp(clock.now),),
     )
-    busy = [t for t in late if t.access == "read_only"]
+    # The claims above were never finished, so they hold their folder and their part of the money.
+    conn = home.db.read()
+    busy = [t for t in late if t.access == "read_only" and tick._allowance(conn, t, 1) != 0]
     assert busy == []
     walk.rules()
