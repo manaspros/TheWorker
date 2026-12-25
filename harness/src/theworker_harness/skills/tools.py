@@ -93,7 +93,7 @@ def skill_tools(home: Home, record_use: RecordUse | None = None) -> list[ToolSpe
                 "required": ["name"],
                 "additionalProperties": False,
             },
-            effect="read",
+            effect="control",  # instructions to follow: a cut must not remove them
             handler=load,
         ),
     ]

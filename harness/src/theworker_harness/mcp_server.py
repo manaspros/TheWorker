@@ -25,7 +25,7 @@ from .home import Home
 from .native.config import key_names
 from .native.http import ModelError
 from .store.db import canonical
-from .toolbox import Controls, toolbox
+from .toolbox import Controls, control_tools, toolbox
 from .types import Access, ToolContext, ToolError, ToolSpec
 
 TOKEN_VAR = "WORKER_RUN_TOKEN"  # noqa: S105 - a variable name
@@ -146,8 +146,10 @@ def serve(
         )
         return 1
     tools = toolbox(home, controls)
-    if context.task_id is None:  # a chat has no checks, next time or subtasks
-        tools = [tool for tool in tools if tool.effect != "control"]
+    if context.task_id is None and controls is not None:
+        # A chat has no checks, next time or subtasks.
+        hidden = {tool.name for tool in control_tools(controls)}
+        tools = [tool for tool in tools if tool.name not in hidden]
     server = build_server(home, token, tools)
 
     async def run() -> None:

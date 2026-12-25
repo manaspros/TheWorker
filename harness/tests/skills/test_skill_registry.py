@@ -240,10 +240,10 @@ def test_search_ranks_name_over_description_and_tools_hide_unapproved(
     assert "0 tasks passed" in answer
 
 
-def test_tools_cannot_approve_and_only_read(home: Home) -> None:
-    tools = skill_tools(home)
-    assert {t.name for t in tools} == {"skill_search", "skill_load"}
-    assert {t.effect for t in tools} == {"read"}
+def test_HX04_tools_cannot_approve_and_a_cut_keeps_a_loaded_skill(home: Home) -> None:
+    # 'control' keeps the instructions in the conversation; neither tool changes anything.
+    effects = {tool.name: tool.effect for tool in skill_tools(home)}
+    assert effects == {"skill_search": "read", "skill_load": "control"}
 
 
 def test_HS07_loading_records_the_use_before_the_outcome(home: Home, tmp_path: Path) -> None:
