@@ -548,6 +548,22 @@ With 10 or more connection tools that are on, Claude Code gets its `ToolSearch` 
 tool's definition when it needs it and not at every request. The harness's own tools are always loaded. A
 tool that is off is not listed at all, and "ask first" asks as before. Not tried with a real Claude Code run.
 
+## Ask about an agent at work
+
+An agent is not disturbed by this and does not hear of it.
+
+```powershell
+worker ask                                  # which tasks there are
+worker ask 3f9a                             # how it stands; starts no model
+worker ask 3f9a "why did you choose port 4117?"
+worker ask --sessions                       # your own Claude Code and Codex sessions here
+worker ask-rules                            # whose words may go where, and what it may cost
+```
+
+The page of a task has the same under "Proof and limits". A cheap model reads what the agent was told, said and
+did. What it answers is a claim; the quotes under it were looked up by TheWorker. [ASK.md](ASK.md) says who may
+ask about whom, what it costs, and what it does not see. Not yet run with a real model.
+
 ## Limits and budgets
 
 A task stops and asks you when it reaches a limit: 12 attempts, or 3 runs in a row with no progress.

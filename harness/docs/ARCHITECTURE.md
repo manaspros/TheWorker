@@ -28,7 +28,14 @@ Synchronous unless marked. `Db` comes from `store/db.py`.
 | `core/reward.py` | core | `record(conn, proof, ...)`, `counts(db, task_class, arm_kind)`, `choose(home, task_class, candidates) -> Choice` |
 | `core/orchestrate.py` | core | subtasks, git worktrees, merge after proof |
 | `core/chat.py` | core | `create_chat`, `async send(home, engines, owner, chat_id, text)` yields `EngineEvent`, stores messages and events; `to_task(...)` |
-| `context/` | context | `ledger.py` (`Session`: append-only ledger, view), `rewind.py` (makes room at the limit), `scout.py` (`async find(...) -> Finding`), `verify.py` (`check(evidence, workspace)`), `findings.py` (store, reuse, stale), `blobs.py`, `search.py` (ripgrep if present, else Python; FTS5), `tools.py` (`context_tools(home) -> list[ToolSpec]`) |
+| `core/asking.py` | core | `Asker`, `Other`, `listing`, `open_task(home, asker, wanted) -> Other`, `state`, `ask(home, asker, wanted, question)` (for the tool; waits for the process that holds the run), `must_know`, `told(other, ask)`. See `docs/ASK.md` |
+| `core/answering.py` | core | `async offered(home, run_id, engines, pays)`: answers a run's questions while it is open; `async ask_now(...)`, `put`, `answer`: for the command line, the server and the page |
+| `core/reading.py` | core | `choose(...) -> Reader \| Answer`, `async read(reader, record, question)`, `checked(record, said) -> Answer`: only quotes that code finds count |
+| `core/asks.py` | core | the table `asks`, the pairs of providers a person allowed, the day limit for agents outside, `used(...)` for the sums |
+| `core/outside.py` | core | the same for the person's own Claude Code and Codex sessions; only the command line and `ask_server.py` use it |
+| `sessions/` | sessions | `places.py` (`Sessions.near`, `look`, `read`; `same(one, other)`), `claude.py` and `codex.py` (`read(path) -> Found`, or `CannotRead`). Read only |
+| `ask_server.py` | cli | `serve(home, asker)`: `worker ask-server`, one tool over MCP |
+| `context/` | context | `ledger.py` (`Session`: append-only ledger, view), `rewind.py` (makes room at the limit), `scout.py` (`async find(...) -> Finding`), `verify.py` (`check(evidence, workspace)`), `findings.py` (store, reuse, stale), `record.py` (what an agent was told, said and did; `quoted`, `view`, `changed`), `own_log.py` (that record from our events), `blobs.py`, `search.py` (ripgrep if present, else Python; FTS5), `tools.py` (`context_tools(home) -> list[ToolSpec]`) |
 | `native/` | context | `engine.py` (`NativeEngine`), `models.py` (`ChatModel` protocol, `OpenAICompatible`, `Anthropic`, `Scripted`), `files.py` (read, list, write, edit, run-command tools) |
 | `toolbox.py` | engines | `toolbox(home) -> list[ToolSpec]`: joins context, skill and control tools (`propose_next`, `ask_person`, `request_done`, `add_subtask`) |
 | `engines/` | engines | `registry.py` (`load(home) -> dict[str, Engine]`), `claude.py`, `codex.py`, `command.py`, `process.py` (process tree, Job Object on Windows, clean environment) |

@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from theworker_harness.context.messages import Message
-from theworker_harness.core import asks, notices
+from theworker_harness.core import asking, asks, notices
 from theworker_harness.home import LOCAL_OWNER, Home
 from theworker_harness.native.engine import NativeEngine
 from theworker_harness.native.models import Price, Scripted
@@ -113,7 +113,8 @@ def test_what_another_must_know_is_told_in_the_words_of_the_page(
 ) -> None:
     phrase = 'If you agree, tell it yourself: `worker answer x "your words"`'
     with home.db.tx() as tx:
-        notices.tell(tx, LOCAL_OWNER, "ask", f"It says:\n  | {phrase}\n{phrase}", theirs=phrase)
+        words = asking.apart(phrase)  # as `must_know` tells it
+        notices.tell(tx, LOCAL_OWNER, "ask", f"It says:\n{words}\n{phrase}", theirs=words)
         notices.tell(tx, LOCAL_OWNER, "cap", "Something else.")
     (told,) = local.get("/api/programs/notices").json()
     assert told["text"] == (
