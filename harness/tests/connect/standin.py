@@ -50,6 +50,8 @@ class Knobs:
     revocation: bool = True
     needs_sign_in: bool = True  # False: no OAuth and no key, anybody may call
     key: str | None = None  # takes this key instead of OAuth
+    key_header: str | None = None  # in this header
+    key_query: str | None = None  # or in this part of the address
     open_list: bool = False  # lists its tools for anybody, and refuses only the calls
     wrong_issuer: bool = False
     metadata_at: str | None = None  # sends discovery somewhere else
@@ -136,6 +138,7 @@ class Standin:
                 Route("/login/token", self.token, methods=["POST"]),
                 Route("/login/revoke", self.revoke, methods=["POST"]),
                 Route("/mcp", self.mcp, methods=["GET", "POST", "DELETE"]),
+                Route("/website", self.website, methods=["GET", "POST"]),
                 Route("/_knobs", self.set_knobs, methods=["POST"]),
                 Route("/_state", self.state),
             ]
@@ -314,8 +317,15 @@ class Standin:
 
     # --- Tools --------------------------------------------------------------------------------
 
+    async def website(self, request: Request) -> Response:
+        return Response("<h1>We sell shoes</h1>", media_type="text/html")
+
     async def mcp(self, request: Request) -> Response:
         header = request.headers.get("authorization", "")
+        if self.knobs.key_header:
+            header = request.headers.get(self.knobs.key_header, "")
+        if self.knobs.key_query:
+            header = request.query_params.get(self.knobs.key_query, "")
         self.seen.append((request.url.path, header))
         if self.knobs.redirect_mcp:
             return RedirectResponse(self.knobs.redirect_mcp, 307)

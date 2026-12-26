@@ -3,6 +3,9 @@
 Everything here fails closed. A check that breaks, times out or cannot run is a failed check.
 Protected files are compared before the checks run, and again after the commands ran.
 
+A check proves this run, not the last one: when work is done again, a file that an earlier run
+wrote counts only after this one has written it (see renewed.py).
+
 The person's yes is bound to the work they saw: the contract, the workspace's content and the last
 run. If any of these changed since, the yes no longer counts and they are asked again.
 
@@ -28,7 +31,7 @@ import sqlite3
 import ssl
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -54,7 +57,7 @@ from ..types import (
     PersonCheck,
     ReceiptCheck,
 )
-from . import clock, git, steering
+from . import clock, git, renewed, scripts, steering
 from .errors import Refused
 from .life import Task, contract_hash, load
 from .workspace import CACHES, file_hash, fingerprint, inside
@@ -96,6 +99,24 @@ class Proof:
     @property
     def problems(self) -> tuple[CheckResult, ...]:
         return tuple(r for r in self.results if r.status != "pass")
+
+
+class LeftOver(CheckResult):
+    """A check that would pass, but on a file that an earlier run wrote."""
+
+    why: Literal["left_over"] = "left_over"
+
+
+def read_result(stored: Mapping[str, Any]) -> CheckResult:
+    return LeftOver(**stored) if "why" in stored else CheckResult(**stored)
+
+
+@dataclass(frozen=True)
+class NotChecked:
+    """Why what a task shows does not prove its own work: a word for programs, and a sentence."""
+
+    why: Literal["left_over", "passed_before"]
+    text: str
 
 
 def record(
@@ -166,10 +187,12 @@ async def prove(home: Home, task: Task, run_id: str | None) -> Proof:
     try:
         # Both are taken before the commands run, because they may write files of their own.
         steered = await asyncio.to_thread(_steered, home, task)
-        if steered or any(isinstance(c, PersonCheck) for c in task.contract.checks):
-            workspace = await asyncio.to_thread(task.workspace.resolve, True)
-            yes = _said_yes(home, task, run_id, await asyncio.to_thread(fingerprint, workspace))
-        return make(task, run_id, await _results(home, task, yes, steered))
+        async with renewed.checking(home, task) as old:
+            if steered or old or any(isinstance(c, PersonCheck) for c in task.contract.checks):
+                workspace = await asyncio.to_thread(task.workspace.resolve, True)
+                state = await asyncio.to_thread(fingerprint, workspace)
+                yes = _said_yes(home, task, run_id, state)
+            return make(task, run_id, await _results(home, task, yes, steered, old))
     except Exception as error:
         return make(task, run_id, [_broken(error)])
 
@@ -179,7 +202,8 @@ async def trial(home: Home, task: Task) -> list[CheckResult]:
     person said."""
     try:
         steered = await asyncio.to_thread(_steered, home, task)
-        return await _results(home, task, False, steered)
+        async with renewed.checking(home, task) as old:
+            return await _results(home, task, False, steered, old)
     except Exception as error:
         return [_broken(error)]
 
@@ -191,7 +215,7 @@ def _broken(error: Exception) -> CheckResult:
 async def problems_now(home: Home, task: Task) -> list[CheckResult]:
     """The checks that do not pass, as far as the harness can tell alone. For a schedule: whether
     there is work. Raises if one of them could not run."""
-    found = await _results(home, task, False, "")
+    found = await _results(home, task, False, "", {})
     if broken := next((r for r in found if r.status == "error"), None):
         raise ValueError(f"A check could not run. {broken.detail}")
     return [r for r in found if r.status not in ("pass", "needs_person")]
@@ -209,10 +233,14 @@ async def look_before(home: Home, task: Task, longest_s: float) -> None:
         isinstance(c, CommandCheck) for c in task.contract.checks
     )
     settings = await asyncio.to_thread(steering.look, task.workspace) if commands else {}
+    await asyncio.to_thread(renewed.begin, home, task)
     passed, text = False, "The checks do not pass yet."
+    each: list[str] | None = None  # by check
+    said: list[str] = []
     try:
         async with asyncio.timeout(longest_s):
             results = await trial(home, task)
+        each, said = [r.status for r in results], [r.detail for r in results]
         if all(r.status == "pass" for r in results):
             passed, text = True, "The checks pass already, before any work on the task."
     except TimeoutError:
@@ -221,15 +249,41 @@ async def look_before(home: Home, task: Task, longest_s: float) -> None:
         await asyncio.to_thread(
             steering.remember_what_the_check_made, home, task.owner, task.id, settings
         )
+    places = await asyncio.to_thread(scripts.seen, task.workspace, task.contract, said)
+    run = [asdict(place) for place in places] if commands else []
     with home.db.tx() as tx:
-        data = {"contract": wanted, "passed": passed, "text": text}
+        data = {"contract": wanted, "passed": passed, "text": text, "each": each, "runs": run}
         emit(tx, task.owner, BEFORE, data, task_id=task.id)
 
 
 def passed_before(conn: sqlite3.Connection, task_id: str, contract: str) -> bool:
     """Whether the checks passed before the first run. Then a pass shows that nothing is broken,
     but not that the work was done."""
-    return bool(_before(conn, task_id, contract))
+    row = _before(conn, task_id, contract)
+    return row is not None and row["passed"] is True
+
+
+def not_checked(conn: sqlite3.Connection, task_id: str) -> NotChecked | None:
+    """None if the task is proven, or if nothing was checked yet."""
+    row = conn.execute(
+        "SELECT p.passed, p.contract_hash, p.results, t.status FROM proofs p"
+        " JOIN tasks t ON t.id = p.task_id WHERE p.task_id = ? ORDER BY p.rowid DESC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    if not row["passed"]:
+        old = [r["detail"] for r in json.loads(row["results"]) if r.get("why") == "left_over"]
+        return NotChecked("left_over", old[0]) if old else None
+    # With or without its runs its checks pass: before the first, and no run wrote what they name.
+    if (
+        row["status"] == "done"
+        and passed_before(conn, task_id, row["contract_hash"])
+        and not renewed.made(conn, task_id)
+    ):
+        text = "Done, but not checked: its checks passed before this run too, so they do not show"
+        return NotChecked("passed_before", f"{text} what it did.")
+    return None
 
 
 def repaired(conn: sqlite3.Connection, proof: Proof) -> bool:
@@ -243,16 +297,19 @@ def repaired(conn: sqlite3.Connection, proof: Proof) -> bool:
     return any(r["status"] in ("fail", "tampered") for r in results)
 
 
-def _before(conn: sqlite3.Connection, task_id: str, contract: str) -> bool | None:
+def _before(conn: sqlite3.Connection, task_id: str, contract: str) -> dict[str, Any] | None:
     row = conn.execute(
-        "SELECT json_extract(data, '$.passed') AS passed FROM events WHERE task_id = ?"
+        "SELECT data FROM events WHERE task_id = ?"
         " AND type = ? AND json_extract(data, '$.contract') = ?",
         (task_id, BEFORE, contract),
     ).fetchone()
-    return None if row is None else bool(row["passed"])
+    return None if row is None else json.loads(row["data"])
 
 
-async def _results(home: Home, task: Task, yes: bool, steered: str) -> list[CheckResult]:
+async def _results(
+    home: Home, task: Task, yes: bool, steered: str, old: Mapping[int, list[str]]
+) -> list[CheckResult]:
+    """`old`: results of an earlier run, by the number of the check that names them."""
     contract = task.contract
     workspace = await asyncio.to_thread(task.workspace.resolve, True)
     before = await asyncio.to_thread(_changed, workspace, contract)
@@ -264,16 +321,43 @@ async def _results(home: Home, task: Task, yes: bool, steered: str) -> list[Chec
             before,
         ]
     local = task.owner == home.owner
+    first = _before(home.db.read(), task.id, contract_hash(contract)) if old else None
     results = []
-    for check in contract.checks:
+    for at, check in enumerate(contract.checks):
         if isinstance(check, PersonCheck):
             results.append(_person(yes, check.question))
-        else:
-            results.append(await _run(check, workspace, local))
+            continue
+        result = await _run(check, workspace, local)
+        if at in old and not (isinstance(check, CommandCheck) and _failed_first(first, at)):
+            result = of_this_run(check, result, old[at], yes)
+        results.append(result)
     if steered:
         results.append(_person(yes, steered).model_copy(update={"kind": STEERED}))
+    elif again := await asyncio.to_thread(_steered_by, home, task):
+        # One check command may have changed what the next one ran.
+        results.append(_person(False, again).model_copy(update={"kind": STEERED}))
     after = await asyncio.to_thread(_changed, workspace, contract)
     return [*results, after] if after else results
+
+
+def _failed_first(first: Mapping[str, Any] | None, at: int) -> bool:
+    """Whether this check is known to have failed before the first run."""
+    each = (first or {}).get("each") or []
+    return at < len(each) and each[at] in ("fail", "error")
+
+
+def of_this_run(check: Check, result: CheckResult, old: Sequence[str], yes: bool) -> CheckResult:
+    """A pass that rests on files of an earlier run is none. For a command that is only likely, so
+    there the person can say that it counts."""
+    if result.status != "pass" or not old:
+        return result
+    why = f"Not checked: {renewed.said(old)}"
+    if not isinstance(check, CommandCheck):
+        return LeftOver(kind=result.kind, status="fail", detail=_short(why))
+    if yes:
+        return result.model_copy(update={"detail": _short(f"You confirmed it. {result.detail}")})
+    asks = f"{why} The check itself passes. Does the result count?"
+    return LeftOver(kind=result.kind, status="needs_person", detail=_short(asks))
 
 
 async def _run(check: Check, workspace: Path, local: bool) -> CheckResult:
@@ -353,15 +437,43 @@ def _person(yes: bool, question: str) -> CheckResult:
 
 
 def _steered(home: Home, task: Task) -> str:
-    conn = home.db.read()
     parents = _parents_files(home, task)
-    names = steering.changes(conn, task.id, task.workspace, task.contract, parents)
+    names = steering.changes(home.db.read(), task.id, task.workspace, task.contract, parents)
+    return _steered_by(home, task, names)
+
+
+def _steered_by(home: Home, task: Task, settings: str = "") -> str:
+    """The question about these settings and about the scripts that the checks run."""
+    found = [name for name in _changed_scripts(home, task) if name not in settings]
+    names = ", ".join([*found, *([settings] if settings else [])])
     if not names:
         return ""
     return (
         f"These files can change what a command check does, and they are not as they were before"
         f" the first run: {names}. Look at them. Does the result count?"
     )
+
+
+def _changed_scripts(home: Home, task: Task) -> list[str]:
+    before = _before(home.db.read(), task.id, contract_hash(task.contract)) or {}
+    places = [scripts.Place(**place) for place in before.get("runs", ())]
+    changed = scripts.changes(task.workspace, places)
+    if not changed:
+        return []
+    parents = _parents_files(home, task)
+    return [f"{n} ({how})" for n, how in changed.items() if not _is(task, n, parents(n))]
+
+
+def _is(task: Task, name: str, text: str | None) -> bool:
+    """Whether the file is as the parent task has it."""
+    if not text:
+        return False
+    try:
+        path = inside(task.workspace, name)
+        here = path.read_text("utf-8", errors="replace")
+    except (OSError, ValueError):
+        return False
+    return path == task.workspace.resolve() / name and here.splitlines() == text.splitlines()
 
 
 def _parents_files(home: Home, task: Task) -> Callable[[str], str | None]:

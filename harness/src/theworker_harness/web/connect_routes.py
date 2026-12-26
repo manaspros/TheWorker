@@ -18,7 +18,7 @@ from pydantic import Field
 
 from ..connect.model import ACCOUNT_WORDS, AuthKind, Card, Done, Mode, Policy, Role
 from ..home import LOCAL_OWNER
-from . import auth, backend, views, wording
+from . import auth, backend, setup_routes, views, wording
 from .deps import Body, Ctx, Owner, Short, State, cookie_name
 
 Name = Annotated[str, Field(max_length=60)]
@@ -59,6 +59,7 @@ class NewConnection(Body):
     url: Address
     auth: AuthKind = "oauth"
     mode: Mode = "shared"
+    key_in: Short = "bearer"  # or header:<Name>, or address with {key} in the url
     scopes: Annotated[list[Short], Field(max_length=100)] = Field(default_factory=list)
     issuer: Address | None = None
     client_id: Annotated[str, Field(max_length=500)] | None = None
@@ -164,7 +165,7 @@ def _browser(request: Request) -> str:
 
 
 def _card(card: Card) -> dict[str, Any]:
-    return dict(wording.for_page(asdict(card)))
+    return wording.card(asdict(card))
 
 
 def _bot_engine(state: State, engine: str | None) -> None:
@@ -192,6 +193,7 @@ def add_routes(app: FastAPI) -> None:
     _bot_routes(app)
     _connection_routes(app)
     _sign_in_routes(app)
+    setup_routes.add_routes(app)
 
 
 def _bot_routes(app: FastAPI) -> None:
@@ -340,10 +342,10 @@ def _connection_routes(app: FastAPI) -> None:
     @app.post("/api/connections/{connection_id}/remove")
     async def remove(
         connection_id: str, request: Request, owner: Owner, state: Ctx
-    ) -> dict[str, bool]:
-        backend.remove_connection(state.home, owner, connection_id)
+    ) -> dict[str, Any]:
+        left = backend.remove_connection(state.home, owner, connection_id)
         later(request.app, backend.revoke_ended(state.home))
-        return {"ok": True}
+        return {"ok": True, "left": left}  # a folder in which the program left something
 
 
 def _sign_in_routes(app: FastAPI) -> None:

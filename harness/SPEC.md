@@ -26,6 +26,8 @@ about paperwork.
   anything else. Chats are not tasks and are exempt.
 - **R2 Done is proven.** A task is `done` only with a passing proof made by code. A check that errors,
   times out or cannot run is a failure. An engine saying "done" is a request to run the checks.
+  A proof is about this run: when work is done again, a file that an earlier run wrote counts only after
+  this run has written it, also with the same content.
 - **R3 The person owns the contract.** An engine cannot change a done contract, a protected file's
   recorded hash, an approval, a limit, or a skill's status.
 - **R4 Approval is exact.** An approval covers one action with one exact payload, once, until it expires.
@@ -87,10 +89,13 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 ### Done
 - **HD01** Engine says done, check fails: not done, next wake set, the failure text goes to the next run.
 - **HD02** A check that errors or times out is a failure.
-- **HD03** Editing a protected file (for example the tests) makes the proof invalid and asks the person.
+- **HD03** Editing a protected file (for example the tests), or a script that the check command itself
+  runs and that was there before the first run, does not pass without the person's yes.
 - **HD04** The same contract gives the same verdict for every engine.
 - **HD05** With no contract, only the person can mark the task done.
 - **HD06** The database refuses `done` without a passing proof of that task.
+- **HD07** A repeat that does nothing is not proven by the last answer; the same answer written again is;
+  a check about a state passes, and the history says that it passed before too.
 
 ### Approvals
 - **HA01** An approval used twice, changed by one byte, expired, or taken from another task is refused.
@@ -184,6 +189,28 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HB13** A shared write waits for an admin, a personal write for the actor, with the exact arguments; a changed tool is off.
 - **HB14** A write whose answer was lost is not sent again.
 - **HB15** The whole pop-up story works in a browser, on a phone width too, and with the CLI.
+
+### Setting up a bot
+- **HU01** Each form of paste gives the right candidates, and a broken one a useful sentence.
+- **HU02** Reading and bringing in start nothing, contact nobody, change no file, and give no secret value to the page.
+- **HU03** A program runs only as approved: any changed part stops it until a new yes.
+- **HU04** A program gets only the named variables, and it and its children end with the run.
+- **HU05** No program service in hosted mode, by any way in.
+- **HU06** A failed test names the reason and the next step, and a repaired one passes.
+- **HU07** A skill is on for one bot and not for another, and a changed skill waits.
+- **HU08** A bot file has no secret, and opening it runs nothing.
+- **HU09** Data of version 5 opens in the new version with everything kept, and a failed step changes nothing.
+
+### Code mode (off until an admin turns it on for a bot)
+- **HM01** A program can reach nothing but the bot's tools that are on: files, network, variables, processes and imports fail.
+- **HM02** Endless loops, much memory, much output and many calls end at their limit, and the harness goes on.
+- **HM03** Each call from a program has the same checks and record as a direct call.
+- **HM04** "Ask first" stops the program, one yes makes one call, and no earlier call is repeated.
+- **HM05** A crash at any point never makes a call twice and never continues a program twice.
+- **HM06** No, expiry, a tool switched off and a changed account end a waiting program.
+- **HM07** Results that contain instructions or code are handled as data.
+- **HM08** The benchmark table, also where code mode is worse.
+- **HM09** Code mode does not run on a hosted server, by any way in.
 
 ### Install and case study
 - **HI01** The built wheel installs in a clean environment, and `worker demo` runs with no key and no network.

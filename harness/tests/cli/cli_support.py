@@ -9,6 +9,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from theworker_harness.home import Home
+
 PYTHON = sys.executable
 Run = Callable[..., tuple[int, str]]
 
@@ -31,3 +33,14 @@ def run_module(
         env={**os.environ, **env},
         timeout=60,
     )
+
+
+def writes(home: Home, name: str, text: str) -> None:
+    """From now on the engine of `cli` writes a file before it says that it is done."""
+    script = (
+        f"import sys; sys.stdin.read(); open({name!r}, 'w').write({text!r}); print('All done.')"
+    )
+    config = home.config_file.read_text("utf-8")
+    kept = config[: config.index("[engines.say]")]
+    argv = json.dumps([PYTHON, "-c", script])
+    home.config_file.write_text(f"{kept}[engines.say]\nargv = {argv}\n", encoding="utf-8")

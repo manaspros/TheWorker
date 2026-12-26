@@ -13,12 +13,13 @@ import re
 import shutil
 import sqlite3
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..connect.person import is_a_run, tell
 from ..home import LOCAL_OWNER, Home
 from ..store.db import canonical, now, stamp
 from ..types import SkillStatus, ToolContext
@@ -332,14 +333,23 @@ def unusable(skill: Skill) -> str | None:
     return None
 
 
-def search(home: Home, query: str, *, usable_only: bool = False, limit: int = 10) -> list[Skill]:
-    """Words of the query found in the name (worth 3) or the description, best evidence first."""
+def search(
+    home: Home,
+    query: str,
+    *,
+    usable_only: bool = False,
+    among: Collection[str] | None = None,
+    limit: int = 10,
+) -> list[Skill]:
+    """Words of the query found in the name (worth 3) or the description, best evidence first.
+    `among` are the digests that somebody has, instead of those of the whole installation."""
     words = set(re.findall(r"\w+", query.casefold()))
     ranked: list[tuple[int, int, int, str, Skill]] = []
     for skill in list_(home):
         if skill.status in ("revoked", "expired"):
             continue
-        if usable_only and (unusable(skill) or not skill.active):
+        had = skill.active if among is None else skill.digest in among
+        if usable_only and (unusable(skill) or not had):
             continue
         name = set(re.findall(r"\w+", skill.name.casefold()))
         text = set(re.findall(r"\w+", skill.description.casefold()))
@@ -353,8 +363,16 @@ def search(home: Home, query: str, *, usable_only: bool = False, limit: int = 10
 # --- The person's decisions -----------------------------------------------------------------------
 
 
-def approve(home: Home, digest: str) -> Skill:
-    """Approve these exact bytes and make this the version in use."""
+def need_person() -> None:
+    """What a skill says is followed by every later run, so no run may let one in."""
+    if is_a_run():
+        raise SkillError("A process of a run cannot do this. Only a person approves a skill.")
+
+
+def approve(home: Home, digest: str, *, activate: bool = True) -> Skill:
+    """Approve these exact bytes and make this the version in use. With `activate` False only one
+    bot will have it, see `for_bots`."""
+    need_person()
     digest = resolve(home, digest, by_name=False)
     package = stored(home, digest)
     with home.db.tx() as conn:
@@ -365,17 +383,30 @@ def approve(home: Home, digest: str) -> Skill:
         _log(conn, digest, "approved")
         if status == "draft":
             _set_status(conn, digest, "candidate", "approved", "person")
-        _activate(conn, package.name, digest)
+        if activate:
+            _activate(conn, package.name, digest)
+            text = (
+                f"The skill {package.name} ({digest[:8]}) was approved. All work here can use it."
+            )
+            tell(conn, (), "skill", text)
     return show(home, digest)
 
 
 def allow_scripts(home: Home, digest: str, allow: bool = True) -> Skill:
     """Scripts are not confined: an agent that runs one runs it as the person."""
+    if allow:
+        need_person()
     digest = resolve(home, digest, by_name=False)
-    stored(home, digest)
+    name = stored(home, digest).name
     with home.db.tx() as conn:
         conn.execute("UPDATE skills SET scripts_allowed = ? WHERE digest = ?", (allow, digest))
         _log(conn, digest, "scripts", allowed=allow)
+        if allow:
+            text = (
+                f"The scripts of the skill {name} ({digest[:8]}) may run now (--allow-scripts)."
+                " They can do everything you can do."
+            )
+            tell(conn, (), "skill", text)
     if not allow:
         withdraw_placed(home, [digest])
     return show(home, digest)

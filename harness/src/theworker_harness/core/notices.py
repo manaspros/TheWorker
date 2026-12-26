@@ -16,7 +16,7 @@ from ..home import Home
 from ..store.db import parse_time
 from ..store.events import emit
 
-About = Literal["engine", "watch", "cap", "schedule"]
+About = Literal["engine", "watch", "cap", "schedule", "program", "skill"]  # two of connect
 _TYPE = "notice"
 
 
@@ -30,9 +30,17 @@ class Notice:
 
 
 def tell(
-    tx: sqlite3.Connection, owner: str, about: About, text: str, task_id: str | None = None
+    tx: sqlite3.Connection,
+    owner: str,
+    about: About,
+    text: str,
+    task_id: str | None = None,
+    *,
+    theirs: str = "",
 ) -> None:
-    emit(tx, owner, _TYPE, {"about": about, "text": text}, task_id=task_id)
+    """`theirs`: the part of the text that a program printed. The page shows it as it is."""
+    data = {"about": about, "text": text} | ({"theirs": theirs} if theirs else {})
+    emit(tx, owner, _TYPE, data, task_id=task_id)
 
 
 def tell_once(
@@ -43,6 +51,8 @@ def tell_once(
     mark: str,
     text: str,
     task_id: str | None = None,
+    *,
+    theirs: str = "",
 ) -> None:
     """`mark` says which time this is, such as the day. The same mark is not told again."""
     key = f"told.{about}.{subject}"
@@ -50,7 +60,7 @@ def tell_once(
     if row is not None and row["value"] == mark:
         return
     tx.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)", (key, mark))
-    tell(tx, owner, about, text, task_id)
+    tell(tx, owner, about, text, task_id, theirs=theirs)
 
 
 def recent(home: Home, owner: str, limit: int = 20) -> list[Notice]:

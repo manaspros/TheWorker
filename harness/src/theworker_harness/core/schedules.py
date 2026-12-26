@@ -22,7 +22,7 @@ from ..home import Home
 from ..store.db import parse_time, stamp
 from ..store.events import emit
 from ..types import Contract, Limits, Look, ToolContext
-from . import approvals, clock, life, notices, watches
+from . import approvals, clock, contracts, life, notices, watches
 from .errors import Refused
 from .life import On, Task
 from .schedule import anchored, next_occurrence
@@ -72,6 +72,8 @@ class Entry:
     judgement: Literal["", "awaited", "not judged"] = ""
     unreported: int = 0  # engine runs that did not report their tokens
     unpriced: int = 0  # engine runs of unknown cost
+    not_checked: str | None = None  # why its result does not prove this run, in words
+    not_checked_why: Literal["left_over", "passed_before"] | None = None
 
 
 @dataclass(frozen=True)
@@ -280,11 +282,14 @@ def _runs(conn: sqlite3.Connection, task_id: str) -> list[Entry]:
     found = []
     for r in rows.fetchall():
         status, proven = r["status"], None
+        not_checked = contracts.not_checked(conn, r["id"])
         judgement: Literal["", "awaited", "not judged"] = ""
         if r["replaced"]:
             judgement, result = "not judged", "not judged: a newer run replaced it"
         elif status == "waiting_on" and awaits_judgement(conn, life.load(conn, r["id"])):
             judgement, result = "awaited", "finished, waits for your judgement"
+        elif status == "done" and not_checked:
+            result = not_checked.text
         elif status == "done":
             result, proven = "proven done", True
         elif status in ("failed", "expired", "cancelled"):
@@ -311,6 +316,8 @@ def _runs(conn: sqlite3.Connection, task_id: str) -> list[Entry]:
                 judgement,
                 r["unreported"],
                 r["unpriced"],
+                not_checked.text if not_checked else None,
+                not_checked.why if not_checked else None,
             )
         )
     return found
@@ -966,7 +973,7 @@ def awaits_judgement(conn: sqlite3.Connection, run: Task) -> bool:
         return False
     results = json.loads(row["results"])
     open_ = [r for r in results if r["status"] != "pass"]
-    if any(r["status"] != "needs_person" or r["kind"] != "person" for r in open_):
+    if any(r["status"] != "needs_person" or r["kind"] == contracts.STEERED for r in open_):
         return False
     # The wait is for exactly these questions of the check, not for one the engine asked.
     return bool(open_) and run.waiting_on == " ".join(r["detail"] for r in open_)

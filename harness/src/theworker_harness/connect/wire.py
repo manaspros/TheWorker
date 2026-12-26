@@ -10,7 +10,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx2
 import mcp_types as types
@@ -31,7 +31,8 @@ from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from ..home import Home
-from . import net, rows, vault
+from . import child, commands, net, rows, site, vault
+from .model import ConnectError, Stopped
 from .net import Net
 from .rows import Link
 from .vault import OAuthRecords, Vault
@@ -100,6 +101,39 @@ class Nobody(httpx2.Auth):
             raise AuthorizationRequiredError(reason="no_tokens")
 
 
+class _Header(httpx2.Auth):
+    """For a service that wants its key in a header of its own."""
+
+    def __init__(self, name: str, key: str) -> None:
+        self._name, self._key = name, key
+
+    async def async_auth_flow(
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        request.headers[self._name] = self._key
+        response = yield request
+        if response.status_code == 401:
+            raise AuthorizationRequiredError(reason="no_tokens")
+
+
+class _InAddress(httpx2.Auth):
+    """For a service that wants its key in the address. It is put in here, at the last moment, so
+    that the SDK, which logs addresses, never has it."""
+
+    def __init__(self, url: str, key: str) -> None:
+        self._shown = httpx2.URL(url)
+        self._real = httpx2.URL(url.replace("{key}", quote(key, safe="")))
+
+    async def async_auth_flow(
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        if request.url == self._shown:
+            request.url = self._real
+        response = yield request
+        if response.status_code in (401, 403):
+            raise AuthorizationRequiredError(reason="no_tokens")
+
+
 class _Steps(OAuthSteps):
     """Notes what a refresh gave before the SDK stores it. The SDK forgets it if the person signs
     out in between, and then nobody could revoke it."""
@@ -152,16 +186,30 @@ def app(home: Home, held: Link, base_url: str | None = None) -> OAuthApp:
 
 @asynccontextmanager
 async def session(
-    home: Home, held: Link, principal: str | None, sign_in_id: str | None
+    home: Home,
+    held: Link,
+    principal: str | None,
+    sign_in_id: str | None,
+    run_id: str | None = None,
 ) -> AsyncIterator[tuple[ClientSession, Net]]:
-    """`principal` None asks without a sign-in, which only the tool list may do."""
+    """`principal` None asks without a sign-in, which only the tool list may do. A program stays
+    open for the run `run_id`, if there is one."""
+    if site.is_program(held.url):
+        async with child.session(home, held, run_id) as of:
+            yield of, _said_so(held.url)
+        return
     wire = Net(held.url, hosted=net.is_hosted(home))
     auth: httpx2.Auth = Nobody()
     if principal is not None and held.auth == "key":
         key = Vault(home).get(home.db.read(), f"key/{sign_in_id}")
         if key is None:
             raise AuthorizationRequiredError(reason="no_tokens")
-        auth = BearerAuth(key)
+        if held.key_in == "address":
+            auth = _InAddress(held.url, key)
+        elif held.key_in.startswith("header:"):
+            auth = _Header(held.key_in.removeprefix("header:"), key)
+        else:
+            auth = BearerAuth(key)
     elif principal is not None and held.auth == "oauth":
         auth = OnlySigned(app(home, held).auth(held.url, user_id=principal, account=held.client_id))
     async with wire.client(auth) as http:
@@ -171,6 +219,14 @@ async def session(
         # A check of results would run patterns that the server chose, which can take for ever.
         async with Client(transport, cache=None, validate_tool_results=False) as client:
             yield client.session, wire
+
+
+def _said_so(url: str) -> Net:
+    """How a call to a program fared. Whether it was read is not known, so it counts as sent, and
+    an answer from a program is always one of the protocol."""
+    wire = Net(url, hosted=False)
+    wire.call_left, wire.call_status, wire.call_type = True, 200, "application/json"
+    return wire
 
 
 async def offers(of: ClientSession) -> dict[str, Offer]:
@@ -205,6 +261,8 @@ def in_use(home: Home, held: Link, principal: str | None, sign_in_id: str | None
     """Every secret that a request of this connection carries, to look for in what comes back."""
     conn, store = home.db.read(), Vault(home)
     found = {store.get(conn, f"client/{held.id}"), store.get(conn, f"key/{sign_in_id}")}
+    if site.is_program(held.url):
+        found |= commands.secrets_of(home, conn, held.id)
     record = principal and store.get(
         conn, vault.tokens_id(principal, held.url, held.client_id or "")
     )
@@ -220,6 +278,8 @@ def plainly(error: BaseException) -> str:
         error = error.exceptions[0]
     if isinstance(error, net.PrivateAddress):
         return str(error)
+    if isinstance(error, ConnectError):
+        return str(error).rstrip(".")
     if isinstance(error.__cause__, net.PrivateAddress):
         return str(error.__cause__)
     if isinstance(error, TimeoutError):
@@ -227,6 +287,31 @@ def plainly(error: BaseException) -> str:
     if isinstance(error, OAuthError):
         return " ".join(str(error).split())[:300]
     return "it could not be reached, or did not answer as an MCP server does"
+
+
+def reason(error: BaseException) -> str:
+    """One word for why a service could not be used, see `trying`."""
+    if needs_sign_in(error):
+        return "sign_in"
+    chain: list[BaseException] = []
+    todo: list[BaseException | None] = [error]
+    while todo:
+        one = todo.pop()
+        if one is None or one in chain:
+            continue
+        chain.append(one)
+        todo += [one.__cause__, one.__context__]
+        todo += one.exceptions if isinstance(one, BaseExceptionGroup) else []
+    for one in chain:
+        if isinstance(one, Stopped):
+            return one.reason
+        if isinstance(one, net.PrivateAddress):
+            return "private"
+    if any(isinstance(one, TimeoutError | httpx2.TimeoutException) for one in chain):
+        return "no_answer"
+    if any(isinstance(one, httpx2.TransportError) for one in chain):
+        return "unreachable"
+    return "no_service"
 
 
 def needs_sign_in(error: BaseException) -> AuthorizationRequiredError | None:

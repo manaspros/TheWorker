@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from cli_support import Run, only_task
+from cli_support import Run, only_task, writes
 
 from theworker_harness.cli.output import CliError
 from theworker_harness.cli.tasks import match, split_command
@@ -17,13 +17,25 @@ from theworker_harness.home import Home
 pytest_plugins = ("cli_fixtures",)
 
 
-def test_exit_0_when_proven(cli: Run, workspace: Path) -> None:
-    (workspace / "out.txt").write_text("ready", encoding="utf-8")
+def test_exit_0_when_proven(cli: Run, home: Home) -> None:
+    writes(home, "out.txt", "ready")
 
     code, out = cli("do", "write it", "--file-check", "out.txt:ready")
 
     assert code == 0, out
     assert "Proven done." in out
+
+
+def test_HD07_a_task_whose_checks_passed_before_it_is_not_called_proven(
+    cli: Run, workspace: Path
+) -> None:
+    (workspace / "out.txt").write_text("ready", encoding="utf-8")
+
+    code, out = cli("do", "write it", "--file-check", "out.txt:ready")
+
+    assert code == 0, out
+    assert "Done, but not checked: its checks passed before this run too" in out
+    assert "Proven done." not in out
 
 
 def test_exit_4_when_it_will_continue_and_says_exactly_when(cli: Run) -> None:
@@ -161,7 +173,7 @@ def test_skills_from_adding_to_placing(cli: Run, tmp_path: Path, workspace: Path
     assert code == 0, out
     digest = out.split("(")[1].split(")")[0]
 
-    assert cli("skills", "approve", digest)[0] == 0
+    assert cli("skills", "approve", digest, "--yes")[0] == 0
     assert "tidy" in cli("skills", "list")[1]
     assert "Put things back." in cli("skills", "show", "tidy")[1]
     assert cli("skills", "place", "tidy", "--for", "claude")[0] == 0

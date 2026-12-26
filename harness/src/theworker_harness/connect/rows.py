@@ -12,9 +12,10 @@ import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from ..home import LOCAL_OWNER
+from ..home import LOCAL_OWNER, Home
 from ..store.db import canonical, new_id, now, stamp
 from ..store.events import emit
 from . import vault
@@ -32,6 +33,7 @@ FLOW = "connect.flow."  # + hash of the state: a sign-in that is open in a brows
 ISSUER = "connect.issuer."  # + connection id
 READ = "connect.read."  # + connection id: its tools were read before, so a new one is off
 ALTERED = "connect.altered."  # + connection id: tools the service changed, not looked at since
+WANTED = "connect.wanted."  # + connection id: tool -> policy, as the bot's file had them
 _KEEP_REVOKING = timedelta(hours=24)
 
 
@@ -58,6 +60,7 @@ class Link:
     client_id: str | None
     status: str
     created_at: str
+    key_in: str = "bearer"
 
     @classmethod
     def of(cls, row: sqlite3.Row) -> Link:
@@ -73,6 +76,7 @@ class Link:
             client_id=row["client_id"],
             status=row["status"],
             created_at=row["created_at"],
+            key_in=row["key_in"],
         )
 
     def principal(self, actor: str) -> str:
@@ -393,6 +397,11 @@ def cancel_calls(tx: sqlite3.Connection, where: str, values: tuple[object, ...],
     ).fetchall()
     for row in rows:
         end_call(tx, row, "cancelled", why, f"This call was not made. {why}")
+
+
+def own_folder(home: Home, connection_id: str) -> Path:
+    """Where the program of a connection starts, and what it takes for the person's home."""
+    return home.path / "programs" / connection_id
 
 
 def changed(tx: sqlite3.Connection, held: Link, why: str) -> None:

@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import socket
+import sqlite3
 from urllib.parse import urlsplit
 
 from ..home import Home
@@ -14,6 +15,7 @@ from .model import Refused
 
 ALLOW_VAR = "WORKER_CONNECT_ALLOW"  # networks the operator allows in hosted mode, with commas
 SITE = "connect.site"
+PROGRAM = "program:"  # + digest: the address of a program on this computer, see `commands`
 
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -21,10 +23,14 @@ Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 def is_hosted(home: Home) -> bool:
     """As the page said when it started. A home where people have passwords is always hosted, so
     that forgetting to say so does not open the network."""
-    site = json.loads(home.setting(SITE) or "{}")
-    if site.get("hosted"):
+    return hosted_in(home.db.read())
+
+
+def hosted_in(conn: sqlite3.Connection) -> bool:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (SITE,)).fetchone()
+    if row and json.loads(row["value"] or "{}").get("hosted"):
         return True
-    row = home.db.read().execute("SELECT 1 FROM people WHERE password_hash IS NOT NULL LIMIT 1")
+    row = conn.execute("SELECT 1 FROM people WHERE password_hash IS NOT NULL LIMIT 1")
     return row.fetchone() is not None
 
 
@@ -66,9 +72,13 @@ def check_url(url: str, *, hosted: bool) -> str:
     return url
 
 
+def is_program(url: str) -> bool:
+    return url.startswith(PROGRAM)
+
+
 def host_of(url: str) -> str:
     """The host and port, to show."""
-    return urlsplit(url).netloc
+    return "The program" if is_program(url) else urlsplit(url).netloc
 
 
 def _number(host: str) -> Address | None:

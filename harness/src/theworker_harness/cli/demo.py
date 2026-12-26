@@ -40,7 +40,7 @@ def register(commands: Commands) -> None:
     add(
         commands,
         "demo",
-        "A scripted story of the harness at work (no key, no network).",
+        "A scripted story of TheWorker at work (no key, no network).",
         "worker demo",
         "demo:demo",
     )

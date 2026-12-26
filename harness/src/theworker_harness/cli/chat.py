@@ -222,6 +222,7 @@ def _reply(session: Session, text: str | None) -> None:
     import asyncio
 
     from ..core import chat as chats
+    from ..core import work
     from ..core.errors import CoreError
 
     async def stream() -> None:
@@ -253,6 +254,8 @@ def _reply(session: Session, text: str | None) -> None:
         say(style("\nReply stopped.", "yellow"))
     except CoreError as error:
         complain(str(error))
+    if text is not None and work.state(session.home) == "stopped":
+        say(style(work.held(session.home) or "", "yellow"))
     if text is not None:
         _serve_bot(session)
 
@@ -273,7 +276,7 @@ def _serve_bot(session: Session) -> None:
 
     from ..connect import broker
     from ..connect.model import ConnectError
-    from ..core import clock
+    from ..core import clock, halt, links, work
     from .signin import handle
 
     while waiting := _cards(session):
@@ -282,7 +285,13 @@ def _serve_bot(session: Session) -> None:
             say()
             if not handle(session.home, waiting[0]):
                 return
-            asyncio.run(broker.step(session.home, clock.now()))
+            if not work.held(session.home):
+                step = broker.step(session.home, clock.now())
+                asyncio.run(halt.until_stopped(session.home, step))
+                asyncio.run(links.programs_go_on(session.home))
+            if why := work.held(session.home):
+                say(f"Your answer is kept. {why}")
+                return
         except (ConnectError, CliError) as error:
             complain(str(error))
             return

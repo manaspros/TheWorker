@@ -14,6 +14,10 @@ made once, before the request leaves. If we die after it, nobody knows whether t
 so the call ends as `unknown` and is not repeated.
 
 A server that refuses for lack of a sign-in did not run the call. Only then does it go back.
+
+A program of code mode (`codemode.run`) makes its calls through `program_ask`: the same rows and
+the same checks. Its program is kept in `programs`, and this module asks there before it tells
+anybody a result that belongs to the program.
 """
 
 from __future__ import annotations
@@ -21,26 +25,27 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import secrets
 import sqlite3
 import time
-import unicodedata
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
+from ..codemode import store as programs
+from ..codemode import where
 from ..engines.redact import HIDDEN, Redactor
 from ..home import Home
 from ..store.db import new_id, now, parse_time, stamp
 from ..store.events import emit
 from ..types import ToolContext, ToolError
-from . import bots, connections, late, names, rows, signin, site, vault
-from .model import UNSAID, CallRecord, CallStatus, Card, NotFound, Refused
+from . import bots, connections, keep, late, names, rows, signin, site, vault
+from .model import UNSAID, CallRecord, CallStatus, Card, NotFound, Refused, Stopped
 from .rows import RESULT, RUN, Link
+from .shown import shown_text as shown_text
 from .vault import Vault
 
 if TYPE_CHECKING:
@@ -51,11 +56,15 @@ if TYPE_CHECKING:
     from .wire import Offer
 
 WAITS = timedelta(hours=72)  # for a sign-in or an approval
+TEST_WAITS = timedelta(minutes=10)  # a test has ended by then, or nobody carries it any more
 CALL_S = 120.0  # for the answer to one call
 RESULT_CHARS = 16_000  # below what the built-in loop would store and offer for recall
+_ON_THE_CUT = 20_000
+PROGRAM_CHARS = 500_000  # a program gets results whole, up to this: the model does not see them
 _LONGEST_S = 540.0  # Codex gives up on a tool call after 600 seconds
 _POLL_S = 0.05
 _MAX_ARGS = 100_000
+_MOST_TESTS = 3  # of one person at a time
 _TOO_LATE = "Nobody answered in time."
 _MAX_OPEN = 10  # calls of one chat or task that wait for a person
 _TOGETHER = 4  # calls of one run at a time
@@ -84,11 +93,7 @@ _log = logging.getLogger(__name__)
 
 def ask(home: Home, context: ToolContext, connection_id: str, tool: str, args: object) -> str:
     """Ask for one call and wait, in the engine's thread, for its result or the reason it waits."""
-    if not isinstance(args, Mapping):
-        raise ToolError("the arguments must be an object")
-    text = _dump(args)
-    if len(text) > _MAX_ARGS:
-        raise ToolError(f"the arguments are longer than {_MAX_ARGS} characters")
+    args, text = _checked(args)
     call_id = _ask(home, context, connection_id, tool, args, text)
     deadline = time.monotonic() + _LONGEST_S
     while time.monotonic() < deadline:
@@ -100,6 +105,15 @@ def ask(home: Home, context: ToolContext, connection_id: str, tool: str, args: o
     raise ToolError(_UNKNOWN)
 
 
+def _checked(args: object) -> tuple[Mapping[str, Any], str]:
+    if not isinstance(args, Mapping):
+        raise ToolError("the arguments must be an object")
+    text = _dump(args)
+    if len(text) > _MAX_ARGS:
+        raise ToolError(f"the arguments are longer than {_MAX_ARGS} characters")
+    return args, text
+
+
 def _ask(
     home: Home,
     context: ToolContext,
@@ -107,20 +121,33 @@ def _ask(
     tool: str,
     args: Mapping[str, Any],
     text: str,
+    *,
+    links: Mapping[str, int] | None = None,
+    bind: Callable[[sqlite3.Connection, str], None] | None = None,
 ) -> str:
+    """`links` is given for a program that goes on after its run has ended: the connections and
+    epochs that run started with. `bind` is told the call's id in the same transaction."""
     mark = sha256(text.encode()).hexdigest()
     to_show = shown(args)  # takes a while for long ones, so not in the transaction
     scope = context.task_id or context.chat_id
     with home.db.tx() as tx:
-        started = rows.setting(tx, RUN + context.run_id)
-        if started is None or started["closed"] or connection_id not in started["links"]:
+        if links is None:
+            started = rows.setting(tx, RUN + context.run_id)
+            links = None if started is None or started["closed"] else started["links"]
+        if links is None or connection_id not in links:
             raise ToolError("this run cannot use that connection")
         # Asked again while it waits, or before its end was told: the same call, which runs once.
-        again = tx.execute(
-            f"SELECT id FROM calls WHERE {_IS_PARKED} AND coalesce(task_id, chat_id) = ?"  # noqa: S608
-            " AND connection_id = ? AND tool = ? AND args_hash = ? ORDER BY rowid DESC LIMIT 1",
-            (scope, connection_id, tool, mark),
-        ).fetchone()
+        # Not for a program, whose calls are told apart by their place in it and not by what they
+        # say; and never one of a program, under which its report may be waiting.
+        again = None
+        if bind is None:
+            again = tx.execute(
+                f"SELECT id FROM calls WHERE {_IS_PARKED} AND coalesce(task_id, chat_id) = ?"  # noqa: S608
+                " AND connection_id = ? AND tool = ? AND args_hash = ?"
+                " AND id NOT IN (SELECT call_id FROM programs WHERE call_id IS NOT NULL)"
+                " ORDER BY rowid DESC LIMIT 1",
+                (scope, connection_id, tool, mark),
+            ).fetchone()
         if again is not None:
             return str(again["id"])
         waiting = tx.execute(
@@ -141,7 +168,7 @@ def _ask(
             (
                 call_id,
                 connection_id,
-                started["links"][connection_id],
+                links[connection_id],
                 mode,
                 context.owner,
                 context.run_id,
@@ -156,6 +183,8 @@ def _ask(
             ),
         )
         vault.seal(tx, f"args/{call_id}", text)
+        if bind:
+            bind(tx, call_id)
     return call_id
 
 
@@ -179,29 +208,133 @@ def _answer(home: Home, call_id: str, run_id: str) -> str | None:
     return None
 
 
+# --- A program's side -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """Where one call of a program stands: ended, or waiting for a person."""
+
+    state: Literal["ok", "error", "unknown", "cancelled", "waiting"]
+    text: str  # the result as it came, keys removed; for `waiting`, what it waits for
+
+
+def program_ask(
+    home: Home,
+    context: ToolContext,
+    connection_id: str,
+    tool: str,
+    args: object,
+    program_id: str,
+    links: Mapping[str, int],
+) -> str:
+    args, text = _checked(args)
+
+    def bind(tx: sqlite3.Connection, call_id: str) -> None:
+        tx.execute(
+            "UPDATE programs SET call_id = ?, alive_at = ? WHERE id = ? AND ended_at IS NULL",
+            (call_id, now(), program_id),
+        )
+
+    return _ask(home, context, connection_id, tool, args, text, links=links, bind=bind)
+
+
+def program_outcome(home: Home, call_id: str) -> Outcome | None:
+    """None while the call is under way. An ended result is handed over once."""
+    conn = home.db.read()
+    parked = _is_parked(conn, call_id)
+    row = conn.execute("SELECT * FROM calls WHERE id = ?", (call_id,)).fetchone()
+    if row["ended_at"] is None:
+        if row["status"] in _PARKED or parked:
+            return Outcome("waiting", row["detail"] or "It is being made now.")
+        return None
+    with home.db.tx() as tx:
+        said = rows.setting(tx, RESULT + call_id)
+        rows.drop_setting(tx, RESULT + call_id)
+    if said is None:
+        return Outcome("cancelled", "The connection was changed.")
+    state = row["status"]
+    text = said.get("raw", said["text"]) if state == "ok" else row["detail"] or said["text"]
+    if state == "error" and "raw" in said:
+        text = said["raw"]
+    return Outcome(state, str(text))
+
+
+def program_drop(home: Home, call_id: str, why: str) -> None:
+    """End a call that its program will not wait for, if it was not sent."""
+    with home.db.tx() as tx:
+        rows.cancel_calls(tx, "id = ?", (call_id,), why)
+
+
+async def carry(home: Home, call_id: str, may_send: Callable[[], bool] | None = None) -> None:
+    """For a program that goes on when no run is there to have its calls made. `may_send` is asked
+    right before the call would be sent."""
+    await _safely(home, call_id, None, may_send)
+
+
+def running(conn: sqlite3.Connection, run_id: str) -> bool:
+    return _running(conn, run_id)
+
+
+def keep_account(tx: sqlite3.Connection, program_id: str, call_id: str) -> None:
+    """Which connection the program used or was shown, and which account there, to notice another
+    one. Empty for no account, or for none that could be told apart from the next."""
+    call = tx.execute("SELECT * FROM calls WHERE id = ?", (call_id,)).fetchone()
+    mark = "" if call["sign_in_id"] is None else _account(tx, call["sign_in_id"])
+    accounts = json.loads(programs.get(tx, program_id)["accounts"])
+    if call["status"] == "needs_sign_in" and mark.startswith(_NAMELESS):
+        # The card asks for a new sign-in, and without a name nobody can say whose it will be.
+        accounts[call["connection_id"]] = ""
+    elif not accounts.get(call["connection_id"]):
+        accounts[call["connection_id"]] = mark
+    tx.execute(
+        "UPDATE programs SET accounts = ? WHERE id = ? AND ended_at IS NULL",
+        (json.dumps(accounts), program_id),
+    )
+
+
+def cancel_programs(tx: sqlite3.Connection, bot_id: str | None, why: str) -> None:
+    """The calls that the programs of this bot, or of all, wait at. The programs end when they are
+    looked at."""
+    rows.cancel_calls(
+        tx,
+        "id IN (SELECT call_id FROM programs WHERE bot_id = coalesce(?, bot_id)"
+        " AND ended_at IS NULL)",
+        (bot_id,),
+        why,
+    )
+
+
+_NAMELESS = "sign-in "  # a service that names no account: the sign-in itself stands for it
+
+
+def _account(conn: sqlite3.Connection, sign_in_id: str) -> str:
+    row = conn.execute("SELECT account FROM sign_ins WHERE id = ?", (sign_in_id,)).fetchone()
+    return str(row["account"] or f"{_NAMELESS}{sign_in_id}")
+
+
+def program_changed(conn: sqlite3.Connection, program: sqlite3.Row) -> str | None:
+    """Why what the program read may no longer be used: a service it has used was removed, set up
+    anew, or has another account now."""
+    links = json.loads(program["links"])
+    for connection_id, before in json.loads(program["accounts"]).items():
+        try:
+            held = rows.link(conn, connection_id)
+        except NotFound:
+            return "A service the program had used was removed."
+        if held.status != "on" or held.epoch != links.get(connection_id):
+            return f"{held.name} was changed after the program had used it."
+        if before and held.auth != "none":
+            sign_in = rows.usable(conn, held, program["actor"])
+            if sign_in is None or _account(conn, sign_in["id"]) != before:
+                return f"The account at {held.name} changed while the program waited."
+    return None
+
+
 def shown(args: Mapping[str, Any]) -> str:
     """The arguments for a person to judge: complete, with nothing that hides or reorders text."""
     text = json.dumps(Redactor().value(args), ensure_ascii=False, indent=2, sort_keys=True)
-    return "".join(c if c == "\n" or not _invisible(c) else _escaped(c) for c in text)
-
-
-# Letters, marks and signs by their category, but fonts show nothing for them, or a blank: fillers
-# and joiners, variation selectors, and the empty Braille pattern.
-_BLANK = re.compile(
-    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0"
-    "\U00016fe4\U0001d159\U000e0100-\U000e01ef]"
-)
-
-
-def _invisible(char: str) -> bool:
-    kind = unicodedata.category(char)
-    if kind[0] == "C" or kind in ("Zl", "Zp") or (kind == "Zs" and char != " "):
-        return True
-    return _BLANK.match(char) is not None
-
-
-def _escaped(char: str) -> str:
-    return json.dumps(char)[1:-1]
+    return shown_text(text)
 
 
 def _dump(args: Mapping[str, Any]) -> str:
@@ -209,6 +342,86 @@ def _dump(args: Mapping[str, Any]) -> str:
         return json.dumps(args, sort_keys=True, allow_nan=False)
     except (TypeError, ValueError, RecursionError):
         raise ToolError("the arguments are not plain JSON") from None
+
+
+# --- A person tries a tool ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Attempt:
+    call_id: str
+    status: CallStatus
+    detail: str
+    why: str | None  # one word for what stopped it, if that is known
+    text: str | None  # what the service said, or the end of what a program wrote; cleaned
+
+
+async def attempt(home: Home, person: str, connection_id: str, tool: str, args: object) -> Attempt:
+    """One call that a person asks for, outside of any run, with the checks and the record of all
+    others. They see the arguments, so it is also their yes, if they may give one."""
+    try:
+        asked, text = _checked(args)
+    except ToolError as error:
+        raise Refused(f"{str(error).capitalize()}.") from error
+    to_show = shown(asked)
+    call_id = new_id("call")
+    with home.db.tx() as tx:
+        held = rows.link_for(tx, connection_id, person)
+        found = tx.execute(
+            "SELECT policy, read_only FROM connection_tools WHERE connection_id = ? AND tool = ?",
+            (held.id, tool),
+        ).fetchone()
+        if found is None:
+            raise NotFound("tool")
+        if not found["read_only"]:
+            raise Refused("This tool can change something, so it is not tried here.")
+        if found["policy"] == "off":
+            raise Refused(f"The tool {tool} is off. Look at it and switch it on first.")
+        open_ = tx.execute(
+            "SELECT count(*) FROM calls WHERE test = 1 AND actor = ? AND ended_at IS NULL",
+            (person,),
+        ).fetchone()[0]
+        if open_ >= _MOST_TESTS:
+            raise Refused("Wait until your other tests have ended.")
+        sign_in = None if held.auth == "none" else rows.usable(tx, held, person)
+        tx.execute(
+            "INSERT INTO calls(id, connection_id, epoch, mode, actor, tool, args_secret, args_hash,"
+            " args_shown, status, sign_in_id, decided_by, decided_at, created_at, expires_at, test)"
+            " VALUES (?,?,?,?,?,?,?,?,?,'asked',?,?,?,?,?,1)",
+            (
+                call_id,
+                held.id,
+                held.epoch,
+                held.mode,
+                person,
+                tool,
+                f"args/{call_id}",
+                sha256(text.encode()).hexdigest(),
+                to_show,
+                sign_in["id"] if sign_in else None,
+                person,
+                now(),
+                now(),
+                stamp(datetime.now(UTC) + TEST_WAITS),
+            ),
+        )
+        vault.seal(tx, f"args/{call_id}", text)
+    try:
+        await _safely(home, call_id, None)
+    finally:
+        with home.db.tx() as tx:
+            row = tx.execute("SELECT * FROM calls WHERE id = ?", (call_id,)).fetchone()
+            if row["ended_at"] is None:
+                rows.cancel_calls(tx, "id = ?", (call_id,), "It was stopped.")
+            said = rows.setting(tx, RESULT + call_id) or {}
+            rows.drop_setting(tx, RESULT + call_id)
+    row = home.db.read().execute("SELECT * FROM calls WHERE id = ?", (call_id,)).fetchone()
+    return Attempt(call_id, row["status"], row["detail"] or "", said.get("why"), said.get("raw"))
+
+
+def _note(tx: sqlite3.Connection, call: sqlite3.Row, why: str, text: str | None = None) -> None:
+    kept = rows.setting(tx, RESULT + call["id"]) or {"parked": False}
+    rows.set_setting(tx, RESULT + call["id"], {**kept, "why": why, "raw": text})
 
 
 # --- Where a call stands --------------------------------------------------------------------------
@@ -239,7 +452,12 @@ def _judge(conn: sqlite3.Connection, call: sqlite3.Row, at: str) -> _Stand:
         return no(f"{held.name} was changed after this work began.")
     if call["expires_at"] <= at:
         return no(_TOO_LATE)
-    if not _is_parked(conn, call["id"]) and not _running(conn, call["run_id"]):
+    if (
+        not call["test"]
+        and not _is_parked(conn, call["id"])
+        and not _running(conn, call["run_id"])
+        and not programs.carried(conn, call["id"])
+    ):
         # Whoever asked is gone without an answer, and may ask again.
         return no("The run ended before the call was made.")
     if call["task_id"] and not _open_task(conn, call["task_id"]):
@@ -256,6 +474,15 @@ def _judge(conn: sqlite3.Connection, call: sqlite3.Row, at: str) -> _Stand:
     if held.auth != "none" and (sign_in is None or sign_in["id"] == refused):
         return _Stand("needs_sign_in", _who_signs_in(conn, held, call), refused or None)
     used = sign_in["id"] if sign_in else None
+    if program := programs.of_call(conn, call["id"]):
+        if site.hosted_in(conn):
+            return no(where.HOSTED)
+        if not conn.execute("SELECT code_mode FROM bots WHERE id = ?", (held.bot_id,)).fetchone()[
+            0
+        ]:
+            return no("Code mode was switched off.")
+        if why := program_changed(conn, program):
+            return no(why)
     if tool["policy"] == "allow":
         return _Stand("ready", "", used)
     # A yes counts for the account it was given for, and only while its giver may give it.
@@ -305,6 +532,11 @@ def _place(
 ) -> None:
     """Store where an unsent call stands. Whoever has to do something is told once per change, or
     `again` when the service turned down what they did."""
+    if call["test"] and stand.status != "ready":
+        if stand.status == "needs_sign_in":
+            _note(tx, call, "sign_in")
+        rows.end_call(tx, call, "cancelled", stand.detail, stand.detail)
+        return  # whoever tries something is there, so nobody has to be asked
     if stand.status == "cancelled":
         rows.end_call(
             tx, call, "cancelled", stand.detail, f"This call was not made. {stand.detail}"
@@ -357,6 +589,7 @@ def _askers(conn: sqlite3.Connection, call: sqlite3.Row) -> list[str]:
 @asynccontextmanager
 async def offered(home: Home, run_id: str) -> AsyncIterator[None]:
     """While this is open, the run's engine can use its bot's connections, as they are set now."""
+    may_code = where.why_not(home) is None
     with home.db.tx() as tx:
         tx.execute(
             "DELETE FROM settings WHERE substr(key, 1, ?) = ? AND substr(key, ?) NOT IN"
@@ -364,7 +597,7 @@ async def offered(home: Home, run_id: str) -> AsyncIterator[None]:
             (len(RUN), RUN, len(RUN) + 1),
         )
         found = tx.execute(
-            "SELECT c.id, c.epoch FROM runs r LEFT JOIN tasks t ON t.id = r.task_id"
+            "SELECT c.id, c.epoch, b.code_mode FROM runs r LEFT JOIN tasks t ON t.id = r.task_id"
             " LEFT JOIN chats h ON h.id = r.chat_id"
             " JOIN bots b ON b.id = coalesce(t.bot_id, h.bot_id) AND b.disabled_at IS NULL"
             " JOIN connections c ON c.bot_id = b.id AND c.status = 'on' WHERE r.id = ?",
@@ -372,16 +605,24 @@ async def offered(home: Home, run_id: str) -> AsyncIterator[None]:
         ).fetchall()
         if found:
             links = {r["id"]: r["epoch"] for r in found}
-            rows.set_setting(tx, RUN + run_id, {"links": links, "closed": False})
+            started = {
+                "links": links,
+                "closed": False,
+                "code": may_code and bool(found[0]["code_mode"]),
+            }
+            rows.set_setting(tx, RUN + run_id, started)
     if not found:
         yield
         return
-    server = asyncio.create_task(_serve(home, run_id))
     try:
-        yield
+        async with keep.run(run_id):  # programs that serve tools end with the run
+            server = asyncio.create_task(_serve(home, run_id))
+            try:
+                yield
+            finally:
+                server.cancel()
+                await asyncio.gather(server, return_exceptions=True)
     finally:
-        server.cancel()
-        await asyncio.gather(server, return_exceptions=True)
         with suppress(sqlite3.OperationalError), home.db.tx() as tx:
             # It stays until the run is stored, for `outdated`. The next run sweeps it away.
             if started := rows.setting(tx, RUN + run_id):
@@ -438,8 +679,15 @@ async def step(home: Home, at: datetime | None = None) -> None:
             with home.db.tx() as tx:
                 rows.end_call(tx, call, "unknown", "No answer came.", _UNKNOWN)
             continue
-        if not _is_parked(conn, call["id"]) and _running(conn, call["run_id"]):
-            continue  # `offered` has it
+        if call["test"] and call["expires_at"] > stamp(moment):
+            continue  # `attempt` has it
+        if not _is_parked(conn, call["id"]) and (
+            _running(conn, call["run_id"]) or programs.carried(conn, call["id"])
+        ):
+            continue  # `offered` or the program's runner has it
+        program = programs.of_call(conn, call["id"])
+        if program and program["status"] != "waiting" and _is_parked(conn, call["id"]):
+            continue  # not saved yet: whoever holds it saves it, or it ends and takes this call
         stand = _judge(conn, call, stamp(moment))
         if stand.status == "ready":
             ready.append(call["id"])
@@ -451,9 +699,11 @@ async def step(home: Home, at: datetime | None = None) -> None:
         await asyncio.gather(*(_safely(home, call_id, moment) for call_id in batch))
 
 
-async def _safely(home: Home, call_id: str, at: datetime | None) -> None:
+async def _safely(
+    home: Home, call_id: str, at: datetime | None, may_send: Callable[[], bool] | None = None
+) -> None:
     try:
-        await _carry(home, call_id, at)
+        await _carry(home, call_id, at, may_send)
     except Exception:
         # What went wrong could quote what a server said, so only its kind is logged.
         _log.exception("a call could not be carried out", exc_info=False)
@@ -473,7 +723,9 @@ def _judge_again(tx: sqlite3.Connection, call_id: str, at: str) -> tuple[sqlite3
     return call, stand
 
 
-async def _carry(home: Home, call_id: str, at: datetime | None) -> None:
+async def _carry(
+    home: Home, call_id: str, at: datetime | None, may_send: Callable[[], bool] | None
+) -> None:
     moment = stamp(at or datetime.now(UTC))
     with home.db.tx() as tx:
         call, stand = _judge_again(tx, call_id, moment)
@@ -493,11 +745,14 @@ async def _carry(home: Home, call_id: str, at: datetime | None) -> None:
     try:
         async with (
             asyncio.timeout(wire.OPEN_S) as limit,
-            wire.session(home, held, principal, stand.sign_in) as (server, used),
+            wire.session(home, held, principal, stand.sign_in, call["run_id"]) as (server, used),
         ):
             offer = (await wire.offers(server)).get(call["tool"])
             settled = not _unchanged(home, held, call, offer)
             if settled:
+                return
+            if may_send is not None and not may_send():
+                settled = True  # not sent; whoever stops says so
                 return
             sent = _mark_sent(home, call_id, stand, moment)
             if not sent:
@@ -579,6 +834,13 @@ def _fail(
 
     from . import wire
 
+    if call["test"]:
+        # Before the call only the way to the service can have failed.
+        known = wire.in_use(home, held, None, stand.sign_in)
+        why = "unknown" if used is not None and used.call_left else wire.reason(error)
+        output = cleaned(error.output, known) if isinstance(error, Stopped) else None
+        with home.db.tx() as tx:
+            _note(tx, call, why, output)
     refused = wire.needs_sign_in(error)
     if refused is not None:
         _refused(home, held, call, stand, refused)
@@ -656,10 +918,14 @@ def _finish(
     # A refresh during the call may have changed the tokens, so both sets are looked for.
     principal = None if held.auth == "none" else held.principal(call["actor"])
     known = known | wire.in_use(home, held, principal, stand.sign_in)
-    text = _wrapped(held, _text(result), known)
+    whole = _text(result)
+    text = _wrapped(held, whole, known)
     status, detail = ("error", "The service reports an error.") if result.is_error else ("ok", "")
     with home.db.tx() as tx:
         ended = rows.end_call(tx, call, status, detail, text)
+        if ended and (call["test"] or programs.of_call(tx, call["id"])):
+            kept = rows.setting(tx, RESULT + call["id"])
+            rows.set_setting(tx, RESULT + call["id"], {**kept, "raw": _clean(whole, known)})
         current = tx.execute("SELECT epoch FROM connections WHERE id = ?", (held.id,)).fetchone()[
             "epoch"
         ]
@@ -692,10 +958,30 @@ def _text(result: CallToolResult) -> str:
     return "\n".join(parts)
 
 
-def _wrapped(held: Link, text: str, known: set[str]) -> str:
+def _hidden(text: str, known: set[str]) -> str:
     for value in sorted(known, key=len, reverse=True):
         for form in {value, json.dumps(value)[1:-1]}:
             text = text.replace(form, HIDDEN)
+    return text
+
+
+def _clean(text: str, known: set[str]) -> str:
+    """For a program: no keys, no marks, and whole up to `PROGRAM_CHARS`."""
+    # Cut before the cleaning, which takes time; with room for a key that lies on the cut.
+    whole, text = len(text), text[: PROGRAM_CHARS + _ON_THE_CUT]
+    text = Redactor().text(_hidden(text, known).encode("utf-8", "replace").decode())
+    if whole <= PROGRAM_CHARS:
+        return text
+    return f"{text[:PROGRAM_CHARS]}\n[{whole - PROGRAM_CHARS} characters left out: ask for less]"
+
+
+def cleaned(text: str, known: set[str]) -> str:
+    """For a person: no keys, and nothing that hides or reorders text."""
+    return shown_text(_clean(text, known))
+
+
+def _wrapped(held: Link, text: str, known: set[str]) -> str:
+    text = _hidden(text, known)
     text, end, left = Redactor().ends(text.encode("utf-8", "replace").decode(), RESULT_CHARS // 2)
     if left:
         text = f"{text}\n[{left} characters left out: ask for less]\n{end}"
@@ -711,6 +997,11 @@ def tidy(home: Home) -> None:
             " ON t.id = c.task_id WHERE c.ended_at IS NOT NULL"
             " AND t.status IN ('done','failed','cancelled','expired'))",
             (RESULT,),
+        )
+        tx.execute(  # of tests whose person got no answer, because we died
+            "DELETE FROM settings WHERE key IN (SELECT ? || id FROM calls WHERE test = 1"
+            " AND ended_at < ?)",
+            (RESULT, stamp(datetime.now(UTC) - TEST_WAITS)),
         )
 
 
@@ -740,8 +1031,14 @@ def outdated(conn: sqlite3.Connection, run_id: str) -> bool:
     return started is not None and epochs != started["links"]
 
 
+# A call of a program that is not over: the program is told about it, and nobody else.
+_OF_PROGRAM = "EXISTS (SELECT 1 FROM programs p WHERE p.call_id = c.id AND p.ended_at IS NULL)"
+
+
 def fresh(conn: sqlite3.Connection, scope: str) -> bool:
     """Whether a call that waited has ended, and no run was told yet."""
+    if programs.live(conn, scope):
+        return False
     row = conn.execute(
         f"SELECT 1 FROM calls c JOIN settings s ON s.key = '{RESULT}' || c.id"  # noqa: S608
         " WHERE coalesce(c.task_id, c.chat_id) = ? AND c.ended_at IS NOT NULL"
@@ -780,6 +1077,7 @@ def chats_to_tell(conn: sqlite3.Connection) -> list[tuple[str, str]]:
         " ON c.id = substr(s.key, length(?1) + 1) JOIN chats h ON h.id = c.chat_id"
         " WHERE s.key > ?1 AND s.key < ?1 || '~'"
         " AND NOT EXISTS (SELECT 1 FROM calls o WHERE o.chat_id = h.id AND o.ended_at IS NULL)"
+        " AND NOT EXISTS (SELECT 1 FROM programs p WHERE p.chat_id = h.id AND p.ended_at IS NULL)"
         " AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.chat_id = h.id AND r.status = 'running')",
         (RESULT,),
     ).fetchall()
@@ -789,15 +1087,21 @@ def chats_to_tell(conn: sqlite3.Connection) -> list[tuple[str, str]]:
 def news(tx: sqlite3.Connection, scope: str, run_id: str | None = None) -> list[str]:
     """What the engine has not been told yet. With `run_id`, notes that this run is told now."""
     found = tx.execute(
-        "SELECT c.id, c.tool, k.name, s.key, s.value FROM calls c JOIN settings s"
+        "SELECT c.id, c.tool, k.name, s.key, s.value FROM calls c JOIN settings s"  # noqa: S608
         " ON s.key = ? || c.id JOIN connections k ON k.id = c.connection_id"
-        " WHERE coalesce(c.task_id, c.chat_id) = ? AND c.ended_at IS NOT NULL ORDER BY c.rowid",
+        " WHERE coalesce(c.task_id, c.chat_id) = ? AND c.ended_at IS NOT NULL"
+        f" AND NOT {_OF_PROGRAM} ORDER BY c.rowid",
         (RESULT, scope),
     ).fetchall()
     told = []
     for row in found:
         value = json.loads(row["value"])
-        told.append(f"{names.engine_name(row['name'], row['tool'])}: {value['text']}")
+        if "program" in value and not value["withheld"]:  # a service may have changed since
+            program = programs.get(tx, value["program"])
+            if why := program_changed(tx, program):
+                value["text"] = programs.withheld(program, why)
+        said_by = value.get("as") or names.engine_name(row["name"], row["tool"])
+        told.append(f"{said_by}: {value['text']}")
         if run_id is not None:
             rows.set_setting(tx, row["key"], {**value, "told": run_id})
     return told
@@ -860,6 +1164,9 @@ def decide(
             who = rows.name_of(tx, person)
             rows.end_call(tx, call, "cancelled", f"{who} said no.", f"{who} said no to this call.")
             return
+        program = programs.of_call(tx, call_id)
+        if program and program["status"] != "waiting":
+            raise Refused("The program that asks this is not saved yet. Load the page again.")
         stand = _judge(tx, call, now())
         if stand.status == "cancelled":
             _place(tx, call, stand)
@@ -931,6 +1238,7 @@ def record(
             decided_by=r["decided_by"],
             task_id=r["task_id"],
             chat_id=r["chat_id"],
+            test=bool(r["test"]),
             sent_at=parse_time(r["sent_at"]) if r["sent_at"] else None,
             ended_at=parse_time(r["ended_at"]) if r["ended_at"] else None,
         )

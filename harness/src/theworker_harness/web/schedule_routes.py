@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime
+from functools import partial
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from pydantic import Field
 
 from ..types import CommandLook, Look
-from . import backend, wording
+from . import backend, views, wording
 from .deps import Body, Ctx, Owner, Short, State, need
 
 
@@ -60,8 +61,14 @@ def check_look(state: State, look: Look | None) -> None:
         raise HTTPException(403, "Hosted mode cannot run commands on the server.")
 
 
+def _entry(state: State, task_id: str, entry: Any) -> dict[str, Any]:
+    theirs = partial(views.theirs, state.home, task_id=task_id)
+    return asdict(entry) | {"text": wording.for_page(entry.text, theirs)}
+
+
 def _row(state: State, found: Any) -> dict[str, Any]:
     task, last = found.task, found.last
+    theirs = partial(views.theirs, state.home, task_id=task.id)
     return {
         "id": task.id,
         "title": task.title,
@@ -73,10 +80,10 @@ def _row(state: State, found: Any) -> dict[str, Any]:
         "watch": backend.watch_words(found.watch.look) if found.watch else None,
         "only_on_change": bool(found.watch) and found.watch.full_every is None,
         "next": list(found.next),
-        "last": asdict(last) if last else None,
+        "last": _entry(state, task.id, last) if last else None,
         "tokens_7d": found.tokens_7d,
         "unreported_7d": found.unreported_7d,
-        "wrong": list(found.wrong),
+        "wrong": [wording.for_page(text, theirs) for text in found.wrong],
         "change": found.change,
         "not_judged": found.not_judged,
         "awaiting": found.awaiting,
@@ -102,13 +109,13 @@ def add_routes(app: FastAPI) -> None:
     def all_schedules(owner: Owner, state: Ctx) -> list[dict[str, Any]]:
         found = backend.schedule_list(state.home, owner)
         rows = [_row(state, s) | {"requests": _requests(state, owner, s.task.id)} for s in found]
-        return list(wording.for_page(_plain(rows)))
+        return list(_plain(rows))
 
     @app.get("/api/schedules/{task_id}")
     def one(task_id: str, owner: Owner, state: Ctx) -> dict[str, Any]:
         need(state, "tasks", owner, task_id)
         history = backend.schedule_history(state.home, owner, task_id)
-        return dict(wording.for_page(_plain({"history": [asdict(e) for e in history]})))
+        return dict(_plain({"history": [_entry(state, task_id, e) for e in history]}))
 
     @app.post("/api/schedules/preview")
     def preview(body: Preview, owner: Owner, state: Ctx) -> dict[str, Any]:

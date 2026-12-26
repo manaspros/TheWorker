@@ -66,9 +66,9 @@ def test_HB13_a_changed_tool_is_named_as_changed_and_the_address_and_scopes_can_
     card.get_by_label("Policy for add_note of notes").select_option("off")
     expect(card.get_by_text("Changed by the service", exact=True)).to_have_count(0)
 
-    card.get_by_role("button", name="Change address or scopes").click()
+    card.get_by_role("button", name="Change address or permissions").click()
     form = card.get_by_role("form", name="Change notes")
-    form.get_by_label("Scopes to ask for").fill("read")
+    form.get_by_label("Permissions to ask for").fill("read")
     _check(page, "50-edit-connection-phone")
     form.get_by_role("button", name="Save").click()
     expect(form).to_have_count(0)
@@ -76,8 +76,8 @@ def test_HB13_a_changed_tool_is_named_as_changed_and_the_address_and_scopes_can_
     found = connections.get(server.home, LOCAL_OWNER, connection)
     assert found.scopes == ("read",)
 
-    card.get_by_role("button", name="Change address or scopes").click()
-    form.get_by_label("MCP server address").fill(f"{service.url}?v=2")
+    card.get_by_role("button", name="Change address or permissions").click()
+    form.get_by_label("Address of the service").fill(f"{service.url}?v=2")
     form.get_by_role("button", name="Check the address").click()
     expect(form.get_by_text("People will sign in at")).to_be_visible()
     form.get_by_role("button", name="Save").click()

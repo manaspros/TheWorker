@@ -6,7 +6,9 @@ time, so that a look every minute adds no rows. While an occurrence is open nobo
 
 What was seen is recorded before the work starts (`taken`), and is the known state (`seen`) only
 when that occurrence is done. So a change during the work, or work that failed, is found by the next
-look. A look that fails is neither a change nor none: it is tried at the next time.
+look. A schedule that repeats a finished task (`follows`) begins with what that task saw, if it was
+told to remember it: then its first look compares too. A look that fails is neither a change nor
+none: it is tried at the next time.
 
 A task that waits for a time can be watched too, looked at every minute, and started by a change.
 Its first look, or the engine that asked for it, records the state to compare with.
@@ -32,7 +34,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import httpx
 from pydantic import TypeAdapter
@@ -40,7 +42,15 @@ from pydantic import TypeAdapter
 from ..home import Home
 from ..store.db import canonical, parse_time, stamp
 from ..store.events import emit
-from ..types import ChecksLook, CommandLook, FilesLook, HttpLook, Look, PersonCheck
+from ..types import (
+    ChecksLook,
+    CommandLook,
+    Contract,
+    FilesLook,
+    HttpLook,
+    Look,
+    PersonCheck,
+)
 from . import clock, contracts, life, notices, schedules
 from .errors import Refused
 from .life import Task
@@ -59,6 +69,8 @@ _MAX_LINES_FILE = 10_000_000
 _NAMED = 200  # with more files than this, only the patterns are named
 _SHOWN = 10
 _LOOKS: TypeAdapter[Look] = TypeAdapter(Look)
+_REMEMBER = "watch.remember"  # a task that will become a schedule: what that one will look at
+SAW = "watch.saw"  # and how that was just before a run
 
 
 @dataclass(frozen=True)
@@ -92,6 +104,24 @@ class _Found:
     changed: bool
     what: str  # for the engine and the person
     state: dict[str, Any] | None  # to compare the next look with
+
+
+class Looked(Protocol):
+    """A task, or one that is about to be made."""
+
+    @property
+    def workspace(self) -> Path: ...
+    @property
+    def contract(self) -> Contract: ...
+    @property
+    def repeats(self) -> bool: ...
+
+
+@dataclass(frozen=True)
+class Planned:
+    workspace: Path
+    contract: Contract
+    repeats: bool
 
 
 def describe(look: Look) -> str:
@@ -167,19 +197,65 @@ def put(
     task_id: str,
     look: Look,
     full_every: timedelta | Literal["keep"] | None = "keep",
+    follows: str | None = None,
 ) -> None:
-    """`set_watch` for a schedule, inside a transaction. `check` it first."""
+    """`set_watch` for a schedule, inside a transaction. `check` it first. `follows`: the task
+    that did this work once. What it saw is then known, if it is done and looked at the same."""
     text = canonical(look.model_dump())
     row = _row(tx, task_id)
     if full_every == "keep":
         full_every = _watch(row).full_every if row else A_DAY
     if row is None or row["look"] != text:
         _store(tx, task_id, text, "person", None, None, None)
+        if follows is not None and (saw := _saw(tx, owner, follows, task_id, text)):
+            _set(tx, task_id, seen=saw["state"], started_at=saw["at"])
     full = int(full_every.total_seconds()) if full_every else None
     tx.execute(
         "UPDATE watches SET full_every_s = ?, set_by = 'person' WHERE task_id = ?", (full, task_id)
     )
     emit(tx, owner, "watch.set", {"look": look.model_dump(), "full_every_s": full}, task_id=task_id)
+
+
+def remember(tx: sqlite3.Connection, owner: str, task_id: str, look: Look) -> None:
+    """Before each run of this task, note what `look` sees. `check` it first."""
+    emit(tx, owner, _REMEMBER, {"look": look.model_dump()}, task_id=task_id)
+
+
+async def before_work(home: Home, task: Task) -> dict[str, Any] | None:
+    """What this task was to remember, as it is now, for an event of the kind `SAW`. If nobody can
+    look, nothing is known, and the first look of the schedule starts its work."""
+    look = _remembered(home.db.read(), task.id)
+    if look is None:
+        return None
+    at = clock.stamp()
+    try:
+        async with asyncio.timeout(_longest(look)):
+            found = await _look(home, task, look, None)
+    except Exception:
+        return None
+    return {"look": look.model_dump(), "state": canonical(found.state), "at": at}
+
+
+def _remembered(conn: sqlite3.Connection, task_id: str) -> Look | None:
+    row = conn.execute(
+        "SELECT json_extract(data, '$.look') AS look FROM events WHERE task_id = ? AND type = ?",
+        (task_id, _REMEMBER),
+    ).fetchone()
+    return _LOOKS.validate_json(row["look"]) if row else None
+
+
+def _saw(
+    tx: sqlite3.Connection, owner: str, done_id: str, task_id: str, look: str
+) -> dict[str, Any] | None:
+    """Before its last run, and only for the same look in the same folder."""
+    row = tx.execute(
+        "SELECT e.data FROM events e JOIN tasks t ON t.id = e.task_id JOIN tasks n ON n.id = ?"
+        " WHERE t.id = ? AND t.owner = ? AND t.status = 'done' AND t.workspace = n.workspace"
+        " AND e.type = ? ORDER BY e.seq DESC LIMIT 1",
+        (task_id, done_id, owner, SAW),
+    ).fetchone()
+    saw: dict[str, Any] | None = json.loads(row["data"]) if row else None
+    return saw if saw and canonical(saw["look"]) == look else None
 
 
 def remove_watch(home: Home, owner: str, task_id: str) -> None:
@@ -192,7 +268,7 @@ def remove_watch(home: Home, owner: str, task_id: str) -> None:
         emit(tx, owner, "watch.removed", {}, task_id=task_id)
 
 
-def check(home: Home, owner: str, task: Task, look: Look) -> None:
+def check(home: Home, owner: str, task: Looked, look: Look) -> None:
     """Refuse what this person may not watch."""
     local = owner == home.owner
     match look:
@@ -395,7 +471,7 @@ def _failed(tx: sqlite3.Connection, task: Task, watch: Watch, problem: str) -> N
     since = watch.failing_since or now
     if now - since >= _TELL_AFTER:
         text = (
-            f"The harness cannot look at {describe(watch.look)} for {task.title!r}: {problem} It"
+            f"TheWorker cannot look at {describe(watch.look)} for {task.title!r}: {problem} It"
             " goes on trying. Until it can look, it does not know of new work."
         )
         notices.tell_once(tx, task.owner, "watch", task.id, stamp(since), text, task.id)

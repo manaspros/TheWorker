@@ -32,9 +32,11 @@ const WAITING_ON: Record<string, string> = {
 
 export function state(task: TaskRow): string {
   if (task.status === "running") return "Working now";
+  if (task.not_checked && task.status === "done") return "Done, but not checked";
   if (task.not_judged) return "Not judged";
   if (task.paused) return "Paused";
   if (task.waiting_kind) return WAITING_ON[task.waiting_kind] ?? "Waiting";
+  if (task.not_checked) return task.status === "waiting_wake" ? "Not checked, it will try again" : "Not checked";
   return CLOSED[task.status] ?? "Waiting for its next run";
 }
 

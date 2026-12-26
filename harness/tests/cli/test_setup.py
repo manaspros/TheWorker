@@ -319,7 +319,7 @@ def test_placing_a_skill_without_for_picks_the_one_that_is_here(
         "---\nname: tidy\ndescription: Keep files tidy.\n---\nPut things back.\n", encoding="utf-8"
     )
     digest = cli("skills", "add", str(folder))[1].split("(")[1].split(")")[0]
-    cli("skills", "approve", digest)
+    cli("skills", "approve", digest, "--yes")
 
     code, out = cli("skills", "place", "tidy")
     assert code == 2, out

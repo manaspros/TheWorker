@@ -127,7 +127,7 @@ async def one_pass(home: Home, engines: Mapping[str, Engine], follower: Follower
 async def run(
     home: Home, engines: Mapping[str, Engine], task_id: str, *, watch: bool = False
 ) -> None:
-    from ..core import tasks
+    from ..core import tasks, work
 
     # A watched task has several attempts, and each one's check result matters.
     follower = Follower(home, task_id, _last_seq(home, task_id), brief=not watch)
@@ -136,6 +136,9 @@ async def run(
         if others:
             names = ", ".join(render.short(t) for t in others)
             say(f"  (other tasks were due and ran too: {names})")
+        if why := work.held(home):
+            say(f"  {why}")
+            return
         task = tasks.get(home, home.owner, task_id)
         if not watch or not _continues_alone(task.status, task.waiting_kind) or not task.wake:
             return
@@ -143,6 +146,9 @@ async def run(
         # Looks again often: an answer or a wake from another terminal moves the time.
         while task.wake and (left := (task.wake.due_at - datetime.now(UTC)).total_seconds()) > 0:
             await asyncio.sleep(min(left, 5.0))
+            if why := work.held(home):
+                say(f"  {why}")
+                return
             task = tasks.get(home, home.owner, task_id)
         if task.status in ("running", "waiting_wake", "waiting_on"):
             await asyncio.sleep(1.0)

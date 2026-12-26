@@ -186,6 +186,7 @@ def test_HW02_the_hosted_page_never_offers_a_model_account_login(hosted_app: Fas
 SECRET = "victim-zebra-7731"
 # The body each changing route needs, so that a refusal is about ownership and not a bad request.
 BODIES: dict[str, dict[str, Any]] = {
+    "/api/bots/{bot_id}/code-mode": {"on": True},
     "/api/chats/{chat_id}/messages": {"text": "hello"},
     "/api/chats/{chat_id}/stop": {},
     "/api/chats/{chat_id}/task": {"goal": "take over"},
@@ -222,6 +223,24 @@ BODIES: dict[str, dict[str, Any]] = {
     "/api/schedules/{task_id}/remove": {},
     "/api/schedules/{task_id}/edit": {"every": "day 9am"},
     "/api/connections/{connection_id}/remove": {},
+    # Setting up a bot (setup_routes.py).
+    "/api/bots/{bot_id}/services": {
+        "source": "text",
+        "what": "https://mcp.example.com/mcp",
+        "mark": "x",
+    },
+    "/api/connections/{connection_id}/command": {"words": ["node", "x.js"]},
+    "/api/connections/{connection_id}/approve": {"digest": "x"},
+    "/api/connections/{connection_id}/prepare": {},
+    "/api/connections/{connection_id}/value": {"name": "KEY", "value": "x"},
+    "/api/connections/{connection_id}/value-seen": {"name": "KEY", "plain": True},
+    "/api/connections/{connection_id}/check": {},
+    "/api/connections/{connection_id}/try": {"tool": "whoami"},
+    "/api/bots/{bot_id}/skills": {"digest": "0" * 64},
+    "/api/bots/{bot_id}/skills-zip": {},
+    "/api/bots/{bot_id}/skills/{digest}/fetch": {},
+    "/api/bots/{bot_id}/skills-decide": {"name": "x", "digest": "x", "yes": True},
+    "/api/bots/{bot_id}/skills-remove": {"name": "x"},
     "/api/cards/{card_id}/start": {},
     "/api/cards/{card_id}/allow": {"sign_in_id": "x"},
     "/api/cards/{card_id}/key": {"key": "sk-intruder-key-000000"},
@@ -244,12 +263,29 @@ CHECKED_POSTS = {
     "/api/schedules/preview",
     # Makes a bot of one's own, and only for who is an admin already.
     "/api/bots",
+    # The same, from a file. Nothing of another bot is read (test_web_setup.py, HU08).
+    "/api/bot-files",
+    # Says what a pasted text means. It reads and stores nothing of anybody.
+    "/api/services/read",
     # Ends only a sign-in that this person started in this browser (test_web_connect.py, HB04).
     "/api/signin/finish",
     # Answers only a sign-in that the same person made (test_web_connect.py, HB13).
     "/api/signin/confirm",
 }
 OPEN_TO_ALL = {"/api/me", "/api/login", "/api/logout", "/api/signup"}
+# What concerns the computer itself. A hosted server does not have these routes at all.
+LOCAL_ONLY = {
+    ("POST", "/api/proof"),
+    ("GET", "/api/work"),
+    ("POST", "/api/work/pause"),
+    ("POST", "/api/work/go-on"),
+    ("POST", "/api/work/stop"),
+    ("POST", "/api/awake"),
+    ("POST", "/api/engines/look"),
+    ("POST", "/api/folder"),
+}
+# Says nothing but whether this server knows a key that only this user can read.
+OPEN_LOCALLY = {"/api/proof"}
 
 
 def _victim(person: People, home: Home, app: FastAPI) -> tuple[TestClient, dict[str, str]]:
@@ -370,6 +406,20 @@ def test_HW02_without_a_login_there_is_no_data(
             answer = nobody.request(method, url, json=body, headers=CHANGE)
             assert answer.status_code == 401, (method, path, answer.text)
         assert nobody.get("/api/me").json() == {"signed_in": False, "hosted": True}
+
+
+def test_HW03_what_concerns_the_computer_is_only_there_locally(
+    person: People, hosted_app: FastAPI, local_app: FastAPI
+) -> None:
+    assert set(_walk(local_app)) - set(_walk(hosted_app)) == LOCAL_ONLY
+    asha = person("asha")
+    with TestClient(local_app, base_url=f"http://127.0.0.1:{PORT}") as nobody:
+        for method, path in sorted(LOCAL_ONLY):
+            hosted = asha.request(method, path, json={}, headers=CHANGE)
+            assert hosted.status_code == 404, (path, hosted.text)
+            if path not in OPEN_LOCALLY:
+                local = nobody.request(method, path, json={}, headers=CHANGE)
+                assert local.status_code == 401, (path, local.text)
 
 
 def test_HW02_open_live_views_are_limited(home: Home, engines: dict[str, Engine]) -> None:

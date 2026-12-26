@@ -25,6 +25,7 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
+from ..codemode import store as codemode
 from ..engines.redact import Redactor
 from ..home import Home
 from ..store.db import canonical, new_id, now, parse_time, stamp
@@ -146,6 +147,7 @@ def card(home: Home, person: str, card_id: str) -> Card:
         chat_id=call["chat_id"] if call else None,
         why=call["detail"] or "" if call else _why(held, switch),
         expires_at=parse_time(expires),
+        program=codemode.done_so_far(conn, call["id"]) if call else None,
     )
 
 

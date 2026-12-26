@@ -115,7 +115,7 @@ export function CardFacts({ card }: { card: Card }) {
         <dd>{when(card.expires_at)}</dd>
       </dl>
       {card.tool && (
-        <>
+        <div className={card.program === null ? undefined : "asks-call"}>
           <p className="runs-label">
             {card.kind === "approve" ? "What will run" : "What will run after this"}: <code>{card.tool}</code>
           </p>
@@ -123,6 +123,20 @@ export function CardFacts({ card }: { card: Card }) {
             {card.arguments}
           </pre>
           {card.hidden && <p className="muted">Part of the arguments looked like a key and is not shown here.</p>}
+        </div>
+      )}
+      {card.program !== null && (
+        <>
+          <p>
+            <strong>
+              {card.kind === "approve"
+                ? "Your yes is for this one call, not for the program."
+                : "A program makes this call. A yes later on is for one call at a time, not for the program."}
+            </strong>
+          </p>
+          <pre tabIndex={0} aria-label="The program that makes this call">
+            {card.program}
+          </pre>
         </>
       )}
     </>

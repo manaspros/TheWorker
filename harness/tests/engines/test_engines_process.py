@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 from engine_support import pid_alive
 
-from theworker_harness.engines.process import ChildProcess, clean_env, resolve_program
+from theworker_harness.engines.process import (
+    ChildProcess,
+    clean_env,
+    in_a_run,
+    resolve_program,
+)
 
 _SPAWN = (
     "import subprocess, sys, pathlib, time\n"
@@ -151,3 +156,43 @@ def test_a_program_in_the_current_folder_is_not_picked_up(
     monkeypatch.chdir(tmp_path)
     with pytest.raises(FileNotFoundError, match="not on PATH"):
         resolve_program("planted", {"PATH": "."})
+
+
+_ASK = (
+    "import sys, time\n"
+    f"sys.path[:0] = {[p for p in sys.path if p]!r}\n"
+    "from theworker_harness.engines.process import in_a_run\n"
+    "time.sleep(float(sys.argv[1]))\n"
+    "print(in_a_run(), flush=True)\n"
+)
+# Starts `ask.py` and ends, or waits for it. Nothing of a run is left in its variables.
+_ON = (
+    "import os, subprocess, sys\n"
+    "env = {k: v for k, v in os.environ.items() if not k.startswith('WORKER')}\n"
+    "subprocess.Popen([sys.executable, 'ask.py', '1'], env=env)\n"
+)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows can tell")
+async def test_R18_a_process_of_a_run_is_known_when_those_between_have_ended(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "ask.py").write_text(_ASK, "utf-8")
+    middle = "import subprocess, sys, time\n"
+    middle += f"subprocess.run([sys.executable, '-c', {_ON!r}])\ntime.sleep(20)\n"
+    async with await _start(middle, tmp_path) as process, asyncio.timeout(20):
+        async for line in process.lines():
+            assert line.text == "True"
+            break
+    assert not in_a_run(), "the one that started it is none itself"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows can tell")
+async def test_R18_a_process_beside_a_run_is_none(tmp_path: Path) -> None:
+    (tmp_path / "ask.py").write_text(_ASK, "utf-8")
+    async with await _start("import time; time.sleep(20)", tmp_path):
+        beside = await asyncio.create_subprocess_exec(
+            sys.executable, "ask.py", "0", cwd=tmp_path, stdout=asyncio.subprocess.PIPE
+        )
+        said, _ = await beside.communicate()
+    assert said.decode().strip() == "False"

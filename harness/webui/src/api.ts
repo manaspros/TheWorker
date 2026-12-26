@@ -7,6 +7,8 @@ export interface Wake {
   tz: string;
   rule: string | null;
 }
+/** Why a result does not show what a run did: it rests on an earlier run's file, or passed before. */
+export type NotChecked = "left_over" | "passed_before";
 export interface TaskRow {
   id: string;
   title: string;
@@ -19,6 +21,8 @@ export interface TaskRow {
   wake: Wake | null;
   checks_passed: number;
   checks_total: number;
+  /** The server's sentence when the result does not show what this run did. null when it does. */
+  not_checked: string | null;
   updated_at: string;
   /** A schedule that a person paused. */
   paused: boolean;
@@ -65,6 +69,7 @@ export interface Run {
   ended_at: string | null;
 }
 export interface Check {
+  why: NotChecked | null;
   kind: string;
   label: string;
   target: string;
@@ -150,6 +155,7 @@ export interface ScheduleEntry {
   text: string;
   occurrence_id: string | null;
   proven: boolean | null;
+  not_checked: string | null;
   tokens: number | null;
   judgement: "" | "awaited" | "not judged";
   unreported: number;
@@ -235,6 +241,10 @@ export interface ConnectionTool {
   policy: Policy;
   /** The service changed it, and no admin has set its policy since. */
   changed: boolean;
+  /** What the tool takes, as the service describes it. */
+  schema: { properties?: Record<string, { type?: string; description?: string }>; required?: string[] };
+  /** What a bot's file asks for, until an admin sets it here. */
+  wanted: Policy | null;
 }
 export interface Connection {
   id: string;
@@ -250,6 +260,11 @@ export interface Connection {
   issuer: string | null;
   warnings: string[];
   tools: ConnectionTool[];
+  kind: "remote" | "program";
+  /** A program: the command as it is now has a person's yes. */
+  approved: boolean;
+  /** Where a key goes: bearer, header:<Name> or address. */
+  key_in: string;
 }
 export interface Preset {
   name: string;
@@ -303,6 +318,8 @@ export interface Card {
   tool: string | null;
   arguments: string | null;
   hidden: boolean;
+  /** Code mode: the call's number, the calls made so far, then the program. */
+  program: string | null;
   asked_by: string | null;
   task_id: string | null;
   chat_id: string | null;
@@ -379,6 +396,148 @@ export interface Calendar {
   wakes: { task_id: string; title: string; due_at: string; reason: string; waiting_kind: string | null }[];
 }
 
+/* Setting up a bot (web/setup_routes.py). Text in these comes from services, registries and files:
+   it is shown as text and nothing else. */
+
+export interface Variable {
+  name: string;
+  /** A value came with it, or is kept. The value itself never comes to the page. */
+  given: boolean;
+  about: string;
+}
+/** A service that can be added. `mark` names exactly what was shown. */
+export interface Candidate {
+  kind: "remote" | "program";
+  name: string;
+  title: string;
+  url: string | null;
+  key_in: string | null;
+  command: string[];
+  /** The whole command to look at, with what cannot be seen written out. Empty for an address. */
+  line: string;
+  variables: Variable[];
+  asks: string[];
+  proved: string | null;
+  notes: string[];
+  problem: string | null;
+  mark: string;
+}
+export interface Reading {
+  candidates: Candidate[];
+  search: string | null;
+  unread: string[];
+}
+export interface Hit {
+  id: string;
+  title: string;
+  description: string;
+  website: string | null;
+  candidates: Candidate[];
+}
+export interface Search {
+  hits: Hit[];
+  updated_at: string | null;
+  old: boolean;
+  loading: boolean;
+  problem: string | null;
+}
+export interface Other {
+  id: string;
+  name: string;
+  found: boolean;
+  candidates: Candidate[];
+  unread: string[];
+}
+export interface Added {
+  connection_id: string;
+  next: "approve" | "key" | "check";
+  card: string | null;
+}
+export interface ProgramView {
+  digest: string;
+  line: string;
+  argv: string[];
+  folder: string;
+  variables: Variable[];
+  /** Names whose value a person marked as no secret. */
+  plain: string[];
+  package: string | null;
+  version: string | null;
+  fixed: boolean;
+  files: string[];
+  approved: boolean;
+  approved_by: string | null;
+  approved_at: string | null;
+  changed: boolean;
+  ready: boolean;
+  words: string;
+  notes: string[];
+  /** The registry's checksums of a package, covered by the yes. */
+  hashes: string[];
+  publisher: string | null;
+  /** null: nothing to fetch. false: nothing of the package is on this computer yet. */
+  fetched: boolean | null;
+  /** "name version" of everything that was installed. */
+  parts: string[];
+}
+export interface Trial {
+  id: string;
+  person_name: string;
+  tool: string | null;
+  passed: boolean;
+  said: string;
+  next: string | null;
+  result: string | null;
+  at: string;
+  current: boolean;
+}
+export interface BotSkill {
+  name: string;
+  state: "on" | "waits";
+  digest: string;
+  here: boolean;
+  version: string | null;
+  description: string | null;
+  origin: string;
+  problem: string | null;
+  everywhere: boolean;
+}
+export interface BotSkills {
+  can_change: boolean;
+  can_add: boolean;
+  skills: BotSkill[];
+  available: { digest: string; name: string; version: string; description: string }[];
+}
+export interface SkillDetail {
+  digest: string;
+  name: string;
+  version: string;
+  description: string;
+  origin: string;
+  text: string;
+  files: { path: string; size: number; script: boolean }[];
+  findings: { severity: string; path: string; line: number; message: string }[];
+  grants: string[];
+  words: string;
+  compared_to: string | null;
+  compared_version: string | null;
+  differences: { path: string; kind: "added" | "removed" | "changed"; lines: string[]; cut: boolean }[];
+}
+export interface SavedBot {
+  name: string;
+  text: string;
+  left_out: string[];
+}
+export interface OpenedBot {
+  bot_id: string;
+  name: string;
+  left_out: string[];
+  next: string[];
+}
+
+/** The most the server takes in one request. */
+export const MOST_BYTES = 256 * 1024;
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -407,6 +566,9 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
 }
 
 export const get = <T>(path: string) => request<T>(path, {});
+
+export const postZip = <T>(path: string, file: Blob) =>
+  request<T>(path, { method: "POST", headers: { "Content-Type": "application/zip", "X-Worker": "1" }, body: file });
 
 export const post = <T = { ok: boolean }>(path: string, body: unknown = {}) =>
   request<T>(path, {

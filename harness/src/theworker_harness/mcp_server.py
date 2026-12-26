@@ -20,6 +20,7 @@ import mcp_types as types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
+from .codemode.tools import NAMES as CODE_TOOLS
 from .connect.tools import for_run
 from .core.schedules import in_schedule
 from .engines.stream import MCP_NAME
@@ -165,7 +166,8 @@ def serve(
     elif not in_schedule(home, context):
         tools = without_change(tools)
     connected = for_run(home, context.run_id)
-    on_demand = frozenset(spec.name for spec in connected)
+    # The two tools of code mode are needed from the start; direct ones can be looked up.
+    on_demand = frozenset(spec.name for spec in connected) - frozenset(CODE_TOOLS)
     server = build_server(home, token, tools + connected, on_demand=on_demand)
 
     async def run() -> None:

@@ -46,6 +46,16 @@ class Refused(ConnectError):
     """The request makes sense, but not now, not by this person, or not with these values."""
 
 
+class Stopped(Refused):
+    """A service could not be used, with one word for code. `output` is the end of what a program
+    wrote: it may hold anything, so it is cleaned before anybody sees it."""
+
+    def __init__(self, reason: str, text: str, output: str = "") -> None:
+        super().__init__(text)
+        self.reason = reason
+        self.output = output
+
+
 class NeedsApp(Refused):
     """The service lets nobody register by themselves: an admin has to make an app there first."""
 
@@ -115,6 +125,9 @@ class Connection:
     signed_in: bool  # for the asking person: the bot's account, or their own
     account: str | None  # the service's name for that account, if it gave one
     warnings: tuple[str, ...]  # for admins
+    kind: Literal["remote", "program"] = "remote"
+    approved: bool = True  # a program: the command as it is now has a person's yes
+    key_in: str = "bearer"  # where a key goes: bearer, header:<Name> or address
 
 
 @dataclass(frozen=True)
@@ -129,6 +142,7 @@ class Tool:
     read_only: bool
     policy: Policy
     changed: bool = False  # by the service, and no admin has set its policy since
+    wanted: Policy | None = None  # what the bot's file says, until an admin sets it here
 
 
 @dataclass(frozen=True)
@@ -177,6 +191,7 @@ class Card:
     chat_id: str | None
     why: str  # one plain sentence
     expires_at: datetime
+    program: str | None = None  # code mode: the program and what it has called so far
 
 
 @dataclass(frozen=True)
@@ -221,3 +236,4 @@ class CallRecord:
     chat_id: str | None
     sent_at: datetime | None
     ended_at: datetime | None
+    test: bool = False  # a person tried it, no run asked

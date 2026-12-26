@@ -134,7 +134,7 @@ class ClaudeEngine:
             events = run_process(
                 self._argv(request, Path(folder)),
                 cwd=request.cwd,
-                env=self._env(),
+                env=self._env(request.run_id),
                 prompt=request.prompt,
                 timeout_s=request.timeout_s,
                 translator=translator,
@@ -149,8 +149,9 @@ class ClaudeEngine:
             finally:
                 await events.aclose()  # type: ignore[attr-defined]
 
-    def _env(self) -> dict[str, str]:
-        return clean_env((*_ENV, *self._pass_env), _SETTINGS_ENV)
+    def _env(self, run_id: str = "") -> dict[str, str]:
+        run = {"WORKER_RUN_ID": run_id} if run_id else {}
+        return clean_env((*_ENV, *self._pass_env), {**_SETTINGS_ENV, **run})
 
     def _argv(self, request: RunRequest, folder: Path) -> list[str]:
         argv = [

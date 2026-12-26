@@ -73,8 +73,15 @@ def _b64(value: bytes) -> str:
     return base64.b64encode(value).decode()
 
 
+def _nobodys_hash() -> str:
+    """Looks like a stored password and matches none: its key is random, so nothing is computed at
+    the start."""
+    salt, key = _b64(secrets.token_bytes(16)), _b64(secrets.token_bytes(64))
+    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt}${key}"
+
+
 # A login for a name nobody has still costs one hash, so timing does not tell which names exist.
-_DUMMY_HASH = hash_password("nobody has this password")
+_DUMMY_HASH = _nobodys_hash()
 
 
 class RateLimit:

@@ -1,6 +1,6 @@
 /* Bots: what a team talks to and gives tasks, who is in it, and what it is connected to. */
 
-import { useState, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import {
   get,
   post,
@@ -13,34 +13,23 @@ import {
   type Found,
   type Mode,
   type Policy,
-  type Preset,
-  type Skill,
 } from "./api";
+import { AddService } from "./AddService";
+import { OpenBot, SaveBot } from "./BotFile";
+import { CodeMode } from "./CodeMode";
 import { Modal, NO_NAME } from "./Connect";
 import { Listing, useDesk, type Sheet } from "./Desk";
 import { go, useLoad, useSend } from "./hooks";
-
-const MODES: [Mode, string, string][] = [
-  ["shared", "The bot's account", "An admin signs in once. Everybody who uses this bot acts with that account."],
-  [
-    "per_person",
-    "Each person's own account",
-    "Everybody signs in themselves. A call only ever uses the account of the person who asked.",
-  ],
-];
+import { Program } from "./Program";
+import { useSkills } from "./Skills";
+import { Trying } from "./Trying";
+import { MODES, Problem } from "./words";
 
 const POLICIES: [Policy, string][] = [
   ["allow", "Allow"],
   ["ask", "Ask first"],
   ["off", "Off"],
 ];
-
-const Problem = ({ text }: { text: string | null }) =>
-  text ? (
-    <p className="error" role="alert">
-      {text}
-    </p>
-  ) : null;
 
 function EngineSelect({ value, onChange }: { value: string; onChange: (engine: string) => void }) {
   const engines = useLoad("bot-engines", () => get<EngineRow[]>("/api/engines"));
@@ -113,6 +102,7 @@ export function BotsPage({ version }: { version: number }) {
           </button>
         </form>
       )}
+      {loaded.data?.can_create && <OpenBot onOpened={loaded.reload} />}
     </div>
   );
 }
@@ -132,13 +122,44 @@ export function BotPage({
 }) {
   const loaded = useLoad(`bot:${id}`, () => get<BotDetail>(`/api/bots/${id}`), version);
   const data = loaded.data;
-  const sheets: Sheet[] = (data?.connections ?? []).map((c) => ({
+  const shown = PARTS.find(([key]) => key === part)?.[0] ?? "services";
+  // The one that was added just now: it comes to the front once the list has it.
+  const [added, setAdded] = useState<{ id: string; test: boolean; key: boolean } | null>(null);
+  const tested = useCallback(() => {
+    setAdded((old) => old && { ...old, test: false });
+  }, []);
+  const skills = useSkills(id, data?.bot.name ?? "", version);
+  // Of a service that was removed: its sheet is gone, so the list says it.
+  const [left, setLeft] = useState<string | null>(null);
+  const services: Sheet[] = (data?.connections ?? []).map((c) => ({
     key: c.id,
     title: c.name,
     status: accountState(c),
-    body: data && <ConnectionCard connection={c} data={data} onChanged={loaded.reload} onSignIn={onSignIn} />,
+    needs: c.kind === "program" && !c.approved && data?.bot.role === "admin",
+    body: data && (
+      <ConnectionCard
+        connection={c}
+        data={data}
+        version={version}
+        testNow={added?.id === c.id && added.test}
+        onTested={tested}
+        onLeft={setLeft}
+        onChanged={loaded.reload}
+        onSignIn={onSignIn}
+      />
+    ),
   }));
-  const { front, show, desk, beside } = useDesk(sheets, "The service you opened", sheets[0]?.key, "Back to the list");
+  const sheets = shown === "services" ? services : shown === "skills" ? skills.sheets : [];
+  const desk = useDesk(
+    sheets,
+    shown === "skills" ? "The skill you opened" : "The service you opened",
+    sheets[0]?.key,
+    "Back to the list",
+  );
+  const { front, show, choose, beside } = desk;
+  const newest = shown === "skills" ? skills.newest : added && services.some((s) => s.key === added.id) ? added.id : null;
+  // When a key is asked for, its card is in front of everything, so nothing else comes up.
+  useBroughtForward(newest, shown === "services" && added?.key ? choose : show, skills.shown);
   if (!data)
     return (
       <div className="page">
@@ -155,7 +176,6 @@ export function BotPage({
       </div>
     );
   const admin = data.bot.role === "admin";
-  const shown = PARTS.find(([key]) => key === part)?.[0] ?? "services";
   return (
     <Listing
       title={
@@ -165,8 +185,8 @@ export function BotPage({
         </>
       }
       note={admin ? "You are an admin" : "You are a member"}
-      desk={shown === "services" ? desk : null}
-      beside={shown === "services" && beside}
+      desk={desk.desk}
+      beside={beside}
     >
       <p>
         <a href="#/bots">All bots</a>
@@ -180,10 +200,26 @@ export function BotPage({
       </nav>
       {shown === "services" && (
         <section aria-label="Services">
+          {admin && (
+            <AddService
+              botId={id}
+              connections={data.connections}
+              hosted={data.hosted}
+              presets={data.presets}
+              onAdded={(made) => {
+                setAdded({ id: made.connection_id, test: made.next === "check", key: made.next === "key" });
+                loaded.reload();
+                if (made.next === "key" && made.card) onSignIn(made.card);
+              }}
+            />
+          )}
           <h2>{data.bot.name} can use</h2>
+          <p role="status" className="left-over">
+            {left && `Its program or somebody else left files, so this folder stays: ${left}`}
+          </p>
           {data.connections.length === 0 && (
             <p className="muted">
-              No service yet. {admin ? "Add one below to give this bot tools." : "An admin can add one."}
+              No service yet. {admin ? "Add one above to give this bot things it can do." : "An admin can add one."}
             </p>
           )}
           <ul className="items">
@@ -192,7 +228,10 @@ export function BotPage({
                 <button type="button" className="item" aria-current={front === c.id || undefined} onClick={() => { show(c.id); }}>
                   <b>{c.name}</b>
                   <span>{accountState(c)}</span>
-                  <span>{c.auth === "none" ? "No sign-in" : c.mode === "shared" ? "The bot's account" : "Each person's own account"}</span>
+                  <span>
+                    {placeOf(c)}
+                    {c.kind === "program" || c.auth === "none" ? "" : c.mode === "shared" ? ", the bot's account" : ", each person's own account"}
+                  </span>
                   <span>
                     {c.tools.length} {c.tools.length === 1 ? "tool" : "tools"}
                   </span>
@@ -200,16 +239,19 @@ export function BotPage({
               </li>
             ))}
           </ul>
-          {admin && <AddConnection botId={id} presets={data.presets} onChanged={loaded.reload} />}
           <p>
             <a href="#/signins">Record of calls and sign-ins</a>
           </p>
         </section>
       )}
-      {shown === "skills" && <BotSkills version={version} />}
+      {shown === "skills" && skills.body(front, show)}
       {shown === "how" &&
         (admin ? (
-          <About key={data.bot.id} bot={data.bot} onChanged={loaded.reload} />
+          <>
+            <About key={data.bot.id} bot={data.bot} onChanged={loaded.reload} />
+            <CodeMode key={`code:${data.bot.id}`} botId={data.bot.id} />
+            <SaveBot key={`file:${data.bot.id}`} botId={data.bot.id} />
+          </>
         ) : (
           <section aria-label="How it works">
             <h2>What it should know and do</h2>
@@ -221,6 +263,21 @@ export function BotPage({
   );
 }
 
+/** Brings a sheet to the front once, when it first appears. */
+function useBroughtForward(key: string | null, show: (key: string) => void, done: () => void) {
+  const last = useRef<string | null>(null);
+  const bring = useRef({ show, done });
+  useEffect(() => {
+    bring.current = { show, done };
+  });
+  useEffect(() => {
+    if (key === null || key === last.current) return;
+    last.current = key;
+    bring.current.show(key);
+    bring.current.done();
+  }, [key]);
+}
+
 const PARTS = [
   ["services", "Services"],
   ["skills", "Skills"],
@@ -228,34 +285,22 @@ const PARTS = [
   ["people", "People"],
 ] as const;
 
-/** Skills are approved for the whole installation, so every bot here has the same ones. */
-function BotSkills({ version }: { version: number }) {
-  const loaded = useLoad("bot-skills", () => get<{ skills: Skill[] }>("/api/skills"), version);
-  const used = loaded.data?.skills.filter((s) => s.approved && s.active) ?? [];
-  return (
-    <section aria-label="Skills">
-      <p>A skill is a written guide that the bot follows for one kind of work.</p>
-      <Problem text={loaded.error} />
-      {!loaded.data && !loaded.error && <p className="muted">Loading the skills…</p>}
-      {loaded.data && used.length === 0 && <p className="muted">No skill is in use yet.</p>}
-      <ul className="records">
-        {used.map((s) => (
-          <li key={s.digest}>
-            <h2>{s.name}</h2>
-            <p className="muted">{s.description}</p>
-          </li>
-        ))}
-      </ul>
-      {used.length > 0 && <p className="muted">These are used by every bot here.</p>}
-      <p>
-        <a href="#/skills">Look at all skills and approve them</a>
-      </p>
-    </section>
-  );
-}
-
 const accountState = (c: Connection) =>
-  !c.enabled ? "Off" : c.auth === "none" ? "On" : c.signed_in ? "Signed in" : "Not signed in";
+  c.kind === "program" && !c.approved
+    ? "Look at it"
+    : !c.enabled
+      ? "Off"
+      : c.auth === "none"
+        ? "On"
+        : c.auth === "key"
+          ? c.signed_in
+            ? "Has a key"
+            : "No key yet"
+          : c.signed_in
+          ? "Signed in"
+          : "Not signed in";
+
+const placeOf = (c: Connection) => (c.kind === "program" ? "Program on this computer" : new URL(c.url).host);
 
 function About({ bot, onChanged }: { bot: Bot; onChanged: () => void }) {
   const [name, setName] = useState(bot.name);
@@ -342,10 +387,12 @@ type Ending = { kind: "mode"; mode: Mode } | { kind: "remove" };
 function ConfirmEnding({
   connection,
   ending,
+  onLeft,
   onClose,
   onChanged,
   onSignIn,
 }: {
+  onLeft: (folder: string | null) => void;
   connection: Connection;
   ending: Ending;
   onClose: () => void;
@@ -361,7 +408,11 @@ function ConfirmEnding({
       : `Use ${shared ? "the bot's account" : "each person's own account"} for ${connection.name}?`;
   const confirm = () => {
     void send(async () => {
-      if (ending.kind === "remove") return post(`/api/connections/${connection.id}/remove`);
+      if (ending.kind === "remove") {
+        const removed = await post<{ left: string | null }>(`/api/connections/${connection.id}/remove`);
+        onLeft(removed.left);
+        return removed;
+      }
       const made = await post<{ card: string | null }>(`/api/connections/${connection.id}/mode`, { mode: ending.mode });
       if (made.card) onSignIn(made.card);
       return made;
@@ -398,11 +449,19 @@ function ConfirmEnding({
 function ConnectionCard({
   connection,
   data,
+  version,
+  testNow,
+  onTested,
+  onLeft,
   onChanged,
   onSignIn,
 }: {
   connection: Connection;
   data: BotDetail;
+  version: number;
+  testNow: boolean;
+  onTested: () => void;
+  onLeft: (folder: string | null) => void;
   onChanged: () => void;
   onSignIn: (card: string) => void;
 }) {
@@ -413,6 +472,7 @@ function ConnectionCard({
   const { send, busy, error } = useSend(onChanged);
   const path = `/api/connections/${connection.id}`;
   const only = data.members.length === 1 && !data.hosted;
+  const program = connection.kind === "program";
   const mayAsk = connection.auth !== "none" && (admin || connection.mode === "per_person");
   const signIn = () => {
     void send(() => post<{ card: string }>(`${path}/signin`)).then((made) => {
@@ -433,16 +493,24 @@ function ConnectionCard({
   return (
     <article className="connection" aria-label={connection.name}>
       <h3 className="big">
-        {connection.name} <span className="muted">at {new URL(connection.url).host}</span>
-        {!connection.enabled && <span className="tag">Off</span>}
+        {connection.name} <span className="muted">{program ? "a program on this computer" : `at ${placeOf(connection)}`}</span>
+        {!connection.enabled && connection.approved && <span className="tag">Off</span>}
       </h3>
       {connection.warnings.map((w) => (
         <p key={w} className="error">
           {w}
         </p>
       ))}
-      {connection.auth === "none" ? (
-        <p className="muted">This server asks for no sign-in.</p>
+      {program ? (
+        admin ? (
+          <Program connection={connection} version={version} onChanged={onChanged} />
+        ) : (
+          <p className="muted">
+            {connection.approved ? "An admin approved its command." : "It waits for the yes of an admin."}
+          </p>
+        )
+      ) : connection.auth === "none" ? (
+        <p className="muted">This service asks for no sign-in.</p>
       ) : (
         <>
           <fieldset className="modes" disabled={!admin}>
@@ -469,8 +537,12 @@ function ConnectionCard({
             </p>
           )}
           <p>
-            {connection.signed_in
-               ? connection.account
+            {connection.auth === "key"
+              ? connection.signed_in
+                ? "It has a key, which is not shown again."
+                : "No key yet."
+              : connection.signed_in
+                ? connection.account
                   ? `Signed in as ${connection.account}.`
                   : `Signed in. ${NO_NAME}`
               : connection.mode === "shared"
@@ -482,20 +554,26 @@ function ConnectionCard({
       <div className="actions">
         {mayAsk && (
           <button type="button" className={connection.signed_in ? "secondary" : ""} disabled={busy} onClick={signIn}>
-            {connection.signed_in ? "Sign in again" : "Sign in"}
+            {connection.auth === "key" ? (connection.signed_in ? "Give a new key" : "Give a key") : connection.signed_in ? "Sign in again" : "Sign in"}
           </button>
         )}
         {admin && (
           <>
-            <button type="button" className="secondary" disabled={busy} onClick={read}>
-              Read the tools again
-            </button>
-            <button type="button" className="secondary" disabled={busy} onClick={() => { void send(() => post(`${path}/turn`, { on: !connection.enabled })); }}>
-              {connection.enabled ? "Turn off" : "Turn on"}
-            </button>
-            <button type="button" className="secondary" aria-expanded={editing} onClick={() => { setEditing(!editing); }}>
-              Change address or scopes
-            </button>
+            {!program && (
+              <button type="button" className="secondary" disabled={busy} onClick={read}>
+                Read the tools again
+              </button>
+            )}
+            {(!program || connection.approved) && (
+              <button type="button" className="secondary" disabled={busy} onClick={() => { void send(() => post(`${path}/turn`, { on: !connection.enabled })); }}>
+                {connection.enabled ? "Turn off" : "Turn on"}
+              </button>
+            )}
+            {!program && (
+              <button type="button" className="secondary" aria-expanded={editing} onClick={() => { setEditing(!editing); }}>
+                Change address or permissions
+              </button>
+            )}
             <button type="button" className="quiet danger" disabled={busy} onClick={() => { setEnding({ kind: "remove" }); }}>
               Remove
             </button>
@@ -507,11 +585,13 @@ function ConnectionCard({
       {admin && editing && (
         <EditConnection botId={data.bot.id} connection={connection} onClose={() => { setEditing(false); }} onChanged={onChanged} />
       )}
+      <Trying connection={connection} admin={admin} atOnce={testNow} onStarted={onTested} onChanged={onChanged} />
       <Tools connection={connection} admin={admin} onChanged={onChanged} />
       {ending && (
         <ConfirmEnding
           connection={connection}
           ending={ending}
+          onLeft={onLeft}
           onClose={() => { setEnding(null); }}
           onChanged={onChanged}
           onSignIn={onSignIn}
@@ -562,12 +642,12 @@ function EditConnection({
   return (
     <form className="task-form" aria-label={`Change ${connection.name}`} onSubmit={save}>
       <label>
-        MCP server address
+        Address of the service
         <input type="url" className="mono" value={url} required onChange={(e) => { setUrl(e.target.value); setFound(null); }} />
       </label>
       {connection.auth === "oauth" && (
         <label>
-          Scopes to ask for, separated by spaces
+          Permissions to ask for, separated by spaces
           <input className="mono" value={scopes} onChange={(e) => { setScopes(e.target.value); }} />
         </label>
       )}
@@ -613,7 +693,12 @@ function Tools({ connection, admin, onChanged }: { connection: Connection; admin
   if (connection.tools.length === 0)
     return (
       <p className="muted">
-        No tools known yet. {admin ? "Sign in, then read the tools." : "An admin reads them after signing in."}
+        No tools known yet.{" "}
+        {connection.kind === "program" || connection.auth === "key"
+          ? "They are read when it is tested."
+          : admin
+            ? "Sign in, then read the tools."
+            : "An admin reads them after signing in."}
       </p>
     );
   const off = connection.tools.filter((t) => t.policy === "off").length;
@@ -636,6 +721,7 @@ function Tools({ connection, admin, onChanged }: { connection: Connection; admin
               {t.read_only && <span className="tag">Says it only reads</span>}
               {t.changed && <span className="tag fail">Changed by the service</span>}
               <p className="muted">{t.description}</p>
+              {t.wanted && <p className="muted">The bot's file asked for: {POLICIES.find(([p]) => p === t.wanted)?.[1]}</p>}
             </div>
             <label>
               <span className="sr-only">
@@ -654,146 +740,6 @@ function Tools({ connection, admin, onChanged }: { connection: Connection; admin
       </ul>
       <Problem text={error} />
     </details>
-  );
-}
-
-const BY_ADDRESS = "address";
-
-function AddConnection({ botId, presets, onChanged }: { botId: string; presets: Preset[]; onChanged: () => void }) {
-  const [preset, setPreset] = useState(BY_ADDRESS);
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
-  const [mode, setMode] = useState<Mode>("shared");
-  const [scopes, setScopes] = useState("");
-  const [clientId, setClientId] = useState("");
-  const [secret, setSecret] = useState("");
-  const [found, setFound] = useState<Found | null>(null);
-  const { send, busy, error } = useSend(onChanged);
-  const chosen = presets.find((p) => p.name === preset);
-  const choose = (value: string) => {
-    const next = presets.find((p) => p.name === value);
-    setPreset(value);
-    setName(next?.name ?? "");
-    setUrl(next?.url ?? "");
-    setScopes(next?.scopes.join(" ") ?? "");
-    setFound(null);
-  };
-  const look = (event: SyntheticEvent) => {
-    event.preventDefault();
-    setFound(null);
-    void send(() => post<Found>(`/api/bots/${botId}/look`, { url })).then((answer) => {
-      if (!answer) return;
-      setFound(answer);
-      if (!scopes) setScopes(answer.scopes.join(" "));
-      if (answer.auth === "none") setMode("shared");
-    });
-  };
-  const add = () => {
-    if (!found) return;
-    const body = {
-      name,
-      url: found.url,
-      auth: found.auth,
-      mode,
-      scopes: found.auth === "none" ? [] : scopes.split(/\s+/).filter(Boolean),
-      issuer: found.issuer,
-      ...(clientId ? { client_id: clientId, client_secret: secret } : {}),
-    };
-    void send(() => post(`/api/bots/${botId}/connections`, body)).then((made) => {
-      if (made) {
-        choose(BY_ADDRESS);
-        setClientId("");
-        setSecret("");
-      }
-    });
-  };
-  return (
-    <form className="task-form" onSubmit={look} aria-label="Add a connection">
-      <h3>Add a connection</h3>
-      <label>
-        Service
-        <select value={preset} onChange={(e) => { choose(e.target.value); }}>
-          <option value={BY_ADDRESS}>Another server, by its address</option>
-          {presets.map((p) => (
-            <option key={p.name} value={p.name}>
-              {p.title}
-              {p.tried ? "" : " (not tried with a real account)"}
-            </option>
-          ))}
-        </select>
-      </label>
-      {chosen && (
-        <p className="muted">
-          What you need: {chosen.needs} {chosen.note}
-        </p>
-      )}
-      <label>
-        Short name, used in the names of its tools
-        <input value={name} required pattern="[a-z0-9]([a-z0-9\-]{0,28}[a-z0-9])?" title="Small letters, digits and dashes" onChange={(e) => { setName(e.target.value); }} />
-      </label>
-      <label>
-        MCP server address
-        <input type="url" className="mono" value={url} required onChange={(e) => { setUrl(e.target.value); setFound(null); }} />
-      </label>
-      <button type="submit" className={found ? "secondary" : ""} disabled={busy || !url.trim()}>
-        Check the address
-      </button>
-      <Problem text={error} />
-      {found && (
-        <div className="found" role="status">
-          {found.auth === "oauth" && (
-            <p>
-              People will sign in at <strong>{found.issuer}</strong>. Go on only if that is the service you mean.
-            </p>
-          )}
-          {found.auth === "key" && <p>This server takes a key. It is typed where the sign-in is asked for.</p>}
-          {found.auth === "none" && <p>This server asks for no sign-in: anybody who knows the address may call it.</p>}
-          {found.auth === "oauth" && !found.self_register && (
-            <>
-              <p>
-                This service needs an app that you register there first, with the return address{" "}
-                <code>{found.redirect_uri}</code>.
-              </p>
-              <label>
-                Client id of the app
-                <input value={clientId} onChange={(e) => { setClientId(e.target.value); }} />
-              </label>
-              <label>
-                Client secret of the app
-                <input type="password" autoComplete="off" value={secret} onChange={(e) => { setSecret(e.target.value); }} />
-              </label>
-            </>
-          )}
-          {found.auth === "oauth" && (
-            <label>
-              Scopes to ask for, separated by spaces
-              <input className="mono" value={scopes} onChange={(e) => { setScopes(e.target.value); }} />
-            </label>
-          )}
-          {found.auth !== "none" && (
-            <fieldset className="modes">
-              <legend>Whose account it uses</legend>
-              {MODES.map(([value, label, meaning]) => (
-                <label key={value} className="choice">
-                  <input type="radio" name="new-mode" checked={mode === value} onChange={() => { setMode(value); }} />
-                  <span>
-                    <strong>{label}</strong>
-                    <span className="muted">{meaning}</span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
-          )}
-          <button
-            type="button"
-            disabled={busy || !name.trim() || (found.auth === "oauth" && !found.self_register && !clientId)}
-            onClick={add}
-          >
-            Add the connection
-          </button>
-        </div>
-      )}
-    </form>
   );
 }
 

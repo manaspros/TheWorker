@@ -4,6 +4,7 @@ works normally together with others."""
 from __future__ import annotations
 
 import asyncio
+import socket
 import sys
 import time
 from collections.abc import AsyncIterator
@@ -47,6 +48,24 @@ class Careful(Fake):
         yield Finished("ok", "")
 
 
+class Holding(Fake):
+    """Holds the port of its task while it works. The port is free again when the process ends."""
+
+    async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
+        with (request.cwd / "starts").open("a") as file:
+            file.write("x")
+        with socket.socket() as held:
+            if sys.platform == "win32":
+                held.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                held.bind(("127.0.0.1", int((request.cwd / "port").read_text())))
+            except OSError:
+                (request.cwd / "twice").touch()
+            await asyncio.sleep(1)
+            (request.cwd / "done.txt").touch()
+        yield Finished("ok", "")
+
+
 def stop_at(stage: str) -> Fake:
     def act(request: RunRequest) -> str:
         (request.cwd / "done.txt").touch()
@@ -85,5 +104,7 @@ if __name__ == "__main__":
         print("ready", flush=True)
         sys.stdin.readline()
         asyncio.run(tick.tick(home, {"fake": Careful()}, max_parallel=4))
+    elif stage == "serving":
+        asyncio.run(tick.serve(home, {"fake": Holding()}, asyncio.Event()))
     else:
         asyncio.run(tick.tick(home, {"fake": stop_at(stage)}))

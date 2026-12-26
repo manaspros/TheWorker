@@ -1,7 +1,14 @@
-"""One SQLite file. Writers take the lock up front, so a transaction never fails half way."""
+"""One SQLite file. Writers take the lock up front, so a transaction never fails half way.
+
+`schema.sql` is data version 5 and does not change any more. Each later version is one file,
+`steps/<version>.sql`. New data runs them all and older data those it misses, in one transaction
+and after a copy was made. So what a new version needs is written down once.
+"""
 
 from __future__ import annotations
 
+import contextlib
+import os
 import sqlite3
 import threading
 import uuid
@@ -14,7 +21,8 @@ from typing import Any
 
 import rfc8785
 
-SCHEMA_VERSION = 5  # raise it with every change of schema.sql
+OLDEST = 5  # what schema.sql makes, and the oldest data that can be brought along
+SCHEMA_VERSION = 6  # the newest file in steps/
 BUSY_MS = 15_000
 
 
@@ -74,17 +82,63 @@ class Db:
             version = tx.execute("PRAGMA user_version").fetchone()[0]
             if version == SCHEMA_VERSION:
                 return
-            if version != 0:
+            if version > SCHEMA_VERSION:
                 raise RuntimeError(
-                    f"{self.path} was made by another version of the harness"
-                    f" (data version {version}, this one needs {SCHEMA_VERSION})."
+                    f"{self.path} was made by a newer version of TheWorker"
+                    f" (data version {version}, this one knows {SCHEMA_VERSION})."
+                    " Update TheWorker. Nothing was changed."
+                )
+            if version == 0:
+                _run(tx, "schema.sql")
+                version = OLDEST
+            elif version < OLDEST:
+                raise RuntimeError(
+                    f"{self.path} is from an early version of TheWorker"
+                    f" (data version {version}) that cannot be brought along."
                     " Move that file away to start fresh, or use the version that made it."
                 )
-            for statement in _statements(
-                files(__package__).joinpath("schema.sql").read_text("utf-8")
-            ):
-                tx.execute(statement)
+            else:
+                self._copy(version)
+            try:
+                tx.execute("PRAGMA defer_foreign_keys=ON")  # a step may put rows down in any order
+                for step in range(version + 1, SCHEMA_VERSION + 1):
+                    _run(tx, f"steps/{step}.sql")
+                if tx.execute("PRAGMA foreign_key_check").fetchone():
+                    raise sqlite3.IntegrityError("some rows point to others that are not there")
+            except sqlite3.Error as error:
+                raise RuntimeError(
+                    f"{self.path} could not be changed for this version ({error}). It is as it"
+                    " was. Use the version that made it, and report this."
+                ) from error
             tx.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    def copy_of(self, version: int) -> Path:
+        """Where the data of an older version is kept when this one changes it."""
+        return self.path.with_name(f"{self.path.name}.version-{version}")
+
+    def _copy(self, version: int) -> None:
+        """Made while we hold the write lock, so nothing can come between it and the change. SQLite
+        copies only through a connection that is not writing, so another one reads. The copy gets
+        its name when it is whole."""
+        kept = self.copy_of(version)
+        part = kept.with_name(kept.name + ".part")
+        try:
+            part.unlink(missing_ok=True)
+            os.close(os.open(part, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            with (
+                contextlib.closing(sqlite3.connect(self.path)) as ours,
+                contextlib.closing(sqlite3.connect(part)) as copy,
+            ):
+                ours.backup(copy)
+            os.replace(part, kept)
+        except (OSError, sqlite3.Error) as error:
+            with contextlib.suppress(OSError):
+                part.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"{self.path} has to be changed for this version, and the copy before that could"
+                f" not be written to {kept} ({error}). Nothing was changed. Make room, then start"
+                " again."
+            ) from error
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:
@@ -111,6 +165,11 @@ class Db:
             self._local.conn = None
 
 
+def _run(tx: sqlite3.Connection, name: str) -> None:
+    for statement in _statements(files(__package__).joinpath(name).read_text("utf-8")):
+        tx.execute(statement)
+
+
 def _statements(script: str) -> Iterator[str]:
     """Split on complete statements, so that everything runs inside one transaction."""
     part = ""
@@ -119,5 +178,5 @@ def _statements(script: str) -> Iterator[str]:
         if sqlite3.complete_statement(part):
             yield part
             part = ""
-    if part.strip():
+    if any(line.strip() and not line.startswith("--") for line in part.splitlines()):
         raise ValueError("the schema ends in the middle of a statement")

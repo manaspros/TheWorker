@@ -23,6 +23,7 @@ from pathlib import Path
 LANE_TIMEOUT_S = 600
 _MAX_LANES = 8
 _GB_PER_LANE = 0.8
+_BATCHES_PER_LANE = 3  # a free lane takes the next batch, so a wrong guess costs little
 
 
 @dataclass(frozen=True)
@@ -110,7 +111,10 @@ def run(
     for file in targets:
         if file not in weights and (root / file).is_file():
             weights[file] = (root / file).read_text("utf-8").count("def test_") * 0.5
-    packed = pack(targets, lanes or lane_count(len(targets)), weights)
+    side_by_side = lanes or lane_count(len(targets))
+    batches = 1 if side_by_side == 1 else min(len(targets), side_by_side * _BATCHES_PER_LANE)
+    packed = pack(targets, batches, weights)
+    packed.sort(key=lambda files: -sum(weights.get(file, 1.0) for file in files))
 
     def one(number: int) -> Lane:
         lane = _run_lane(
@@ -120,7 +124,7 @@ def run(
             on_done(lane)
         return lane
 
-    with ThreadPoolExecutor(max_workers=max(1, len(packed))) as pool:
+    with ThreadPoolExecutor(max_workers=side_by_side) as pool:
         done = list(pool.map(one, range(len(packed))))
     for file, seconds in by_file(done).items():
         weights[file] = seconds

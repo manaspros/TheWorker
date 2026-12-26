@@ -3,6 +3,7 @@ import { get, post, type Me, type Overview, type StoredEvent, type TaskDetail } 
 import { BotPage, BotsPage } from "./Bots";
 import { PeoplePage } from "./People";
 import { CardDialog, useCards, usePopup, useSignInNews } from "./Connect";
+import { ProgramNotices, type ProgramNotice } from "./ProgramNotices";
 import { ChatView, TaskView } from "./Conversation";
 import { Drawer } from "./Drawer";
 import { go, useLoad, useMedia, useMinute, useRoute } from "./hooks";
@@ -132,6 +133,8 @@ function useStream(since: number | null) {
   const [live, setLive] = useState<StoredEvent[]>([]);
   const [version, setVersion] = useState(0);
   const [lost, setLost] = useState(false);
+  // Kept apart from `live`, which drops old events.
+  const [programs, setPrograms] = useState<ProgramNotice[]>([]);
   const [start, setStart] = useState<number | null>(null);
   if (start === null && since !== null) setStart(since);
   const changed = useCallback(() => {
@@ -144,15 +147,23 @@ function useStream(since: number | null) {
     let source: EventSource | null = null;
     let reload = 0;
     let retry = 0;
+    let opened = false;
     const open = () => {
       source = new EventSource(`/api/events?after=${String(last)}`);
       source.onopen = () => {
         setLost(false);
+        // The stream starts where the overview ended, which can be after what a page shows
+        // was read. Read it all once more, so that nothing falls between the two.
+        if (!opened) setVersion((v) => v + 1);
+        opened = true;
       };
       source.onmessage = (message: MessageEvent<string>) => {
         const event = JSON.parse(message.data) as StoredEvent;
         last = event.seq;
         setLive((all) => [...all.slice(-2000), event]);
+        const told = event.data.about === "program" || event.data.about === "skill";
+        const said = event.type === "notice" && told ? event.data.text : null;
+        if (typeof said === "string") setPrograms((all) => [...all, { seq: event.seq, at: event.at, text: said }]);
         if (event.type !== "text" && !reload)
           reload = window.setTimeout(() => {
             reload = 0;
@@ -174,7 +185,7 @@ function useStream(since: number | null) {
       window.clearTimeout(retry);
     };
   }, [start]);
-  return { live, version, lost, changed };
+  return { live, version, lost, changed, programs };
 }
 
 function Shell({
@@ -293,6 +304,8 @@ function Shell({
             Live updates stopped. Trying again.
           </p>
         )}
+        {/* In the flow of the page: over it, it would lie on the buttons of a sheet. */}
+        <ProgramNotices person={me.name ?? ""} live={stream.programs} />
         {section === "task" ? (
           <TaskView
             key={taskId}

@@ -37,7 +37,7 @@ from ..types import (
     Started,
     Usage,
 )
-from . import caps, clock, life, pauses, prompts, reward, tasks, unanswered
+from . import caps, clock, halt, life, pauses, prompts, reward, tasks, unanswered
 from .errors import CoreError, NotFound, Refused
 from .stream import Recorder, drive, plain_error
 from .tasks import Message as Message
@@ -77,7 +77,7 @@ class _Ended(Exception):
 
 
 class _NothingToAnswer(Exception):
-    """What waited was withdrawn, or somebody else tries now."""
+    """What waited was withdrawn, somebody else tries now, or work is held."""
 
 
 def create_chat(
@@ -288,9 +288,12 @@ async def go_on(
 ) -> AsyncGenerator[EngineEvent]:
     """The calls that the last reply left waiting have ended, so the engine is told and goes on.
     The person wrote nothing. May read, not write: nobody is there to ask for more."""
-    async with aclosing(_reply(home, engines, owner, chat_id, None, "read_only")) as events:
-        async for event in events:
-            yield event
+    try:
+        async with aclosing(_reply(home, engines, owner, chat_id, None, "read_only")) as events:
+            async for event in events:
+                yield event
+    except _NothingToAnswer:
+        return  # all work was stopped just now; the news stays for later
 
 
 async def _reply(
@@ -329,7 +332,8 @@ async def _reply(
         _sign(tx, run_id)
 
     recorder = Recorder(home, owner, run_id, guard, chat_id=chat_id)
-    alive = asyncio.create_task(_keep_alive(home, sign, recorder, stop))
+    halted = asyncio.Event()
+    alive = asyncio.create_task(_keep_alive(home, sign, recorder, stop, halted))
     finished = Finished(status="cancelled", text="", error="The reply was stopped.")
     session: str | None = None
     try:
@@ -340,7 +344,8 @@ async def _reply(
             yield early
         request = _request(home, chat, owner, run_id, prompt, access, ability)
         links = broker.offered(home, run_id) if chat["bot_id"] and ability.tools else nullcontext()
-        async with links, aclosing(drive(engines[name], request)) as events:
+        reply = _until(halted, drive(engines[name], request))
+        async with links, aclosing(reply) as events:
             async for event in events:
                 if isinstance(event, Finished):
                     finished = event
@@ -358,6 +363,44 @@ async def _reply(
         with suppress(_Ended):
             finished = _end(home, chat, run_id, session, finished, recorder, message, access)
     yield finished
+
+
+async def _until(
+    halted: asyncio.Event, events: AsyncGenerator[EngineEvent]
+) -> AsyncGenerator[EngineEvent]:
+    """The events until the person stops all work. Then the engine is ended as if its reader had
+    left. The engine lives in one task from its start to its end, as some libraries need."""
+    queue: asyncio.Queue[EngineEvent | Exception | None] = asyncio.Queue(1)
+
+    async def read() -> None:
+        try:
+            async with aclosing(events):
+                async for event in events:
+                    await queue.put(event)
+        except Exception as error:
+            await queue.put(error)
+        else:
+            await queue.put(None)
+
+    reading, stopping = asyncio.create_task(read()), asyncio.create_task(halted.wait())
+    coming: asyncio.Task[EngineEvent | Exception | None] | None = None
+    try:
+        while True:
+            coming = asyncio.create_task(queue.get())
+            await asyncio.wait({coming, stopping}, return_when=asyncio.FIRST_COMPLETED)
+            if stopping.done():
+                return
+            found = coming.result()
+            if found is None:
+                return
+            if isinstance(found, Exception):
+                raise found
+            yield found
+    finally:
+        for job in (reading, stopping, coming):
+            if job is not None:
+                job.cancel()
+        await asyncio.wait({reading})
 
 
 async def _engine(
@@ -389,6 +432,8 @@ def _begin(
         _recover(tx, chat["id"])
         unanswered.drop_old(tx, chat["id"], chat["owner"])
         kept = unanswered.read(tx, chat["id"])
+        if text is None and halt.read(tx)[0] != "on":
+            raise _NothingToAnswer
         if _busy(tx, chat["id"]):
             if again:
                 raise _NothingToAnswer
@@ -536,12 +581,18 @@ async def _keep_alive(
     sign: Callable[[sqlite3.Connection], None],
     recorder: Recorder,
     stop: Callable[[], None] | None,
+    halted: asyncio.Event,
 ) -> None:
     loop = asyncio.get_running_loop()
     signed = loop.time()
+    before = halt.read(home.db.read())
     while True:
         await asyncio.sleep(_FLUSH_S)
         try:
+            # What was stopped before does not count: the person wrote after that.
+            if (now := halt.read(home.db.read())) != before and now[0] == "stopped":
+                halted.set()
+                return
             recorder.flush()
             if loop.time() - signed >= _SIGN_S:
                 with home.db.tx() as tx:

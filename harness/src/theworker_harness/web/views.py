@@ -94,6 +94,7 @@ _TASKS = (
 
 def _task_row(conn: sqlite3.Connection, row: sqlite3.Row) -> Row:
     proof = _latest_proof(conn, row["id"])
+    unproven = backend.not_checked(conn, row["id"])
     checks = json.loads(row["contract"])["checks"]
     # Results beyond the contract's checks are the harness's own, and are not counted.
     passed = sum(r["status"] == "pass" for r in proof["results"][: len(checks)]) if proof else 0
@@ -134,6 +135,8 @@ def _task_row(conn: sqlite3.Connection, row: sqlite3.Row) -> Row:
         "checks_passed": passed,
         "checks_total": len(checks),
         "updated_at": row["updated_at"],
+        "not_checked": unproven.text if unproven else None,
+        "not_checked_why": unproven.why if unproven else None,
     }
 
 
@@ -303,6 +306,8 @@ def task_detail(home: Home, owner: str, task_id: str) -> Row | None:
     contract = json.loads(row["contract"])
     proof = _latest_proof(conn, task_id)
     results = proof["results"] if proof else []
+    unproven = backend.not_checked(conn, task_id)
+    always = "passed_before" if unproven and unproven.why == "passed_before" else None
     checks = []
     for index, check in enumerate(contract["checks"]):
         label, target = _check_label(check)
@@ -314,6 +319,7 @@ def task_detail(home: Home, owner: str, task_id: str) -> Row | None:
                 "target": target,
                 "status": result["status"] if result else None,
                 "detail": result["detail"] if result else None,
+                "why": result.get("why", always) if result else None,
             }
         )
     for extra in results[len(contract["checks"]) :]:
@@ -325,6 +331,7 @@ def task_detail(home: Home, owner: str, task_id: str) -> Row | None:
                 "target": "",
                 "status": extra["status"],
                 "detail": extra["detail"],
+                "why": None,
             }
         )
     runs = conn.execute(
@@ -368,6 +375,42 @@ def task_detail(home: Home, owner: str, task_id: str) -> Row | None:
         "messages": _messages(conn, "task_id", task_id),
         "events": _activity(conn, owner, "task_id", task_id),
     }
+
+
+def theirs(home: Home, task_id: str | None = None, chat_id: str | None = None) -> list[str]:
+    """What sentences of ours about this task or chat may quote: titles, the words of an agent, a
+    person or a program, and names of files. `wording` leaves these alone."""
+    conn = home.db.read()
+    if task_id is None:
+        rows = conn.execute(
+            "SELECT text FROM messages WHERE chat_id = ? AND role = 'person'", (chat_id,)
+        )
+        # A message that got no answer is quoted in one line, by its beginning.
+        return [one for r in rows for one in (r["text"], " ".join(r["text"].split())[:60])]
+    near = (
+        "SELECT ? UNION SELECT parent_id FROM tasks WHERE id = ?"
+        " UNION SELECT id FROM tasks WHERE parent_id = ?"
+    )
+    found: list[str] = []
+    for r in conn.execute(
+        "SELECT DISTINCT title, contract FROM tasks WHERE id IN"  # noqa: S608
+        f" ({near} UNION SELECT needs_id FROM task_deps WHERE task_id = ?)",
+        (task_id,) * 4,
+    ):
+        contract = json.loads(r["contract"])
+        found += [r["title"], *contract.get("protected", {})]
+        found += [c["question"] for c in contract["checks"] if c.get("question")]
+    said = conn.execute(
+        "SELECT coalesce(json_extract(e.data, '$.text'), json_extract(e.data, '$.problem'),"  # noqa: S608
+        "   json_extract(e.data, '$.reason')) AS text"
+        " FROM events e JOIN tasks t ON t.id = e.task_id"
+        f" WHERE e.task_id IN ({near}) AND (e.type IN ('question','cannot_do','schedule.quiet')"
+        "   OR (e.type = 'task.closed' AND t.engine = 'job'))",  # the first line of its output
+        (task_id,) * 3,
+    )
+    found += [r["text"] for r in said if r["text"]]
+    looked = conn.execute("SELECT problem FROM watches WHERE task_id = ?", (task_id,)).fetchone()
+    return found + ([looked["problem"]] if looked and looked["problem"] else [])
 
 
 def chat_rows(home: Home, owner: str, limit: int = 200) -> list[Row]:

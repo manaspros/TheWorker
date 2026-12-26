@@ -565,7 +565,7 @@ button.row:hover {
   margin-right: 0.4rem;
   vertical-align: 0.06em;
 }
-[data-group="done"] .row-meta {
+[data-group="done"] .row:not([data-unchecked]) .row-meta {
   color: var(--pass);
 }
 .foot {
@@ -602,6 +602,10 @@ button.row:hover {
 .head {
   grid-area: head;
   padding: var(--g3) var(--g5) var(--g2);
+  /* The column under it can have a scrollbar. The same room is kept here, so both are centred alike. */
+  overflow: hidden;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 .head > *,
 .column,
@@ -612,6 +616,9 @@ button.row:hover {
 }
 .head > * {
   padding-left: calc(var(--tm) + var(--gt));
+}
+.listing .head > * {
+  padding-left: 0;
 }
 .head h1 {
   font-size: var(--t);
@@ -644,6 +651,7 @@ button.row:hover {
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--edge) transparent;
+  scrollbar-gutter: stable;
   padding: var(--g3) var(--g5) var(--g5);
 }
 .flow:focus-visible {
@@ -1303,6 +1311,19 @@ dd {
   flex: none;
   color: var(--soft);
 }
+/* Neither done and proven nor failed: no colour. */
+.unchecked {
+  color: var(--ink);
+  font-weight: 550;
+}
+.program .warning {
+  color: var(--ink);
+  font-weight: 600;
+}
+.program p,
+.program dd {
+  overflow-wrap: anywhere;
+}
 [data-status="pass"] .result {
   color: var(--pass);
 }
@@ -1595,6 +1616,38 @@ label.choice span {
   margin: 0;
   z-index: 4;
 }
+.news {
+  max-height: 60dvh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.news > span + span {
+  margin-top: var(--g2);
+}
+.left-over {
+  overflow-wrap: anywhere;
+}
+.told {
+  flex: none;
+  max-height: 25dvh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  margin: var(--g2) var(--g3) 0;
+  padding: var(--g2) var(--g4);
+  background: var(--up);
+  border-radius: var(--r);
+  font-size: var(--t-xs);
+}
+.told button {
+  float: right;
+  margin-left: var(--g3);
+}
+.told .one {
+  display: block;
+}
+.told .one + .one {
+  margin-top: var(--g2);
+}
 .news span {
   display: block;
   background: var(--up);
@@ -1731,9 +1784,6 @@ label.choice span {
   .head,
   .flow {
     padding-inline: var(--g4);
-  }
-  .head > * {
-    padding-left: 0;
   }
   .head h1 {
     display: -webkit-box;
@@ -1926,4 +1976,99 @@ input[role="switch"]:checked::before {
 .job-change pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Setting up a bot */
+.add-service {
+  margin-bottom: var(--g5);
+}
+.add-service > form {
+  margin-bottom: var(--g2);
+}
+.add-service textarea {
+  min-height: calc(var(--ctl) * 1.6);
+}
+.add-service .actions,
+.presets {
+  margin-top: 0;
+}
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g1) var(--g3);
+  align-items: center;
+}
+.presets button[aria-pressed="true"] {
+  color: var(--ink);
+  text-decoration: none;
+}
+.found {
+  border-top: 1px solid var(--line);
+  padding-top: var(--g3);
+  margin: var(--g3) 0;
+  overflow-wrap: anywhere;
+}
+.found .address {
+  display: block;
+  font-size: var(--t-c);
+}
+h4 {
+  color: var(--ink);
+  font-size: var(--t-s);
+  font-weight: 550;
+  margin: 0 0 var(--g1);
+}
+button.item span {
+  overflow-wrap: anywhere;
+}
+.program,
+.outcome,
+.try-tool {
+  overflow-wrap: anywhere;
+}
+.program > form,
+.program [role="group"] form {
+  margin-top: var(--g3);
+}
+.outcome {
+  border-top: 1px solid var(--line);
+  padding-top: var(--g2);
+  margin-top: var(--g2);
+}
+.try-tool {
+  margin: var(--g3) 0;
+}
+figure {
+  margin: 0;
+}
+label.switch {
+  display: flex;
+  align-items: center;
+  gap: var(--g3);
+  min-height: var(--row);
+}
+.asks-call .runs-label {
+  font-size: var(--t);
+}
+.asks-call pre,
+.asks-call code {
+  font-size: var(--t);
+}
+.add-service details .presets {
+  margin-bottom: var(--g2);
+}
+section[aria-label="Skills"] > form,
+section[aria-label="Skills"] > section {
+  margin-top: var(--g5);
+}
+.differences span[data-line] {
+  color: var(--ink);
+  font-weight: 650;
+}
+.differences span[data-line="removed"] {
+  color: var(--soft);
+  font-weight: 400;
+}
+input[type="file"] {
+  padding-block: var(--g2);
 }

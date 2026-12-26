@@ -175,14 +175,17 @@ def say_continues(home: Home, task_id: str, done: str) -> None:
 
 def report(home: Home, task: Task, *, full: bool = False, warn: bool = True) -> int:
     """Say plainly where a task stands: proven done, what happens next, or what it needs."""
-    from ..core import schedules, tasks
+    from ..core import contracts, schedules, tasks
 
     proofs = tasks.proofs(home, task.owner, task.id)
     results = proofs[-1].results if proofs else ()
     name = short(task.id)
     say()
     if task.status == "done":
-        say(style("Proven done.", "green") + " These checks passed:")
+        if unproven := contracts.not_checked(home.db.read(), task.id):
+            say(unproven.text)
+        else:
+            say(style("Proven done.", "green") + " These checks passed:")
         say_checks(results, full=full)
     elif task.status == "cancelled" and task.id in schedules.not_judged_ids(home, task.owner):
         say(

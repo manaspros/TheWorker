@@ -26,11 +26,11 @@ from ..types import (
 
 _MAX_TEXT = 20_000
 _REFUSED = {
-    "down": "The provider does not answer. The harness tries again by itself.",
-    "limited": "A limit of the provider is reached. The harness goes on by itself when it ends.",
-    "money": "The provider has no credit left, or a spending limit is reached. Put that right. The"
-    " harness also tries again every hour.",
-    "key": "The provider refused the key or the sign-in. Put that right. The harness also tries"
+    "down": "The provider does not answer. TheWorker tries again by itself.",
+    "limited": "A limit of the provider is reached. TheWorker goes on by itself when it ends.",
+    "money": "The provider has no credit left, or a spending limit is reached. Put that right."
+    " TheWorker also tries again every hour.",
+    "key": "The provider refused the key or the sign-in. Put that right. TheWorker also tries"
     " again every hour.",
 }
 _UNTOLD = "The run stopped with an error. The log on the computer that ran it has the details."
@@ -206,6 +206,7 @@ def for_reader(type_: str, data: dict[str, Any]) -> dict[str, Any]:
 
 def _without_words(text: str) -> str:
     """The harness's message that an engine did not finish, as the page may have it."""
+    text = text.replace("The harness", "TheWorker")  # what older versions stored
     engine, failed, why = text.partition(" did not finish: ")
     if not failed or " " in engine:
         return text

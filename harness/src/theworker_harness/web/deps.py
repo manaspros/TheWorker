@@ -5,17 +5,19 @@ from __future__ import annotations
 import asyncio
 import secrets
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..autostart.awake import Keeper
 from ..home import Home
 from ..types import Capabilities, Engine
 from . import auth, views
 from .hosted import HostedLimits, allowed_engines
+from .place import Proof
 
 
 class Body(BaseModel):
@@ -50,6 +52,11 @@ class State:
         self.running: dict[str, tuple[str, asyncio.Task[None]]] = {}
         self.streams: dict[str, int] = {}
         self.closing = False
+        # Set by `serve`; the first and the last only for a local server.
+        self.proof: Proof | None = None
+        self.end: Callable[[], None] | None = None
+        self.works = False  # whether this process also runs due work
+        self.keeper: Keeper | None = None
         self.failures_by_name = auth.RateLimit(5, 900)
         self.failures_by_address = auth.RateLimit(20, 900)
         self._capabilities: tuple[float, list[Capabilities]] | None = None
@@ -59,6 +66,9 @@ class State:
         if self._capabilities is None or time.monotonic() - self._capabilities[0] > 30:
             self._capabilities = (time.monotonic(), [e.probe() for e in self.engines.values()])
         return self._capabilities[1]
+
+    def forget_capabilities(self) -> None:
+        self._capabilities = None
 
 
 def _state(request: Request) -> State:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hmac
 import ipaddress
 import json
@@ -31,12 +32,23 @@ from pydantic import Field, ValidationError
 from starlette.types import Receive, Scope, Send
 
 from .. import ics
+from ..codemode import routes as codemode_routes
 from ..home import Home
 from ..store import events
 from ..types import Access, Check, Contract, Engine, Limits, Look
-from . import auth, backend, connect_routes, people_routes, schedule_routes, views, wording
+from . import (
+    auth,
+    backend,
+    connect_routes,
+    machine_routes,
+    people_routes,
+    schedule_routes,
+    views,
+    wording,
+)
 from .deps import Body, Ctx, Owner, Short, State, Text, cookie_name, missing, need, session_of
 from .hosted import HostedLimits, refused_contract, workspace_for
+from .place import announced
 from .security import LOOPBACK, Guard
 
 STATIC = Path(__file__).parent / "static"
@@ -97,6 +109,12 @@ class TaskForm(Body):
     env: Annotated[list[Short], Field(max_length=20)] = Field(default_factory=list)
     tell: Literal["always", "change", "failure"] = "failure"
     if_it_fails: Literal["tell", "agent"] = "tell"
+    # For a task that may become a repeating one: note what this look sees just before the work.
+    remember: Look | None = None
+    # For a repeating task that watches the same: the finished task that did its work once.
+    follows: Short | None = None
+    # Chosen by the sender. Sent again, for example after a lost answer, it gives the same task.
+    key: Annotated[str, Field(min_length=16, max_length=200)] | None = None
 
 
 class NewTask(TaskForm):
@@ -167,10 +185,7 @@ def _folder(state: State, owner: str, given: str | None) -> Path:
         if given is not None:
             raise HTTPException(400, "Hosted mode gives each person one folder. Leave it empty.")
         return workspace_for(state.home, owner)
-    path = Path(given).expanduser() if given else state.default_workspace
-    if not path.is_absolute() or not path.is_dir():
-        raise HTTPException(400, f"{path} is not a folder here. Give the full path of a folder.")
-    return path.resolve()
+    return machine_routes.a_folder(Path(given) if given else state.default_workspace)
 
 
 def _ways_out(state: State, owner: str, task: dict[str, Any]) -> None:
@@ -183,7 +198,7 @@ def _ways_out(state: State, owner: str, task: dict[str, Any]) -> None:
     if task["protected"]:
         with contextlib.suppress(backend.Refused):  # an unreadable folder: the wait says why
             task["changed_files"] = backend.changed_files(state.home, owner, task["id"])
-    if start := wording.limit_task(task["waiting_on"]):
+    if start := wording.limit_task(task["waiting_kind"], task["waiting_on"]):
         task["limit_task"] = views.task_starting(state.home, owner, start)
     if state.hosted:
         tokens, unknown = views.task_spend(state.home, task["id"])
@@ -234,7 +249,14 @@ def _new_task(
         raise HTTPException(400, "Only a repeating task can watch something. Choose a repeat.")
     if form.only_on_change and form.watch is None:
         raise HTTPException(400, "Say what has to change.")
+    if form.follows and form.watch is None:
+        raise HTTPException(400, "Only a repeating task that watches something can go on from one.")
+    if form.remember and rule:
+        raise HTTPException(400, "A repeating task watches. Only a task that runs once remembers.")
+    if form.follows:
+        need(state, "tasks", owner, form.follows)
     schedule_routes.check_look(state, form.watch)
+    schedule_routes.check_look(state, form.remember)
     access = form.access
     token_limit = form.max_tokens
     if state.hosted:
@@ -260,8 +282,9 @@ def _new_task(
     given: dict[str, Any] = {"max_tokens": token_limit, "expires_at": form.expires_at}
     if form.max_attempts is not None:
         given["max_attempts"] = form.max_attempts
+    extra = backend.Extra(form.watch, form.only_on_change, form.follows, form.remember, form.key)
     if job:
-        task_id = backend.create_job(
+        return backend.create_job(
             state.home,
             owner,
             form.title or form.goal,
@@ -278,29 +301,32 @@ def _new_task(
             start_at=form.start_at,
             rule=rule or None,
             tz=form.tz,
+            extra=extra,
         )
-    else:
-        task_id = backend.create_task(
-            state.home,
-            owner,
-            form.goal,
-            workspace,
-            title=form.title or None,
-            engine=engine,
-            model=model,
-            access=access,
-            contract=backend.make_contract(
-                workspace, form.checks or Contract().checks, form.protected
-            ),
-            limits=Limits(**given),
-            start_at=form.start_at,
-            rule=rule or None,
-            tz=form.tz,
-            bot_id=bot_id,
-        )
-    if form.watch:
-        backend.set_watch(state.home, owner, task_id, form.watch, form.only_on_change)
-    return task_id
+    return backend.create_task(
+        state.home,
+        owner,
+        form.goal,
+        workspace,
+        title=form.title or None,
+        engine=engine,
+        model=model,
+        access=access,
+        contract=backend.make_contract(workspace, form.checks or Contract().checks, form.protected),
+        limits=Limits(**given),
+        start_at=form.start_at,
+        rule=rule or None,
+        tz=form.tz,
+        bot_id=bot_id,
+        extra=extra,
+    )
+
+
+def _made(state: State, owner: str, form: TaskForm, make: Callable[[], str]) -> dict[str, Any]:
+    made: dict[str, Any] = {"id": backend.make_once(state.home, owner, form.key, make)}
+    if form.follows:
+        made["knows_first_list"] = backend.knows_first_list(state.home, owner, made["id"])
+    return made
 
 
 class _Stream(StreamingResponse):
@@ -370,7 +396,7 @@ def create_app(
 
     def refused(_: Request, error: Exception) -> JSONResponse:
         status = 404 if isinstance(error, backend.Missing) else 409
-        return JSONResponse({"detail": wording.for_page(str(error))}, status)
+        return JSONResponse({"detail": _why_not(error)}, status)
 
     for kind in backend.Errors:
         app.add_exception_handler(kind, refused)
@@ -383,6 +409,9 @@ def create_app(
     connect_routes.add_routes(app)
     schedule_routes.add_routes(app)
     people_routes.add_routes(app)
+    codemode_routes.add_routes(app)
+    if not hosted:
+        machine_routes.add_routes(app)
     _page_routes(app, static_dir)
     app.add_middleware(Guard, hosts={*LOOPBACK, *allowed_hosts}, hosted=hosted)
     return app
@@ -447,10 +476,10 @@ def _session_routes(app: FastAPI) -> None:
         else:
             address = request.client.host if request.client else "unknown"
             if state.failures_by_address.blocked(address):
-                raise HTTPException(429, "Too many wrong tokens. Restart the harness.")
+                raise HTTPException(429, "Too many wrong tokens. Restart TheWorker.")
             if not hmac.compare_digest((body.token or "").encode(), (state.token or "").encode()):
                 state.failures_by_address.hit(address)
-                raise HTTPException(401, "That link is old. Use the one the harness just printed.")
+                raise HTTPException(401, "That link is old. Use the one TheWorker just printed.")
             session = secrets.token_urlsafe(32)
             state.local_sessions.add(auth.digest(session))
             _set_cookie(request, response, session)
@@ -523,8 +552,10 @@ def _chat_routes(app: FastAPI) -> None:
             found["workspace"] = None
         found["busy"] = chat_id in state.running
         kept = backend.waiting(state.home, owner, chat_id)
-        found["waiting"] = None if kept is None else asdict(kept)
-        return dict(wording.for_page(found))
+        found["waiting"] = (
+            None if kept is None else asdict(kept) | {"text": wording.for_page(kept.text)}
+        )
+        return _in_words(found, lambda: views.theirs(state.home, chat_id=chat_id))
 
     @app.post("/api/chats/{chat_id}/messages", status_code=202)
     async def say(chat_id: str, body: NewMessage, owner: Owner, state: Ctx) -> dict[str, bool]:
@@ -571,7 +602,7 @@ def _chat_routes(app: FastAPI) -> None:
         return {"ok": True}
 
     @app.post("/api/chats/{chat_id}/task")
-    def chat_task(chat_id: str, body: TaskForm, owner: Owner, state: Ctx) -> dict[str, str]:
+    def chat_task(chat_id: str, body: TaskForm, owner: Owner, state: Ctx) -> dict[str, Any]:
         found = views.chat_detail(state.home, owner, chat_id)
         if found is None:
             raise missing("chat")
@@ -579,9 +610,11 @@ def _chat_routes(app: FastAPI) -> None:
             workspace_for(state.home, owner) if state.hosted else Path(str(found["workspace"]))
         )
         bot_id = found["bot"]["id"] if found["bot"] else None
-        return {
-            "id": _new_task(state, owner, body, workspace, found["engine"], found["model"], bot_id)
-        }
+
+        def make() -> str:
+            return _new_task(state, owner, body, workspace, found["engine"], found["model"], bot_id)
+
+        return _made(state, owner, body, make)
 
 
 async def _answer(state: State, owner: str, chat_id: str, text: str) -> None:
@@ -593,16 +626,40 @@ async def _answer(state: State, owner: str, chat_id: str, text: str) -> None:
         raise
     except Exception as error:
         _LOG.exception("a chat turn failed")
-        shown = str(error) if isinstance(error, backend.Errors) else "The engine could not run."
+        shown = (
+            _why_not(error) if isinstance(error, backend.Errors) else "The engine could not run."
+        )
         with state.home.db.tx() as tx:
             events.emit(tx, owner, "chat_error", {"message": shown}, chat_id=chat_id)
+
+
+def _why_not(error: Exception) -> str:
+    """Only core names commands. What a service or a skill said may be in the other errors."""
+    return wording.error(str(error)) if isinstance(error, backend.CoreError) else str(error)
+
+
+def _in_words(found: dict[str, Any], theirs: wording.Theirs) -> dict[str, Any]:
+    """What a chat and a task have in common."""
+    return found | {
+        "messages": [wording.message(m, theirs) for m in found["messages"]],
+        "events": [
+            e | {"data": wording.event(e["type"], e["data"], theirs)} for e in found["events"]
+        ],
+        "waiting_calls": [wording.call(c) for c in found["waiting_calls"]],
+    }
 
 
 def _task_rows(state: State, owner: str) -> list[dict[str, Any]]:
     """A run that a newer one replaced is "not judged", which is not the same as cancelled."""
     replaced = backend.not_judged_ids(state.home, owner)
-    rows = views.task_rows(state.home, owner)
-    return list(wording.for_page([r | {"not_judged": r["id"] in replaced} for r in rows]))
+    stops = backend.stops(state.home, owner)
+    rows = [
+        r | {"not_judged": r["id"] in replaced, "stop": stops.get(r["id"])}
+        for r in views.task_rows(state.home, owner)
+    ]
+    return [
+        wording.task(r, functools.partial(views.theirs, state.home, str(r["id"]))) for r in rows
+    ]
 
 
 def _task_routes(app: FastAPI) -> None:
@@ -611,10 +668,12 @@ def _task_routes(app: FastAPI) -> None:
         return _task_rows(state, owner)
 
     @app.post("/api/tasks")
-    def new_task(body: NewTask, owner: Owner, state: Ctx) -> dict[str, str]:
-        workspace = _folder(state, owner, body.workspace)
-        made = _new_task(state, owner, body, workspace, body.engine, body.model, body.bot)
-        return {"id": made}
+    def new_task(body: NewTask, owner: Owner, state: Ctx) -> dict[str, Any]:
+        def make() -> str:
+            workspace = _folder(state, owner, body.workspace)
+            return _new_task(state, owner, body, workspace, body.engine, body.model, body.bot)
+
+        return _made(state, owner, body, make)
 
     @app.get("/api/tasks/{task_id}")
     def one_task(task_id: str, owner: Owner, state: Ctx) -> dict[str, Any]:
@@ -623,11 +682,13 @@ def _task_routes(app: FastAPI) -> None:
             raise missing("task")
         _ways_out(state, owner, found)
         found["not_judged"] = task_id in backend.not_judged_ids(state.home, owner)
+        found["stop"] = backend.stops(state.home, owner, task_id).get(task_id)
         for asked in found["approvals"]:
             asked["lines"] = backend.describe_proposal(asked["action"], asked["payload"])
         if state.hosted:
             found["workspace"] = None
-        return dict(wording.for_page(found))
+        theirs = functools.partial(views.theirs, state.home, task_id=task_id)
+        return _in_words(wording.task(found, theirs), theirs)
 
     @app.post("/api/tasks/{task_id}/limits")
     def limits(task_id: str, body: LimitChange, owner: Owner, state: Ctx) -> dict[str, bool]:
@@ -723,8 +784,10 @@ def _event_routes(app: FastAPI, max_streams: int, heartbeat_s: float, lifetime_s
                 conn = state.home.db.read()
                 for event in found:
                     seq = event.seq
-                    data = wording.for_page(
-                        views.with_findings(conn, owner, event.type, event.data)
+                    data = wording.event(
+                        event.type,
+                        views.with_findings(conn, owner, event.type, event.data),
+                        functools.partial(views.theirs, state.home, event.task_id, event.chat_id),
                     )
                     body = json.dumps({**asdict(event), "data": data})
                     yield f"id: {event.seq}\ndata: {body}\n\n"
@@ -742,17 +805,8 @@ def _event_routes(app: FastAPI, max_streams: int, heartbeat_s: float, lifetime_s
 def _manage_routes(app: FastAPI) -> None:
     @app.get("/api/engines")
     def engines(owner: Owner, state: Ctx) -> list[dict[str, Any]]:
-        counts = views.proof_counts(state.home, owner)
-        listed = []
-        for found in state.capabilities():
-            row = asdict(found)
-            if state.hosted:
-                row["detail"] = ""
-            row["counts"] = [
-                c for c in counts if c["arm_kind"] == "engine" and c["arm"] == found.name
-            ]
-            listed.append(row)
-        return listed
+        rows = machine_routes.engine_rows(state, owner)
+        return [row | {"detail": ""} for row in rows] if state.hosted else rows
 
     @app.get("/api/rewards")
     def rewards(owner: Owner, state: Ctx) -> list[dict[str, Any]]:
@@ -812,7 +866,14 @@ def _manage_routes(app: FastAPI) -> None:
     def calendar(owner: Owner, state: Ctx) -> dict[str, Any]:
         return {
             **feed_path(state, owner),
-            "wakes": wording.for_page(views.wake_rows(state.home, owner)),
+            "wakes": [
+                wording.wake(
+                    row,
+                    row["waiting_kind"],
+                    functools.partial(views.theirs, state.home, task_id=row["task_id"]),
+                )
+                for row in views.wake_rows(state.home, owner)
+            ],
         }
 
     @app.post("/api/calendar/rotate")
@@ -890,10 +951,12 @@ def serve(
     ticks: bool = True,
     open_browser: bool = False,
     announce: Callable[[str], None] = print,
+    sockets: list[socket.socket] | None = None,
 ) -> None:
     """Serve until interrupted. Local mode always binds to 127.0.0.1.
 
     With `ticks` this process also runs due tasks, with the same engines the page offers.
+    `sockets` hold the port already (`place.bind`); without them it is taken here.
     """
     app = create_app(
         home,
@@ -910,18 +973,46 @@ def serve(
     async def main() -> None:
         stop = asyncio.Event()
         state: State = app.state.web
-        ticker = (
-            asyncio.create_task(backend.serve_ticks(home, state.engines, stop)) if ticks else None
-        )
+        server = Server(config)
+        beside: list[asyncio.Task[None]] = []
+
+        def end() -> None:
+            server.should_exit = True
+
+        def work_ended(job: asyncio.Task[None]) -> None:
+            if job.cancelled() or stop.is_set():
+                return
+            if error := job.exception():
+                _LOG.error("due work is not run any more; start it again", exc_info=error)
+            elif backend.is_stopped(home):  # by the person, maybe in another process
+                end()
+
+        ticker = None
+        if ticks:
+            state.works = True
+            ticker = asyncio.create_task(backend.serve_ticks(home, state.engines, stop))
+            ticker.add_done_callback(work_ended)
+        if not hosted:
+            state.end = end
+            if ticks:
+                state.keeper = backend.keeper(home)
+                beside.append(asyncio.create_task(state.keeper.keep()))
+        for one in sockets or []:
+            one.listen(config.backlog)  # from here on a program that is early waits for its answer
         announce(f"Open {url}")
         if open_browser and not hosted:
             webbrowser.open(url)
         try:
-            await Server(config).serve()
+            await server.serve(sockets)
         finally:
             stop.set()
             if ticker is not None:
                 await ticker
+            for job in beside:  # last, so that the computer stays awake until all has ended
+                job.cancel()
+            await asyncio.gather(*beside, return_exceptions=True)
 
-    with contextlib.suppress(KeyboardInterrupt):
+    with contextlib.ExitStack() as held, contextlib.suppress(KeyboardInterrupt):
+        if not hosted and sockets:
+            app.state.web.proof = held.enter_context(announced(home.path, port))
         asyncio.run(main())

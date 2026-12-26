@@ -63,10 +63,12 @@ async def test_a_task_that_works_is_done_with_its_proof(
         "engine_chosen",
         "run.started",
         "steering_files",
+        "results_before",
         "checks_before",
         "started",
         "text",
         "finished",
+        "results_made",
         "proof",
         "task.closed",
     ]

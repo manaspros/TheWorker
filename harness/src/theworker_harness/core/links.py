@@ -12,10 +12,12 @@ import sqlite3
 from collections.abc import Mapping
 from datetime import timedelta
 
+from ..codemode import run as codemode
+from ..codemode import store as programs
 from ..connect import bots, broker, rows, signin
 from ..home import Home
 from ..types import Engine
-from . import chat, clock, life
+from . import chat, clock, halt, life
 from .errors import CoreError
 from .life import On, Task
 
@@ -39,6 +41,8 @@ def waits(conn: sqlite3.Connection, task: Task) -> On | None:
     """What a person has to do before the calls of this task can be made."""
     calls = broker.open_calls(conn, task.id)
     if not calls:
+        if programs.live(conn, task.id):
+            return On("connection", "A program of this task has not ended yet.")
         return None
     text = calls[0]["detail"] or "A call is being made."
     more = f" {len(calls) - 1} more calls wait too." if len(calls) > 1 else ""
@@ -59,6 +63,22 @@ async def step(home: Home, engines: Mapping[str, Engine]) -> None:
 
 async def _calls(home: Home) -> None:
     await broker.step(home, clock.now())
+
+
+async def programs_go_on(home: Home) -> None:
+    """Continue the programs whose call has ended, and wake what waited for them. A program may
+    take minutes, so this runs beside the calls of others. Every process that continues programs
+    comes through here: none starts while work is held, and a stop ends those that run."""
+    try:
+        if halt.state(home) != "on":
+            return
+        programs_ = codemode.go_on(home, lambda: _wake(home), lambda: halt.state(home) == "on")
+        if await halt.until_stopped(home, programs_):
+            await _wake(home)
+    except sqlite3.OperationalError:
+        _log.warning("the database is busy; the programs go on soon")
+    except Exception:
+        _log.exception("could not continue the programs")
 
 
 async def _changed(home: Home) -> None:
@@ -85,6 +105,7 @@ async def _wake(home: Home) -> None:
     where = (
         "t.status = 'waiting_on' AND t.waiting_kind = 'connection' AND NOT EXISTS"
         " (SELECT 1 FROM calls c WHERE c.task_id = t.id AND c.ended_at IS NULL)"
+        " AND NOT EXISTS (SELECT 1 FROM programs p WHERE p.task_id = t.id AND p.ended_at IS NULL)"
     )
     if not life.select(home.db.read(), where, ()):
         return

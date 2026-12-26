@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING, Literal
 
+from . import bot_setup
 from .context import open_home
 from .output import NEEDS_YOU, OK, USAGE, CliError, clean, one_line, print_json, say, style, table
 from .parse import Commands, add
@@ -41,6 +42,15 @@ def register(commands: Commands) -> None:
     for name, help_ in (("off", "Switch a bot off."), ("on", "Switch a bot on again.")):
         turning = add(sub, name, help_, f"worker bots {name} helper", "bots:turn")
         turning.add_argument("bot")
+    code = add(
+        sub,
+        "code-mode",
+        "Let a bot write small programs that call its tools.",
+        "worker bots code-mode helper on",
+        "bots:code_mode",
+    )
+    code.add_argument("bot")
+    code.add_argument("state", choices=["on", "off"])
     members = add(
         sub,
         "members",
@@ -60,6 +70,7 @@ def register(commands: Commands) -> None:
         "bots:invite",
     )
     invite.add_argument("bot")
+    bot_setup.register_bots(sub)
 
     group = add(
         commands,
@@ -137,6 +148,7 @@ def register(commands: Commands) -> None:
     )
     gone.add_argument("connection")
     gone.add_argument("--yes", action="store_true", help="do not ask")
+    bot_setup.register_connections(sub)
 
 
 def find_bot(home: Home, wanted: str) -> Bot:
@@ -186,6 +198,12 @@ def _signed(connection: Connection) -> str:
     return f"yes ({clean(connection.account)})" if connection.account else "yes"
 
 
+def _where(connection: Connection) -> str:
+    if connection.kind == "program":
+        return "a program on this computer" + ("" if connection.approved else ", not approved")
+    return clean(connection.url)
+
+
 # --- Bots -----------------------------------------------------------------------------------------
 
 
@@ -231,12 +249,14 @@ def create(args: argparse.Namespace) -> int:
 
 def show(args: argparse.Namespace) -> int:
     def work() -> int:
+        from ..codemode import switch
         from ..connect import bots, connections
 
         home = open_home(args)
         bot = find_bot(home, args.bot)
         say(style(clean(bot.name), "bold") + ("" if bot.enabled else " (off)"))
         say(f"engine        {bot.engine}{f' ({bot.model})' if bot.model else ''}")
+        say(f"code mode     {'on' if switch.enabled(home, home.owner, bot.id) else 'off'}")
         if bot.instructions:
             say(f"instructions  {one_line(bot.instructions, 200)}")
         for member in bots.members(home, home.owner, bot.id):
@@ -256,6 +276,19 @@ def turn(args: argparse.Namespace) -> int:
         bot = find_bot(home, args.bot)
         bots.update(home, home.owner, bot.id, enabled=args.action == "on")
         say(f"'{clean(bot.name)}' is {args.action}.")
+        return OK
+
+    return guarded(work)
+
+
+def code_mode(args: argparse.Namespace) -> int:
+    def work() -> int:
+        from ..codemode import switch
+
+        home = open_home(args)
+        bot = find_bot(home, args.bot)
+        switch.set_enabled(home, home.owner, bot.id, args.state == "on")
+        say(f"Code mode is {args.state} for '{clean(bot.name)}'. It applies from its next run.")
         return OK
 
     return guarded(work)
@@ -347,7 +380,7 @@ def connections(args: argparse.Namespace) -> int:
             say("No connections yet. Add one: worker connections add BOT linear")
         else:
             rows = [
-                [clean(f"{b.name}/{c.name}"), _whose(c), _signed(c), clean(c.url)] for b, c in found
+                [clean(f"{b.name}/{c.name}"), _whose(c), _signed(c), _where(c)] for b, c in found
             ]
             table(rows, ["CONNECTION", "ACCOUNT USED", "SIGNED IN", "ADDRESS"])
         return OK
@@ -435,7 +468,7 @@ def connection(args: argparse.Namespace) -> int:
         home = open_home(args)
         found = find_connection(home, args.connection)
         say(style(found.name, "bold") + ("" if found.enabled else " (off)"))
-        say(f"address        {clean(found.url)}")
+        say(f"address        {_where(found)}")
         say(f"account used   {_whose(found)}")
         say(f"signed in      {_signed(found)}")
         if found.issuer:
@@ -533,9 +566,11 @@ def disconnect(args: argparse.Namespace) -> int:
         say("calls, and restarts the tasks and chats that used it with a fresh context.")
         if not _confirmed(args, "Remove it?"):
             return NEEDS_YOU
-        core.remove(home, home.owner, found.id)
+        left = core.remove(home, home.owner, found.id)
         _revoke(home)
         say("Removed.")
+        if left:
+            say(f"Its program or somebody else left files, so this folder stays: {left}")
         return OK
 
     return guarded(work)

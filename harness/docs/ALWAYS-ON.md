@@ -28,7 +28,9 @@ Behaviour:
    engine names the files or the address that changed, as data and not as instructions.
 3. The hash is taken **before** the work starts and becomes the known one only when that occurrence is
    done. So a change during the run, or a run that failed, is found by the next look.
-4. The first look always starts the work. After 24 hours without a start it starts once anyway, in case
+4. The first look starts the work, with one exception. A task that will become a schedule can note what the
+   look sees just before each of its runs. If it is done, and the schedule follows it with the same look in the
+   same folder, the first look compares with that: an unchanged list starts no engine. After 24 hours without a start it starts once anyway, in case
    the look misses something. The person can change this or switch it off.
 5. A look that fails is neither "changed" nor "unchanged". It is tried again at the next time. After an
    hour of failures the person is told once, and the looking goes on.
@@ -93,6 +95,32 @@ provider refuses it before giving any answer:
 - A day is the schedule's day in its own time zone, and the computer's for the cap over everything. Work
   that is held waits until the next midnight, and the person is told once.
 - Looks and checks cost no tokens and go on.
+
+## 5. Pause, stop and going on
+
+- **Pause:** what runs is finished, and nothing new starts: no run, look, service call or late answer to a chat.
+- **Stop:** runs end with the programs they started and are tried again later without a lost attempt. It is one
+  signal in the database. Whatever runs looks at it at least once a second: `worker up`, `web`, `tick`,
+  `do` and `chat`, with a chat's reply and the programs of code mode. `worker up` ends too. The others say why they
+  start nothing, and so does the installed timer.
+- Both are kept in the database, so a restart does not end them, and every process on this data folder obeys.
+  Starting `worker up` ends a stop, because the person did it, and leaves a pause. A program that starts it by
+  itself says `--unless-stopped`.
+- A message that the person writes in a chat themselves is answered also while work is paused or stopped. A new stop
+  ends that answer too. What a chat would start by itself waits: calls that were allowed, and due programs.
+
+**After a crash.** A task belongs to its worker for 90 s after the last sign of life, so that no two work on it. On
+Windows the next worker takes it at once if the old one is dead beyond doubt: its process ID with that start time is gone
+from this computer, and nothing that it started still runs. In every other case, and on macOS and Linux, the 90 s
+are waited for.
+
+## 6. Staying awake
+
+- Off by default. When it is on, the server that runs due work asks the operating system not to fall asleep by itself
+  while a run goes on or something is due within 15 minutes: a power request on Windows, `caffeinate` on
+  macOS, `systemd-inhibit` on Linux. It ends with the process, and no setting of the computer is changed.
+- The screen may go off. A closed lid, choosing Sleep and an empty battery still win.
+- A schedule that looks every 15 minutes or more often keeps the computer awake all the time.
 
 ## Decided
 

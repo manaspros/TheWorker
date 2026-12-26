@@ -111,8 +111,14 @@ to change it, cancel the task and create it again.
 
 Some files can change what a command check does without being named in it, such as `conftest.py`,
 `pyproject.toml` or `package.json`. If one of the known kinds is new or changed since the task began,
-a passing command waits for your yes. The list cannot be complete, because any code a command starts
-can read any file. Read the check's output, and protect what matters.
+a passing command waits for your yes. The same holds for what the check itself runs, such as `check.py` in
+`python check.py answer.txt` or a program that is built in the folder. If it was there before the first run
+and is changed, gone, replaced, or something new would now run instead of it, you are asked. If the task is
+to change it, you are asked once. `answer.txt`, which the script reads, may change freely.
+
+The list cannot be complete, because any code a command starts can read any file. You are not asked about
+tests that `pytest` finds by itself, or about scripts behind `make` and `npm test`. Read the check's output,
+and protect what matters.
 
 ## Continue by itself
 
@@ -133,6 +139,20 @@ minute. `worker doctor` shows when the last tick was.
 
 A computer that is asleep, switched off or logged out runs nothing. Work that fell due meanwhile runs
 once when it is next on.
+
+All work together:
+
+```powershell
+worker status              # does work go on, what runs, what comes next
+worker pause               # finish what runs, start nothing new, also after a restart
+worker stop                # end what runs with its programs, also in other windows; nothing starts, not even by the timer
+worker resume              # go on after either; after a stop `worker up` does it too
+worker awake on            # keep this computer from falling asleep while there is work; off by default
+```
+
+`worker awake on` works while `worker up` runs, when something runs or is due within 15 minutes. The
+screen may go off, and closing the lid still sends the computer to sleep. A schedule that looks at least
+every 15 minutes keeps it awake all the time.
 
 Start later or repeat:
 
@@ -235,6 +255,22 @@ An agent can propose a schedule, a job, or a change to its own, with its `schedu
 the exact command and the text of its scripts. Nothing runs until you say yes: `worker schedule show ID` shows the goal, the next three times, the engine, the access and the
 checks, and `worker approve ID` or `worker deny ID` answers. A proposal expires after 7 days.
 
+**Each run has to do its own work.** The file that the last run wrote is still in the folder, and it does not
+count for this run. A run counts when it has written the file again, also with the same content. Nothing is
+deleted. If it did not write it, you read `Not checked: summary.txt is still the one from an earlier run. This
+run did not write it.` and why:
+
+- With a check on a file, the run is not done. The agent hears the reason and tries again.
+- With a check by a command, TheWorker can only see which files the command and its scripts name. So it asks you
+  whether the result counts, and the schedule goes on.
+- A command that names no such file, such as your tests, is about a state. If it passed before the run too, the
+  history says `Done, but not checked`.
+
+Your own files, which no run wrote, need not be written again.
+
+A single task is shown as `Done, but not checked` too if all its checks passed before it ran. If one of them failed
+before and passes now, the task is proven.
+
 **Nobody has to answer.** A schedule without checks asks you whether each result is done. If you do not say,
 the next run replaces the waiting one: it closes as "not judged", counts neither as proven nor as failed, and
 its result stays readable with `worker log ID`. The list shows what the newest one said and how many older ones
@@ -285,7 +321,7 @@ ASK: Which colour do you want?
 CANNOT: the reason
 ```
 
-A command engine runs with your own rights. The harness cannot limit what it reads or changes, even
+A command engine runs with your own rights. TheWorker cannot limit what it reads or changes, even
 when you leave out `--write`, in `worker do` or in chat.
 
 There are presets for `gemini`, `opencode` and `aider` (`preset = "aider"` under `[engines.aider]`).
@@ -349,7 +385,7 @@ changed byte needs a new approval. A signature on a skill says who made it, not 
 ```powershell
 worker skills list
 worker skills show review-a-diff        # text and scan results
-worker skills approve c63d4bad          # the digest from the list
+worker skills approve c63d4bad          # the digest from the list; --yes without a terminal
 worker skills add ./my-skill
 ```
 
@@ -471,6 +507,41 @@ and prints the command to run: `worker signin ID`, or `worker calls approve ID`.
 support the harness's tools; a command engine cannot use connections. `do --bot` and `chat --bot`
 were tested with a stand-in engine, not with Claude Code, Codex or a model.
 
+### Set up a bot
+
+```powershell
+worker connections find notes                 # the official registry; the first time it is copied here, 10 minutes
+worker connections others                     # what Claude Code, Codex, Cursor and others have here
+worker connections bring helper claude-code files --keep NOTES_KEY
+worker connections bring helper copied.txt    # or a text you copied: JSON, a command, an address
+worker connections command helper/files       # what exactly would run, and its digest
+worker connections approve helper/files       # it does not run before this; only at a terminal
+worker connections value helper/files NOTES_KEY    # typed at a hidden prompt; --plain if it is no secret
+worker connections check helper/files         # does it answer, and with which tools
+worker connections try helper/files list_notes '{"limit": 3}'
+worker connections tests helper/files         # the tests so far
+```
+
+Some services are a program on your computer. It can do everything you can do, so add it only if you trust who
+made it. A package is fetched only after your yes: `command` shows its version and the checksum from the
+registry, and `approve` then fetches it and what it needs. All its files are checked at each start, and a
+changed command needs a new yes. If nothing fixes what a
+command runs, such as with `uv run` or a program that the harness does not know, `approve` needs
+`--any-version` too. `command` lists the files that are checked at each start; what your own scripts load is
+not checked. Every yes to a program or a skill is told to all admins of the bot. A server has no programs. `--keep` copies a value
+from the other program's settings; without it, no value is copied.
+
+```powershell
+worker bots skill helper add ./my-skill       # or a zip, or a https://github.com/... folder
+worker bots skill helper use my-skill         # shows it, or what differs from the one that is on
+worker bots skills helper
+worker bots save helper                       # writes helper.bot.json, without keys or sign-ins
+worker bots open helper.bot.json              # makes a bot that is off, with all to approve again
+```
+
+These were run with an npm package, `@modelcontextprotocol/server-sequential-thinking`, and with stand-ins.
+That a package is fetched only after the yes has been tried with stand-ins of the registries only.
+
 With 10 or more connection tools that are on, Claude Code gets its `ToolSearch` tool, so that it reads a
 tool's definition when it needs it and not at every request. The harness's own tools are always loaded. A
 tool that is off is not listed at all, and "ask first" asks as before. Not tried with a real Claude Code run.
@@ -520,8 +591,12 @@ network drives.
 |---|---|
 | `config.toml` | your settings; names of key variables, never keys |
 | `worker.db` | tasks, runs, proofs, messages, wake-ups, approvals, skill counts, web sessions |
+| `worker.db.version-5` | the copy made before an update changed the data; delete it when all works |
+| `registry.db` | a copy of the official registry of services; can be deleted |
+| `programs/` | installed packages and a folder for each program that a bot uses |
 | `skills/` | each skill's bytes, by digest |
 | `publisher.key` | your signing key, after you publish a skill; keep it private |
+| `serving/` | while a server runs: a key with which a program of yours can tell that the server at an address such as `127.0.0.1:8765` is this one |
 | `tick.log` | output of scheduled ticks |
 | `sessions/`, `worktrees/`, `workspaces/` | conversations of the built-in engine, copies for subtasks, hosted users' folders |
 
@@ -540,4 +615,5 @@ login with them.
 | `cost of ... is unknown, so the money limit cannot be kept` | `worker limits ID --max-usd none` |
 | The web page says to open the link from your terminal | Use the newest link printed by `worker up`. |
 | `Port ... is in use` | Start with `--port` and another number. |
+| `All work is paused` or `All work is stopped` | `worker resume` |
 | A task still waits after `worker answer` | `worker wake ID`, or have `worker up` running. |

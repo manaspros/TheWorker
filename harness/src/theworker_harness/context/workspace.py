@@ -73,7 +73,7 @@ def locate(workspace: Path, given: str) -> tuple[Path, str]:
         raise outside
     relative = real.relative_to(root).as_posix()
     if is_secret(relative) or is_secret(wanted.as_posix()):
-        raise ToolError(f"{given!r} may hold secrets, so the harness does not open it.")
+        raise ToolError(f"{given!r} may hold secrets, so TheWorker does not open it.")
     return real, relative
 
 

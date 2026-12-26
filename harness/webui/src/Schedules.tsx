@@ -174,7 +174,7 @@ function Schedule({
           </>
         )}
         <dt>Last result</dt>
-        <dd>{row.last ? `${when(row.last.at)}: ${row.last.text}` : "It has not run yet"}</dd>
+        <dd>{row.last ? `${when(row.last.at)}: ${row.last.not_checked ?? row.last.text}` : "It has not run yet"}</dd>
         <dt>Used in 7 days</dt>
         <dd>{used(row)}</dd>
         {row.folder && (
@@ -377,10 +377,16 @@ function History({ id, job, version }: { id: string; job: boolean; version: numb
           <p>
             <strong>{when(e.at)}</strong>
             <span className={e.proven === true ? "tag pass" : e.proven === false ? "tag fail" : "tag"}>
-              {e.judgement === "not judged" ? "Not judged" : e.judgement === "awaited" ? "Waits for you" : WHAT[e.kind]}
+              {e.judgement === "not judged"
+                ? "Not judged"
+                : e.judgement === "awaited"
+                  ? "Waits for you"
+                  : e.not_checked
+                    ? "Not checked"
+                    : WHAT[e.kind]}
             </span>
           </p>
-          <p>{e.text}</p>
+          <p>{e.not_checked ?? e.text}</p>
           <p className="muted">
             {e.kind === "run" ? tokensOf(e, job) : ""}{" "}
             {e.occurrence_id && <a href={`#/task/${e.occurrence_id}`}>Open the run</a>}

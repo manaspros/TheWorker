@@ -96,7 +96,7 @@ export function useDesk(sheets: Sheet[], label: string, fallback?: string, back 
       </aside>
     )
   );
-  return { front, show, desk, narrow, beside: !narrow && pile !== null };
+  return { front, show, choose, desk, narrow, beside: !narrow && pile !== null };
 }
 
 /** A page with a list in the middle. What is opened from it lies on the pile. */

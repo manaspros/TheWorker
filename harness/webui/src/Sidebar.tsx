@@ -54,6 +54,7 @@ const UNDER: Record<string, string> = {
 /** The few words at the right of a row. Beside a time, what happens then is only read out. */
 function short(task: TaskRow, group: Section, cards: Card[]): ReactNode {
   if (group === "needs_you") return taskNeeds(task, cards);
+  if (task.not_checked && group !== "working") return "Not checked";
   if (group === "done" || group === "working") return `${String(task.checks_passed)} of ${String(task.checks_total)}`;
   const line = next(task);
   if (group === "waiting" && line && task.wake)
@@ -68,14 +69,16 @@ function short(task: TaskRow, group: Section, cards: Card[]): ReactNode {
 
 function TaskLink({ task, current, cards }: { task: TaskRow; current: boolean; cards: Card[] }) {
   const group = section(task);
-  const checks = `${String(task.checks_passed)} of ${String(task.checks_total)} checks`;
+  // A count would read as success, so the server's sentence takes its place.
+  const checks = task.not_checked ?? `${String(task.checks_passed)} of ${String(task.checks_total)} checks`;
   return (
     <li>
       <a
         href={`#/task/${task.id}`}
         aria-current={current ? "page" : undefined}
         className="row"
-        title={`${task.title}. ${next(task) ?? state(task)}. ${checks}.`}
+        data-unchecked={task.not_checked ? true : undefined}
+        title={`${task.title}. ${next(task) ?? state(task)}. ${checks.replace(/[.?]$/, "")}.`}
       >
         <span className="row-title">{task.title}</span>
         <span className="row-meta">

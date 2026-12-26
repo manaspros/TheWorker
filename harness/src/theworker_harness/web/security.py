@@ -66,7 +66,7 @@ class Guard:
         except ValueError:
             name = ""
         if not name or (name not in self.hosts and host not in self.hosts):
-            return 421, "This address is not served here. Use the link the harness printed."
+            return 421, "This address is not served here. Use the link TheWorker printed."
         api = str(scope["path"]).startswith("/api")
         changes = scope["method"] not in SAFE_METHODS
         origin = headers.get("origin")

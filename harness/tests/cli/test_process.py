@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from cli_support import PYTHON, Run, run_module
+from cli_support import PYTHON, Run, run_module, writes
 
 from theworker_harness.home import Home
 from theworker_harness.types import EngineEvent, TextDelta
@@ -137,7 +137,8 @@ def test_ctrl_c_stops_the_reply_and_not_the_chat(cli: Run, monkeypatch: pytest.M
 
 
 def test_chat_task_makes_a_checked_task_and_runs_it(cli: Run, home: Home, workspace: Path) -> None:
-    (workspace / "check.py").write_text("raise SystemExit(0)", encoding="utf-8")
+    writes(home, "out.txt", "ready")
+    (workspace / "check.py").write_text("open('out.txt')", encoding="utf-8")
     typed = f'/task tidy up\n"{PYTHON}" check.py\nn\n/quit\n'
 
     done = run_module(home.path, workspace, stdin=typed, NO_COLOR="1")

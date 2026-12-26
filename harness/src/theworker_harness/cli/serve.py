@@ -12,6 +12,8 @@ from .output import OK, USAGE, CliError, say
 from .parse import Commands, add
 
 if TYPE_CHECKING:
+    import socket
+
     from ..home import Home
 
 PORT = 8765
@@ -21,6 +23,11 @@ def register(commands: Commands) -> None:
     up = add(commands, "up", "Run due work and serve the web page.", "worker up", "serve:up")
     up.add_argument("--port", type=int, default=PORT)
     up.add_argument("--no-browser", action="store_true")
+    up.add_argument(
+        "--unless-stopped",
+        action="store_true",
+        help="for a program that starts this by itself: respect an earlier `worker stop`",
+    )
 
     add(commands, "tick", "Run what is due, once (for the OS timer).", "worker tick", "serve:tick")
 
@@ -49,7 +56,7 @@ def register(commands: Commands) -> None:
     )
     web.add_argument("--invite", action="store_true", help="hosted only: print one signup code")
 
-    add(commands, "mcp", "The harness tools for one run, over MCP.", "worker mcp", "serve:mcp")
+    add(commands, "mcp", "The tools of TheWorker for one run, over MCP.", "worker mcp", "serve:mcp")
 
 
 def beat(home: Home) -> None:
@@ -64,19 +71,31 @@ def tick(args: argparse.Namespace) -> int:
     import asyncio
 
     from ..core import tick as core
+    from ..core import work
     from ..store.db import now
     from .render import short
 
     home = open_home(args)
+    if why := work.held(home):
+        say(f"{now()} {why}")
+        return OK
     engines = load_engines(home)
     # Only after the config loads: a tick that cannot run must not look like a heartbeat.
     beat(home)
     ran = asyncio.run(core.tick(home, engines))
     say(f"{now()} ran {len(ran)} task(s){': ' if ran else ''}{', '.join(map(short, ran))}")
+    if why := work.held(home):
+        say(f"{now()} {why}")
     return OK
 
 
 def up(args: argparse.Namespace) -> int:
+    if args.unless_stopped:
+        from ..core import work
+
+        if work.state(home := open_home(args)) == "stopped":
+            say(work.held(home) or "")
+            return OK
     return _serve(args, hosted=False, ticks=True, browser=not args.no_browser)
 
 
@@ -100,17 +119,38 @@ def web(args: argparse.Namespace) -> int:
 
 
 def _serve(args: argparse.Namespace, *, hosted: bool, ticks: bool, browser: bool) -> int:
-    import socket
-    import threading
-
-    from ..web import app
+    from ..web import place
 
     home = open_home(args)
     host = getattr(args, "host", "127.0.0.1") if hosted else "127.0.0.1"
-    with socket.socket() as probe:
-        # A connection, not a bind: Windows lets two programs bind one port in some cases.
-        if probe.connect_ex(("127.0.0.1", args.port)) == 0:
-            raise CliError(f"Port {args.port} is in use. Choose another with --port.")
+    try:
+        sockets = place.bind(host, args.port)
+    except place.PortTaken:
+        raise CliError(f"Port {args.port} is in use. Choose another with --port.") from None
+    except (OSError, OverflowError) as error:
+        raise CliError(f"Cannot listen on {host}, port {args.port}: {error}", USAGE) from error
+    try:
+        return _serve_on(sockets, args, home, host, hosted=hosted, ticks=ticks, browser=browser)
+    finally:
+        for one in sockets:
+            one.close()
+
+
+def _serve_on(
+    sockets: list[socket.socket],
+    args: argparse.Namespace,
+    home: Home,
+    host: str,
+    *,
+    hosted: bool,
+    ticks: bool,
+    browser: bool,
+) -> int:
+    import threading
+
+    from ..core import work
+    from ..web import app
+
     engines = load_engines(home)
     if hosted:
         from ..engines import registry
@@ -125,6 +165,7 @@ def _serve(args: argparse.Namespace, *, hosted: bool, ticks: bool, browser: bool
             beat(home)
 
     if ticks:
+        _begin(home)
         beat(home)
         threading.Thread(target=heartbeat, daemon=True).start()
     public = getattr(args, "public_url", None)
@@ -149,10 +190,24 @@ def _serve(args: argparse.Namespace, *, hosted: bool, ticks: bool, browser: bool
             proxies=getattr(args, "proxy", []),
             open_browser=browser,
             announce=say,
+            sockets=sockets,
         )
     finally:
         stop.set()
+    if ticks and work.state(home) == "stopped":
+        say(f"Stopped. {work.held(home)}")
     return OK
+
+
+def _begin(home: Home) -> None:
+    """The person starts the work, which ends a stop. A pause they end themselves."""
+    from ..core import work
+
+    if work.state(home) == "stopped":
+        work.go_on(home, home.owner)
+        say("Work was stopped. It goes on now.")
+    elif why := work.held(home):
+        say(why)
 
 
 def _public(address: str) -> str:

@@ -17,7 +17,7 @@ import json
 import sqlite3
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from ..engines.refusal import Why
 from ..home import LOCAL_OWNER, Home
@@ -64,6 +64,7 @@ class Waiting:
     since: datetime
     until: datetime  # the first of them is not answered by itself after this
     next_try: datetime | None  # None: now, or it is being answered
+    next_try_by: Literal["provider", "us"] | None  # who named that time
     answering: bool
 
 
@@ -94,13 +95,17 @@ def show(conn: sqlite3.Connection, chat: Row) -> Waiting | None:
     times = [parse_time(kept.not_before)] if kept.not_before else []
     times += [pause.probe_at] if pause else []
     later = max(times, default=None)
+    if kept.run is not None or (later and later <= clock.now()):
+        later = None
+    theirs = pause is not None and pause.probe_at == later and pause.probe_by == "provider"
     return Waiting(
         messages=tuple(kept.messages),
         why=kept.why,
         text=text(chat, kept.why, len(kept.messages)),
         since=since,
         until=since + KEPT_FOR,
-        next_try=later if later and later > clock.now() and kept.run is None else None,
+        next_try=later,
+        next_try_by=("provider" if theirs else "us") if later else None,
         answering=kept.run is not None,
     )
 
@@ -212,6 +217,18 @@ def due(home: Home) -> list[tuple[str, str]]:
         if conn.execute(busy, (chat_id,)).fetchone() is None:
             found.append((next(iter(kept.messages.values())), chat_id, owner))
     return [(chat_id, owner) for _, chat_id, owner in sorted(found)]
+
+
+def next_tries(home: Home) -> list[datetime]:
+    """When each chat that waits is answered or tried next, if nothing else gets in between."""
+    conn, found = home.db.read(), []
+    for chat_id, _ in _chats(conn):
+        kept = read(conn, chat_id)
+        chat = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        shown = show(conn, chat)
+        if kept is not None and kept.run is None and shown is not None:
+            found.append(shown.next_try or clock.now())
+    return found
 
 
 def texts(conn: sqlite3.Connection, messages: dict[str, str]) -> list[str]:

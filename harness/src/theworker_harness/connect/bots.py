@@ -22,6 +22,7 @@ def create(
     instructions: str = "",
     engine: str = "auto",
     model: str | None = None,
+    enabled: bool = True,
 ) -> str:
     """The maker becomes its admin. Hosted: only the operator or an admin of another bot may."""
     bot_id = new_id("bot")
@@ -37,8 +38,8 @@ def create(
         ):
             raise Refused("Only an admin of a bot can make another one. Ask the server's operator.")
         tx.execute(
-            "INSERT INTO bots(id, name, instructions, engine, model, created_by, created_at)"
-            " VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO bots(id, name, instructions, engine, model, created_by, created_at,"
+            " disabled_at) VALUES (?,?,?,?,?,?,?,?)",
             (
                 bot_id,
                 _name(tx, name, bot_id),
@@ -47,6 +48,7 @@ def create(
                 (model or "").strip() or None,
                 by,
                 now(),
+                None if enabled else now(),
             ),
         )
         tx.execute(

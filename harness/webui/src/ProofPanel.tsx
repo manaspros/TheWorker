@@ -139,6 +139,7 @@ export function RunsAsYou() {
 /** What a check reported. A warning about files that can steer a check is not shown as output. */
 function CheckReport({ check }: { check: Check }) {
   if (!check.detail || check.detail === check.target) return null;
+  if (check.why === "left_over") return <p className="unchecked">{check.detail}</p>;
   if (check.kind === "steering") return <p className="steer">{check.detail}</p>;
   return (
     <pre className="report" tabIndex={0} aria-label={`What the check reported: ${check.label}`}>
@@ -222,24 +223,31 @@ export function ProofPanel({ task, hosted, onDone }: { task: TaskDetail; hosted:
 
       <section aria-labelledby="h-proof">
         <h2 id="h-proof">Proof</h2>
+        {task.not_checked && <p className="unchecked">{task.not_checked}</p>}
         <p className="muted">
-          {task.proof
-            ? `${task.proof.passed ? "Passed" : "Not passed"}, checked ${when(task.proof.created_at)}.`
-            : "Not checked yet. The checks run after each attempt."}
+          {!task.proof
+            ? "Not checked yet. The checks run after each attempt."
+            : task.not_checked
+              ? `The checks ran ${when(task.proof.created_at)}.`
+              : `${task.proof.passed ? "Passed" : "Not passed"}, checked ${when(task.proof.created_at)}.`}
         </p>
         <ul className="checks">
-          {task.checks.map((c, i) => (
-            <li key={i} data-status={c.status ?? "none"}>
+          {task.checks.map((c, i) => {
+            // Green is for done and proven only, so no check of an unchecked result gets it.
+            const unchecked = c.status !== "needs_person" && (c.why !== null || (c.status === "pass" && task.not_checked !== null));
+            return (
+            <li key={i} data-status={unchecked ? "unchecked" : (c.status ?? "none")}>
               <div className="check-head">
                 <span title={c.kind === "receipt" ? "Exact name: signed receipt" : undefined}>
                   {c.kind === "receipt" ? "The other system signed for it" : c.label}
                 </span>
-                <span className="result">{c.status ? RESULT[c.status] : "Not run"}</span>
+                <span className="result">{unchecked ? "Not checked" : c.status ? RESULT[c.status] : "Not run"}</span>
               </div>
               {c.target && <code>{c.target}</code>}
-              <CheckReport check={c} />
+              {c.detail !== task.not_checked && <CheckReport check={c} />}
             </li>
-          ))}
+            );
+          })}
         </ul>
         {task.protected.length > 0 && (
           <p className="muted">

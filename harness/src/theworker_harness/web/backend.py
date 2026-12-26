@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import contextlib
 import json
-from collections.abc import AsyncIterator, Mapping, Sequence
-from dataclasses import asdict
+import sqlite3
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 from .. import ics
+from ..autostart import paths
+from ..autostart.awake import Keeper
 from ..connect import bots, broker, connections, signin
 from ..connect.model import (
     AuthKind,
@@ -42,13 +46,17 @@ from ..core import (
     tasks,
     tick,
     watches,
+    why,
+    work,
 )
 from ..core.commands import join_command, split_command
 from ..core.errors import CoreError, NotFound, Refused
 from ..core.schedule import anchored
 from ..core.when import WhenError, describe_rule, parse_every
+from ..core.workspace import same_place
 from ..home import Home
 from ..skills import registry as skills
+from ..store.db import canonical, stamp
 from ..types import Access, Check, Contract, Engine, EngineEvent, Limits, Look
 from . import auth
 
@@ -56,6 +64,81 @@ __all__ = ["PRESETS", "ConnectError", "CoreError", "NoSuch", "NotFound", "Refuse
 
 Errors = (CoreError, skills.SkillError, ConnectError)
 Missing = (NotFound, NoSuch)
+
+
+_KEY = "task.key:"
+_KEYS_KEPT = timedelta(days=30)
+
+
+@dataclass(frozen=True)
+class Extra:
+    """What is stored together with a new task, or not at all."""
+
+    watch: Look | None = None  # of a schedule
+    only_on_change: bool = False
+    follows: str | None = None  # the finished task whose work the schedule repeats
+    remember: Look | None = None  # of a task that may become such a schedule
+    key: str | None = None  # the same key makes one task
+
+
+class _MadeBefore(Exception):
+    pass
+
+
+def make_once(home: Home, owner: str, key: str | None, make: Callable[[], str]) -> str:
+    """The task that this key made, or a new one from `make`, which stores the key with it."""
+    if made := made_with(home.db.read(), owner, key):
+        return made
+    try:
+        return make()
+    except _MadeBefore as made_meanwhile:
+        return str(made_meanwhile)
+
+
+def made_with(conn: sqlite3.Connection, owner: str, key: str | None) -> str | None:
+    if key is None:
+        return None
+    row = conn.execute(
+        "SELECT json_extract(value, '$.task') AS task FROM settings WHERE key = ?",
+        (_key(owner, key),),
+    ).fetchone()
+    return row["task"] if row else None
+
+
+def _key(owner: str, key: str) -> str:
+    return f"{_KEY}{owner}:{sha256(key.encode()).hexdigest()}"
+
+
+def _also(home: Home, owner: str, extra: Extra, planned: watches.Planned) -> tasks.Also:
+    for look in (extra.watch, extra.remember):
+        if look is not None:
+            watches.check(home, owner, planned, look)
+
+    def store(tx: sqlite3.Connection, task_id: str) -> None:
+        if made := made_with(tx, owner, extra.key):
+            raise _MadeBefore(made)  # this rolls the second task back
+        if extra.key is not None:
+            old = stamp(clock.now() - _KEYS_KEPT)
+            tx.execute(
+                "DELETE FROM settings WHERE key LIKE ? AND json_extract(value, '$.at') < ?",
+                (f"{_KEY}%", old),
+            )
+            tx.execute(
+                "INSERT INTO settings(key, value) VALUES (?,?)",
+                (_key(owner, extra.key), canonical({"task": task_id, "at": clock.stamp()})),
+            )
+        if extra.watch is not None:
+            full = None if extra.only_on_change else watches.A_DAY
+            watches.put(tx, owner, task_id, extra.watch, full, extra.follows)
+        if extra.remember is not None:
+            watches.remember(tx, owner, task_id, extra.remember)
+
+    return store
+
+
+def knows_first_list(home: Home, owner: str, task_id: str) -> bool:
+    watch = watches.get(home, owner, task_id)
+    return watch is not None and watch.started_at is not None
 
 
 def make_contract(workspace: Path, checks: Sequence[Check], protected: Sequence[str]) -> Contract:
@@ -78,6 +161,7 @@ def create_task(
     rule: str | None,
     tz: str,
     bot_id: str | None,
+    extra: Extra,
 ) -> str:
     return tasks.create(
         home,
@@ -94,6 +178,7 @@ def create_task(
         rule=rule,
         tz=tz,
         bot_id=bot_id,
+        also=_also(home, owner, extra, watches.Planned(workspace, contract, bool(rule))),
     )
 
 
@@ -213,6 +298,10 @@ def schedule(home: Home, owner: str, task_id: str) -> schedules.Schedule:
     return schedules.get(home, owner, task_id)
 
 
+def not_checked(conn: sqlite3.Connection, task_id: str) -> contracts.NotChecked | None:
+    return contracts.not_checked(conn, task_id)
+
+
 def schedule_history(home: Home, owner: str, task_id: str) -> list[schedules.Entry]:
     return schedules.history(home, owner, task_id)
 
@@ -248,18 +337,6 @@ def edit_schedule(
         schedules.edit(home, owner, task_id, rule=rule, look=look, only_on_change=only_on_change)
     if every_time and watches.get(home, owner, task_id) is not None:
         watches.remove_watch(home, owner, task_id)
-
-
-def set_watch(home: Home, owner: str, task_id: str, look: Look, only_on_change: bool) -> None:
-    """Of a schedule that was just made. If it is refused, the schedule goes too."""
-    try:
-        if only_on_change:
-            watches.set_watch(home, owner, task_id, look, full_every=None)
-        else:
-            watches.set_watch(home, owner, task_id, look)
-    except CoreError:
-        tasks.cancel(home, owner, task_id, "What it should watch was refused.")
-        raise
 
 
 def watch_words(look: Look) -> str:
@@ -348,10 +425,11 @@ def create_job(
     start_at: datetime | None,
     rule: str | None,
     tz: str,
+    extra: Extra,
 ) -> str:
     jobs.check_names(env)
-    extra = [c for c in checks if c.kind != "person"]
-    done = jobs.contract(workspace, commands, extra=extra, protect=protected)
+    more = [c for c in checks if c.kind != "person"]
+    done = jobs.contract(workspace, commands, extra=more, protect=protected)
     stored = jobs.settings(
         len(commands), env=env, tell=tell, on_fail=on_fail, write=write, engine=engine
     )
@@ -366,11 +444,21 @@ def create_job(
         start_at=start_at,
         rule=rule,
         tz=tz,
+        also=_also(home, owner, extra, watches.Planned(workspace, done, bool(rule))),
     )
 
 
 def not_judged_ids(home: Home, owner: str) -> frozenset[str]:
     return schedules.not_judged_ids(home, owner)
+
+
+def stops(home: Home, owner: str, *only: str) -> dict[str, dict[str, Any]]:
+    """Why tasks stand still, as fixed words (`why.Word`), all or `only` these."""
+    found = why.stops(home, owner, only or None)
+    return {
+        ident: asdict(stop) | {"next_try": stamp(stop.next_try) if stop.next_try else None}
+        for ident, stop in found.items()
+    }
 
 
 def describe_proposal(action: str, payload: str | dict[str, Any]) -> list[str] | None:
@@ -392,6 +480,56 @@ def schedule_requests(home: Home, owner: str, task_id: str) -> list[approvals.Ap
 
 async def serve_ticks(home: Home, engines: Mapping[str, Engine], stop: Any) -> None:
     await tick.serve(home, engines, stop)
+
+
+# --- All work together ----------------------------------------------------------------------------
+
+
+def work_status(home: Home) -> dict[str, Any]:
+    found = work.status(home)
+    return {
+        "state": found.state,
+        "since": stamp(found.since) if found.since else None,
+        "running": found.running,
+        "next_due": stamp(found.next_due) if found.next_due else None,
+    }
+
+
+def is_stopped(home: Home) -> bool:
+    return work.state(home) == "stopped"
+
+
+def holds_our_data(home: Home, folder: Path) -> bool:
+    return same_place(folder, home.path)
+
+
+def pause_work(home: Home, owner: str) -> None:
+    work.pause(home, owner)
+
+
+def go_on_with_work(home: Home, owner: str) -> None:
+    work.go_on(home, owner)
+
+
+def stop_work(home: Home, owner: str) -> None:
+    work.stop(home, owner)
+
+
+def stay_awake(home: Home, owner: str, on: bool) -> None:
+    work.stay_awake(home, owner, on)
+
+
+def may_stay_awake(home: Home) -> bool:
+    return work.may_stay_awake(home)
+
+
+def keeper(home: Home) -> Keeper:
+    return Keeper(lambda: work.needs_awake(home))
+
+
+def look_for_engines(home: Home, owner: str) -> None:
+    paths.refresh()
+    work.look_for_engines(home, owner)
 
 
 # --- Skills ---------------------------------------------------------------------------------------
@@ -574,6 +712,7 @@ def add_connection(
     issuer: str | None,
     client_id: str | None,
     client_secret: str | None,
+    key_in: str = "bearer",
 ) -> str:
     app = ClientApp(client_id, client_secret or None) if client_id else None
     return connections.add(
@@ -587,6 +726,7 @@ def add_connection(
         scopes=scopes,
         issuer=issuer,
         client=app,
+        key_in=key_in,
     )
 
 
@@ -608,8 +748,8 @@ def turn_connection(home: Home, by: str, connection_id: str, on: bool) -> None:
     connections.turn(home, by, connection_id, on)
 
 
-def remove_connection(home: Home, by: str, connection_id: str) -> None:
-    connections.remove(home, by, connection_id)
+def remove_connection(home: Home, by: str, connection_id: str) -> str | None:
+    return connections.remove(home, by, connection_id)
 
 
 def ask_sign_in(home: Home, person: str, connection_id: str) -> str:

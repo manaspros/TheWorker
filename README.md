@@ -33,6 +33,12 @@ found, run `uv tool update-shell` and open a new terminal.
 - Skills with a record on your machine. You approve the exact bytes of a skill, and the counts of
   tasks that passed or failed with it are kept here.
 - A web chat. Talk something through, then make it a task.
+- Bots that a team can share. Give a bot services (MCP) and skills on its page, by name or by pasting
+  what you were given. A new program is downloaded only after you approve its exact version. A
+  sign-in is shared by the team, or each person uses their own.
+- Schedules for plain commands. A job that is the same every time runs without a model.
+- A [desktop app](harness/desktop/README.md), as a trial for Windows that you build yourself. Work goes
+  on when its window is closed.
 
 ```mermaid
 flowchart LR

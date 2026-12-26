@@ -9,8 +9,8 @@ from typing import Any
 
 from ..home import Home
 from ..types import ToolContext, ToolError, ToolSpec
+from . import for_bots, registry
 from . import package as packages
-from . import registry
 from .package import SkillError
 
 # Writes the skill_uses row for (run, task, digest) before the text is handed over, so that a use
@@ -24,11 +24,19 @@ _NOTE = (
 )
 
 
+def _of_run(home: Home, context: ToolContext) -> dict[str, str]:
+    conn = home.db.read()
+    return for_bots.in_use(conn, for_bots.bot_of(conn, context.run_id))
+
+
 def skill_tools(home: Home, record_use: RecordUse | None = None) -> list[ToolSpec]:
     record = record_use or partial(registry.record_use, home)
 
     def search(context: ToolContext, args: Mapping[str, Any]) -> str:
-        found = registry.search(home, str(args.get("query", "")), usable_only=True)
+        mine = _of_run(home, context)
+        found = registry.search(
+            home, str(args.get("query", "")), usable_only=True, among=mine.values()
+        )
         if not found:
             return "No approved skill matches. Carry on without one."
         return "\n".join(
@@ -39,9 +47,10 @@ def skill_tools(home: Home, record_use: RecordUse | None = None) -> list[ToolSpe
     def load(context: ToolContext, args: Mapping[str, Any]) -> str:
         name, file = str(args.get("name", "")), str(args.get("file") or "SKILL.md")
         try:
-            skill = registry.show(home, name)
-            if skill.name != name or not skill.active:
+            digest = _of_run(home, context).get(name)
+            if digest is None:
                 raise SkillError(f"there is no skill in use called {name!r}.")
+            skill = registry.show(home, digest)
             if problem := registry.unusable(skill):
                 raise SkillError(f"{name} cannot be used: {problem}.")
             package = registry.stored(home, skill.digest)

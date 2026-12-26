@@ -137,6 +137,8 @@ def describe(card: Card) -> None:
     if card.asked_by:
         say(f"  asked by: {clean(card.asked_by)}")
     say(f"  {clean(card.why)}")
+    for line in (getattr(card, "program", None) or "").splitlines():
+        say(f"  | {clean(line)}")
 
 
 def command_for(card: Card) -> str:

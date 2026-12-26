@@ -71,7 +71,7 @@ async def test_HB03_a_card_then_the_stored_call_once(team: Team) -> None:
 async def test_HB07_results_stay_with_the_person_and_the_chat(team: Team) -> None:
     await team.connect("per_person")
     team.allow("add_note")
-    await team.sign_in("ben", "bea")
+    await team.sign_in("ben", "wynn")  # not only letters of a random id
     engine = Caller(team.home, adds("private to ben"))
     task_id = team.task("ben")
     await team.tick(engine)
@@ -84,10 +84,10 @@ async def test_HB07_results_stay_with_the_person_and_the_chat(team: Team) -> Non
     assert conn.execute("SELECT count(*) FROM blobs").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM findings").fetchone()[0] == 0
     assert conn.execute("SELECT 1 FROM settings WHERE key LIKE 'connect.result.%'").fetchall() == []
-    seen = conn.execute("SELECT DISTINCT owner FROM events WHERE data LIKE '%bea%'").fetchall()
+    seen = conn.execute("SELECT DISTINCT owner FROM events WHERE data LIKE '%wynn%'").fetchall()
     assert [r["owner"] for r in seen] in ([], ["ben"])
     for request in other.requests:
-        assert "bea" not in request.prompt
+        assert "wynn" not in request.prompt
         assert "private to ben" not in request.prompt
     record = broker.record(team.home, "cat", team.bot)
     assert record == []

@@ -57,7 +57,7 @@ def describe(name: str, engine: Engine, access: Access, contract: Contract | Non
     checks = contract is not None and any(c.kind == "command" for c in contract.checks)
     if kind == "command":
         return [
-            f"The harness cannot limit what {name} reads or changes.",
+            f"TheWorker cannot limit what {name} reads or changes.",
             f"{name} {AS_YOU}",
         ]
     commands = kind == "native" and engine.probe().local_only

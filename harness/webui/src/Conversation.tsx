@@ -14,6 +14,7 @@ import {
   type Bot,
   type BotRef,
   type WaitingCall,
+  type Check,
 } from "./api";
 import { timeline, type Item, type Kept, type Tool } from "./events";
 import { when } from "./time";
@@ -258,6 +259,7 @@ function linesOf(
   front: string | null,
   show: (key: string) => void,
   unanswered: string[] = [],
+  notChecked: string | null = null,
 ): Line[] {
   const left = new Map(asks);
   // A card can be told of more than once. Its decision is at the newest of them.
@@ -277,18 +279,21 @@ function linesOf(
       return [decision(ask, front, show, item.at)];
     }
     if (item.kind === "approval") return [];
-    if (item.kind === "notice" && item.seq === lastProof)
+    if (item.kind === "notice" && item.seq === lastProof) {
+      // A pass that shows nothing is not said as a pass.
+      const words = notChecked ?? item.text;
       return [
         {
-          ...said(item, front, show, unanswered),
+          ...said({ ...item, text: words }, front, show, unanswered),
           sheet: "proof",
           body: (
             <Ref current={front === "proof"} onPick={() => { show("proof"); }}>
-              <span className={item.bad ? "verdict" : undefined}>{item.text}</span>
+              <span className={item.bad && !notChecked ? "verdict" : undefined}>{words}</span>
             </Ref>
           ),
         },
       ];
+    }
     return [said(item, front, show, unanswered)];
   });
   // What was decided before the oldest event that the server sends has a sheet, but no place here.
@@ -722,6 +727,8 @@ function BotLink({ bot }: { bot: BotRef }) {
   );
 }
 
+const question = (c: Check) => (c.why === "left_over" ? c.detail : c.target || c.detail);
+
 /** The person's own check: they say whether the work is done. */
 function Confirm({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   const [note, setNote] = useState("");
@@ -729,25 +736,27 @@ function Confirm({ task, onDone }: { task: TaskDetail; onDone: () => void }) {
   const answer = (yes: boolean) => {
     run(`/api/tasks/${task.id}/confirm`, { yes, note });
   };
+  // A command passed on a file of an earlier run: the question is whether that result counts.
+  const counts = task.checks.some((c) => c.status === "needs_person" && c.why === "left_over");
   return (
     <div className="confirm">
       {task.checks
         .filter((c) => c.status === "needs_person")
         .map((c) => (
           <p key={c.label + c.target} className="big">
-            {c.target || c.detail}
+            {question(c)}
           </p>
         ))}
       <label>
-        Note for the next run (used if you say not yet)
+        Note for the next run (used if you say {counts ? "no" : "not yet"})
         <input value={note} onChange={(e) => { setNote(e.target.value); }} />
       </label>
       <div className="actions">
         <button type="button" disabled={busy} onClick={() => { answer(true); }}>
-          Yes, it is done
+          {counts ? "Yes, it counts" : "Yes, it is done"}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => { answer(false); }}>
-          Not yet
+          {counts ? "No, it does not count" : "Not yet"}
         </button>
       </div>
       {error && (
@@ -790,7 +799,7 @@ function taskPile(task: TaskDetail, hosted: boolean, onDone: () => void) {
     {
       key: "proof",
       title: "Proof and limits",
-      status: `${String(task.checks_passed)} of ${String(task.checks_total)} checks`,
+      status: task.not_checked ? "Not checked" : `${String(task.checks_passed)} of ${String(task.checks_total)} checks`,
       body: <ProofPanel key={task.id} task={task} hosted={hosted} onDone={onDone} />,
     },
     ...task.approvals.map((a) => ({
@@ -812,7 +821,7 @@ function taskPile(task: TaskDetail, hosted: boolean, onDone: () => void) {
   if (mine && asked.length === 0) {
     sheets.push({ key: "you", title: "Your decision", status: "Needs you", needs: true, body: decide });
     const check = task.checks.find((c) => c.status === "needs_person");
-    const words = (asksPerson ? check?.target || check?.detail : task.waiting_on) || "This task waits for you";
+    const words = (asksPerson ? check && question(check) : task.waiting_on) || "This task waits for you";
     asks.push({ key: "you", words, open: true });
   }
   return { sheets, asks, asksPerson };
@@ -944,7 +953,12 @@ function Task({
         </p>
       </header>
       <Flow label="Task activity">
-        <Lines lines={[goal, ...linesOf(items, asks, front, show)]} front={front} show={show} />
+        <Lines
+          // A question is asked once, at the decision itself.
+          lines={[goal, ...linesOf(items, asks, front, show, [], task.checks.some((c) => c.status === "needs_person") ? null : task.not_checked)]}
+          front={front}
+          show={show}
+        />
         {task.wake?.rule && (
           <p className="muted">
             This is a schedule. Each time it is due makes its own run. <a href="#/schedules">Pause, change or run it</a>.

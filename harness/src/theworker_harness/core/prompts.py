@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from ..connect import broker
 from ..context.findings import Findings, render
 from ..home import Home
-from ..skills import registry as skills
+from ..skills import for_bots
 from ..types import (
     Check,
     CommandCheck,
@@ -27,7 +27,7 @@ from ..types import (
     PersonCheck,
     ReceiptCheck,
 )
-from . import clock, tasks
+from . import clock, renewed, tasks
 from .life import Task
 
 _MAX_ANSWERS = 10
@@ -72,7 +72,7 @@ def build(
         return f"{label}:\n<{mark}>\n{text}\n</{mark}>"
 
     conn = home.db.read()
-    parts = [f"The task:\n{task.goal}", "It is done when:\n" + _contract(task)]
+    parts = [f"The task:\n{task.goal}", "It is done when:\n" + _contract(home, task)]
     if task.access == "read_only":
         parts.append("You may read but not change anything.")
     if failures := _failures(conn, task.id):
@@ -87,7 +87,7 @@ def build(
         parts.append(
             data("Already found out about this folder", "\n\n".join(render(f) for f in found))
         )
-    if tools and (known := _skills(home)):
+    if tools and (known := _skills(home, task.bot_id)):
         parts.append(data("Skills you can load with skill_load", known))
     if done := broker.made(conn, task.id):
         parts.append(data("Calls made for this task already. Do not repeat them", "\n".join(done)))
@@ -108,10 +108,15 @@ def bot_words(conn: sqlite3.Connection, bot_id: str | None) -> str:
     return f"\n\nYou are {row['name']}, a bot that a team shares.{said}\n{_CONNECTIONS}"
 
 
-def _contract(task: Task) -> str:
+def _contract(home: Home, task: Task) -> str:
     lines = [f"- {describe(check)}" for check in task.contract.checks]
     if task.contract.protected:
         lines.append(f"- these files are unchanged: {', '.join(task.contract.protected)}")
+    if old := renewed.left(home, task):
+        lines.append(
+            "- you have written these files again, also if their content stays the same. They are"
+            f" from an earlier run, which does not count for this one: {', '.join(old[:20])}"
+        )
     return "\n".join(lines)
 
 
@@ -182,8 +187,10 @@ def _subtasks(conn: sqlite3.Connection, task_id: str) -> str:
     )
 
 
-def _skills(home: Home) -> str:
-    usable = [s for s in skills.list_(home) if s.active and skills.unusable(s) is None]
+def _skills(home: Home, bot_id: str | None) -> str:
+    """The bot's own first, so that a long list of the installation does not push them out."""
+    everywhere = set(for_bots.in_use(home.db.read(), None).values())
+    usable = sorted(for_bots.usable(home, bot_id), key=lambda s: s.digest in everywhere)
     return "\n".join(
         f"{s.name}: {' '.join(s.description.split())[:200]}" for s in usable[:_MAX_SKILLS]
     )

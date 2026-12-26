@@ -120,7 +120,10 @@ class CodexEngine:
         events = run_process(
             self._argv(request),
             cwd=request.cwd,
-            env=clean_env(("CODEX_HOME", *self._pass_env), request.tool_env),
+            env=clean_env(
+                ("CODEX_HOME", *self._pass_env),
+                {**request.tool_env, "WORKER_RUN_ID": request.run_id},
+            ),
             prompt=prompt,
             timeout_s=request.timeout_s,
             translator=translator,

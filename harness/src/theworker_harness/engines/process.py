@@ -1,8 +1,10 @@
 """Child processes: no shell, a clean environment, and a kill that takes the whole tree.
 
 On Windows the child starts suspended, joins a Job Object with kill-on-close, then runs, so
-nothing it starts can escape, and the tree also dies if this process dies. On POSIX the child
-leads a new process group. A POSIX descendant that starts its own session escapes the group.
+nothing it starts can escape, and the tree also dies if this process dies. That job has no name:
+whoever opened it would keep the tree alive. A second job around it does nothing but carry a name,
+by which a process can tell that it is in one (`in_a_run`). On POSIX the child leads a new process
+group. A POSIX descendant that starts its own session escapes the group.
 """
 
 from __future__ import annotations
@@ -119,6 +121,9 @@ if sys.platform == "win32":
     _KILL_ON_JOB_CLOSE = 0x2000
     _EXTENDED_LIMITS = 9
     _PROCESS_ACCESS = 0x0001 | 0x0100 | 0x0800  # terminate, set quota, suspend and resume
+    _JOB_QUERY = 0x0004
+    _ALREADY_EXISTS = 183
+    _MOST_PROCESSES = 65_536
 
     class _BasicLimits(ctypes.Structure):
         _fields_ = (
@@ -158,17 +163,63 @@ if sys.platform == "win32":
     _kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
     _kernel.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
     _kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _kernel.OpenJobObjectW.restype = wintypes.HANDLE
+    _kernel.OpenJobObjectW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    _kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    _kernel.IsProcessInJob.argtypes = (
+        wintypes.HANDLE,
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.BOOL),
+    )
+    _kernel.K32EnumProcesses.argtypes = (
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
     _ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
 
     _SPAWN_FLAGS = _CREATE_SUSPENDED | _CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
 
+    def _job_name(root: int) -> str:
+        return rf"Local\TheWorker.tree.{root}"
+
+    def in_a_run() -> bool:
+        """Whether TheWorker started this process, or something above it, through this module.
+        A process cannot leave its job, so this also holds when those between have ended. It does
+        not hold for one that another program starts on request, such as the task scheduler."""
+        pids = (wintypes.DWORD * _MOST_PROCESSES)()
+        size = wintypes.DWORD()
+        if not _kernel.K32EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(size)):
+            return False
+        return any(map(_in_tree_of, pids[: size.value // ctypes.sizeof(wintypes.DWORD)]))
+
+    def _in_tree_of(root: int) -> bool:
+        job = _kernel.OpenJobObjectW(_JOB_QUERY, False, _job_name(root))
+        if not job:
+            return False
+        try:
+            inside = wintypes.BOOL()
+            asked = _kernel.IsProcessInJob(_kernel.GetCurrentProcess(), job, ctypes.byref(inside))
+            return bool(asked and inside.value)
+        finally:
+            _kernel.CloseHandle(job)
+
     class _Tree:
         def __init__(self, pid: int) -> None:
             self._job = _kernel.CreateJobObjectW(None, None)
+            ctypes.set_last_error(0)
+            self._named = _kernel.CreateJobObjectW(None, _job_name(pid))
+            if self._named and ctypes.get_last_error() == _ALREADY_EXISTS:
+                # Somebody else's, who could end what is in it.
+                _kernel.CloseHandle(self._named)
+                self._named = None
             limits = _ExtendedLimits()
             limits.BasicLimitInformation.LimitFlags = _KILL_ON_JOB_CLOSE
             process = _kernel.OpenProcess(_PROCESS_ACCESS, False, pid)
             try:
+                if self._named and process:
+                    # Before the other one, which has to be the inner one. Runs go on without it.
+                    _kernel.AssignProcessToJobObject(self._named, process)
                 joined = (
                     self._job
                     and process
@@ -193,9 +244,16 @@ if sys.platform == "win32":
                 _kernel.TerminateJobObject(self._job, 1)
                 _kernel.CloseHandle(self._job)
                 self._job = None
+            if self._named:
+                _kernel.CloseHandle(self._named)
+                self._named = None
 
 else:
     _SPAWN_FLAGS = 0
+
+    def in_a_run() -> bool:
+        """Only Windows can tell."""
+        return False
 
     class _Tree:
         def __init__(self, pid: int) -> None:

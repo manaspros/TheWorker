@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +15,9 @@ from theworker_harness.core import tick
 from theworker_harness.core.controls import EngineControls
 from theworker_harness.home import Home
 from theworker_harness.toolbox import control_tools
-from theworker_harness.types import Engine, ToolContext
+from theworker_harness.types import Engine, EngineEvent, RunRequest, ToolContext
 
-from .conftest import CHANGE
+from .conftest import CHANGE, FakeEngine
 
 People = Callable[[str], TestClient]
 
@@ -149,6 +149,91 @@ def test_HP03_a_run_that_reports_no_tokens_is_unknown_not_zero(
         tx.execute("UPDATE runs SET usage = '{\"known\": false}', cost_microusd = NULL")
     row = rows(local)[task]
     assert (row["tokens_7d"], row["unreported_7d"]) == (None, 1)
+
+
+def test_HD07_the_page_hears_when_a_result_does_not_prove_its_own_run(
+    local: TestClient, home: Home, engines: dict[str, Engine], workspace: Path
+) -> None:
+    """In the lists, in the task and in the history, for a file, a command and a state."""
+
+    class Writer(FakeEngine):
+        writes = True
+
+        async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
+            if self.writes:
+                (request.cwd / "answer.txt").write_text("dinner", "utf-8")
+            async for event in super().run(request):
+                yield event
+
+    engine = Writer()
+    engines["fake"] = engine
+    reads = [sys.executable, "-c", "open('answer.txt').read()"]
+    state = [sys.executable, "-c", "pass"]
+    form = {"workspace": str(workspace), "access": "workspace_write"}
+    checks: list[dict[str, Any]] = [
+        {"kind": "file", "path": "answer.txt"},
+        {"kind": "command", "argv": reads},
+        {"kind": "command", "argv": state},
+    ]
+    schedules = [add(local, **form, goal=f"Plan {n}", checks=[c]) for n, c in enumerate(checks)]
+
+    def once() -> list[str | None]:
+        said = []
+        for schedule in schedules:
+            run = post(local, f"/api/schedules/{schedule}/run").json()["id"]
+            asyncio.run(tick.tick(home, engines))
+            detail = local.get(f"/api/tasks/{run}").json()
+            lists = [local.get("/api/tasks").json(), local.get("/api/overview").json()["tasks"]]
+            history = local.get(f"/api/schedules/{schedule}").json()["history"]
+            assert history[0]["occurrence_id"] == run
+            found = [next(t for t in rows if t["id"] == run) for rows in lists]
+            ((one, why),) = {
+                (r["not_checked"], r["not_checked_why"]) for r in (detail, history[0], *found)
+            }
+            (check,) = detail["checks"]
+            assert check["why"] == why
+            words.append(why)
+            said.append(one)
+        return said
+
+    words: list[str | None] = []
+    always = "Done, but not checked: its checks passed before this run too"
+    first = once()
+    assert first[:2] == [None, None]
+    assert str(first[2]).startswith(always)
+    engine.writes = False
+    file, command, state_ = map(str, once())
+    old = "Not checked: answer.txt is still the one from an earlier run. This run did not write it."
+    assert file == old
+    assert command == f"{old} The check itself passes. Does the result count?"
+    assert state_.startswith(always)
+    assert words == [None, None, "passed_before", "left_over", "left_over", "passed_before"]
+
+
+def test_HD07_a_single_task_whose_checks_passed_before_it_is_not_shown_as_proven(
+    local: TestClient, home: Home, engines: dict[str, Engine], workspace: Path
+) -> None:
+    """If one of the checks failed before and passes now, it is."""
+
+    class Writer(FakeEngine):
+        async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
+            (request.cwd / "answer.txt").write_text("dinner", "utf-8")
+            async for event in super().run(request):
+                yield event
+
+    always = {"kind": "command", "argv": [sys.executable, "-c", "pass"]}
+    made = {"kind": "file", "path": "answer.txt"}
+    form = {"workspace": str(workspace), "access": "workspace_write", "every": None}
+    seen = []
+    for engine, checks in ((FakeEngine(), [always]), (Writer(), [always, made])):
+        engines["fake"] = engine
+        task = add(local, **form, goal=f"Do {len(checks)}", checks=checks)
+        asyncio.run(tick.tick(home, engines))
+        detail = local.get(f"/api/tasks/{task}").json()
+        assert (detail["status"], detail["parent_id"]) == ("done", None)
+        whys = [c["why"] for c in detail["checks"]]
+        seen.append((detail["not_checked_why"], detail["not_checked"] is None, whys))
+    assert seen == [("passed_before", False, ["passed_before"]), (None, True, [None, None])]
 
 
 def proposal(home: Home, client: TestClient, workspace: Path) -> str:

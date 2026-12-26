@@ -74,8 +74,8 @@ def find(folder: Path) -> Repo | None:
     for key in settings:
         if _PROGRAMS.fullmatch(key):
             raise Unsafe(
-                f"The settings of the git repository {top} name a program to start ({key}). The"
-                " harness does not start what a folder's own files choose. If you trust it, move"
+                f"The settings of the git repository {top} name a program to start ({key})."
+                " TheWorker does not start what a folder's own files choose. If you trust it, move"
                 " this setting to your personal ones, with `git config --global`."
             )
     return Repo(top, _common(top, settings.get("core.worktree")))
@@ -110,7 +110,7 @@ def _common(top: Path, worktree: str | None) -> Path:
         elif kind == "gitdir" and worktree and (inner / worktree).resolve() == top:
             return inner  # a submodule
     raise Unsafe(
-        f"The .git in {top} leads to another place. The harness does not run git there."
+        f"The .git in {top} leads to another place. TheWorker does not run git there."
         " Repair it, or choose another folder."
     )
 

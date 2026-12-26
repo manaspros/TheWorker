@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .context import load_engines, open_home
-from .output import OK, USAGE, CliError, clean, one_line, print_json, say, style, table
+from .output import NEEDS_YOU, OK, USAGE, CliError, clean, one_line, print_json, say, style, table
 from .parse import Commands, add
+from .signin import interactive, yes
 
 if TYPE_CHECKING:
     from ..home import Home
@@ -45,6 +46,7 @@ def register(commands: Commands) -> None:
     approving.add_argument(
         "--allow-scripts", action="store_true", help="scripts run with your own rights"
     )
+    approving.add_argument("--yes", action="store_true", help="do not ask")
     suspending = command("suspend", "Stop using a skill.", "worker skills suspend tax", "suspend")
     suspending.add_argument("ref")
     suspending.add_argument("--reason", default="suspended by you")
@@ -232,6 +234,20 @@ def approve(args: argparse.Namespace) -> int:
         from ..skills import registry
 
         digest = registry.resolve(home, args.ref, by_name=False)
+        if not args.yes:
+            if not interactive():
+                raise CliError(
+                    "Read the skill, then run this in a terminal, or add --yes.",
+                    USAGE,
+                )
+            skill = registry.show(home, digest)
+            say(f"{skill.name} {skill.version} ({digest[:8]}). Scan: {skill.scan_summary}")
+            say("Every later run here can follow it.")
+            if args.allow_scripts:
+                say("Its scripts may run too. They can do everything you can do.")
+            if not yes("Approve it?"):
+                say("Nothing was changed.")
+                return NEEDS_YOU
         skill = registry.approve(home, digest)
         if args.allow_scripts:
             skill = registry.allow_scripts(home, digest)

@@ -64,17 +64,19 @@ This has its own pages: [BOT-SETUP.md](BOT-SETUP.md) for services, skills and a 
 3. Code mode, with a benchmark before it is recommended to anyone.
 4. Hosted places as a window. Then pairing a computer, with its own security review.
 
-## Acceptance, to be moved to SPEC.md when each part starts
+## Acceptance
 
-| ID | What must be shown |
-|---|---|
-| HK01 | On a computer without Python or Node, one install gives a working page |
-| HK02 | Work goes on after the window closes or is killed, and "Stop everything" stops it with all child processes |
-| HK03 | Claude Code and Codex are found when the app is started by a click and not from a terminal |
-| HK04 | After a restart of the computer, a due schedule runs without opening the window |
-| HK05 | A page from a server, or a web page in the browser, cannot use the powers of the app or the local server |
-| HK06 | An update waits for running work and loses nothing |
-| HK07 | A computer that was asleep says so, and a missed time runs once |
-| HK08 | Only the person's own tasks run on their paired computer, whatever the server says |
-| HK09 | A dropped connection at any step gives one result and never two sends |
-| HK10 | Unpairing on the computer ends its access at once |
+The app has its own tests, `npm test` in `desktop/`, so `scripts/verify.py` does not show these.
+
+| ID | What must be shown | So far |
+|---|---|---|
+| HK01 | On a computer without Python or Node, one install gives a working page | Not shown yet |
+| HK02 | Work goes on after the window closes or is killed, and "Stop everything" stops it with all child processes | Tested in the trial app |
+| HK03 | Claude Code and Codex are found when the app is started by a click and not from a terminal | Tested, without a real first start from a click |
+| HK04 | After a restart of the computer, a due schedule runs without opening the window | Not shown yet |
+| HK05 | A page from a server, or a web page in the browser, cannot use the powers of the app or the local server | Partly tested: this computer only, no server yet |
+| HK06 | An update waits for running work and loses nothing | Not shown yet |
+| HK07 | A computer that was asleep says so, and a missed time runs once | Not shown yet |
+| HK08 | Only the person's own tasks run on their paired computer, whatever the server says | Not shown yet |
+| HK09 | A dropped connection at any step gives one result and never two sends | Not shown yet |
+| HK10 | Unpairing on the computer ends its access at once | Not shown yet |

@@ -314,6 +314,18 @@ async def test_prompts_and_the_run_token_stay_off_the_command_line(fake: Fake) -
             assert fake.seen["env"]["WORKER_RUN_TOKEN"] == "tok-123456789"
 
 
+@pytest.mark.parametrize("kind", ["claude", "codex"])
+async def test_R18_what_an_engine_starts_can_see_that_it_is_of_a_run(fake: Fake, kind: str) -> None:
+    fake.replay(_fixture_for(kind))
+    request = fake.request(tool_env={"WORKER_RUN_TOKEN": "tok-123456789"})
+    await collect(fake.engine(kind).run(request))
+    assert fake.seen["env"]["WORKER_RUN_ID"] == request.run_id
+    if kind == "codex":  # the token stays hidden from its commands, and this one does not
+        (hidden,) = [a for a in fake.seen["args"] if "shell_environment_policy.exclude" in a]
+        assert "WORKER_RUN_TOKEN" in hidden
+        assert "WORKER_RUN_ID" not in hidden
+
+
 @dataclass(frozen=True)
 class _WithCommands(RunRequest):
     allow_commands: tuple[tuple[str, ...], ...] = ()

@@ -71,7 +71,7 @@ def render(job: Job) -> dict[str, str]:
 def on(job: Job, runner: Runner = run) -> str:
     launcher = Path(job.python).with_name("pythonw.exe")
     if not launcher.exists():
-        raise AutostartError(f"{launcher} is missing. Reinstall the harness with a full Python.")
+        raise AutostartError(f"{launcher} is missing. Reinstall TheWorker with a full Python.")
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "task.xml"
         path.write_text(render(job)["task.xml"], encoding="utf-16")

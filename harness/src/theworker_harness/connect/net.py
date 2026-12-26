@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import logging
 import socket
 from collections.abc import AsyncIterator, Iterable
 from typing import Any
@@ -29,6 +30,9 @@ from .site import check_url as check_url
 from .site import is_hosted as is_hosted
 
 _MOST_BYTES = 8 * 1024 * 1024  # of one answer
+# They write addresses and arguments into the log, and those can have keys and private words.
+for _name in ("httpx2", "httpcore2", "mcp.client"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 _TIMES = httpx2.Timeout(30.0, read=120.0)
 
 

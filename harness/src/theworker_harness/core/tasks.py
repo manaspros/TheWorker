@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -37,7 +37,7 @@ from .errors import NotFound, Refused
 from .life import Task as Task
 from .life import Wake as Wake
 from .schedule import anchored, next_occurrence, zone
-from .workspace import fingerprint, overlap
+from .workspace import fingerprint, same_place
 
 QUESTION = "question"
 CANNOT = "cannot_do"
@@ -46,6 +46,7 @@ RECHECK = "recheck"  # the person must put something right; then the checks run 
 CONTRACT_SET = "contract_set"
 MAX_TEXT = 20_000
 _FOR_WORK = (("workspaces",), ("worktrees",))
+Also = Callable[[sqlite3.Connection, str], None]  # with the ID of the new task
 
 
 @dataclass(frozen=True)
@@ -99,8 +100,10 @@ def create(
     parent_id: str | None = None,
     needs: Sequence[str] = (),
     bot_id: str | None = None,
+    also: Also | None = None,
 ) -> str:
-    """A new task, due now or at `start_at`. With `rule`, a repeating task (see life.py)."""
+    """A new task, due now or at `start_at`. With `rule`, a repeating task (see life.py). `also`
+    is called in the same transaction, so before the task can start."""
     folder = Path(workspace).expanduser()
     if not folder.is_dir():
         raise Refused(f"The folder {folder} does not exist. Create it, or choose another one.")
@@ -135,6 +138,8 @@ def create(
         )
         if steers is not None:
             steering.remember(tx, owner, task_id, steers)
+        if also is not None:
+            also(tx, task_id)
         return task_id
 
 
@@ -153,12 +158,12 @@ def _first(rule: str, tz: str, start_at: datetime | None) -> tuple[str, datetime
 def check_folder(home: Home, folder: Path, access: Access) -> None:
     """The harness's own folder names the commands it starts and holds its records, so no engine
     may write there. The folders it makes for work are the exception."""
-    if access == "read_only" or not overlap(folder, own := home.path.resolve()):
+    if access == "read_only" or not same_place(folder, own := home.path.resolve()):
         return
     if folder.is_relative_to(own) and folder.relative_to(own).parts[:1] in _FOR_WORK:
         return
     raise Refused(
-        f"The harness keeps its own data in {own}, so nothing may write in {folder}. Choose a"
+        f"TheWorker keeps its own data in {own}, so nothing may write in {folder}. Choose a"
         " folder that does not contain it, or give read access only."
     )
 
@@ -310,7 +315,7 @@ def proofs(home: Home, owner: str, task_id: str) -> list[ProofInfo]:
             id=r["id"],
             run_id=r["run_id"],
             passed=bool(r["passed"]),
-            results=tuple(CheckResult(**c) for c in json.loads(r["results"])),
+            results=tuple(contracts.read_result(c) for c in json.loads(r["results"])),
             created_at=parse_time(r["created_at"]),
         )
         for r in rows
@@ -411,7 +416,8 @@ def answer(home: Home, owner: str, task_id: str, text: str) -> None:
 def confirm_done(home: Home, owner: str, task_id: str, yes: bool, note: str = "") -> TaskStatus:
     """The person's own check. Returns the task's new status.
 
-    It is also the answer when files that steer a check have changed (see steering.py).
+    It is also the answer when files that steer a check have changed (see steering.py), or when a
+    command passes on the result of an earlier run (see renewed.py).
     If only the person decides, a yes makes the passing proof at once. If there are other checks,
     they run again first, so the task is due now. A no is a failed proof, and its note goes to the
     next run.
@@ -469,7 +475,7 @@ def _confirmable(conn: sqlite3.Connection, task: Task) -> None:
         "SELECT results FROM proofs WHERE task_id = ? ORDER BY rowid DESC LIMIT 1", (task.id,)
     ).fetchone()
     results = json.loads(last["results"]) if last else []
-    if not any(r["kind"] == contracts.STEERED for r in results):
+    if not any(r["status"] == "needs_person" for r in results):
         raise Refused("This task is done when its checks pass. Change the contract to decide it.")
 
 

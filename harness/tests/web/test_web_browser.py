@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
+from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_playwright
 
 from theworker_harness.context.findings import Findings
 from theworker_harness.core import approvals, tick
@@ -470,6 +470,53 @@ def test_HW01_a_cut_shows_what_was_kept_and_skills_can_be_managed(
         expect(page.get_by_text("Approved.", exact=False)).to_be_visible()
         page.get_by_role("button", name="Suspend tidy-notes").click()
         expect(page.get_by_text("Paused", exact=True)).to_be_visible()
+    assert problems == []
+
+
+def test_HW01_what_a_run_did_before_the_live_view_opened_is_shown_too(
+    browser: Browser, tmp_path: Path, problems: list[str]
+) -> None:
+    """The live view starts where the first overview ends. A run can be over by then."""
+    home = Home.open(tmp_path / "home")
+    folder = tmp_path / "meeting-notes"
+    folder.mkdir()
+    (folder / "notes.md").write_text("open: summary table\n", "utf-8")
+    start = threading.Event()
+
+    class _Held(_SearchingEngine):
+        async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
+            await asyncio.to_thread(start.wait, 30)
+            async for event in super().run(request):
+                yield event
+
+    def stored(kind: str) -> bool:
+        found = home.db.read().execute("SELECT 1 FROM events WHERE type = ?", (kind,))
+        return found.fetchone() is not None
+
+    engines: dict[str, Engine] = {"searcher": _Held(home)}
+    with _running(home, engines, folder) as server:
+        held: list[Route] = []
+        page = browser.new_page()
+        page.on("pageerror", lambda e: problems.append(str(e)))
+        page.route("**/api/overview", held.append)
+        page.goto(server.url)
+        box = page.get_by_label("Message")
+        box.fill("What is still open?")
+        box.press("Enter")
+        expect(page).to_have_url(re.compile(r"#/chat/"))
+        said = page.get_by_role("article").filter(has_text="What is still open?")
+        expect(said.first).to_be_visible()
+        start.set()
+        until = time.monotonic() + 20
+        while not stored("finished") and time.monotonic() < until:
+            page.wait_for_timeout(50)
+        assert stored("finished")
+        # The overview arrives only now, so the live view starts after the whole run.
+        assert held
+        for route in held:
+            route.continue_()
+        page.unroute("**/api/overview")
+        expect(page.get_by_text("removed about 18,200 tokens")).to_be_visible()
     assert problems == []
 
 

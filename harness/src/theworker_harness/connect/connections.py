@@ -9,11 +9,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shutil
 import sqlite3
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from ..home import Home
 from ..store.db import canonical, new_id, now, parse_time
@@ -39,6 +41,11 @@ _NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?")
 _MOST_TOOLS = 128  # of all connections of a bot, in every request to its engine
 _MOST_CHARS = 200_000  # of their descriptions and schemas, together
 MOST_WORDS = 4_000  # of one description
+_HEADER = re.compile(r"header:[A-Za-z0-9-]{1,64}")
+# These belong to the protocol, so a key in them would break it or go somewhere else.
+_NOT_OURS = re.compile(
+    r"header:(host|content-.*|transfer-.*|connection|accept.*|cookie|mcp-.*|te|upgrade)", re.I
+)
 _SCOPE = re.compile(r"[\x21\x23-\x5b\x5d-\x7e]+")  # RFC 6749, section 3.3
 
 
@@ -96,30 +103,28 @@ def add(
     scopes: Sequence[str] = (),
     issuer: str | None = None,
     client: ClientApp | None = None,
+    key_in: str = "bearer",
+    from_file: Mapping[str, Policy] | None = None,
 ) -> str:
-    """`issuer` is what `look` found and the admin confirmed. Returns the connection's id."""
+    """`issuer` is what `look` found and the admin confirmed. `from_file` are the settings of the
+    tools in a bot's file. Returns the connection's id."""
     hosted = site.is_hosted(home)
-    url = site.check_url(url, hosted=hosted)
+    url = _address(url, key_in, auth, hosted)
     if auth not in ("oauth", "key", "none") or mode not in ("shared", "per_person"):
         raise Refused("Choose oauth, key or none, and shared or per_person.")
-    if not _NAME.fullmatch(name):
-        raise Refused("A connection's name has 1 to 30 of a-z, 0-9 and -, such as linear.")
     if auth == "none" and mode == "per_person":
         raise Refused("This server knows no accounts, so each person cannot have their own.")
     issuer = _issuer(issuer, client, auth, hosted)
+    _good_name(name)
     connection_id = new_id("conn")
     rows.need_admin(home.db.read(), bot_id, by)
     Vault(home).ready()
     with home.db.tx() as tx:
         rows.need_admin(tx, bot_id, by)
-        if tx.execute(
-            "SELECT 1 FROM connections WHERE bot_id = ? AND name = ? AND status <> 'removed'",
-            (bot_id, name),
-        ).fetchone():
-            raise Refused(f"This bot has a connection named {name} already.")
+        _free_name(tx, bot_id, name)
         tx.execute(
             "INSERT INTO connections(id, bot_id, name, url, auth, mode, scopes, client_id,"
-            " created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            " created_at, key_in) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (
                 connection_id,
                 bot_id,
@@ -130,10 +135,64 @@ def add(
                 canonical(_scopes(scopes)),
                 client.client_id.strip() if client else None,
                 now(),
+                key_in,
             ),
         )
         _store_app(tx, home, connection_id, issuer, client)
+        if from_file is not None:
+            as_from_file(tx, connection_id, from_file)
     return connection_id
+
+
+def insert_program(
+    tx: sqlite3.Connection, bot_id: str, connection_id: str, name: str, url: str
+) -> None:
+    """For `commands`, which keeps the command that `url` names. It is off until a person's yes."""
+    _good_name(name)
+    _free_name(tx, bot_id, name)
+    tx.execute(
+        "INSERT INTO connections(id, bot_id, name, url, auth, mode, status, created_at)"
+        " VALUES (?,?,?,?,'none','shared','off',?)",
+        (connection_id, bot_id, name, url, now()),
+    )
+
+
+def as_from_file(tx: sqlite3.Connection, connection_id: str, wanted: Mapping[str, Policy]) -> None:
+    """Off, and every tool will arrive off, with what the file wanted only noted beside it."""
+    tx.execute("UPDATE connections SET status = 'off' WHERE id = ?", (connection_id,))
+    rows.set_setting(tx, rows.READ + connection_id, now())
+    rows.set_setting(tx, rows.WANTED + connection_id, dict(wanted))
+
+
+def _good_name(name: str) -> None:
+    if not _NAME.fullmatch(name):
+        raise Refused("A connection's name has 1 to 30 of a-z, 0-9 and -, such as linear.")
+
+
+def _free_name(tx: sqlite3.Connection, bot_id: str, name: str) -> None:
+    if tx.execute(
+        "SELECT 1 FROM connections WHERE bot_id = ? AND name = ? AND status <> 'removed'",
+        (bot_id, name),
+    ).fetchone():
+        raise Refused(f"This bot has a connection named {name} already.")
+
+
+def _address(url: str, key_in: str, auth: AuthKind, hosted: bool) -> str:
+    """The address, tidied. {key} may stand in it once, and only if the key goes there."""
+    places = url.count("{key}")
+    plain = url.replace("{key}", "key")
+    if "{" in plain or "}" in plain or places != (key_in == "address"):
+        raise Refused("An address has {key} in it once, if that is where its key goes.")
+    if key_in not in ("bearer", "address") and (
+        not _HEADER.fullmatch(key_in) or _NOT_OURS.fullmatch(key_in)
+    ):
+        raise Refused("A key goes to bearer, address or header:Name.")
+    if key_in != "bearer" and auth != "key":
+        raise Refused("Only a service with a key says where the key goes.")
+    if key_in == "address" and "{key}" in urlsplit(url).netloc:
+        raise Refused("A key cannot stand in the name of the server.")
+    site.check_url(plain, hosted=hosted)
+    return url.strip()
 
 
 def get(home: Home, person: str, connection_id: str) -> Connection:
@@ -158,6 +217,7 @@ def tools(home: Home, person: str, connection_id: str) -> list[Tool]:
         "SELECT * FROM connection_tools WHERE connection_id = ? ORDER BY tool", (held.id,)
     )
     altered = set(_altered(conn, held.id))
+    wanted = rows.setting(conn, rows.WANTED + held.id) or {}
     return [
         Tool(
             tool=r["tool"],
@@ -168,6 +228,7 @@ def tools(home: Home, person: str, connection_id: str) -> list[Tool]:
             read_only=bool(r["read_only"]),
             policy=r["policy"],
             changed=r["tool"] in altered,
+            wanted=wanted.get(r["tool"]),
         )
         for r in found
     ]
@@ -338,6 +399,9 @@ def set_policy(
             "UPDATE connection_tools SET policy = ? WHERE connection_id = ? AND tool = ?",
             (policy, held.id, tool),
         )
+        if wanted := rows.setting(tx, rows.WANTED + held.id):
+            wanted.pop(tool, None)
+            rows.set_setting(tx, rows.WANTED + held.id, wanted)
         mark_changed(tx, held.id, tool, False)
 
 
@@ -379,9 +443,11 @@ def change(
     hosted = site.is_hosted(home)
     with home.db.tx() as tx:
         held = rows.link_to_change(tx, connection_id, by)
+        if site.is_program(held.url):
+            raise Refused("This is a program on this computer. Change its command instead.")
         new = replace(
             held,
-            url=held.url if url is None else site.check_url(url, hosted=hosted),
+            url=held.url if url is None else _address(url, held.key_in, held.auth, hosted),
             scopes=held.scopes if scopes is None else tuple(_scopes(scopes)),
             client_id=client.client_id.strip() if client else held.client_id,
         )
@@ -412,6 +478,8 @@ def change(
 def turn(home: Home, by: str, connection_id: str, on: bool) -> None:
     with home.db.tx() as tx:
         held = rows.link_to_change(tx, connection_id, by)
+        if on and not _approved(tx, held):
+            raise Refused(f"Look at the command of {held.name} first, and say yes to it.")
         tx.execute(
             "UPDATE connections SET status = ? WHERE id = ?", ("on" if on else "off", held.id)
         )
@@ -419,7 +487,9 @@ def turn(home: Home, by: str, connection_id: str, on: bool) -> None:
             rows.cancel_calls(tx, "connection_id = ?", (held.id,), f"{held.name} was switched off.")
 
 
-def remove(home: Home, by: str, connection_id: str) -> None:
+def remove(home: Home, by: str, connection_id: str) -> str | None:
+    """Returns its folder if something is left in it. We made only the folder and the one for
+    temporary files; the rest is of the program or of a person, who may still need it."""
     with home.db.tx() as tx:
         held = rows.link_to_change(tx, connection_id, by)
         why = f"{held.name} was removed."
@@ -429,14 +499,33 @@ def remove(home: Home, by: str, connection_id: str) -> None:
         )
         _forget_tools(tx, held.id)
         vault.drop(tx, f"client/{held.id}")
+        vault.drop(tx, f"program/{held.id}")
+        tx.execute("DELETE FROM connection_tests WHERE connection_id = ?", (held.id,))
         rows.drop_setting(tx, rows.ISSUER + held.id)
         rows.changed(tx, held, why)
+        found = tx.execute(
+            "SELECT json_extract(command, '$.made.folder') AS folder FROM commands"
+            " WHERE connection_id = ?",
+            (held.id,),
+        ).fetchone()
+    if found and found["folder"]:  # its package, which no other connection uses
+        shutil.rmtree(found["folder"], ignore_errors=True)
+    own = rows.own_folder(home, held.id)
+    if not own.is_dir() or own.is_symlink() or own.is_junction():
+        return None
+    shutil.rmtree(own / "tmp", ignore_errors=True)
+    try:
+        own.rmdir()  # only if it is empty
+    except OSError:
+        return str(own)
+    return None
 
 
 def _forget_tools(tx: sqlite3.Connection, connection_id: str) -> None:
     tx.execute("DELETE FROM connection_tools WHERE connection_id = ?", (connection_id,))
     rows.drop_setting(tx, rows.READ + connection_id)
     rows.drop_setting(tx, rows.ALTERED + connection_id)
+    rows.drop_setting(tx, rows.WANTED + connection_id)
 
 
 def _store_app(
@@ -470,6 +559,16 @@ def _scopes(scopes: Sequence[str]) -> list[str]:
     if bad := [s for s in scopes if not _SCOPE.fullmatch(s)]:
         raise Refused(f"{bad[0]!r} is not a scope. Give them one by one, without spaces.")
     return sorted(set(scopes))
+
+
+def _approved(conn: sqlite3.Connection, held: Link) -> bool:
+    """A remote service needs no yes for what it is: it runs nothing here."""
+    if not site.is_program(held.url):
+        return True
+    row = conn.execute(
+        "SELECT approved = digest AS yes FROM commands WHERE connection_id = ?", (held.id,)
+    ).fetchone()
+    return row is not None and bool(row["yes"])
 
 
 def _left_out(conn: sqlite3.Connection, held: Link) -> int:
@@ -515,4 +614,7 @@ def _view(conn: sqlite3.Connection, held: Link, person: str) -> Connection:
         signed_in=held.auth == "none" or sign_in is not None,
         account=sign_in["account"] if sign_in else None,
         warnings=tuple(warnings),
+        kind="program" if site.is_program(held.url) else "remote",
+        approved=_approved(conn, held),
+        key_in=held.key_in,
     )

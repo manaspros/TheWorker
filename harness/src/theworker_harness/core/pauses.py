@@ -14,6 +14,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Literal
 
 from ..engines.refusal import Why
 from ..home import LOCAL_OWNER, Home
@@ -33,12 +34,12 @@ _WAITING = (
     " AND coalesce(t.model, '') = ?"
 )
 _TEXT: dict[str, str] = {
-    "down": "{name} does not answer. The harness tries again by itself.",
-    "limited": "A limit of {name} is reached. The harness goes on by itself when it ends.",
+    "down": "{name} does not answer. TheWorker tries again by itself.",
+    "limited": "A limit of {name} is reached. TheWorker goes on by itself when it ends.",
     "money": "{name} has no credit left, or reached a spending limit. Put that right, then wake"
-    " this task. The harness also tries again every hour.",
+    " this task. TheWorker also tries again every hour.",
     "key": "{name} refused the key or the sign-in. Put that right (see `worker doctor`), then wake"
-    " this task. The harness also tries again every hour.",
+    " this task. TheWorker also tries again every hour.",
 }
 
 
@@ -49,6 +50,7 @@ class Pause:
     detail: str  # the provider's words
     since: datetime
     probe_at: datetime  # when it is tried again
+    probe_by: Literal["provider", "us"]  # who named that time
     tries: int
     told_at: datetime | None
 
@@ -84,7 +86,7 @@ def try_now(home: Home, owner: str, name: str) -> None:
         if find(tx, name) is None:
             raise Refused(f"{name} is not paused.")
         now = clock.now()
-        _set(tx, name, probe_at=stamp(now))
+        _set(tx, name, probe_at=stamp(now), probe_by="us")
         _move_waiting(tx, name, now)
 
 
@@ -101,7 +103,7 @@ def trying(tx: sqlite3.Connection, name: str) -> None:
     """A run starts. If the engine is paused, this run is the try, and the next one is later."""
     if pause := find(tx, name):
         at = clock.now() + _step(pause.why, pause.tries + 1)
-        _set(tx, name, tries=pause.tries + 1, probe_at=stamp(at))
+        _set(tx, name, tries=pause.tries + 1, probe_at=stamp(at), probe_by="us")
 
 
 def refused(
@@ -122,7 +124,9 @@ def refused(
     else:
         _set(tx, name, why=why, detail=detail)
     if finished.retry_at is not None and finished.retry_at > now:
-        _set(tx, name, probe_at=stamp(min(finished.retry_at, now + _LONGEST)))
+        far = finished.retry_at > now + _LONGEST
+        at = now + _LONGEST if far else finished.retry_at
+        _set(tx, name, probe_at=stamp(at), probe_by="us" if far else "provider")
     if why in ("money", "key") and (pause is None or pause.told_at is None or pause.why != why):
         _tell(tx, name)
     tx.execute(
@@ -235,6 +239,7 @@ def _pause(r: sqlite3.Row) -> Pause:
         detail=r["detail"],
         since=parse_time(r["since"]),
         probe_at=parse_time(r["probe_at"]),
+        probe_by=r["probe_by"],
         tries=r["tries"],
         told_at=parse_time(r["told_at"]) if r["told_at"] else None,
     )

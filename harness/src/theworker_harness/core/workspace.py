@@ -31,6 +31,24 @@ def overlap(one: Path, other: Path) -> bool:
     return a.is_relative_to(b) or b.is_relative_to(a)
 
 
+def same_place(one: Path, other: Path) -> bool:
+    """As `overlap`, also when they are named in different ways: by a link, a network name of this
+    computer or a mount."""
+    a, b = one.resolve(), other.resolve()
+    return (
+        overlap(a, b)
+        or any(_is(above, b) for above in (a, *a.parents))
+        or any(_is(above, a) for above in b.parents)
+    )
+
+
+def _is(one: Path, other: Path) -> bool:
+    try:
+        return one.samefile(other)
+    except OSError:  # it is not there, or this user may not look at it
+        return False
+
+
 def file_hash(path: Path) -> str:
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()

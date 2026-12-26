@@ -17,7 +17,7 @@ import re
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -181,9 +181,9 @@ class _Git:
         return _git(self.repository, "cat-file", "blob", name)
 
 
-def _git(folder: Path | None, *args: str) -> bytes:
+def _git(folder: Path | None, *args: str, settings: Sequence[str] = ()) -> bytes:
     safe = ["protocol.ext.allow=never", "core.autocrlf=false", "core.symlinks=false"]
-    command = ["git", *(part for setting in safe for part in ("-c", setting)), *args]
+    command = ["git", *(part for setting in (*safe, *settings) for part in ("-c", setting)), *args]
     try:
         done = subprocess.run(
             command,

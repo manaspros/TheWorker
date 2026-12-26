@@ -82,8 +82,43 @@ def register(commands: Commands) -> None:
     )
     retry.add_argument("engine", help="as `worker doctor` names it")
 
+    status = add(
+        commands,
+        "status",
+        "Whether work goes on, what runs and what comes next.",
+        "worker status",
+        "system:status",
+    )
+    status.add_argument("--json", action="store_true")
+    add(
+        commands,
+        "pause",
+        "Finish what runs and start nothing new.",
+        "worker pause",
+        "system:pause",
+    )
+    add(commands, "resume", "Go on after a pause or a stop.", "worker resume", "system:resume")
+    add(
+        commands,
+        "stop",
+        "End what runs, and start nothing until you say so.",
+        "worker stop",
+        "system:stop",
+    )
+    awake = add(
+        commands,
+        "awake",
+        "Keep this computer from falling asleep while there is work.",
+        "worker awake on",
+        "system:awake",
+    )
+    awake.add_argument("state", choices=["on", "off"])
+
     doctor = add(commands, "doctor", "Check this setup.", "worker doctor", "system:doctor")
     doctor.add_argument("--json", action="store_true")
+
+
+_STOPPING_S = 20.0
 
 
 def _money(microusd: int) -> str:
@@ -217,6 +252,99 @@ def autostart(args: argparse.Namespace) -> int:
                 say(auto.LIMITS)
     except auto.AutostartError as error:
         raise CliError(str(error)) from error
+    return OK
+
+
+def status(args: argparse.Namespace) -> int:
+    from ..core import work
+    from ..store.db import stamp
+    from . import render
+
+    home = open_home(args)
+    found, awake = work.status(home), work.may_stay_awake(home)
+    if args.json:
+        since, due = found.since, found.next_due
+        print_json(
+            {
+                "state": found.state,
+                "since": stamp(since) if since else None,
+                "running": found.running,
+                "next_due": stamp(due) if due else None,
+                "starts_due_work": render.nothing_will_wake_it(home) is None,
+                "awake": awake,
+            }
+        )
+        return OK
+    if found.since is None:
+        say("Work goes on.")
+    else:
+        say(style(f"{found.state.capitalize()} since {render.clock(found.since)}.", "yellow"))
+        say(work.held(home) or "")
+    say(f"Running now: {found.running}")
+    say(f"Next: {render.away(found.next_due) if found.next_due else 'nothing is planned'}")
+    say(f"Keeps this computer awake for work: {'on' if awake else 'off'}")
+    if found.state != "stopped" and (warning := render.nothing_will_wake_it(home)):
+        say(style(warning, "yellow"))
+    return OK
+
+
+def pause(args: argparse.Namespace) -> int:
+    from ..core import work
+
+    home = open_home(args)
+    work.pause(home, home.owner)
+    running = work.status(home).running
+    say("Paused. Nothing new starts, also after a restart, until `worker resume`.")
+    if running:
+        say(f"{running} still running. They are finished first.")
+    return OK
+
+
+def resume(args: argparse.Namespace) -> int:
+    from ..core import work
+    from . import render
+
+    home = open_home(args)
+    if work.state(home) == "on":
+        say("Work goes on already.")
+    else:
+        work.go_on(home, home.owner)
+        say("Work goes on.")
+    if warning := render.nothing_will_wake_it(home):
+        say(style(warning, "yellow"))
+    return OK
+
+
+def stop(args: argparse.Namespace) -> int:
+    """Waits until the runs have ended, so that it is true when it says so."""
+    import time
+
+    from ..core import work
+
+    home = open_home(args)
+    work.stop(home, home.owner)
+    deadline = time.monotonic() + _STOPPING_S
+    while (running := work.status(home).running) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    if running:
+        say(f"{running} still running. If the program that ran them is gone, that is only a note.")
+    say("Stopped. What was interrupted is tried again after `worker up` or `worker resume`.")
+    return OK
+
+
+def awake(args: argparse.Namespace) -> int:
+    from ..core import work
+
+    home = open_home(args)
+    work.stay_awake(home, home.owner, args.state == "on")
+    if args.state == "off":
+        say("Off. This computer sleeps as its settings say.")
+        return OK
+    say(
+        "On. While `worker up` runs, this computer does not fall asleep by itself when something"
+        " runs or is due within 15 minutes."
+    )
+    say("The screen may go off. Closing the lid, choosing Sleep and an empty battery still win.")
     return OK
 
 
@@ -381,7 +509,11 @@ def _engine_checks(home: Home) -> Iterator[Finding]:
 
 def _timer(home: Home) -> Iterator[Finding]:
     from .. import autostart as auto
+    from ..core import work
     from . import render
+
+    if why := work.held(home):
+        yield Finding("work", "warn", why)
 
     try:
         status = auto.current().status(auto.job_for(home.path))

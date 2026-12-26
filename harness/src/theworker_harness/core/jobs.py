@@ -17,7 +17,7 @@ import os
 import re
 import shlex
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -28,7 +28,7 @@ from ..home import Home
 from ..store.db import canonical, stamp
 from ..store.events import emit
 from ..types import Check, CheckResult, CommandCheck, Contract, Limits, Usage
-from . import clock, contracts, life, notices
+from . import clock, contracts, life, notices, renewed
 from .errors import Refused
 from .life import On, Task
 
@@ -293,8 +293,9 @@ def create(
     start_at: datetime | None = None,
     rule: str | None = None,
     tz: str = "UTC",
+    also: Callable[[sqlite3.Connection, str], None] | None = None,
 ) -> str:
-    """A job, due now or at `start_at`; with `rule`, a schedule of it."""
+    """A job, due now or at `start_at`; with `rule`, a schedule of it. `also` as in `tasks`."""
     from . import tasks
 
     if owner != home.owner:
@@ -319,6 +320,8 @@ def create(
             tz=tz,
         )
         emit(tx, owner, SET, dict(job), task_id=task_id)
+        if also is not None:
+            also(tx, task_id)
     return task_id
 
 
@@ -370,6 +373,7 @@ async def run(home: Home, claim: Claim) -> None:
         if missing := [name for name in job.env if name not in named]:
             raise ValueError(f"Not set where the job runs: {', '.join(missing)}.")
         workspace = await asyncio.to_thread(task.workspace.resolve, True)
+        await asyncio.to_thread(renewed.begin, home, task)
         for step in job.steps:
             command = shlex.join(step.argv)
             code, tail, hashed = await contracts.run_program(
@@ -385,8 +389,12 @@ async def run(home: Home, claim: Claim) -> None:
             if not ok:
                 break
         if all(r.status == "pass" for r in results):
-            for check in task.contract.checks[len(job.steps) :]:
-                results.append(await contracts._run(check, workspace, True))
+            async with renewed.checking(home, task) as old:
+                for at, check in enumerate(task.contract.checks[len(job.steps) :], len(job.steps)):
+                    result = await contracts._run(check, workspace, True)
+                    if not isinstance(check, CommandCheck):  # nobody is there to be asked
+                        result = contracts.of_this_run(check, result, old.get(at, []), False)
+                    results.append(result)
     except Exception as error:
         why = contracts._short(contracts._why(error))
         output = f"{output}\n{why}".strip()
@@ -444,9 +452,10 @@ def _finish(
         if job.tell == "always" or (job.tell == "change" and changed):
             said = "ran" if proof.passed else "failed"
             text = f"The job {task.title!r} {said}. `worker show {task.id[:12]}`"
-            if output:
-                text += f"\n{output[-500:]}"
-            notices.tell(tx, task.owner, "schedule", text, task.id)
+            shown = output[-500:]
+            if shown:
+                text += f"\n{shown}"
+            notices.tell(tx, task.owner, "schedule", text, task.id, theirs=shown)
 
 
 def _failed(tx: sqlite3.Connection, home: Home, task: Task, job: Job, detail: str) -> None:
@@ -464,7 +473,9 @@ def _failed(tx: sqlite3.Connection, home: Home, task: Task, job: Job, detail: st
         if job.tell == "failure":
             first = detail.strip()[:600]
             text = f"The job {task.title!r} failed: {first}\n`worker show {name}`"
-            notices.tell_once(tx, task.owner, "schedule", subject, mark, text, task.id)
+            notices.tell_once(
+                tx, task.owner, "schedule", subject, mark, text, task.id, theirs=first
+            )
         return
     seen = tx.execute(
         "SELECT 1 FROM events WHERE type = ? AND json_extract(data, '$.key') = ?",
