@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
+
 import pytest
 from cli_support import Run, only_task
+from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from theworker_harness.core import asks
 from theworker_harness.home import Home
 
+sys.path.insert(0, str(Path(__file__).parents[1] / "core"))
+from session_support import AGENT_ID, Claude
+
 pytest_plugins = ("cli_fixtures",)
+
+BECAUSE = "I chose port 4117, because 4000 is taken by the printer."
 
 
 @pytest.fixture
@@ -82,3 +93,71 @@ def test_an_unknown_task_is_said_plainly(cli: Run, terminal: pytest.MonkeyPatch)
     code, out = cli("ask", "none", "Why?")
     assert code == 1
     assert "no such task" in out
+
+
+# --- Sessions outside -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def session(tmp_path: Path, workspace: Path, terminal: pytest.MonkeyPatch) -> str:
+    root = tmp_path / "dot-claude"
+    terminal.setenv("CLAUDE_CONFIG_DIR", str(root))
+    terminal.setenv("CODEX_HOME", str(tmp_path / "dot-codex"))
+    made = Claude(workspace)
+    made.person("Move the server.")
+    made.says(BECAUSE)
+    made.write(root)
+    made.live(root, "port mover", status="idle")
+    helper = Claude(workspace, agent=AGENT_ID)
+    helper.person("Find the printer.")
+    helper.says("It is in the hall.")
+    helper.meta(root, "find the printer")
+    return made.session
+
+
+def test_the_person_asks_about_their_own_sessions(cli: Run, home: Home, session: str) -> None:
+    out = ok(cli, "ask", "--sessions")
+    assert f"claude:{session} 'port mover', waits" in out
+    assert f"claude:{session}/{AGENT_ID} 'find the printer'" in out
+    for wanted in (session, session[:8], "port mover"):
+        assert BECAUSE in ok(cli, "ask", "--session", wanted)
+    assert "in the hall" in ok(cli, "ask", "--session", session, "--agent", "find the printer")
+    out = ok(cli, "ask", "--session", session, "Why that port?")
+    assert "ask-rules --outside-usd 1" in out
+    code, out = cli("ask", "--session", "nobody")
+    assert (code, "no such session" in out) == (1, True)
+    for wrong in (("--agent", "x"), ("--sessions", "x"), ("--session", session, "a", "b")):
+        assert cli("ask", *wrong)[0] == 2
+
+
+def test_the_day_limit_for_outside_is_set_by_a_person(
+    cli: Run, home: Home, terminal: pytest.MonkeyPatch
+) -> None:
+    assert "may cost nothing" in ok(cli, "ask-rules")
+    assert "$1.50 a day" in ok(cli, "ask-rules", "--outside-usd", "1.5")
+    assert cli("ask-rules", "--outside-usd", "-1")[0] == 1
+    terminal.setenv("CLAUDECODE", "1")
+    assert cli("ask-rules", "--outside-usd", "9")[0] == 1
+    assert asks.outside_limit(home.db.read()) == 1_500_000
+
+
+def test_the_server_shows_how_to_add_it_and_changes_nothing(
+    cli: Run, home: Home, session: str, terminal: pytest.MonkeyPatch
+) -> None:
+    out = ok(cli, "ask-server")
+    assert "claude mcp add worker-ask -- worker ask-server" in out
+    assert "codex mcp add worker-ask -- worker ask-server" in out
+    assert not list(home.path.parent.rglob("settings.json"))
+    terminal.setenv("WORKER_RUN_ID", "run_1")
+    assert cli("ask-server")[0] == 1
+
+
+async def test_the_server_speaks_over_stdio(cli: Run, home: Home, session: str) -> None:
+    env = {**os.environ, "CLAUDECODE": "1", "WORKER_HOME": str(home.path)}
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "theworker_harness.cli", "ask-server"], env=env
+    )
+    async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
+        await client.initialize()
+        result = await client.call_tool("ask", {"agent": session})
+        assert BECAUSE in str(result.content[0])
