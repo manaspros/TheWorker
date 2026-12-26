@@ -264,12 +264,18 @@ def how_it_goes(choice: Choice, now: Account) -> list[str]:
     """The account of a trial, in words. They are counts of this trial and no promise."""
     first, usual, limit = choice.terms.first.label, choice.terms.usual.label, now.limit
     tally = now.tally
-    said = [f"{first} was proven at {tally.proven} of {now.tried} first tries."]
+    said = [
+        f"{first} was proven at {tally.proven} of {now.tried} first tries."
+        if now.tried
+        else f"No first try of {first} has been judged yet."
+    ]
     if limit.unit == "money":
         if now.lost > 0:
             text = f"Lost so far: {_dollars(now.lost)} of the {amount(limit)} that you allowed."
-        else:
+        elif now.lost < 0:
             text = f"Not spent on {usual} so far: about {_dollars(-now.lost)}."
+        else:
+            text = f"Nothing lost so far, of the {amount(limit)} that you allowed."
         if tally.usual is None:
             text += (
                 f" Until {usual} has {cheaper.PRICED} first tries of known cost, all that failed"

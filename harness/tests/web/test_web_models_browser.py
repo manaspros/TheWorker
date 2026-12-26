@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Browser, expect
 
-from theworker_harness.core import choices
+from theworker_harness.core import choices, models
 from theworker_harness.core.choices import Limit
 from theworker_harness.home import Home
 
@@ -28,7 +28,9 @@ from .test_web_models import did
 @pytest.fixture
 def running(home: Home, workspace: Path) -> Iterator[Running]:
     home.config_file.write_text('[engines.claude]\nmodel = "opus"\n', "utf-8")
-    for passed in (True, True, False):
+    # Enough that the suggestion holds: the clockwork takes one back that is out of date.
+    models.add(home, "claude", "haiku", models.Price(1, 0.1, 5))
+    for passed in (True, True, True, True, True, False):
         did(home, workspace, "claude-opus-5-6", passed, 300_000)
     did(home, workspace, "claude-sonnet-5-6", True, None)
     seen = choices.terms(
@@ -55,9 +57,12 @@ def test_HF03_the_page_asks_first_and_leads_back(
         page.goto(page.url.split("#")[0] + "#/models")
     expect(page.get_by_role("heading", level=1, name="Models")).to_be_visible()
     row = page.get_by_role("row", name="claude/claude-opus-5-6")
-    expect(row).to_contain_text("2 of 3")
+    expect(row).to_contain_text("5 of 6")
     expect(row).to_contain_text("not enough yet")
     expect(page.get_by_role("row", name="claude/claude-sonnet-5-6")).to_contain_text("unknown")
+    # Every column fits, on a phone too.
+    counts = page.get_by_role("region", name="What each model did here").last
+    assert counts.evaluate("e => e.scrollWidth - e.clientWidth") <= 0
     trial = page.get_by_role("region", name="claude/haiku could try first")
     expect(trial).to_contain_text("This is a price and no proof.")
     expect(trial).to_contain_text("It can read this whole folder.")

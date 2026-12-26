@@ -395,6 +395,14 @@ async def test_HF04_it_stops_by_itself_and_says_so(
     assert "claude/opus does this work again" in told.text
 
 
+def test_HF04_before_the_first_try_the_account_claims_nothing(home: Home, workspace: Path) -> None:
+    choice = yes(home, workspace)
+    said = choices.how_it_goes(now(home, choice), account(home, choice))
+    assert said[0] == "No first try of claude/haiku has been judged yet."
+    assert said[1].startswith("Nothing lost so far, of the $10.00 that you allowed.")
+    assert "-0" not in " ".join(said)
+
+
 @pytest.mark.usefixtures("undrawn")
 async def test_HF04_a_proven_try_earns_what_the_usual_model_costs(
     home: Home, workspace: Path, clock: Clock

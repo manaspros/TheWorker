@@ -2101,6 +2101,13 @@ input[type="file"] {
 .models {
   width: 100%;
 }
+.models th,
+.models td {
+  padding-right: var(--g2);
+}
+.models tr > :last-child {
+  padding-right: 0;
+}
 .models small {
   display: block;
   font-weight: 400;
