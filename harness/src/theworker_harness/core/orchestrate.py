@@ -24,6 +24,7 @@ import asyncio
 import os
 import sqlite3
 import subprocess
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from hashlib import sha256
@@ -244,9 +245,11 @@ def _repo(folder: Path) -> git.Repo:
 
 
 def _own(root: Path, repo: git.Repo) -> None:
-    """The engine could have pointed its folder at another repository."""
+    """The engine could have pointed its folder at another repository, or put a link to another
+    folder in its place. Without its `.git`, git would work in a repository around it."""
     found = git.find(root)
-    if found != git.Repo(root.resolve(), repo.common):
+    real = root.parent.resolve() / root.name
+    if root.resolve() != real or found != git.Repo(real, repo.common):
         raise git.Unsafe(f"The work folder {root} is damaged. Save what you need and delete it.")
 
 
@@ -291,14 +294,49 @@ async def put_aside(home: Home, task: Task, run_id: str) -> bool:
     root = tasks.worktree_root(home, task)
     if root is None:
         return False
-    return await asyncio.to_thread(_put_aside, root, _parent_folder(home, task), run_id)
+    return await asyncio.to_thread(_put_aside, home, root, _parent_folder(home, task), run_id)
 
 
-def _put_aside(root: Path, folder: Path, run_id: str) -> bool:
+def _only_ours(home: Home, root: Path, repo: git.Repo) -> None:
+    """Before anything is thrown away: this is the worktree that we made for this task, at its place
+    and on its branch, and nothing in it leads out."""
+    if root != home.path / "worktrees" / root.name or root.name in ("", ".", ".."):
+        raise git.Unsafe(f"{root} is not a work folder of TheWorker.")
+    if root.resolve() != home.path.resolve() / "worktrees" / root.name:
+        raise git.Unsafe(f"{root} leads to another place.")
+    _own(root, repo)
+    if git.must(root, "rev-parse", "--symbolic-full-name", "HEAD") != (
+        f"refs/heads/worker/{root.name}"
+    ):
+        raise git.Unsafe(f"{root} is not on its own branch.")
+    if out := _leads_out(root):
+        raise git.Unsafe(f"{out} leads to another place.")
+
+
+def _leads_out(root: Path) -> Path | None:
+    """A link inside to a folder outside. On Windows git takes a junction for a folder: `reset` and
+    `worktree remove` would delete the files behind it. Elsewhere git removes only the link."""
+    if sys.platform != "win32":
+        return None
+
+    def unreadable(error: OSError) -> None:
+        raise error
+
+    inside = root.resolve()
+    for at, names, _ in os.walk(root, onerror=unreadable):  # it does not go through links
+        for name in names:
+            found = Path(at, name)
+            linked = found.is_junction() or found.is_symlink()
+            if linked and not found.resolve().is_relative_to(inside):
+                return found
+    return None
+
+
+def _put_aside(home: Home, root: Path, folder: Path, run_id: str) -> bool:
     ref = f"refs/worker/failed/{run_id}"
     try:
         repo = _repo(folder)
-        _own(root, repo)
+        _only_ours(home, root, repo)
         base = git.must(repo.top, "rev-parse", "HEAD")
         kept = git.run(root, "rev-parse", "--verify", "--quiet", ref)
         if kept[0] != 0:
@@ -408,8 +446,11 @@ def _remove(root: Path, folder: Path, branch: str) -> str | None:
         repo = _repo(folder)
         _own(root, repo)
         git.refuse_nested(root)
-    except git.Unsafe as unsafe:
+        out = _leads_out(root)
+    except (git.Unsafe, OSError) as unsafe:
         return str(unsafe)
+    if out is not None:
+        return f"{out} leads to another folder, whose files would be deleted too."
     status = git.must(root, "status", "--porcelain", "--ignored", _SHALLOW)
     left = [
         name

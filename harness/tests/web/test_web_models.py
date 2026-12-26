@@ -7,13 +7,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import CHANGE, PORT, FakeEngine, make_local
 from fastapi.testclient import TestClient
 
 from theworker_harness.core import choices, tasks, tick
 from theworker_harness.core.choices import Limit
 from theworker_harness.home import Home
 from theworker_harness.types import Capabilities, Finished, Started, Usage
+
+from .conftest import CHANGE, PORT, FakeEngine, make_local
 
 
 @pytest.fixture
