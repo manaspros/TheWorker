@@ -8,7 +8,7 @@ import { Harness, isAlive } from "../src/harness.js";
 import { readLink } from "../src/rules.js";
 
 export const ROOT = join(__dirname, "..", "..");
-export const PYTHON = join(ROOT, "var", "runtime", process.platform === "win32" ? "python.exe" : "bin/python3");
+export const PYTHON = join(ROOT, "var", "runtime-2", "runtime", process.platform === "win32" ? "python.exe" : "bin/python3");
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -129,7 +129,7 @@ export async function cleanUp(p: Place): Promise<void> {
   // A test can end while the harness still starts, and then it does not answer yet.
   const pid = existsSync(join(p.data, "harness.json")) ? pidOf(p) : null;
   for (let i = 0; pid && isAlive(pid) && i < 100; i++) {
-    if (await harness.attach()) return harness.stop();
+    if (await harness.attach()) return harness.end(); // not a stop: a later start of this place works
     await new Promise((r) => setTimeout(r, 300));
   }
 }

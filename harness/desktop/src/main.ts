@@ -1,18 +1,21 @@
 /** The app: one window, a sign beside the clock, and the harness behind both. */
 import { app, ipcMain, Menu, protocol, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { call, type TaskRow } from "./client.js";
-import { askFolder, blocker, loginItems, openOutside, quiet, readMachine, startSignIn } from "./computer.js";
+import { ask, call, type TaskRow, type Work } from "./client.js";
+import { askFolder, loginItems, openOutside, quiet, readMachine, startSignIn } from "./computer.js";
 import { answerOf, deskFor, EXAMPLES, MOST_TEXT, offerNow, readList, readProof, readyExample, repeat, stageOf, startFirst, type First, type TaskDetail } from "./first.js";
-import { Harness } from "./harness.js";
-import { Awake, startAtLogin } from "./power.js";
+import { Harness, homesInTerminals } from "./harness.js";
+import { onlyOne } from "./lock.js";
+import { startAtLogin } from "./login.js";
 import { look, pathForHarness, type Name, type Program } from "./programs.js";
 import { mayCall } from "./rules.js";
-import { detached, type Mode } from "./starter.js";
-import { stateOf, workIsDue, type State } from "./state.js";
+import { detached } from "./starter.js";
+import { stateOf, type State } from "./state.js";
 import { iconFor } from "./tray-icon.js";
-import { ACTIONS, SCREENS, type Action, type AgentView, type Draft, type ExampleId, type Stage, type TaskView, type View } from "./view.js";
+import { ACTIONS, SCREENS, type Action, type AgentView, type Draft, type ExampleId, type Proof, type Stage, type TaskView, type View } from "./view.js";
 import { OWN, Window } from "./window.js";
 
 const POLL_MS = 1_000;
@@ -28,7 +31,7 @@ const AGENTS: Record<Name, { label: string; maker: string; page: string; signIn:
 const NAMES = Object.keys(AGENTS) as Name[];
 
 // A trial keeps to its own folder, so that it never touches the data of a real harness.
-app.setPath("userData", process.env.WORKER_APP_DATA || join(app.getPath("appData"), "TheWorker trial"));
+app.setPath("userData", process.env.WORKER_APP_DATA || join(app.getPath("appData"), "TheWorker trial 2"));
 const data = app.getPath("userData");
 mkdirSync(data, { recursive: true });
 const option = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -41,7 +44,6 @@ note("main");
 
 interface Settings {
   folder: string;
-  keepAwake: boolean;
   startAtLogin: boolean;
   /** Where Claude Code and Codex worked the last time. */
   programs: Partial<Record<Name, string>>;
@@ -49,18 +51,19 @@ interface Settings {
   begun: boolean;
   /** Kept from the first letter, so that a crash or a restart does not lose it. */
   draft: Draft | null;
-  /** The first task, from the moment the person started it. `first` is null until the server has it. */
-  sent: (Draft & { at: string; first: First | null; daily?: string | null; keep?: boolean }) | null;
+  /** The first task, from the moment the person started it. `first` is null until the server has it. `key` keeps it single. */
+  sent: (Draft & { at: string; key: string; first: First | null; daily?: string | null; keep?: boolean }) | null;
   /** The person has seen its result and went on. */
   over: boolean;
   /** Without it, work ends when the window is closed. */
   keepRunning: boolean;
+  /** The app paused the work only because its window was closed. The next start ends that pause. */
+  closing: boolean;
 }
 
 const settingsFile = join(data, "settings.json");
 const settings: Settings = {
   folder: process.env.WORKER_APP_FOLDER || join(app.getPath("documents"), "worker"),
-  keepAwake: false,
   startAtLogin: false,
   programs: {},
   begun: false,
@@ -68,6 +71,7 @@ const settings: Settings = {
   sent: null,
   over: false,
   keepRunning: true,
+  closing: false,
   ...(existsSync(settingsFile) ? (JSON.parse(readFileSync(settingsFile, "utf8")) as Partial<Settings>) : {}),
 };
 function change(part: Partial<Settings>): void {
@@ -79,7 +83,7 @@ function change(part: Partial<Settings>): void {
 
 function findPython(): string {
   const file = process.platform === "win32" ? "python.exe" : "bin/python3";
-  const own = [join(process.resourcesPath, "runtime", file), join(__dirname, "..", "..", "var", "runtime", file)];
+  const own = [join(process.resourcesPath, "runtime", file), join(__dirname, "..", "..", "var", "runtime-2", "runtime", file)];
   return process.env.WORKER_APP_PYTHON || (own.find(existsSync) ?? "python-is-missing");
 }
 
@@ -103,10 +107,10 @@ const path = async () => pathForHarness(await readMachine(settings.programs));
 const harness = new Harness({
   data,
   home: option("home") || process.env.WORKER_APP_HOME || join(data, "harness"),
-  port: Number(process.env.WORKER_APP_PORT) || 8865,
+  otherHomes: homesInTerminals(process.env, process.platform, quiet ? null : homedir()),
+  port: Number(process.env.WORKER_APP_PORT) || 8866,
   starter: detached(python, startFolder, path),
 });
-const awake = new Awake(blocker);
 
 let window: Window | null = null;
 let tray: Tray | null = null;
@@ -116,18 +120,21 @@ let details = "";
 let problem: string | null = null;
 let rows: TaskRow[] | null = null;
 let detail: TaskDetail | null = null; // of the first task
-let pausing = false;
+let proof: Proof | null = null; // the next look at the list removes its file
+let work: Work | null = null;
+let quitting = false; // the app ends, and the work goes on
+let leaving = false; // the window was closed, and the app ends when nothing runs any more
 let stopping = false;
 let found: Program[] | null = null;
 const opened = new Map<Name, number>(); // when an install page or a sign-in was opened
-let startedWith = ""; // the agents that were ready when the harness started
+let told: string | null = null; // the agents that the harness knows to be ready
 let restarts: number[] = [];
 let busy: Promise<unknown> = Promise.resolve();
 
 const ready = () => NAMES.filter((n) => found?.some((p) => p.name === n && p.signedIn === "yes"));
 function state(): State {
   if (phase === "starting" || phase === "slow") return { kind: "starting", working: 0, needsYou: 0, text: "Getting ready." };
-  return stateOf(phase === "off" || phase === "failed" ? null : (rows ?? []), harness.mode, pausing);
+  return stateOf(phase === "ready" ? work : null, rows ?? []);
 }
 
 function agents(): AgentView[] | null {
@@ -143,9 +150,10 @@ function agents(): AgentView[] | null {
 
 function stageNow(): { stage: Stage; until: string | null } {
   const as = (stage: Stage) => ({ stage, until: null });
-  if (detail) return stageOf(detail, Date.now());
+  if (detail && phase !== "off") return stageOf(detail);
+  if (phase === "off") return as("off");
   if (settings.sent?.first) return as("running"); // started, and not asked about yet
-  if (phase === "failed" || phase === "off") return as("unstarted");
+  if (phase === "failed") return as("unstarted");
   return as(found && !ready().length ? "need" : "soon");
 }
 
@@ -163,7 +171,7 @@ function taskView(): TaskView | null {
     stage, until,
     list: sent.example && sent.first ? readList(desk(sent.example)) : [],
     // Shown as proof only together with the server's own word that the check passed.
-    proof: sent.example && over ? readProof(desk(sent.example)) : null,
+    proof: sent.example && over ? (proof = readProof(desk(sent.example)) ?? proof) : null,
     answer: detail && over ? answerOf(detail) : "",
     offer: sent.first && offerNow(sent.first, stage, { daily: sent.daily, keep: sent.keep }),
     daily: sent.daily,
@@ -180,9 +188,9 @@ function view(): View {
     task: taskView(),
     keepRunning: settings.keepRunning,
     state: state(),
-    ours: harness.ours,
-    keepAwake: settings.keepAwake,
-    awakeNow: awake.on,
+    keepAwake: work?.awake.on ?? false,
+    awakeNow: work?.awake.holding ?? false,
+    awakeProblem: work?.awake.problem ?? null,
     startAtLogin: settings.startAtLogin,
   };
 }
@@ -191,7 +199,7 @@ let drawn = "";
 function draw(): void {
   const now = view();
   window?.show(now);
-  const key = JSON.stringify([now.state, now.ours]);
+  const key = JSON.stringify(now.state);
   if (key === drawn) return;
   drawn = key;
   Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: "worker", submenu: menu() }, { role: "editMenu" }, { role: "viewMenu" }]));
@@ -205,7 +213,7 @@ function menu(): MenuItemConstructorOptions[] {
   const now = state();
   const paused = now.kind === "paused" || now.kind === "pausing";
   const on = now.kind !== "off";
-  const can = harness.ours && now.kind !== "starting";
+  const can = now.kind !== "starting";
   const show = (to: "page" | "settings") => () => void openWindow().then(() => go(to));
   return [
     { label: now.text, enabled: false },
@@ -238,77 +246,114 @@ function inTurn(work: () => Promise<void>): Promise<void> {
   return next.then(refresh);
 }
 
-async function startNow(mode: Mode): Promise<void> {
+/** `asked`: the person wants it to run. Without that, an earlier "Stop everything" still counts. */
+async function startNow(asked: boolean): Promise<void> {
   phase = "starting";
   details = "";
   draw();
   const slow = setTimeout(() => ((phase = "slow"), draw()), SLOW_MS);
-  startedWith = ready().join();
-  await harness.start(mode).finally(() => clearTimeout(slow));
+  const now = await harness.start(asked).finally(() => clearTimeout(slow));
+  if (now === "stopped") {
+    note("stays-stopped");
+    return off();
+  }
   note(`harness-ready ${harness.pid}`);
   await connected();
 }
 
 async function connected(): Promise<void> {
-  if (harness.session) await window?.load(harness.session);
+  const { session } = harness;
+  if (session) {
+    if (settings.closing && !leaving) {
+      await call(session, "api/work/go-on", {});
+      change({ closing: false });
+    }
+    work = await call<Work>(session, "api/work");
+    await tellFolder();
+    await window?.load(session);
+  }
   phase = "ready";
   if (screen === "starting") screen = "page";
 }
 
-const replace = (mode: Mode) => inTurn(async () => {
-  await harness.stop();
-  await startNow(mode);
-});
+function off(): void {
+  phase = "off";
+  work = null;
+  rows = null;
+  if (screen === "page") screen = "starting";
+}
+
+/** New work on the page goes into the person's folder. One that runs in a terminal keeps its own. */
+async function tellFolder(): Promise<void> {
+  if (harness.session && harness.ours) await call(harness.session, "api/folder", { path: startFolder() });
+}
+
+/** What was installed or signed in since the harness looked. It looks by itself only every five minutes. */
+async function tellAgents(): Promise<void> {
+  const now = ready().join();
+  if (phase !== "ready" || !harness.session || told === null || told === now) return;
+  await call(harness.session, "api/engines/look", {});
+  told = now;
+}
 
 async function refresh(): Promise<void> {
-  // No answer is no news: a busy server keeps its last state.
-  rows = (await harness.tasks()) ?? rows;
-  if (!harness.session) rows = null;
-  awake.update(settings.keepAwake, workIsDue(rows, harness.mode, Date.now()));
-  const id = settings.sent?.first?.id;
-  if (id && !settings.over && harness.session) detail = await call<TaskDetail>(harness.session, `api/tasks/${id}`).catch(() => detail);
-  if (detail && stageNow().stage === "signin") await signedInAgain();
+  const { session } = harness;
+  if (session) {
+    // No answer is no news: a busy server keeps its last state.
+    [work, rows] = await Promise.all([ask<Work>(session, "api/work").then((w) => w ?? work), ask<TaskRow[]>(session, "api/tasks").then((r) => r ?? rows)]);
+    const id = settings.sent?.first?.id;
+    if (id && !settings.over) detail = (await ask<TaskDetail>(session, `api/tasks/${id}`)) ?? detail;
+    await tryAgain();
+  }
   draw();
 }
 
-/** Finishes a pause that waits, starts the harness again if it died, and starts a first task that waits. */
+/** Starts the harness again if it died, ends the app after its window, and starts a first task that waits. */
 async function tick(): Promise<void> {
   await busy;
   await refresh();
-  if (pausing && state().working === 0) {
-    pausing = false;
-    if (!window && !settings.keepRunning) return leave();
-    // The harness has no pause of its own, so it is replaced by one that only serves the page.
-    await replace("web");
-  } else if (phase === "ready" && harness.gone) {
+  if (phase === "ready" && harness.gone) {
     restarts = restarts.filter((t) => t > Date.now() - 600_000);
     note("harness-gone");
-    const mode = harness.mode;
     if (restarts.length < RESTARTS) {
       restarts.push(Date.now());
-      await replace(mode);
+      await inTurn(() => startNow(false));
     } else await inTurn(() => Promise.reject(new Error("It ended four times in ten minutes.")));
-  }
+  } else if (leaving && work?.running === 0) return leave();
+  await tellAgents();
   await begin();
 }
 
-/** The person chose that work ends with the window. What ran was finished first. */
+/** The person chose that work ends with the window. What runs is finished first. */
+async function finish(): Promise<void> {
+  const { session } = harness;
+  if (!session || !harness.ours) return;
+  if (work?.state === "on") {
+    change({ closing: true }); // first, so that a crash right after the pause does not leave it paused
+    await call(session, "api/work/pause", {});
+  }
+  leaving = !window;
+}
 const leave = () => inTurn(async () => {
-  await harness.stop();
-  phase = "off";
+  await harness.end();
+  off();
   app.quit();
 });
 
-/** Goes on with a task whose sign-in had ended. The server would try again only after an hour. */
+/** Goes on with a first task that waits for its agent, as soon as the agent is there again. */
 let triedAt = 0;
-async function signedInAgain(): Promise<void> {
+async function tryAgain(): Promise<void> {
+  const why = settings.over ? null : detail?.stop?.why;
   const engine = settings.sent?.first?.engine;
-  const id = settings.sent?.first?.id;
-  if (!engine || !id || !harness.session || !opened.has(engine) || Date.now() - triedAt < 5_000) return;
+  if (!harness.session || !engine || Date.now() - triedAt < 5_000) return;
+  if (why !== "no_engine" && !(why === "key" && opened.has(engine))) return;
   if ((await look(engine, await readMachine(settings.programs))).signedIn !== "yes") return;
   triedAt = Date.now();
-  await call(harness.session, `api/tasks/${id}/wake`, {}).catch((error: unknown) => note(`wake ${String(error)}`));
+  await call(harness.session, "api/engines/look", {}).catch((error: unknown) => note(`look ${String(error)}`));
 }
+
+/** The server said nothing. It may have done what it was asked. */
+const noAnswer = (error: unknown) => error instanceof Error && (error.name === "TimeoutError" || error.message === "fetch failed");
 
 let beginning = false;
 async function begin(): Promise<void> {
@@ -317,13 +362,14 @@ async function begin(): Promise<void> {
   if (beginning || !sent || sent.first || !engine || phase !== "ready") return;
   beginning = true;
   try {
-    // The harness asks its agents only every five minutes, so it would not know this one yet.
-    if (startedWith !== ready().join()) await replace("up");
+    await tellAgents();
     if (!harness.session) return;
-    const first = await startFirst(harness.session, sent.text, sent.example, engine, settings.folder, sent.example && desk(sent.example));
+    const first = await startFirst(harness.session, sent.text, sent.example, engine, settings.folder, sent.example && desk(sent.example), sent.key);
     note("first-started");
     change({ sent: { ...sent, first }, begun: true });
+    await tellFolder(); // the first task may have made it
   } catch (error) {
+    if (noAnswer(error)) return note("no-answer"); // sent again in a second, with the same key
     problem = error instanceof Error ? error.message : String(error);
     change({ sent: null, draft: { text: sent.text, example: sent.example } });
     screen = "first";
@@ -352,12 +398,14 @@ async function lookAround(): Promise<void> {
       if (was && (was.path !== p.path || was.signedIn !== p.signedIn)) opened.delete(p.name);
     }
     found = now;
+    told ??= ready().join(); // the harness looks at the same time, when it starts
     const places = Object.fromEntries(now.filter((p) => p.version).map((p) => [p.name, p.path]));
     if (JSON.stringify(places) !== JSON.stringify(settings.programs)) change({ programs: places });
   } finally {
     looking = false;
   }
   draw();
+  await tellAgents();
   await begin();
 }
 
@@ -381,10 +429,10 @@ function go(to: (typeof SCREENS)[number]): void {
 async function act(action: Action): Promise<void> {
   if (action === "stop") stopping = true;
   if (action === "stop-no") stopping = false;
-  if (action === "pause") pausing = true;
-  if (action === "resume" && pausing) pausing = false;
-  else if (action === "resume") return replace("up");
-  if (action === "start") return inTurn(() => startNow("up"));
+  if (action === "start") return inTurn(() => startNow(true));
+  const { session } = harness;
+  if (session && action === "pause") await call(session, "api/work/pause", {});
+  if (session && action === "resume") await call(session, "api/work/go-on", {});
   const id = settings.sent?.first?.id;
   if (action === "cancel") {
     if (id && harness.session) await call(harness.session, `api/tasks/${id}/cancel`, {});
@@ -392,10 +440,10 @@ async function act(action: Action): Promise<void> {
   }
   if (action === "confirm" && id && harness.session) await call(harness.session, `api/tasks/${id}/confirm`, { yes: true });
   if (action === "stop-yes" || (action === "stop" && state().working === 0)) {
-    stopping = pausing = false;
+    stopping = false;
     return inTurn(async () => {
       await harness.stop();
-      phase = "off";
+      off();
     });
   }
   return refresh();
@@ -418,13 +466,13 @@ const calls: Record<string, (...args: unknown[]) => unknown> = {
   firstTask(text, example) {
     if (!isText(text, MOST_TEXT) || settings.sent) return; // a second Enter starts nothing
     const draft = { text: text.trim(), example: exampleOf(text, example) };
-    change({ sent: { ...draft, at: new Date().toISOString(), first: null }, draft: null, over: false });
+    change({ sent: { ...draft, at: new Date().toISOString(), key: randomUUID(), first: null }, draft: null, over: false });
     note("sent");
     problem = null;
-    detail = null;
+    detail = proof = null;
     screen = "task";
     draw();
-    return phase === "failed" ? act("start").then(begin) : begin();
+    return phase === "failed" || phase === "off" ? act("start").then(begin) : begin();
   },
   async say(text) {
     const first = settings.sent?.first;
@@ -454,7 +502,10 @@ const calls: Record<string, (...args: unknown[]) => unknown> = {
   },
   async chooseFolder() {
     const folder = window && (await askFolder(window.it));
-    if (folder && isAbsolute(folder)) change({ folder });
+    if (folder && isAbsolute(folder)) {
+      change({ folder });
+      await tellFolder();
+    }
     draw();
   },
   async answer(offer, yes, at) {
@@ -462,7 +513,7 @@ const calls: Record<string, (...args: unknown[]) => unknown> = {
     if (!sent?.first || offer !== taskView()?.offer) return; // a second click on an offer that is gone
     const time = typeof at === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(at) ? at : "18:00";
     if (offer === "daily") {
-      if (yes === true && harness.session && sent.example) await repeat(harness.session, sent.first, desk(sent.example), time);
+      if (yes === true && harness.session && sent.example) await repeat(harness.session, sent.first, desk(sent.example), time, `${sent.key}-repeat`);
       change({ sent: { ...sent, daily: yes === true ? time : null } });
     } else {
       change({ sent: { ...sent, keep: yes === true }, keepRunning: yes === true });
@@ -472,9 +523,9 @@ const calls: Record<string, (...args: unknown[]) => unknown> = {
   },
   act: (action) => (ACTIONS.includes(action as Action) ? act(action as Action) : undefined),
   go: (to) => (SCREENS.includes(to as "page") ? go(to as "page") : undefined),
-  set(name, on) {
+  async set(name, on) {
     if (typeof on !== "boolean") return;
-    if (name === "keepAwake") change({ keepAwake: on });
+    if (name === "keepAwake" && harness.session) await call(harness.session, "api/awake", { on });
     if (name === "keepRunning") change({ keepRunning: on });
     if (name === "startAtLogin") setAtLogin(on);
     return refresh();
@@ -484,7 +535,7 @@ const calls: Record<string, (...args: unknown[]) => unknown> = {
     if (isText(link, 300) && (await harness.connect(link))) {
       await connected();
       screen = "page";
-    } else problem = "Nothing answers at that link. Copy the whole last line that it printed.";
+    } else problem = "No worker of yours answers at that link. Copy the whole last line that it printed.";
     return refresh();
   },
 };
@@ -502,10 +553,10 @@ for (const [channel, work] of Object.entries(calls))
 async function openWindow(): Promise<void> {
   if (window) return window.toFront();
   window = new Window(note);
-  pausing &&= settings.keepRunning;
+  leaving = false;
   window.it.on("closed", () => {
     window = null;
-    if (!settings.keepRunning && harness.ours) pausing = true; // finishes what runs, and then ends
+    if (!settings.keepRunning && !quitting) void finish().catch((error: unknown) => note(`finish ${String(error)}`));
   });
   window.it.on("resize", draw);
   if (screen === "page" || screen === "settings") screen = "starting";
@@ -527,7 +578,7 @@ async function main(): Promise<void> {
   } else Object.assign(globalThis, { workerMenu: () => Menu.buildFromTemplate(menu()) }); // a test cannot click on a tray
   if (!process.argv.includes("--hidden")) void openWindow();
   draw();
-  await inTurn(() => startNow("up"));
+  await inTurn(() => startNow(false));
   const again = (work: () => Promise<void>, ms: number): void =>
     void work().catch((error: unknown) => note(`error ${String(error)}`)).finally(() => setTimeout(() => again(work, ms), ms));
   again(tick, POLL_MS);
@@ -536,11 +587,11 @@ async function main(): Promise<void> {
 
 protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
-if (app.requestSingleInstanceLock()) {
-  app.on("second-instance", () => void openWindow());
-  app.on("window-all-closed", () => undefined); // the work goes on, and so does the sign beside the clock
-  void main();
-} else {
+app.on("second-instance", () => void openWindow());
+app.on("before-quit", () => (quitting = true));
+app.on("window-all-closed", () => undefined); // the work goes on, and so does the sign beside the clock
+void onlyOne(() => app.requestSingleInstanceLock(), join(data, "app.json"), note).then((only) => {
+  if (only) return main();
   note("already-open"); // the first one shows its window
   app.quit();
-}
+});

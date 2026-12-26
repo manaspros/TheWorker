@@ -12,7 +12,7 @@ import { isAlive } from "../src/harness.js";
 import { look, searchFolders, thisMachine } from "../src/programs.js";
 import { cleanUp, demoTask, enter, lines, pidOf, place, ROOT, task, times, until, type Place } from "./help.js";
 
-const EXE = join(ROOT, "var", "package", "TheWorker trial-win32-x64", "TheWorker trial.exe");
+const EXE = join(ROOT, "var", process.env.MEASURE ?? "package-2", "TheWorker trial-win32-x64", "TheWorker trial.exe");
 const keep = ["SystemRoot", "SystemDrive", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramData", "TEMP", "TMP", "USERNAME", "COMPUTERNAME"];
 const short = Object.fromEntries(keep.map((k) => [k, process.env[k] ?? ""]));
 short.PATH = `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`;
@@ -47,7 +47,7 @@ async function start(): Promise<void> {
   // As if Enter was pressed at once: the task waits in the settings, and starts as soon as it can.
   const eager = await place("ready", false);
   const text = EXAMPLES.downloads.text;
-  writeFileSync(join(eager.data, "settings.json"), JSON.stringify({ sent: { text, example: "downloads", at: new Date().toISOString(), first: null } }));
+  writeFileSync(join(eager.data, "settings.json"), JSON.stringify({ sent: { text, example: "downloads", at: new Date().toISOString(), key: "0123456789abcdef", first: null } }));
   run = click(eager);
   await until("the first task", 60, () => times(eager)["first-started"]);
   console.log(`first task started, Enter pressed at once: ${seconds(run.at, times(eager)["first-started"])}`);

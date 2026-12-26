@@ -2,20 +2,18 @@
  * What the app does to this computer. In quiet mode (tests) nothing of it is real: no window comes to
  * the front, nothing is registered, no browser and no terminal opens.
  */
-import { app, dialog, powerSaveBlocker, shell, type BrowserWindow } from "electron";
+import { app, dialog, shell, type BrowserWindow } from "electron";
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Blocker, LoginItems } from "./power.js";
+import type { LoginItems } from "./login.js";
 import { startOf, thisMachine, type Machine } from "./programs.js";
 
 export const quiet = process.env.WORKER_APP_QUIET === "1";
 
 const wrote = (what: string) => appendFileSync(join(app.getPath("userData"), "quiet.log"), `${what}\n`);
 let atLogin = false;
-
-export const blocker: Blocker = quiet ? { start: () => (wrote("awake"), 1), stop: () => wrote("may sleep") } : powerSaveBlocker;
 
 export const loginItems: LoginItems = quiet
   ? { setLoginItemSettings: (s) => (wrote(`login ${(atLogin = s.openAtLogin)}`), undefined), getLoginItemSettings: () => ({ openAtLogin: atLogin }) }

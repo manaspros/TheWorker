@@ -51,6 +51,11 @@
 
     <main id="starting" class="starting" hidden>
       <p id="getting" class="busy" role="status">Getting ready…</p>
+      <div id="off" hidden>
+        <h1>All work is stopped.</h1>
+        <p class="q">You stopped it. Nothing runs until you start it again.</p>
+        <div class="act"><button type="button" class="btn" id="start">Start</button></div>
+      </div>
       <div id="failed" role="alert" hidden>
         <h1>Something did not start.</h1>
         <p class="q">Nothing is lost. Most of the time the second try works. If it does not, restart the computer.</p>
@@ -63,7 +68,6 @@
       <button type="button" class="link" id="back">Back to your tasks</button>
       <h1 id="settings-title" tabindex="-1">This computer</h1>
       <p class="q lead" id="state" role="status"></p>
-      <p class="q" id="foreign" hidden>This one was started in a terminal. Pause or stop it there.</p>
 
       <h2 class="sec">Right now</h2>
       <div class="set"><span id="pause-note"></span><button type="button" class="btn alt" id="pause">Pause</button></div>

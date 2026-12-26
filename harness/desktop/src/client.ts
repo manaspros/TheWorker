@@ -1,12 +1,18 @@
 /** The few calls that the app makes to the local server. */
+import { HOST } from "./proof.js";
 
 export interface TaskRow {
   id: string;
   status: string;
   group: string;
-  waiting_kind: string | null;
-  paused: boolean;
-  wake: { due_at: string } | null;
+}
+
+/** `api/work`: all work together. */
+export interface Work {
+  state: "on" | "paused" | "stopped";
+  running: number;
+  next_due: string | null;
+  awake: { on: boolean; holding: boolean; problem: string | null };
 }
 
 export interface Session {
@@ -17,9 +23,9 @@ export interface Session {
 
 const WAIT = 5_000;
 
-/** Trades the start token for a session, as the page itself does. null: wrong token, or not ours. */
+/** Trades the start token for a session, as the page itself does. null: wrong token. Only after `provenPid`. */
 export async function signIn(port: number, token: string): Promise<Session | null> {
-  const base = `http://127.0.0.1:${port}/`;
+  const base = `http://${HOST}:${port}/`;
   try {
     const answer = await fetch(`${base}api/login`, {
       method: "POST",
@@ -55,11 +61,5 @@ export async function call<T>(session: Session, path: string, body?: unknown): P
   return data;
 }
 
-/** The open tasks, or null when the server does not answer. */
-export async function tasks(session: Session): Promise<TaskRow[] | null> {
-  try {
-    return await call<TaskRow[]>(session, "api/tasks");
-  } catch {
-    return null;
-  }
-}
+/** The same, or null when the server does not answer or refuses. */
+export const ask = <T>(session: Session, path: string): Promise<T | null> => call<T>(session, path).catch(() => null);

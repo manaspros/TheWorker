@@ -110,21 +110,28 @@ function formOf(example: Example, engine: Name, desk: Desk) {
   };
 }
 
-export async function startFirst(session: Session, text: string, kind: ExampleId | null, engine: Name, folder: string, desk: Desk | null): Promise<First> {
+/** The same key gives the same task, so that a crash after sending does not start it twice. */
+export async function startFirst(session: Session, text: string, kind: ExampleId | null, engine: Name, folder: string, desk: Desk | null, key: string): Promise<First> {
   if (kind && desk) await makeList(desk, kind);
   else mkdirSync(folder, { recursive: true });
-  const form = kind && desk ? formOf(EXAMPLES[kind], engine, desk) : { goal: text, engine, workspace: folder, tz: zone(), access: "workspace_write" };
-  const { id } = await call<{ id: string }>(session, "api/tasks", form);
+  const form = kind && desk ? { ...formOf(EXAMPLES[kind], engine, desk), remember: lookOf(desk, kind) } : { goal: text, engine, workspace: folder, tz: zone(), access: "workspace_write" };
+  const { id } = await call<{ id: string }>(session, "api/tasks", { ...form, key });
   return { id, engine, example: kind };
 }
 
-/** A list is watched by the same command that made it, so that no model starts for an unchanged list. */
-export function repeat(session: Session, first: First, desk: Desk, at: string): Promise<unknown> {
+/** The look at a list is the same command that made it. Dinners have no list. */
+const lookOf = (desk: Desk, kind: ExampleId) => (kind === "dinners" ? null : { kind: "command", argv: argvOf(desk, "list", kind), timeout_s: 120 });
+
+/**
+ * The list is watched, and the first task remembered what it saw. So no model starts for an
+ * unchanged list, not even the first time.
+ */
+export function repeat(session: Session, first: First, desk: Desk, at: string, key: string): Promise<unknown> {
   if (!first.example) return Promise.resolve();
   const example = EXAMPLES[first.example];
-  const form = { ...formOf(example, first.engine, desk), every: example.every.replace("{at}", at) };
-  const watch = { kind: "command", argv: argvOf(desk, "list", example.id), timeout_s: 120 };
-  return call(session, "api/tasks", example.id === "dinners" ? form : { ...form, watch, only_on_change: true });
+  const form = { ...formOf(example, first.engine, desk), every: example.every.replace("{at}", at), key };
+  const watch = lookOf(desk, example.id);
+  return call(session, "api/tasks", watch ? { ...form, watch, only_on_change: true, follows: first.id } : form);
 }
 
 // --- What the page shows --------------------------------------------------------------------------
@@ -134,39 +141,41 @@ export interface TaskDetail {
   id: string;
   status: string;
   group: string;
-  waiting_kind: string | null;
-  waiting_on: string | null;
-  wake: { due_at: string } | null;
+  /** Why it stands still, as one fixed word, and who named the time of the next try. */
+  stop: { why: string; next_try: string | null; next_try_by: "provider" | "us" | null } | null;
   proof: { passed: boolean } | null;
   checks: { kind: string; status: string | null }[];
   runs: { status: string; summary: string | null; started_at: string; ended_at: string | null }[];
 }
 
-// Between two tries of its own the server waits 15 minutes at most. A later time is from the maker.
-const OWN_STEP_MS = 16 * 60_000;
-
-/** STAND-IN: the server gives the reason only as a sentence, so it is read from the words. */
-export function stageOf(task: TaskDetail, now: number): { stage: Stage; until: string | null } {
+export function stageOf(task: TaskDetail): { stage: Stage; until: string | null } {
   const plain = (stage: Stage) => ({ stage, until: null });
   if (task.status === "done") return plain(task.proof?.passed ? "checked" : "unchecked");
   if (["cancelled", "expired", "failed"].includes(task.status)) return plain("stopped");
-  if (task.waiting_kind === "engine") {
-    if (/key or the sign-in/.test(task.waiting_on ?? "")) return plain("signin");
-    if (/^A limit of/.test(task.waiting_on ?? "")) {
-      const due = task.wake?.due_at ?? null;
-      return { stage: "limit", until: due && Date.parse(due) - now > OWN_STEP_MS ? due : null };
-    }
-    return plain("away");
+  const { stop } = task;
+  switch (stop?.why) {
+    case "key":
+      return plain("signin");
+    case "limited":
+    case "money":
+      return { stage: "limit", until: stop.next_try_by === "provider" ? stop.next_try : null };
+    case "down":
+    case "no_engine":
+      return plain("away");
+    case "not_proven": // the answer did not hold, and the server waits some minutes before it tries again
+      return { stage: "unchecked", until: stop.next_try };
+    case "question":
+    case "gave_up": // the run is over, and only a person can say whether it is right
+      return plain(task.checks.some((c) => c.status === "needs_person" || (c.kind === "command" && c.status === "fail")) ? "unchecked" : "asks");
+    case "approval":
+    case "connection":
+    case "bot_off":
+    case "task_limit":
+    case "day_limit": // the page of the harness says which limit
+      return plain("asks");
+    default: // it works, or goes on by itself
+      return plain("running");
   }
-  if (task.group === "needs_you") {
-    // The run is over and only a person can say whether it is right.
-    if (task.checks.some((c) => c.status === "needs_person")) return plain("unchecked");
-    return plain(task.checks.some((c) => c.kind === "command" && c.status === "fail") ? "unchecked" : "asks");
-  }
-  // The answer did not hold, and the server waits some minutes before its second try.
-  if (task.status === "waiting_wake" && task.runs[0]?.status === "ok" && task.checks.some((c) => c.kind === "command" && c.status === "fail"))
-    return { stage: "unchecked", until: task.wake?.due_at ?? null };
-  return plain("running");
 }
 
 export function answerOf(task: TaskDetail): string {

@@ -31,10 +31,10 @@ export interface ExampleView {
 /**
  * soon: it waits for the app. need: it waits for an agent. checked: code looked at the result.
  * unchecked: there is a result that no code could confirm. asks: the agent asks something.
- * away: the maker does not answer. unstarted: the background program did not start.
+ * away: the maker does not answer. unstarted: the background program did not start. off: the person stopped everything.
  */
 export type Stage =
-  | "soon" | "need" | "unstarted" | "running" | "checked" | "unchecked" | "asks" | "signin" | "limit" | "away" | "stopped";
+  | "soon" | "need" | "unstarted" | "running" | "checked" | "unchecked" | "asks" | "signin" | "limit" | "away" | "stopped" | "off";
 
 /** Written by app/examples.py, and by nothing else. */
 export type Proof =
@@ -76,10 +76,10 @@ export interface View {
   state: State;
   /** Stop everything waits for a yes. */
   stopping: boolean;
-  ours: boolean;
   keepRunning: boolean;
   keepAwake: boolean;
   awakeNow: boolean;
+  awakeProblem: string | null;
   startAtLogin: boolean;
 }
 

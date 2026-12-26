@@ -1,10 +1,10 @@
-// Makes var/runtime: a Python of its own with the harness from this repository in it. Needs uv.
+// Makes var/runtime-2/runtime: a Python of its own with the harness from this repository in it. Needs uv.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
-const [made, base, wheels] = ["runtime", "python", "wheels"].map((n) => join(root, "var", n));
+const [made, base, wheels] = ["runtime-2/runtime", "python", "wheels-2"].map((n) => join(root, "var", n));
 const uv = (...args) => execFileSync("uv", args, { cwd: root, stdio: "inherit" });
 
 mkdirSync(wheels, { recursive: true });

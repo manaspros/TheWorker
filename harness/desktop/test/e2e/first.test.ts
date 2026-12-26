@@ -4,13 +4,14 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Page } from "playwright";
-import { call } from "../../src/client.js";
+import { call, type Work } from "../../src/client.js";
 import { enter, install, place, quietLog, until, type Place } from "../help.js";
 import { picture, plainWords, run } from "./run.js";
 
 const LONG = { timeout: 90_000 };
 const stage = (own: Page, name: string, timeout = 45_000) => own.waitForSelector(`body[data-stage=${name}]`, { state: "attached", timeout });
 const asked = (p: Place) => readFileSync(join(p.programs, "asked.txt"), "utf8").split("\n").filter((l) => l.startsWith("-p") || l.includes("stream-json")).length;
+const starts = (p: Place) => readFileSync(join(p.data, "app.log"), "utf8").split("\n").filter((l) => l.includes("harness-ready")).length;
 interface Plan { when: string; watch: string | null; only_on_change: boolean }
 
 test("all ready, keyboard only: Enter starts the ready task, code checks it, and two offers follow", LONG, async (t) => {
@@ -61,6 +62,31 @@ test("all ready, keyboard only: Enter starts the ready task, code checks it, and
   assert.deepEqual(quietLog(p), ["login true"]);
 });
 
+test("the first evening: an unchanged list starts no agent", { timeout: 200_000 }, async (t) => {
+  const p = await place("ready", false);
+  writeFileSync(join(p.programs, "seconds"), "1");
+  const { own } = await run(t, p);
+  await own.waitForSelector("#task:focus");
+  await own.keyboard.press("Enter");
+  await stage(own, "checked");
+  const s = await enter(p);
+  // The real clock: a time that a person moves by hand starts the agent without a look.
+  const soon = new Date(Date.now() + (new Date().getSeconds() > 45 ? 120_000 : 60_000));
+  const at = soon.toTimeString().slice(0, 5);
+  await own.evaluate((time) => (window as unknown as { app: { answer(o: string, yes: boolean, at: string): Promise<void> } }).app.answer("daily", true, time), at);
+  const [plan] = await until("the schedule", 10, async () => {
+    const found = await call<{ id: string }[]>(s, "api/schedules");
+    return found.length ? found : null;
+  });
+  const history = async () => (await call<{ history: { kind: string }[] }>(s, `api/schedules/${plan?.id}`)).history;
+  await until("the first evening", 135, async () => (await history()).some((h) => h.kind === "quiet" || h.kind === "run"));
+  assert.deepEqual((await history()).map((h) => h.kind), ["quiet"], "it looked, and started nothing");
+  await own.waitForTimeout(1_500);
+  assert.equal(asked(p), 1, "one start of the agent, and that was the first task");
+  assert.equal((await call<unknown[]>(s, "api/tasks")).length, 2, "the first task and its repeat");
+  assert.match(await own.locator("#first").innerText(), /2 files, 35\.0 MB/, "the first result is still there");
+});
+
 test("not signed in: one press signs in, and the task starts", LONG, async (t) => {
   const p = await place("signed_out", false);
   const { own } = await run(t, p);
@@ -74,6 +100,7 @@ test("not signed in: one press signs in, and the task starts", LONG, async (t) =
   await own.focus("#task");
   await own.keyboard.press("Enter"); // 2, 0 fields
   await stage(own, "running");
+  assert.equal(starts(p), 1, "the background program was started once");
 });
 
 test("nothing installed: the task is started first, and begins by itself", LONG, async (t) => {
@@ -95,6 +122,7 @@ test("nothing installed: the task is started first, and begins by itself", LONG,
   await own.waitForSelector("text=Sign in to Claude once", { timeout: 45_000 });
   await own.click("#agent-go", { timeout: 5_000 }); // 4
   await stage(own, "running", 60_000);
+  assert.equal(starts(p), 1, "the background program was started once");
 });
 
 test("an answer that does not hold is never called checked", LONG, async (t) => {
@@ -170,7 +198,10 @@ test("the second start opens the page, and the settings show the first start aga
   const { app, own } = await run(t, p);
   await own.waitForSelector("body[data-screen=page]", { state: "attached", timeout: 40_000 });
   assert.equal(await own.locator("#first").isVisible(), false);
-  await picture(await app.context().pages().find((w) => w.url().startsWith("http://127"))!, "10-again");
+  const page = app.context().pages().find((w) => w.url().startsWith("http://127"))!;
+  // The pictures are public, so no real folder may be in one.
+  await until("the folder on the page", 10, () => page.evaluate(() => [...document.querySelectorAll("input")].filter((i) => /[\\/]/.test(i.value)).map((i) => (i.value = "C:\\Users\\you\\worker")).length));
+  await picture(page, "10-again");
   await app.evaluate(() => {
     const menu = (globalThis as unknown as { workerMenu(): Electron.Menu }).workerMenu();
     menu.items.find((i) => i.label === "Settings")?.click();
@@ -180,6 +211,9 @@ test("the second start opens the page, and the settings show the first start aga
   await picture(own, "11-settings");
   await own.click("#awake");
   await own.waitForSelector("#awake[aria-checked=true]");
+  assert.equal((await call<Work>(await enter(p), "api/work")).awake.on, true, "the server does it, and it is off until somebody asks");
+  await own.click("#awake"); // nothing was due, so the computer was not held
+  await own.waitForSelector("#awake[aria-checked=false]");
   await own.click("#first-again");
   await own.waitForSelector("text=Hand over some work.");
   await own.click("#skip");

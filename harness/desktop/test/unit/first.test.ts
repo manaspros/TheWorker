@@ -8,30 +8,28 @@ import { test } from "node:test";
 import { offerNow, stageOf, type TaskDetail } from "../../src/first.js";
 import { PYTHON, ROOT } from "../help.js";
 
-const NOW = Date.parse("2026-12-25T10:00:00Z");
-const task = (part: Partial<TaskDetail>): TaskDetail => ({
-  id: "a", status: "waiting_on", group: "waiting", waiting_kind: null, waiting_on: null, wake: null, proof: null, checks: [], runs: [], ...part,
-});
-const stage = (part: Partial<TaskDetail>) => stageOf(task(part), NOW).stage;
+const task = (part: Partial<TaskDetail>): TaskDetail => ({ id: "a", status: "waiting_on", group: "waiting", stop: null, proof: null, checks: [], runs: [], ...part });
+const stage = (part: Partial<TaskDetail>) => stageOf(task(part)).stage;
+const stop = (why: string, next_try: string | null = null, next_try_by: "provider" | "us" | null = null) => ({ stop: { why, next_try, next_try_by } });
+const SOON = "2026-12-25T10:05:00Z";
 
 test("done is called checked only with a proof that passed", () => {
   assert.equal(stage({ status: "done", proof: { passed: true } }), "checked");
   assert.equal(stage({ status: "done" }), "unchecked");
-  assert.equal(stage({ group: "needs_you", waiting_kind: "person", checks: [{ kind: "person", status: "needs_person" }] }), "unchecked");
-  assert.equal(stage({ group: "needs_you", waiting_kind: "person", checks: [{ kind: "command", status: "fail" }] }), "unchecked");
-  assert.equal(stage({ group: "needs_you", waiting_kind: "person" }), "asks");
-  const again = { status: "waiting_wake", wake: { due_at: "2026-12-25T10:05:00Z" }, checks: [{ kind: "command", status: "fail" }] };
-  const run = (status: string) => ({ ...again, runs: [{ status, summary: null, started_at: "", ended_at: "" }] });
-  assert.deepEqual(stageOf(task(run("ok")), NOW), { stage: "unchecked", until: "2026-12-25T10:05:00Z" });
-  assert.equal(stage(run("lost")), "running", "a run that was cut off starts again by itself");
+  assert.equal(stage({ ...stop("question"), checks: [{ kind: "person", status: "needs_person" }] }), "unchecked");
+  assert.equal(stage({ ...stop("gave_up"), checks: [{ kind: "command", status: "fail" }] }), "unchecked");
+  assert.equal(stage(stop("question")), "asks");
+  assert.deepEqual(stageOf(task({ status: "waiting_wake", ...stop("not_proven", SOON, "us") })), { stage: "unchecked", until: SOON });
+  assert.equal(stage({ status: "waiting_wake", ...stop("engine_error", SOON, "us") }), "running", "a run that broke starts again by itself");
+  assert.equal(stage({ status: "waiting_wake" }), "running", "so does one that was cut off");
 });
 
 test("a time is shown only if the maker gave it", () => {
-  const limit = (due_at: string) => stageOf(task({ waiting_kind: "engine", waiting_on: "A limit of claude is reached.", wake: { due_at } }), NOW);
-  assert.deepEqual(limit("2026-12-25T14:00:00Z"), { stage: "limit", until: "2026-12-25T14:00:00Z" });
-  assert.deepEqual(limit("2026-12-25T10:15:00Z"), { stage: "limit", until: null });
-  assert.equal(stage({ waiting_kind: "engine", waiting_on: "claude refused the key or the sign-in." }), "signin");
-  assert.equal(stage({ waiting_kind: "engine", waiting_on: "claude does not answer." }), "away");
+  assert.deepEqual(stageOf(task(stop("limited", SOON, "provider"))), { stage: "limit", until: SOON });
+  assert.deepEqual(stageOf(task(stop("limited", SOON, "us"))), { stage: "limit", until: null });
+  assert.equal(stage(stop("key", SOON, "us")), "signin");
+  assert.equal(stage(stop("down", SOON, "us")), "away");
+  assert.equal(stage(stop("no_engine")), "away");
 });
 
 test("one offer at a time, only after a result, and never twice", () => {

@@ -1,32 +1,35 @@
 /**
  * The harness as a background program that outlives the app.
  *
- * `starter.ts` starts it. The start token is read from its output; it is worth nothing after that
- * run ends.
+ * `starter.ts` starts it. The start token is read from its output, and sent only to a server that
+ * has proven to be ours (`proof.ts`). It is worth nothing after that run ends.
  */
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { signIn, tasks, type Session, type TaskRow } from "./client.js";
+import { call, signIn, type Session } from "./client.js";
+import { HOST, provenPid } from "./proof.js";
 import { readLink } from "./rules.js";
-import type { Mode, Starter } from "./starter.js";
+import type { Starter } from "./starter.js";
 
 interface Record {
   pid: number;
   startedAt: number;
-  mode: Mode;
 }
 
 export interface Options {
   data: string;
   home: string;
+  /** Where a harness may run that somebody started in a terminal. */
+  otherHomes?: string[];
   port: number;
   starter: Starter;
 }
 
 const START_MS = 60_000;
+const STOP_MS = 30_000;
 
 export function isAlive(pid: number): boolean {
   try {
@@ -61,17 +64,27 @@ function freePort(wanted: number): Promise<number> {
       if (wanted !== 0 && (error.code === "EADDRINUSE" || error.code === "EACCES")) resolve(freePort(0));
       else reject(error);
     });
-    probe.listen({ port: wanted, host: "127.0.0.1", exclusive: true }, () => {
+    probe.listen({ port: wanted, host: HOST, exclusive: true }, () => {
       const address = probe.address();
       probe.close(() => resolve(typeof address === "object" && address ? address.port : wanted));
     });
   });
 }
 
+/** Where `worker up` keeps its data, as `home.py` decides it. A test has no home of a person. */
+export function homesInTerminals(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, user: string | null): string[] {
+  if (env.WORKER_HOME) return [env.WORKER_HOME];
+  if (!user) return [];
+  if (platform === "win32") return [join(env.LOCALAPPDATA || join(user, "AppData", "Local"), "worker")];
+  if (platform === "darwin") return [join(user, "Library", "Application Support", "worker")];
+  return [join(env.XDG_DATA_HOME || join(user, ".local", "share"), "worker")];
+}
+
 export class Harness {
   readonly #o: Options;
-  #record: Record | null = null;
+  #record: Record | null = null; // of the one that this app started, now or in an earlier start of it
   #session: Session | null = null;
+  #pid: number | null = null;
 
   constructor(options: Options) {
     this.#o = options;
@@ -81,15 +94,12 @@ export class Harness {
   get session(): Session | null {
     return this.#session;
   }
-  get mode(): Mode {
-    return this.#record?.mode ?? "up";
-  }
-  /** Started by this app, now or in an earlier start of it. */
+  /** Started by this app, so its folder follows the setting and it may end with the window. */
   get ours(): boolean {
     return this.#record !== null;
   }
   get pid(): number | null {
-    return this.#record?.pid ?? null;
+    return this.#pid;
   }
   get #log(): string {
     return join(this.#o.data, "harness.log");
@@ -98,80 +108,106 @@ export class Harness {
     return join(this.#o.data, "harness.json");
   }
 
+  #read(): Record | null {
+    return existsSync(this.#file) ? (JSON.parse(readFileSync(this.#file, "utf8")) as Record | null) : null;
+  }
+
+  #write(record: Record | null): void {
+    this.#record = record;
+    this.#pid = record?.pid ?? null;
+    writeFileSync(this.#file, JSON.stringify(record), { mode: 0o600 });
+  }
+
   /** The link in the output of the run that we started last. */
-  #link() {
-    if (!existsSync(this.#log)) return null;
-    const line = /^Open (http:\S+)$/m.exec(readFileSync(this.#log, "utf8"));
-    return line?.[1] ? readLink(line[1]) : null;
+  #link(): string {
+    if (!existsSync(this.#log)) return "";
+    return /^Open (http:\S+)$/m.exec(readFileSync(this.#log, "utf8"))?.[1] ?? "";
+  }
+
+  /** Signs in with a link, after the server behind it has proven that it is ours. */
+  async #enter(text: string, homes: string[]): Promise<boolean> {
+    const link = readLink(text);
+    if (!link) return false;
+    for (const home of homes) {
+      const pid = await provenPid(home, link.port);
+      const session = pid === null ? null : await signIn(link.port, link.token);
+      if (!session) continue;
+      this.#session = session;
+      this.#pid = pid;
+      return true;
+    }
+    return false;
   }
 
   /** Connects to the harness that this app left running, if it still runs. */
   async attach(): Promise<boolean> {
-    if (!existsSync(this.#file)) return false;
-    const record = JSON.parse(readFileSync(this.#file, "utf8")) as Record | null;
-    const link = this.#link();
-    if (!record || !link || !isAlive(record.pid)) return false;
-    // Only the process that made the token accepts it, so an answer also says that it is ours.
-    const session = await signIn(link.port, link.token);
-    if (!session) return false;
+    const record = this.#read();
+    if (!record || !isAlive(record.pid) || !(await this.#enter(this.#link(), [this.#o.home]))) return false;
     this.#record = record;
-    this.#session = session;
     return true;
   }
 
   /** Connects to a harness that somebody started in a terminal, with the link that it printed. */
   async connect(text: string): Promise<boolean> {
-    const link = readLink(text);
-    const session = link && (await signIn(link.port, link.token));
-    if (!session) return false;
-    this.#session = session;
+    if (!(await this.#enter(text, [this.#o.home, ...(this.#o.otherHomes ?? [])]))) return false;
     this.#record = null;
     return true;
   }
 
-  async start(mode: Mode = "up"): Promise<void> {
-    if (await this.attach()) return;
-    const port = await freePort(this.#o.port);
-    if (existsSync(this.#log)) renameSync(this.#log, join(this.#o.data, "harness.old.log"));
-    const startedAt = Date.now();
-    const child = await this.#o.starter({ home: this.#o.home, mode, port, log: this.#log });
+  /** `stopped`: the person stopped everything before, and nobody asked for this start. */
+  async start(asked: boolean): Promise<"ready" | "stopped"> {
+    if (await this.attach()) return "ready";
     let ended: string | null = null;
-    child.once("error", (error) => (ended = error.message));
-    child.once("exit", (code) => (ended ??= `It ended with code ${code}.`));
-    if (child.pid !== undefined) this.#write({ pid: child.pid, startedAt, mode });
-    while (Date.now() - startedAt < START_MS) {
-      const link = this.#link();
-      const session = link && (await signIn(link.port, link.token));
-      if (session) {
-        this.#session = session;
-        return;
+    const left = this.#read();
+    const since = Date.now();
+    // The app can end while the harness starts. That one is waited for, and no second one is started.
+    if (left && isAlive(left.pid) && !this.#link()) this.#write(left);
+    else {
+      const port = await freePort(this.#o.port);
+      if (existsSync(this.#log)) renameSync(this.#log, join(this.#o.data, "harness.old.log"));
+      const child = await this.#o.starter({ home: this.#o.home, port, log: this.#log, asked });
+      child.once("error", (error) => (ended = error.message));
+      child.once("exit", (code) => (ended ??= code === 0 ? "" : `It ended with code ${code}.`));
+      if (child.pid !== undefined) this.#write({ pid: child.pid, startedAt: since });
+    }
+    const waited = this.#record === left; // it is not our child, so nobody tells us its end
+    while (Date.now() - since < START_MS && ended === null) {
+      if (await this.#enter(this.#link(), [this.#o.home])) {
+        if (this.#record && this.#pid !== this.#record.pid) this.#write({ ...this.#record, pid: this.#pid! });
+        return "ready";
       }
-      if (ended !== null) break;
+      if (waited && this.gone) ended = "";
       await sleep(50);
     }
-    if (ended === null) await this.stop();
+    if (ended === null) await this.end();
     this.#write(null);
-    throw new Error(ended ?? "It gave no answer for a minute.");
+    if (ended === "" && !asked) return "stopped";
+    throw new Error(ended === null ? "It gave no answer for a minute." : ended || "It ended at once.");
+  }
+
+  /** Stops all work and the server, and keeps that: only the person starts it again. */
+  async stop(): Promise<void> {
+    if (this.#session) await call(this.#session, "api/work/stop", {});
+    for (const from = Date.now(); this.#pid !== null && isAlive(this.#pid) && Date.now() - from < STOP_MS; ) await sleep(50);
+    await this.end();
   }
 
   /**
-   * Ends the harness and every program that it started. Only the process that we started is ended:
-   * its ID and its start time must both match.
-   *
-   * On Windows it is a kill, because the harness offers no way to ask a program without a console.
+   * Ends the harness that we started, if it still runs. Its ID and its start time must both match.
+   * This is not "Stop everything": the next start works again. Used when nothing runs any more.
    */
-  async stop(): Promise<void> {
+  async end(): Promise<void> {
     const record = this.#record;
-    if (!record) throw new Error("This one was started in a terminal. Stop it there with Ctrl+C.");
-    if (isAlive(record.pid)) {
+    if (record && isAlive(record.pid)) {
       const started = await startTimeOf(record.pid);
-      if (started !== null && Math.abs(started - record.startedAt) < 5_000) await this.#end(record.pid);
+      if (started !== null && Math.abs(started - record.startedAt) < 5_000) await this.#kill(record.pid);
     }
     this.#session = null;
-    this.#write(null);
+    this.#pid = null;
+    if (record) this.#write(null); // one from a terminal is not in our file
   }
 
-  async #end(pid: number): Promise<void> {
+  async #kill(pid: number): Promise<void> {
     if (process.platform === "win32") await output(system32("taskkill.exe"), ["/PID", String(pid), "/T", "/F"]);
     else process.kill(pid, "SIGTERM");
     for (let i = 0; i < 200 && isAlive(pid); i++) await sleep(50);
@@ -180,7 +216,7 @@ export class Harness {
 
   /** A server that is slow to answer is not dead. Only an ended process is. */
   get gone(): boolean {
-    return this.#record !== null && !isAlive(this.#record.pid);
+    return this.#pid !== null && !isAlive(this.#pid);
   }
 
   /** The end of what it wrote, for "Show details". The link in it is left out. */
@@ -188,14 +224,5 @@ export class Harness {
     if (!existsSync(this.#log)) return "";
     const lines = readFileSync(this.#log, "utf8").trim().split("\n").slice(-20);
     return lines.map((l) => l.replace(/#token=\S+/, "#…")).join("\n");
-  }
-
-  async tasks(): Promise<TaskRow[] | null> {
-    return this.#session && (await tasks(this.#session));
-  }
-
-  #write(record: Record | null): void {
-    this.#record = record;
-    writeFileSync(this.#file, JSON.stringify(record), { mode: 0o600 });
   }
 }

@@ -6,13 +6,13 @@ import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
 const bare = process.argv.includes("--no-python");
-const runtime = join(root, "var", "runtime");
+const runtime = join(root, "var", "runtime-2", "runtime");
 if (!bare && !existsSync(runtime)) throw new Error("Run `npm run runtime` first.");
 
 const [folder] = await packager({
   dir: root,
   name: "TheWorker trial",
-  out: join(root, "var", bare ? "package-bare" : "package"),
+  out: join(root, "var", bare ? "package-2-bare" : "package-2"),
   overwrite: true,
   asar: true,
   // Only the built files, the window and package.json. The app has no packages of its own.

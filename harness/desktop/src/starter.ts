@@ -6,29 +6,27 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 
-/** `up` runs due work and serves the page. `web` serves the page only, which is our pause. */
-export type Mode = "up" | "web";
-
 export interface Start {
   home: string;
-  mode: Mode;
   port: number;
   log: string;
+  /** The person asked for it. Otherwise an earlier "Stop everything" still counts, and it ends with code 0. */
+  asked: boolean;
 }
 export type Starter = (start: Start) => Promise<ChildProcess>;
 
 export function detached(python: string, folder: () => string, path: () => Promise<string>): Starter {
-  return async ({ home, mode, port, log }) => {
+  return async ({ home, port, log, asked }) => {
     const env: NodeJS.ProcessEnv = { ...process.env };
     for (const key of Object.keys(env))
       if (/^(PATH|ELECTRON_.*|NODE_OPTIONS|PYTHON.*)$/i.test(key)) delete env[key];
     env.PATH = await path();
     // -I: nothing from the current folder or the person's own Python. -u: the link is written at once.
     const program = ["-I", "-u", "-X", "utf8", "-m", "theworker_harness.cli", "--home", home];
-    const command = mode === "up" ? ["up", "--no-browser"] : ["web"];
+    const command = ["up", "--no-browser", "--port", String(port), ...(asked ? [] : ["--unless-stopped"])];
     const out = openSync(log, "w", 0o600);
     try {
-      const child = spawn(python, [...program, ...command, "--port", String(port)], {
+      const child = spawn(python, [...program, ...command], {
         cwd: folder(),
         env,
         detached: true,

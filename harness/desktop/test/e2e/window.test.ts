@@ -1,10 +1,13 @@
 /** What happens to the work when the window, the app or the harness ends, and what the page may do. */
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { isAlive } from "../../src/harness.js";
-import { demoTask, enter, lines, pidOf, place, quietLog, task, until } from "../help.js";
+import { call, type Work } from "../../src/client.js";
+import { demoTask, enter, lines, pidOf, place, PYTHON, quietLog, task, times, until } from "../help.js";
+import type { Page } from "playwright";
 import { picture, run } from "./run.js";
 
 const shown = { state: "attached", timeout: 40_000 } as const;
@@ -92,6 +95,7 @@ test("HK02 pause lets running work end and starts nothing; 'Stop everything' ask
       if (!item) throw new Error(`no ${wanted} in ${made.items.map((i) => i.label).join(", ")}`);
       item.click();
     }, label);
+  const before = pidOf(p);
   const id = await demoTask(await enter(p), p, 5);
   await until("the demo to start", 20, () => lines(p).length === 1);
   await menu("Settings");
@@ -100,6 +104,7 @@ test("HK02 pause lets running work end and starts nothing; 'Stop everything' ask
   await own.waitForSelector("text=Paused. No task starts.", { timeout: 40_000 });
   assert.equal(lines(p).length, 2, "the pause waited for the running task");
   const s = await enter(p);
+  assert.equal(pidOf(p), before, "a pause does not start the background program again");
   assert.equal((await task(s, id)).status, "done");
   const kept = await demoTask(s, p, 6);
   await own.waitForTimeout(4_000);
@@ -117,4 +122,102 @@ test("HK02 pause lets running work end and starts nothing; 'Stop everything' ask
   await own.waitForSelector("text=Off. No work runs.");
   assert.equal(isAlive(pid), false);
   assert.equal(pidOf(p), null);
+});
+
+test("'Stop everything' stays over a new start of the app, until the person starts it again", { timeout: 100_000 }, async (t) => {
+  const p = await place();
+  const first = await run(t, p);
+  await first.own.waitForSelector("body[data-screen=page]", shown);
+  const s = await enter(p);
+  const id = await demoTask(s, p, 4);
+  await until("the demo to start", 20, () => lines(p).length === 1);
+  await first.own.evaluate(() => (window as unknown as { app: { act(a: string): Promise<void> } }).app.act("stop-yes"));
+  await until("the harness to end", 20, () => pidOf(p) === null);
+  await first.quit();
+
+  const again = await run(t, p);
+  await again.own.waitForSelector("text=All work is stopped.", { timeout: 30_000 });
+  await picture(again.own, "12-stays-stopped");
+  await again.own.waitForTimeout(3_000);
+  assert.equal(pidOf(p), null, "the app does not start it by itself");
+  assert.equal(lines(p).length, 1, "the task that was cut off waits");
+  await again.own.click("#start");
+  await again.own.waitForSelector("body[data-screen=page]", shown);
+  await until("the task to be done", 40, async () => (await task(await enter(p), id)).status === "done");
+});
+
+/** Holds a file as Electron holds its lock: nobody else may write or delete it. */
+const HOLD = `import ctypes,sys,time
+from ctypes import wintypes as w
+k=ctypes.WinDLL("kernel32");k.CreateFileW.restype=w.HANDLE
+k.CreateFileW.argtypes=[w.LPCWSTR,w.DWORD,w.DWORD,ctypes.c_void_p,w.DWORD,w.DWORD,w.HANDLE]
+for _ in range(400):
+    h=k.CreateFileW(sys.argv[1],0x40000000,1,None,2,0x04000000,None)
+    if h!=w.HANDLE(-1).value: break
+    time.sleep(.01)
+print("held",flush=True);time.sleep(float(sys.argv[2]))`;
+
+test("after a killed app the next start waits for its lock", { timeout: 100_000, skip: process.platform !== "win32" }, async (t) => {
+  const p = await place();
+  const first = await run(t, p);
+  await first.own.waitForSelector("body[data-screen=page]", shown);
+  const pid = pidOf(p);
+  const main = await first.app.evaluate(() => process.pid); // Playwright's own is that of a shell around it
+  process.kill(main, "SIGKILL");
+  await until("the app to end", 10, () => !isAlive(main));
+  const holder = spawn(PYTHON, ["-c", HOLD, join(p.data, "lockfile"), "8"], { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
+  t.after(() => holder.kill());
+  await new Promise((r) => holder.stdout.once("data", r));
+  const again = await run(t, p);
+  await again.own.waitForSelector("body[data-screen=page]", shown);
+  assert.ok(times(p)["lock-of-a-dead-copy"], "the lock was really held");
+  assert.equal(pidOf(p), pid, "it connected to the harness that ran");
+});
+
+test("work that ends with the window goes on at the next start", { timeout: 100_000 }, async (t) => {
+  const p = await place();
+  const first = await run(t, p);
+  await first.own.waitForSelector("body[data-screen=page]", shown);
+  await first.own.evaluate(() => (window as unknown as { app: { set(n: string, on: boolean): Promise<void> } }).app.set("keepRunning", false));
+  const s = await enter(p);
+  const id = await demoTask(s, p, 5);
+  await until("the demo to start", 20, () => lines(p).length === 1);
+  const gone = new Promise((r) => first.app.process().once("exit", r));
+  await first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+  await until("the pause", 10, async () => (await call<Work>(s, "api/work")).state === "paused");
+  assert.equal((await task(s, id)).status, "running", "what runs is finished first");
+  await gone;
+  assert.equal(lines(p).length, 2);
+  assert.equal(pidOf(p), null);
+
+  const again = await run(t, p);
+  await again.own.waitForSelector("body[data-screen=page]", shown);
+  assert.equal((await call<Work>(await enter(p), "api/work")).state, "on");
+  await again.quit(); // "Quit this app, keep working"
+  assert.equal((await call<Work>(await enter(p), "api/work")).state, "on", "only closing the window ends the work");
+});
+
+test("a link connects only to a server of this person", { timeout: 100_000 }, async (t) => {
+  const [p, other] = [await place(), await place()];
+  const terminal = spawn(PYTHON, ["-I", "-u", "-X", "utf8", "-m", "theworker_harness.cli", "--home", other.home, "up", "--no-browser", "--port", String(other.port)], { cwd: other.work, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  t.after(() => terminal.kill());
+  let said = "";
+  terminal.stdout.on("data", (part) => (said += String(part)));
+  const link = await until("its link", 30, () => /^Open (http:\S+)/m.exec(said)?.[1]);
+  const connect = (own: Page, text: string) => own.evaluate((l) => (window as unknown as { app: { connect(l: string): Promise<void> } }).app.connect(l), text);
+
+  const stranger = await run(t, p); // it does not know that data folder, so nothing proves whose server this is
+  await stranger.own.waitForSelector("body[data-screen=page]", shown);
+  await connect(stranger.own, link);
+  await until("the refusal", 10, async () => (await stranger.own.locator("#link-problem").textContent())?.startsWith("No worker of yours"));
+  assert.match((await stranger.page()).url(), new RegExp(`:${p.port}/`));
+  await stranger.quit();
+
+  const known = await run(t, { ...p, env: { ...p.env, WORKER_HOME: other.home } } as typeof p);
+  await known.own.waitForSelector("body[data-screen=page]", shown);
+  await connect(known.own, link);
+  await until("the page of the other one", 15, () => known.app.windows().some((w) => w.url().startsWith(`http://127.0.0.1:${other.port}/`)));
+  await known.quit();
+  assert.equal(terminal.exitCode, null, "it goes on in its terminal");
+  assert.notEqual(pidOf(p), null, "ours is still known as ours");
 });

@@ -109,7 +109,7 @@ declare const app: import("./view").Bridge;
     text("hint", none ? "One question first. You can write your task already." : `Press ${matchMedia("(pointer: coarse)").matches ? "Start" : "Enter"} to try this one, or write your own.`);
     const getting = v.phase === "failed" ? "Something did not start. It is tried again when you press Start."
       : v.phase === "slow" ? "Still getting ready. The first time after an install or an update is the slowest, and you can write already."
-      : v.phase === "starting" ? "Getting ready. The first time takes about 15 seconds, and you can write already." : "";
+      : v.phase === "starting" ? "Getting ready. The first time takes some seconds, and you can write already." : "";
     const status = make("p", "", getting);
     status.setAttribute("role", "status");
     part("talk", ["first", v.agents, v.folder, getting, pick], () => (none ? [account()] : getting ? [point("mini to", null, status)] : found()));
@@ -149,6 +149,7 @@ declare const app: import("./view").Bridge;
     checked: (t) => [`Done, and checked.\n${t.proof?.ok ? t.proof.proof : "The check passed"}.`, `${took(t)}How it was checked is at the end.`],
     unchecked: (t) => (t.confirm ? ["Done.\nIs it right?", `${took(t)}Not checked: only you can say that.`] : ["There is an answer.\nIt is not checked.", `The app could not confirm it.${t.until ? ` ${NAMES[who()]} tries once more at ${clock(t.until)}.` : ""}`]),
     asks: () => ["It has a question.\nYour task is safe.", ""],
+    off: () => ["All work is stopped.\nYour task is safe.", "Nothing runs until you start it again."],
     unstarted: () => ["Something did not start.\nYour task is safe.", "Nothing was changed."],
     signin: () => [`${NAMES[who()]} wants you to sign in again.\nYour task is safe.`, "This happens now and then."],
     limit: (t) => [`${NAMES[who()]} has a break ${t.until ? `until ${clock(t.until)}` : "for now"}.\nYour task is safe.`, "You have used up what your plan gives you for now."],
@@ -225,6 +226,7 @@ declare const app: import("./view").Bridge;
         const more = make("details", "q", make("summary", "", "It did not help"), make("p", "", "Restart the computer. The page then goes on where you are now. This is what it said:"), make("pre", "", v.details));
         return [you, end("Try it once more", "Most of the time the second try works.", act(button("btn", "retry", "Try again", () => app.act("start"))), more)];
       }
+      case "off": return [you, end("Start it again?", "You stopped everything. Your task goes on when you start it again.", act(button("btn", "start-task", "Start", () => app.act("start"))))];
       case "signin": return [you, end(`Sign in to ${NAMES[who()]}`, `${PROGRAMS[who()]} opens its own sign-in. Your task then goes on by itself.`,
         agent?.waiting ? make("p", "busy", "Waiting for your sign-in") : act(button("btn", "agent-go", "Sign in", () => app.signIn(who()))))];
       case "limit": return [you, end(t.until ? `It starts again at ${clock(t.until)}` : "It starts again by itself", "You don’t need to do anything. The computer has to be on and awake.",
@@ -236,7 +238,7 @@ declare const app: import("./view").Bridge;
   }
 
   const NAV: Record<Task["stage"], [string, string, string]> = {
-    soon: ["Working", "", ""], running: ["Working", "", ""], away: ["Waiting", "", ""], stopped: ["Done", "", "Stopped"],
+    soon: ["Working", "", ""], running: ["Working", "", ""], away: ["Waiting", "", ""], stopped: ["Done", "", "Stopped"], off: ["Waiting", "", "Stopped"],
     need: ["Needs you", "need", "Choose"], unstarted: ["Needs you", "need", "Try again"], signin: ["Needs you", "need", "Sign in"], asks: ["Needs you", "need", "Answer"],
     limit: ["Waiting", "", ""], checked: ["Done", "pass", "Checked"], unchecked: ["Needs you", "need", "Not checked"],
   };
@@ -301,12 +303,12 @@ declare const app: import("./view").Bridge;
     $("stop-ask").hidden = !v.stopping;
     const n = v.state.working;
     text("stop-what", `${n === 1 ? "1 task is" : `${n} tasks are`} running. It is cut off now, and starts again when you press “Start”.`);
-    for (const id of ["pause", "stop", "stop-yes"]) $<HTMLButtonElement>(id).disabled = on && (!v.ours || v.state.kind === "starting");
-    $("foreign").hidden = v.ours || !on;
+    for (const id of ["pause", "stop", "stop-yes"]) $<HTMLButtonElement>(id).disabled = v.state.kind === "starting";
+    $<HTMLButtonElement>("awake").disabled = !on;
     $("keep").setAttribute("aria-checked", String(v.keepRunning));
     $("awake").setAttribute("aria-checked", String(v.keepAwake));
     $("login").setAttribute("aria-checked", String(v.startAtLogin));
-    text("awake-now", v.awakeNow ? "Keeping it awake now. " : "");
+    text("awake-now", v.awakeProblem ? `This does not work here: ${v.awakeProblem} ` : v.awakeNow ? "Keeping it awake now. " : "");
     part("settings-agents", v.agents, () => (v.agents ?? []).flatMap(agentRow));
     text("settings-folder", v.folder);
     text("link-problem", v.problem ?? "");
@@ -325,7 +327,8 @@ declare const app: import("./view").Bridge;
     $("ask").hidden = $("skip").hidden = v.screen !== "first";
     for (const id of ["starting", "settings"]) $(id).hidden = v.screen !== id;
     $("failed").hidden = v.phase !== "failed";
-    $("getting").hidden = v.phase === "failed";
+    $("off").hidden = v.phase !== "off";
+    $("getting").hidden = v.phase === "failed" || v.phase === "off";
     text("details", v.details);
     text("getting", v.phase === "slow" ? "This takes longer than usual…" : "Getting ready…");
     if (v.screen === "first") first();
@@ -386,6 +389,7 @@ declare const app: import("./view").Bridge;
   click("back", () => app.go(v.task && v.task.offer !== null ? "task" : "page"));
   click("first-again", () => app.go("first"));
   click("again", () => app.act("start"));
+  click("start", () => app.act("start"));
   click("pause", () => app.act(v.state.kind === "off" ? "start" : /^pau/.test(v.state.kind) ? "resume" : "pause"));
   click("stop", () => app.act("stop"));
   click("stop-yes", () => app.act("stop-yes"));
