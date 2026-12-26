@@ -92,6 +92,8 @@ def test_HF06_the_table_has_the_failed_tries_and_says_when_it_is_too_early(
     assert re.split(r"\s{2,}", big) == ["say/big-1", "2 of 3", "none", "$0.45", "$0.30"]
     assert re.split(r"\s{2,}", odd) == ["say/odd-1", "1 of 1", "none", "unknown", "$0.00"]
     assert "Under 20 first tries nothing can be concluded" in out
+    assert "yes: 0 of 4 ended tasks" in out
+    assert "no: 4, because a command or a file did not decide alone" in out
     shown = json.loads(cli("models", "--json")[1])
     assert [x["tried"] for x in shown["lines"]] == [3, 1]
 

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from ..core.choices import Choice, Limit, Terms
     from ..core.drops import Seen
     from ..core.model_counts import Line
+    from ..core.replays import Count, Later
     from ..home import Home
 
 _SHORT = 6
@@ -226,7 +227,7 @@ def usd(micro: int | None) -> str:
 
 def list_(args: argparse.Namespace) -> int:
     def work() -> int:
-        from ..core import choices, clock, drops, model_counts, models, suggestions
+        from ..core import choices, clock, drops, model_counts, models, replays, suggestions
 
         home = open_home(args)
         if models.listed(home):
@@ -236,9 +237,12 @@ def list_(args: argparse.Namespace) -> int:
         made = choices.all_(conn, home.owner)
         running = [(c, choices.account(conn, home, c)) for c in made if c.status == "yes"]
         seen = drops.look(home, home.owner)
+        could, later = replays.numbers(home, home.owner)
         if args.json:
             print_json(
                 {
+                    "could_be_replayed": _json_ready(asdict(could)),
+                    "later": [_json_ready(asdict(x)) for x in later],
                     "drops": [_json_ready(asdict(d)) for d in seen],
                     "lines": [_line(x) for x in found],
                     "choices": [_choice(c) for c in made],
@@ -256,6 +260,7 @@ def list_(args: argparse.Namespace) -> int:
         ended = next((c for c in made if c.status == "stopped"), None)
         if ended and ended.ended_at and clock.now() - ended.ended_at < _RECENT:
             _say_choice(ended, "does not try first any more", [ended.why])
+        _say_later(could, later, *replays.trials(home, home.owner))
         return OK
 
     return _guarded(work)
@@ -272,6 +277,22 @@ def _say_drops(seen: list[Seen]) -> None:
         say("Whether a model got worse is looked at once a week, against the time before. With")
         say(f"under 10 first tries in four weeks nobody can tell: {names}.")
         say()
+
+
+def _say_later(could: Count, later: list[Later], began: int, saved: float | None) -> None:
+    if not could.ended:
+        return
+    say(style("Could be replayed", "bold"))
+    say(f"  yes: {could.possible} of {could.ended} ended tasks, if somebody built it")
+    for why, number in could.left_out.items():
+        say(f"  no: {number}, because {why}")
+    say("  Not built. Each is worth building at its number:")
+    for one in later:
+        say(f"  {one.now} of {one.wanted}  {one.what}")
+    if began:
+        minus = "minus " if saved is not None and saved < 0 else ""
+        sum_ = "is not known" if saved is None else f"is {minus}{usd(abs(round(saved)))}"
+        say(f"  {began} times a cheaper model tried first. What all of it saved {sum_}.")
 
 
 def _choice(choice: Choice) -> dict[str, Any]:

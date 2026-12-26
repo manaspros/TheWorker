@@ -88,6 +88,7 @@ from . import (
     orchestrate,
     pauses,
     prompts,
+    replays,
     reward,
     schedules,
     steering,
@@ -1067,6 +1068,7 @@ async def _attempt(
         return None
     if task.owner == home.owner:  # nobody else's checks can be commands
         await asyncio.to_thread(steering.remember_first, home, task.owner, task.id, task.workspace)
+        await asyncio.to_thread(replays.note_start, home, task)
     finished = None
     if claim.run_id is not None:
         await contracts.look_before(home, task, _LOOK_S)

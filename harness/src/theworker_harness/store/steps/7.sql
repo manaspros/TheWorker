@@ -56,3 +56,12 @@ CREATE TABLE model_list (
   PRIMARY KEY (engine, model),
   CHECK ((input IS NULL) = (cached IS NULL) AND (input IS NULL) = (output IS NULL))
 ) STRICT;
+
+-- The commit a task began from, if its folder had no other changes, or why there is none. It says
+-- which tasks could be done again as a test. No file is copied.
+CREATE TABLE task_starts (
+  task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+  commit_id TEXT,
+  why_not TEXT,
+  CHECK ((commit_id IS NULL) = (why_not IS NOT NULL))
+) STRICT;
