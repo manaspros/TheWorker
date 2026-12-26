@@ -108,6 +108,21 @@ async def test_claude_stream_becomes_events_usage_and_cost(fake: Fake) -> None:
     assert not [e for e in events if isinstance(e, Note) and e.kind != "rate_limit"]
 
 
+async def test_claude_says_when_a_second_model_answers(fake: Fake) -> None:
+    """Counts by model need it. A subagent's model is not the one that leads the work."""
+    fake.replay("claude_tools")
+    file = fake.folder / "replay.jsonl"
+    lines = [json.loads(line) for line in file.read_text("utf-8").splitlines()]
+    answers = [r for r in lines if r["type"] == "assistant"]
+    answers[-1]["message"]["model"] = "claude-other-1"
+    for parent, expected in (("toolu_9", []), (None, ["claude-other-1"])):
+        answers[-1]["parent_tool_use_id"] = parent
+        file.write_text("\n".join(map(json.dumps, lines)), "utf-8")
+        events = await collect(fake.engine("claude").run(fake.request()))
+        found = [e.data["model"] for e in events if isinstance(e, Note) and e.kind != "rate_limit"]
+        assert found == expected
+
+
 async def test_claude_resume_reports_this_runs_cost(fake: Fake) -> None:
     fake.replay("claude_resume", 0)
     first = finish_of(await collect(fake.engine("claude").run(fake.request())))

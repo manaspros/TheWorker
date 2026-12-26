@@ -83,6 +83,7 @@ from . import (
     jobs,
     life,
     links,
+    models,
     orchestrate,
     pauses,
     prompts,
@@ -98,6 +99,7 @@ from . import (
 from .contracts import Proof
 from .errors import Refused
 from .life import On, Task
+from .models import Picked
 from .pauses import Pause
 from .schedule import Planned, back_off, clamp, next_time, parse_proposal
 from .stream import Recorder, drive, plain_error
@@ -144,6 +146,7 @@ class Claim:
     max_microusd: int | None = None  # this run's part of the money limits
     max_tokens: int | None = None  # what is left of the token limits
     before: Task | None = None  # as it waited, while the checks run first
+    picked: Picked | None = None  # None when no engine starts, or it is a job
 
 
 async def tick(home: Home, engines: Mapping[str, Engine], max_parallel: int = 2) -> list[str]:
@@ -555,7 +558,7 @@ def _start(
     if off := links.blocked(tx, task):
         life.wait_on(tx, task, off, fired=fired)
         return None
-    engine = ""
+    picked = None
     checks_only = _checks_first(tx, task)
     if not checks_only:
         if stopped := _limit_reached(tx, task):
@@ -579,12 +582,15 @@ def _start(
         if isinstance(chosen, Pause):
             pauses.wait(tx, task, chosen, task.wake.reason, fired=fired)
             return None
-        engine = chosen
+        picked = chosen
         if task.access == "full" and (on := approvals.full_access(tx, task)):
             life.wait_on(tx, task, on, fired=fired)
             return None
-        pauses.trying(tx, pauses.name_of(engine, task.model))
-    return _take(tx, worker, task, engine, abilities.get(engine), money, held=held)
+        pauses.trying(tx, pauses.name_of(picked.engine, picked.model))
+    if picked is None:
+        return _take(tx, worker, task, "", None, money, held=held)
+    ability = abilities.get(picked.engine)
+    return _take(tx, worker, task, picked.engine, ability, money, held=held, picked=picked)
 
 
 def _still_waiting(tx: sqlite3.Connection, task: Task) -> On | None:
@@ -629,8 +635,8 @@ def _checks_first(tx: sqlite3.Connection, task: Task) -> bool:
 
 def _choose(
     tx: sqlite3.Connection, home: Home, abilities: Mapping[str, Capabilities], task: Task
-) -> str | On | Pause:
-    """The engine to start now, or what has to be waited for."""
+) -> Picked | On | Pause:
+    """The engine and model to start now, or what has to be waited for."""
     local = task.owner == home.owner
     usable = [n for n, a in abilities.items() if a.available and (local or not a.local_only)]
     if task.engine != "auto" and task.engine not in usable:
@@ -646,7 +652,7 @@ def _choose(
         if len(held) == len(names):
             return min(held.values(), key=lambda p: p.probe_at)
         names = [n for n in names if n not in held]
-    choice = reward.choose(home, task.task_class, names, named=named)
+    choice = reward.choose(home, task.task_class, names, named=named, model=task.model)
     emit(
         tx,
         task.owner,
@@ -654,7 +660,7 @@ def _choose(
         {"engine": choice.engine, "why": choice.reason},
         task_id=task.id,
     )
-    return choice.engine
+    return Picked(choice.engine, task.model, models.known(home, choice.engine, task.model).name)
 
 
 def _take(
@@ -667,6 +673,7 @@ def _take(
     *,
     first: bool = False,
     held: Claim | None = None,
+    picked: Picked | None = None,
 ) -> Claim:
     """Take the lease and store the run. With `first`, only the checks run for now."""
     if task.wake is None:
@@ -712,10 +719,12 @@ def _take(
                 taken.fence,
                 engine,
                 ability.version if ability else None,
-                task.model,
+                picked.model if picked else None,
                 stamp(now),
             ),
         )
+        if picked is not None:
+            tx.execute("INSERT INTO run_models(run_id, asked) VALUES (?,?)", (run_id, picked.asked))
         emit(
             tx,
             task.owner,
@@ -734,7 +743,7 @@ def _take(
     ).fetchone()[0]
     before = task if first else None
     left = _tokens_left(tx, task)
-    return Claim(taken, worker, run_id, engine, task.wake.reason, last, money, left, before)
+    return Claim(taken, worker, run_id, engine, task.wake.reason, last, money, left, before, picked)
 
 
 def _expired(task: Task) -> bool:
@@ -1071,6 +1080,8 @@ async def _attempt(
                     _note_answer(home, claim)
                 if isinstance(event, Started):
                     _note_start(home, claim, event)
+                if isinstance(event, Note) and event.kind == "another_model":
+                    _note_mixed(home, claim)
                 if isinstance(event, Finished):
                     finished = event
         recorder.flush()
@@ -1141,7 +1152,7 @@ def _request(home: Home, claim: Claim, *, tools: bool) -> RunRequest:
         prompt=prompt,
         cwd=task.workspace,
         access=task.access,
-        model=task.model,
+        model=claim.picked.model if claim.picked else None,
         system=system,
         max_turns=task.limits.max_turns,
         timeout_s=task.limits.run_timeout_s,
@@ -1165,8 +1176,15 @@ def _note_start(home: Home, claim: Claim, event: Started) -> None:
         )
 
 
+def _note_mixed(home: Home, claim: Claim) -> None:
+    """Nobody can say which of the two did the work, so the run is evidence for neither."""
+    with home.db.tx() as tx:
+        fenced(tx, claim)
+        tx.execute("UPDATE run_models SET mixed = 1 WHERE run_id = ?", (claim.run_id,))
+
+
 def _engine_of(claim: Claim) -> str:
-    return pauses.name_of(claim.engine, claim.task.model)
+    return pauses.name_of(claim.engine, claim.picked.model if claim.picked else None)
 
 
 def _note_answer(home: Home, claim: Claim) -> None:

@@ -198,11 +198,18 @@ async def test_HR01_only_proofs_count(home: Home, workspace: Path, clock: Clock)
     task_id = make(home, workspace)
     engine = Fake(claims, cost=None)
     await tick.tick(home, {"fake": engine})
-    assert reward.counts(home.db, "general") == (ArmCount("fake", 0, 1, 0, 1, 110),)
+    assert reward.counts(home.db, "general") == (ArmCount("fake/fake-model", 0, 1, 0, 1, 110),)
     engine.act, engine.cost = writes("done.txt"), 7
     clock.now = due(home, task_id)
     await tick.tick(home, {"fake": engine})
-    assert reward.counts(home.db, "general") == (ArmCount("fake", 1, 1, 7, 1, 220),)
+    assert tasks.get(home, "local", task_id).status == "done"
+    # Stored, but it was a second try, which says nothing about the model.
+    assert home.db.read().execute("SELECT count(*) FROM rewards").fetchone()[0] == 2
+    assert reward.counts(home.db, "general") == (ArmCount("fake/fake-model", 0, 1, 0, 1, 110),)
+    (workspace / "done.txt").unlink()
+    make(home, workspace)
+    await tick.tick(home, {"fake": engine})
+    assert reward.counts(home.db, "general") == (ArmCount("fake/fake-model", 1, 1, 7, 1, 220),)
 
 
 async def test_HR01_waiting_for_the_person_counts_only_after_they_decide(
@@ -212,8 +219,11 @@ async def test_HR01_waiting_for_the_person_counts_only_after_they_decide(
     await tick.tick(home, {"fake": Fake()})
     assert reward.counts(home.db, "general") == ()
     tasks.confirm_done(home, "local", task_id, False)
+    (count,) = reward.counts(home.db, "general")
+    assert (count.passed, count.failed) == (0, 1)
+    other = make(home, workspace, contract=PERSON)
     await tick.tick(home, {"fake": Fake()})
-    tasks.confirm_done(home, "local", task_id, True)
+    tasks.confirm_done(home, "local", other, True)
     (count,) = reward.counts(home.db, "general")
     assert (count.passed, count.failed) == (1, 1)
 

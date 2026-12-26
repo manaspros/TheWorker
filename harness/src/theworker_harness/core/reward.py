@@ -1,4 +1,4 @@
-"""Pass and fail counts per engine and skill, and the rule that lets them change a choice.
+"""Pass and fail counts per model and skill, and the rule that lets them change a choice.
 
 A count comes only from a stored proof, and each run counts at most once. A proof that waits for
 the person counts as nothing: nobody has judged the work yet. Their yes or no then makes a proof
@@ -9,6 +9,9 @@ for the engine, which must leave work that can be checked. It says nothing about
 A pass is earned only by a run that ended well and found the checks not passing. If the run broke,
 or the checks passed before the first run, the pass counts for nobody. An exception is a run that
 repairs what an earlier one broke: that one's failure counts, so the repair does too.
+
+What is stored names the engine. What is read is by engine **and** model, and of each task only the
+first try: a second one gets the hard tasks, and whoever did it would look bad or good for that.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from ..home import Home
 from ..skills import registry as skills
 from ..store.db import Db, stamp
 from ..types import ArmCount, Choice
-from . import contracts
+from . import contracts, models
 from .contracts import Proof
 from .life import Task
 
@@ -45,13 +48,12 @@ def settle(tx: sqlite3.Connection, task: Task, proof: Proof) -> list[str]:
 def _cut_off(conn: sqlite3.Connection, proof: Proof) -> bool:
     """Whether the last run says nothing about its engine: the harness stopped or died, or the
     provider refused before any answer."""
-    run = conn.execute(
-        "SELECT status, cost_microusd = 0 AND coalesce(json_extract(usage, '$.output_tokens'), 0)"
-        " = 0 AS free FROM runs WHERE id = ?",
-        (proof.run_id,),
-    ).fetchone()
-    return run is not None and (
-        run["status"] in ("lost", "cancelled") or (run["status"] == "error" and run["free"] == 1)
+    return (
+        conn.execute(
+            f"SELECT 1 FROM runs r WHERE r.id = ? AND {models.CUT_OFF.format(r='r')}",  # noqa: S608
+            (proof.run_id,),
+        ).fetchone()
+        is not None
     )
 
 
@@ -105,23 +107,46 @@ def record(conn: sqlite3.Connection, proof: Proof, *, task_class: str) -> None:
 
 
 def counts(db: Db, task_class: str, arm_kind: ArmKind = "engine") -> tuple[ArmCount, ...]:
+    """Of an engine by model, as `engine/model`, and first tries only."""
+    if arm_kind == "engine":
+        rows = db.read().execute(
+            f"SELECT r.engine, coalesce({models.SAID}, m.asked, r.model) AS model, {_SUMS}"  # noqa: S608
+            " FROM rewards w JOIN proofs p ON p.id = w.proof_id JOIN runs r ON r.id = p.run_id"
+            " LEFT JOIN run_models m ON m.run_id = r.id"
+            " WHERE w.task_class = ? AND w.arm_kind = 'engine' AND coalesce(m.mixed, 0) = 0"
+            f" AND {models.FIRST_TRY} GROUP BY 1, 2 ORDER BY 1, 2",
+            (task_class,),
+        )
+        return tuple(_count(models.arm(r["engine"], r["model"]), r) for r in rows)
     rows = db.read().execute(
-        "SELECT arm, sum(passed) AS passed, sum(1 - passed) AS failed,"
-        " coalesce(sum(cost_microusd), 0) AS known, sum(cost_microusd IS NULL) AS unknown,"
-        " sum(tokens) AS tokens FROM rewards WHERE task_class = ? AND arm_kind = ?"
+        f"SELECT arm, {_SUMS} FROM rewards w WHERE task_class = ? AND arm_kind = ?"  # noqa: S608
         " GROUP BY arm ORDER BY arm",
         (task_class, arm_kind),
     )
-    return tuple(
-        ArmCount(r["arm"], r["passed"], r["failed"], r["known"], r["unknown"], r["tokens"])
-        for r in rows
-    )
+    return tuple(_count(r["arm"], r) for r in rows)
+
+
+_SUMS = (
+    "sum(w.passed) AS passed, sum(1 - w.passed) AS failed,"
+    " coalesce(sum(w.cost_microusd), 0) AS known, sum(w.cost_microusd IS NULL) AS unknown,"
+    " sum(w.tokens) AS tokens"
+)
+
+
+def _count(arm: str, r: sqlite3.Row) -> ArmCount:
+    return ArmCount(arm, r["passed"], r["failed"], r["known"], r["unknown"], r["tokens"])
 
 
 def choose(
-    home: Home, task_class: str, candidates: Sequence[str], *, named: str | None = None
+    home: Home,
+    task_class: str,
+    candidates: Sequence[str],
+    *,
+    named: str | None = None,
+    model: str | None = None,
 ) -> Choice:
-    """`candidates` are the engines that can run now. `named` is what the person asked for.
+    """`candidates` are the engines that can run now. `named` is what the person asked for, and
+    `model` the one the task names. Each engine is judged by the model it would use now.
 
     The default is the setting `default_engine` if it can run, else the first candidate. Another
     engine replaces it only when both have at least 10 trials on this kind of task and its whole
@@ -131,11 +156,14 @@ def choose(
         raise ValueError("no engine can run")
     known = {c.arm: c for c in counts(home.db, task_class)}
     names = [named] if named else list(candidates)
-    arms = tuple(known.get(n) or ArmCount(n, 0, 0, 0, 0, 0) for n in names)
+    conn = home.db.read()
+    now = [models.arm(n, models.version(conn, models.known(home, n, model))) for n in names]
+    arms = tuple(known.get(a) or ArmCount(a, 0, 0, 0, 0, 0) for a in now)
+    engine = dict(zip(now, names, strict=True))
     if named:
         return Choice(named, f"You asked for {named}.", arms)
     chosen = home.setting("default_engine")
-    default = next((a for a in arms if a.arm == chosen), arms[0])
+    default = next((a for a in arms if engine[a.arm] == chosen), arms[0])
     _, bar = interval(default)
     better = [
         a for a in arms if min(_trials(a), _trials(default)) >= MIN_TRIALS and interval(a)[0] > bar
@@ -143,14 +171,14 @@ def choose(
     if better:
         best = max(better, key=lambda a: (interval(a)[0], -a.known_cost_microusd))
         return Choice(
-            best.arm,
+            engine[best.arm],
             f"{best.arm} passed {_score(best)} on {task_class!r} work, "
             f"clearly better than the default, {default.arm}, with {_score(default)}.",
             arms,
         )
     rest = "; ".join(f"{a.arm} {_score(a)}" for a in arms)
     return Choice(
-        default.arm,
+        engine[default.arm],
         f"{default.arm} is the default, and no other engine is clearly better on "
         f"{task_class!r} work yet (passed: {rest}).",
         arms,

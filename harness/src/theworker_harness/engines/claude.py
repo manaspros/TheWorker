@@ -238,6 +238,7 @@ class _Translator(JsonTranslator):
         self._resumed = resumed
         self._previous_cost = previous_cost
         self._streamed = False
+        self._model: str | None = None  # that answered first
         self._texts: list[str] = []
         self._result: dict[str, Any] | None = None
         self._rejected: dict[str, Any] = {}  # the last word about the plan's limit, if it was a no
@@ -300,6 +301,10 @@ class _Translator(JsonTranslator):
             self._refused = _REFUSED.get(str(record["error"])) or self._refused
             return []
         self._refused = None
+        said = None if subagent else record["message"].get("model")
+        self._model = self._model or said
+        if said and said != self._model:
+            events += self.note("another_model", model=said)
         for block in record["message"]["content"]:
             if block["type"] == "tool_use":
                 events.append(ToolStarted(block["id"], block["name"], block.get("input") or {}))

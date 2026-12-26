@@ -68,9 +68,10 @@ async def test_HT04_checks_that_fail_start_the_engine_at_once_with_fresh_results
     assert "waiting for the build" in prompt
     runs = tasks.runs(home, "local", task_id)
     assert (tasks.get(home, "local", task_id).attempts, len(runs)) == (2, 2)
-    # Two runs, two failures, though the checks ran three times.
+    # Two runs, two failures, though the checks ran three times. The first try counts.
+    assert home.db.read().execute("SELECT count(*) FROM rewards").fetchone()[0] == 2
     (count,) = reward.counts(home.db, "general")
-    assert (count.passed, count.failed) == (0, 2)
+    assert (count.passed, count.failed) == (0, 1)
     check_rules(home)
 
 
