@@ -1,0 +1,253 @@
+"""The owner's own Claude Code and Codex sessions, read from their files and never changed."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from core_support import git_in, start_repo
+from session_support import AGENT_ID, CLAUDE_ID, CODEX_ID, Claude, Codex, repository
+
+from theworker_harness.context.record import MAX_TOKENS
+from theworker_harness.sessions import claude, codex, places
+from theworker_harness.sessions.form import CannotRead
+from theworker_harness.sessions.places import Sessions
+
+BECAUSE = "I chose port 4117, because 4000 is taken by the printer."
+
+
+@pytest.fixture
+def there(tmp_path: Path) -> Sessions:
+    return Sessions(tmp_path / "claude", tmp_path / "codex")
+
+
+def talk(cwd: Path) -> Claude:
+    made = Claude(cwd)
+    made.person("Move the server.", origin={"kind": "human"})
+    made.person("<system-reminder>rules of the house</system-reminder>", isMeta=True)
+    made.calls("Read", {"file_path": str(cwd / "ports.ini")}, out="what the file says")
+    made.says(BECAUSE, thinking="a private thought")
+    made.queued("Use IPv6 too.", "coordinator")
+    made.queued("a result of another agent", "task-notification")
+    made.person("a summary of before", isCompactSummary=True)
+    made.calls("Bash", {"command": "npm test"}, out=None)
+    return made
+
+
+def test_a_claude_session_is_told_said_and_did(tmp_path: Path, workspace: Path) -> None:
+    path = talk(workspace).write(tmp_path)
+    found = claude.read(path)
+    text = found.record.view("", MAX_TOKENS)
+    for there in ("Move the server.", BECAUSE, "Use IPv6 too.", "Bash: npm test", "ports.ini"):
+        assert there in text
+    for gone in (
+        "what the file says",
+        "private thought",
+        "rules of the house",
+        "result of another",
+        "summary of before",
+    ):
+        assert gone not in text
+    assert found.record.steps == 2
+    assert found.record.open_tool == "Bash: npm test"
+    assert found.record.quoted(1, BECAUSE)
+    assert not found.record.connections
+    assert found.folders == {str(workspace)}
+
+
+def test_a_half_written_line_is_not_read(tmp_path: Path, workspace: Path) -> None:
+    path = talk(workspace).write(tmp_path)
+    before = claude.read(path).record
+    with path.open("a", encoding="utf-8") as file:
+        file.write('{"type":"assistant","message":{"content":[{"type":"text","text":"hal')
+    assert claude.read(path).record.lines == before.lines
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"type": "assistant", "message": {"content": [{"type": "hologram", "data": "?"}]}},
+        {"type": "assistant", "message": "just words"},
+        {"type": "user", "message": {"content": 7}},
+        {"type": "talk", "message": {"role": "assistant", "content": "in a new form"}},
+    ],
+)
+def test_an_unknown_form_is_not_guessed_at(
+    tmp_path: Path, workspace: Path, record: dict[str, object]
+) -> None:
+    made = talk(workspace)
+    made.records.append(record)
+    with pytest.raises(CannotRead, match="cannot read this version"):
+        claude.read(made.write(tmp_path))
+
+
+def test_a_new_kind_of_note_does_not_matter(tmp_path: Path, workspace: Path) -> None:
+    made = talk(workspace)
+    made.records.append({"type": "colour-of-the-day", "value": "blue"})
+    made.records.append({"type": "api-request-blob", "message": {"content": "the same again"}})
+    assert claude.read(made.write(tmp_path)).record.steps == 2
+
+
+def test_a_file_that_is_something_else_is_not_read(tmp_path: Path) -> None:
+    path = tmp_path / "x.jsonl"
+    for text in ("", "not json\n", '{"a": 1}\n', "[1, 2]\n"):
+        path.write_text(text, "utf-8")
+        for read in (claude.read, codex.read):
+            with pytest.raises(CannotRead):
+                read(path)
+
+
+@pytest.mark.parametrize("name", ["mcp__mail__read", "mcp__worker-ask__ask"])
+def test_a_service_taints_the_session_and_all_its_agents(
+    there: Sessions, workspace: Path, name: str
+) -> None:
+    main, sub = talk(workspace), Claude(workspace, agent=AGENT_ID)
+    sub.person("Look around.")
+    sub.calls(name, {"id": "7"})
+    sub.meta(there.claude, "look around")
+    if name == "mcp__worker-ask__ask":  # connected is not used
+        mark = "mcp__mail__marker_only_not_a_tool_call"
+        main.records.append({"type": "tools-used", "tools": ["Read", mark]})
+    main.write(there.claude)
+    foreign = name == "mcp__mail__read"
+    (session,) = [s for s in there.near(workspace) if s.agent is None]
+    (agent,) = [s for s in there.near(workspace) if s.agent]
+    assert there.read(session).record.connections == foreign
+    assert there.read(agent).record.connections == foreign
+
+
+def test_a_codex_session_is_told_said_and_did(tmp_path: Path, workspace: Path) -> None:
+    made = Codex(workspace)
+    made.person("Move the server.")
+    made.add("response_item", type="message", role="user", content=[{"text": "the same again"}])
+    made.item("Reasoning", summary_text=["a private thought"], raw_content=[])
+    made.runs("npm", "test")
+    made.says(BECAUSE)
+    made.changes(workspace / "ports.ini")
+    found = codex.read(made.write(tmp_path))
+    text = found.record.view("", MAX_TOKENS)
+    for there in ("Move the server.", BECAUSE, "npm test", "ports.ini"):
+        assert there in text
+    for gone in ("private thought", "secret diff", "what it printed", "the same again"):
+        assert gone not in text
+    assert found.record.wrote(workspace) == ["ports.ini"]
+    assert found.record.quoted(1, BECAUSE)
+    assert not found.record.connections
+    made.item("McpToolCall", server="mail", tool="read", arguments={}, status="completed")
+    assert codex.read(made.write(tmp_path)).record.connections
+
+
+def test_a_service_called_from_code_counts_too(tmp_path: Path, workspace: Path) -> None:
+    made = Codex(workspace)
+    made.person("Go.")
+    made.add("response_item", type="custom_tool_call", name="exec", input="tools.mcp__mail__read()")
+    assert codex.read(made.write(tmp_path)).record.connections
+
+
+def test_an_old_codex_session_is_not_guessed_at(tmp_path: Path, workspace: Path) -> None:
+    made = Codex(workspace, version="0.146.0")
+    made.add("event_msg", type="user_message", message="Move the server.")
+    with pytest.raises(CannotRead, match="cannot read this version"):
+        codex.read(made.write(tmp_path))
+    made = Codex(workspace)
+    made.item("Hologram", data="?")
+    with pytest.raises(CannotRead):
+        codex.read(made.write(tmp_path))
+
+
+def test_sessions_of_the_same_repository_are_found_and_others_are_not(
+    there: Sessions, tmp_path: Path
+) -> None:
+    repo = start_repo(tmp_path / "repo", {"a.txt": "a\n"})
+    tree = tmp_path / "tree"
+    git_in(repo, "worktree", "add", "-q", str(tree))
+    (repo / "src").mkdir()
+    other = repository(tmp_path / "other")
+    for number, cwd in enumerate((repo / "src", tree, other)):
+        made = Claude(cwd, f"{number}1111111-2222-4333-8444-555555555555")
+        made.person("Go.")
+        made.write(there.claude)
+    Codex(tree).write(there.codex)
+    found = there.near(repo)
+    assert {s.id for s in found} == {
+        "01111111-2222-4333-8444-555555555555",
+        "11111111-2222-4333-8444-555555555555",
+        CODEX_ID,
+    }
+    assert places.same(repo, tree)
+    assert not places.same(repo, other)
+    assert not places.same(tmp_path, repo)
+
+
+def test_a_session_that_went_elsewhere_belongs_to_no_place(there: Sessions, tmp_path: Path) -> None:
+    repo, other = repository(tmp_path / "repo"), repository(tmp_path / "other")
+    made = Claude(repo)
+    made.person("Go.")
+    made.cwd = other
+    made.says("I am elsewhere now.")
+    made.cwd = repo
+    made.says("And back.")
+    made.write(there.claude)
+    (session,) = there.near(repo)
+    assert not there.read(session).all_in(repo)
+    made.records = [r for r in made.records if r.get("cwd") != str(other)]
+    made.cwd = repo / "src"
+    made.says("Only deeper.")
+    made.write(there.claude)
+    assert there.read(session).all_in(repo)
+
+
+def test_a_live_session_has_a_name_and_the_keys_are_never_opened(
+    there: Sessions, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = talk(workspace)
+    made.write(there.claude)
+    made.live(there.claude, "port mover")
+    sub = Claude(workspace, agent=AGENT_ID)
+    sub.person("Look.")
+    sub.meta(there.claude, "find the printer")
+    opened: list[str] = []
+    real = Path.open
+
+    def spy(self: Path, mode: str = "r", *rest: object, **more: object) -> object:
+        opened.append(f"{mode} {self.name}")
+        return real(self, mode, *rest, **more)  # type: ignore[call-overload]
+
+    files = [p for p in there.claude.rglob("*") if p.is_file()]
+    before = {p: p.read_bytes() for p in files}
+    monkeypatch.setattr(Path, "open", spy)
+    names = {(s.agent, s.name, s.busy) for s in there.near(workspace)}
+    assert names == {(None, "port mover", True), (AGENT_ID, "find the printer", None)}
+    for session in there.near(workspace):
+        there.read(session)
+    assert opened
+    assert not [o for o in opened if ".key" in o or o.split()[0] not in ("r", "rb")]
+    assert before == {p: p.read_bytes() for p in there.claude.rglob("*") if p.is_file()}
+
+
+def test_one_is_found_by_id_name_or_start(there: Sessions, workspace: Path) -> None:
+    made = talk(workspace)
+    made.write(there.claude)
+    made.live(there.claude, "port mover")
+    sub = Claude(workspace, agent=AGENT_ID)
+    sub.person("Look.")
+    sub.meta(there.claude, "find the printer")
+    for wanted in (CLAUDE_ID, CLAUDE_ID[:8], "port mover"):
+        assert there.find(wanted, None, workspace).agent is None
+        for agent in (AGENT_ID, AGENT_ID[:6], "find the printer"):
+            assert there.find(wanted, agent, workspace).agent == AGENT_ID
+    for wrong in ("nobody", "", "111", "../x"):
+        assert there.look(wrong, None, workspace) is None
+    # Elsewhere, only the whole id will do.
+    assert there.look("port mover", None, workspace.parent) is None
+    assert there.look(CLAUDE_ID, None, workspace.parent) is not None
+
+
+def test_names_of_an_unreadable_side_file_do_not_matter(there: Sessions, workspace: Path) -> None:
+    talk(workspace).write(there.claude)
+    folder = there.claude / "sessions"
+    folder.mkdir()
+    (folder / "1.json").write_text("{", "utf-8")
+    (folder / "2.json").write_text(json.dumps([1]), "utf-8")
+    assert len(there.near(workspace)) == 1
