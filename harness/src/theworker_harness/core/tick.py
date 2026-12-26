@@ -74,6 +74,7 @@ from ..types import (
 )
 from . import (
     approvals,
+    asks,
     caps,
     chat,
     clock,
@@ -835,7 +836,15 @@ def _spent(tx: sqlite3.Connection, task_id: str) -> Spent:
         " coalesce(sum(cost IS NULL), 0) FROM used",
         (task_id,),
     ).fetchone()
-    return Spent(*row)
+    tokens, money, unmeasured, unpriced = row
+    # Its questions about other agents. One of unknown use is charged with a guess, so that it
+    # does not stop the task for good.
+    for one in asks.used(tx, f"a.task_id IN ({_TREE} SELECT id FROM tree)", (task_id,)):  # noqa: S608
+        if not one.working:
+            guess = caps.guess(tx, one.engine)
+            tokens += one.tokens if one.known else guess[0]
+            money += guess[1] if one.cost is None else one.cost
+    return Spent(tokens, money, unmeasured, unpriced)
 
 
 def _allowance(tx: sqlite3.Connection, task: Task, slots: int) -> int | None:

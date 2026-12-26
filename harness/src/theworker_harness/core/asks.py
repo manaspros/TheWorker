@@ -24,6 +24,7 @@ AT_ONCE = 2  # on this computer
 SECONDS = 120.0
 _WAIT_S = 60.0  # for a place, and for the process that holds the run
 _PAIR = "ask.pair."
+_OUTSIDE = "ask.outside_microusd"
 
 
 @dataclass(frozen=True)
@@ -181,6 +182,57 @@ def _pair(owner: str, of: str, to: str) -> str:
 
 
 # --- What a model used ----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Used:
+    engine: str
+    tokens: int
+    cost: int | None  # None: unknown
+    known: bool  # the tokens were counted
+    working: bool
+
+
+def used(conn: sqlite3.Connection, where: str, values: tuple[object, ...]) -> list[Used]:
+    """What the questions that started a model used. If its process died, that is not known."""
+    rows = conn.execute(
+        "SELECT a.engine, coalesce(json_extract(a.usage, '$.input_tokens'), 0)"  # noqa: S608
+        " + coalesce(json_extract(a.usage, '$.output_tokens'), 0) AS tokens,"
+        " a.cost_microusd AS cost, coalesce(json_extract(a.usage, '$.known'), 0) AS known,"
+        " a.ended_at IS NULL AND a.until > ? AS working"
+        f" FROM asks a WHERE a.engine IS NOT NULL AND {where}",
+        (clock.stamp(), *values),
+    ).fetchall()
+    return [
+        Used(r["engine"], r["tokens"], r["cost"], bool(r["known"]), bool(r["working"]))
+        for r in rows
+    ]
+
+
+def outside_limit(conn: sqlite3.Connection) -> int:
+    """For one day, in microdollars. Nothing, until the person says otherwise."""
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (_OUTSIDE,)).fetchone()
+    return int(row["value"]) if row else 0
+
+
+def set_outside(home: Home, owner: str, microusd: int) -> None:
+    if owner != home.owner:
+        raise Refused("Only the person who runs this server can do that.")
+    if microusd < 0:
+        raise Refused("A limit cannot be less than 0.")
+    home.set_setting(_OUTSIDE, str(microusd))
+
+
+def outside_left(conn: sqlite3.Connection) -> int:
+    from . import caps  # which counts questions too
+
+    start, end = caps.day()
+    left = outside_limit(conn)
+    for one in used(
+        conn, "a.outside = 1 AND a.created_at >= ? AND a.created_at < ?", (stamp(start), stamp(end))
+    ):
+        left -= caps.guess(conn, one.engine)[1] if one.cost is None else one.cost
+    return max(0, left)
 
 
 def begin(

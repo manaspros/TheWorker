@@ -145,7 +145,7 @@ def say_use(home: Home) -> None:
     from ..core import caps, pauses
     from . import render
 
-    days = [d for d in caps.days(home, 7) if d.use.runs]
+    days = [d for d in caps.days(home, 7) if d.use.runs or d.use.questions]
     say("Use in the last 7 days:")
     if not days:
         say("  no runs")
@@ -153,6 +153,8 @@ def say_use(home: Home) -> None:
         rows = []
         for d in days:
             notes = []
+            if d.use.questions:
+                notes.append(f"with {d.use.questions} question(s) about agents")
             if d.use.unmeasured:
                 notes.append(f"{d.use.unmeasured} did not report tokens")
             cost = "unknown"

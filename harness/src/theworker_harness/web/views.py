@@ -161,8 +161,8 @@ def open_task_count(home: Home, owner: str) -> int:
 
 
 def task_spend(home: Home, task_id: str) -> tuple[int, bool]:
-    """Tokens used by a task and its subtasks, and whether some run's use is unknown. A token
-    limit counts the same runs."""
+    """Tokens used by a task and its subtasks, their questions about other agents included, and
+    whether some use is unknown. A token limit counts the same."""
     row = home.db.read().execute(
         "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL"
         "   SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id),"
@@ -170,7 +170,13 @@ def task_spend(home: Home, task_id: str) -> tuple[int, bool]:
         "   coalesce(json_extract(r.usage, '$.input_tokens'), 0)"
         "     + coalesce(json_extract(r.usage, '$.output_tokens'), 0) AS tokens,"
         "   coalesce(json_extract(r.usage, '$.known'), 1) AS known"
-        "   FROM runs r JOIN tree ON r.task_id = tree.id WHERE r.status <> 'running')"
+        "   FROM runs r JOIN tree ON r.task_id = tree.id WHERE r.status <> 'running'"
+        "   UNION ALL SELECT a.cost_microusd,"
+        "   coalesce(json_extract(a.usage, '$.input_tokens'), 0)"
+        "     + coalesce(json_extract(a.usage, '$.output_tokens'), 0),"
+        "   coalesce(json_extract(a.usage, '$.known'), 0)"
+        "   FROM asks a JOIN tree ON a.task_id = tree.id"
+        "   WHERE a.engine IS NOT NULL AND a.ended_at IS NOT NULL)"
         " SELECT coalesce(sum(tokens), 0),"
         "   coalesce(sum(NOT known OR (tokens = 0 AND cost IS NULL)), 0) FROM used",
         (task_id,),
@@ -189,11 +195,13 @@ def task_starting(home: Home, owner: str, start: str) -> str | None:
 
 def tokens_since(home: Home, owner: str, since: str) -> int:
     row = home.db.read().execute(
-        "SELECT sum(coalesce(json_extract(r.usage, '$.input_tokens'), 0)"
-        " + coalesce(json_extract(r.usage, '$.output_tokens'), 0))"
-        " FROM runs r LEFT JOIN tasks t ON t.id = r.task_id LEFT JOIN chats c ON c.id = r.chat_id"
-        " WHERE coalesce(t.owner, c.owner) = ? AND r.started_at >= ?",
-        (owner, since),
+        "SELECT sum(coalesce(json_extract(usage, '$.input_tokens'), 0)"
+        " + coalesce(json_extract(usage, '$.output_tokens'), 0)) FROM ("
+        " SELECT r.usage FROM runs r LEFT JOIN tasks t ON t.id = r.task_id"
+        "   LEFT JOIN chats c ON c.id = r.chat_id"
+        "   WHERE coalesce(t.owner, c.owner) = ? AND r.started_at >= ?"
+        " UNION ALL SELECT usage FROM asks WHERE owner = ? AND created_at >= ?)",
+        (owner, since, owner, since),
     )
     return int(row.fetchone()[0] or 0)
 
