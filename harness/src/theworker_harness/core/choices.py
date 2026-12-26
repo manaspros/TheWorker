@@ -19,9 +19,11 @@ passed by at most one run.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -44,6 +46,8 @@ NOTE = {
     True: "Another model tried first; its work was put aside, and the folder is clean.",
     False: "Another model tried first; its changes are still in the folder.",
 }
+_log = logging.getLogger(__name__)
+
 Unit = Literal["money", "tokens", "tries"]
 Status = Literal["suggested", "yes", "no", "stopped"]
 
@@ -433,7 +437,35 @@ def pick(
     can: Callable[[str, str | None], bool],
 ) -> Picked | None:
     """What this run starts because of a choice, or None for what it would start without one. `can`
-    says whether an engine with a model may start now."""
+    says whether an engine with a model may start now. A fault in here never stops a task."""
+    try:
+        with _whole(tx):
+            return _picks(tx, home, task, usable, can)
+    except Exception:
+        _log.exception("could not look at the choice of models")
+        return None
+
+
+@contextmanager
+def _whole(tx: sqlite3.Connection) -> Iterator[None]:
+    """All of it or nothing, inside a transaction that goes on."""
+    tx.execute("SAVEPOINT model_choice")
+    try:
+        yield
+    except BaseException:
+        tx.execute("ROLLBACK TO model_choice")
+        raise
+    finally:
+        tx.execute("RELEASE model_choice")
+
+
+def _picks(
+    tx: sqlite3.Connection,
+    home: Home,
+    task: Task,
+    usable: Sequence[str],
+    can: Callable[[str, str | None], bool],
+) -> Picked | None:
     if task.engine != "auto" or task.model is not None:
         return None
     before = tx.execute(
@@ -537,7 +569,15 @@ def _cannot_keep_its_limit(conn: sqlite3.Connection, home: Home, task: Task, fir
 
 def after_run(tx: sqlite3.Connection, home: Home, picked: Picked) -> None:
     """A cheaper first try has ended and is counted. Stop at once if it has lost enough, so that
-    the person hears it now and not with the next task."""
+    the person hears it now and not with the next task. A fault in here never loses the run."""
+    try:
+        with _whole(tx):
+            _counted(tx, home, picked)
+    except Exception:
+        _log.exception("could not add up what a model lost")
+
+
+def _counted(tx: sqlite3.Connection, home: Home, picked: Picked) -> None:
     row = tx.execute("SELECT * FROM model_choices WHERE id = ?", (picked.choice_id,)).fetchone()
     choice = _from_row(row)
     if choice.status != "yes":
