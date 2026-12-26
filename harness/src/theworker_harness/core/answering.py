@@ -22,8 +22,8 @@ from ..home import Home
 from ..types import Engine, Finished, Reader
 from . import asking, asks, caps, reading
 from .asking import Asker, Other
-from .errors import CoreError
-from .reading import MOST, Answer, Purse
+from .errors import CoreError, Refused
+from .reading import Answer, Purse
 
 Engines = Callable[[], Mapping[str, Engine]]  # those that can be used now; may take a moment
 Pays = Callable[[sqlite3.Connection], Purse]
@@ -89,10 +89,14 @@ async def ask_now(
     return asking.told(other, asks.get(home, ask_id))
 
 
-def put(home: Home, asker: Asker, other: Other, question: str) -> tuple[str, bool]:
+def put(
+    home: Home, asker: Asker, other: Other, question: str, open_at_most: int | None = None
+) -> tuple[str, bool]:
     """Store a question, and whether code has answered it already. If not, `answer` comes next."""
     known = asking.from_code(home, asker, other, question)
     with home.db.tx() as tx:
+        if open_at_most is not None and asks.open_of(tx, asker.owner) >= open_at_most:
+            raise Refused("Wait for the answers to your last questions.")
         ask_id = asking.add(tx, asker, other, question)
         if known is not None:
             asks.end(tx, ask_id, known.way, known.status, known.stored())
@@ -136,26 +140,42 @@ async def answer(
 async def _begin(
     home: Home, ask_id: str, asker: Asker, other: Other, engines: Engines, pays: Pays
 ) -> tuple[Reader, Purse] | Answer:
-    """The reader, once there is a place for it; or why there is none."""
+    """The reader, once there is a place for it; or why there is none. What allows it is looked at
+    again in the transaction that takes the place: others asked, and paid, while this one waited."""
     with home.db.tx() as tx:
         purse = pays(tx)
     if purse.refuses:
         return Answer("state", "refused", why=purse.refuses)
     there = await asyncio.to_thread(engines)
     most = min(MAX_TOKENS, sum(tokens(line.text) + 8 for line in other.record.lines)) + 1_000
+    chars = 4 * most
     reader = await asyncio.to_thread(
-        reading.choose, home, there, asker.owner, other.providers, other.models, 4 * most, purse
+        reading.choose, home, there, asker.owner, other.providers, other.models, chars, purse
     )
     if isinstance(reader, Answer):
         return reader
     deadline = time.monotonic() + asks.WAIT_S
     while True:
         with home.db.tx() as tx:
-            if asks.working(tx) < asks.AT_ONCE:
+            purse = pays(tx)
+            if purse.refuses:
+                return Answer("state", "refused", why=purse.refuses)
+            if not reading.may_read(there, asker.owner):
+                return Answer("state", "refused", why=reading.USED_UP)
+            why = reading.refusal(home, tx, reader, asker.owner, other.providers, chars, purse)
+            if why is not None:
+                return why
+            mine = asks.reserved(tx, "a.owner = ?", (asker.owner,))[0]
+            wait = purse.later or (
+                None if reading.may_read(there, asker.owner, mine) else asks.CROWDED
+            )
+            if asks.working(tx) >= asks.AT_ONCE:
+                wait = _BUSY
+            if wait is None:
                 asks.begin(tx, ask_id, reader.engine, None, reader.model)
                 return reader, purse
         if time.monotonic() > deadline:
-            return Answer("state", "refused", why=_BUSY)
+            return Answer("state", "refused", why=wait)
         await asyncio.sleep(_POLL_S)
 
 
@@ -190,7 +210,7 @@ def purse_of(asker: Asker, other: Other) -> Pays:
 def the_person(tx: sqlite3.Connection) -> Purse:
     """A question of the person about a task counts for the day, like a message to a chat."""
     held = caps.held(tx, by_person=True)
-    return Purse(refuses=held)
+    return Purse(held, asks.CROWDED if caps.crowded(tx, None) else None)
 
 
 def outside(tx: sqlite3.Connection) -> Purse:
@@ -200,4 +220,8 @@ def outside(tx: sqlite3.Connection) -> Purse:
         if asks.outside_limit(tx) == 0:
             why = "No money is set for questions about, or from, agents outside TheWorker."
         return Purse(f"{why} The person sets it: worker ask-rules --outside-usd 1")
-    return Purse(caps.held(tx, by_person=False), known_cost=True, most=min(MOST, left))
+    most = min(asks.MOST, left)
+    crowded = left - asks.reserved(tx, "a.outside = 1")[1] < most
+    crowded = crowded or caps.crowded(tx, None, by_person=False)
+    held = caps.held(tx, by_person=False)
+    return Purse(held, asks.CROWDED if crowded else None, known_cost=True, most=most)

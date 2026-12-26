@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -18,9 +19,9 @@ from ..home import Home
 from ..native.config import provider_of
 from ..types import Engine, Finished, Reader
 from . import asks, pauses
-from .asks import SECONDS, Status, Way
+from .asks import MOST, SECONDS, Status, Way
 
-MOST = 50_000  # microdollars for one question
+USED_UP = "Today's token limit is used up."
 _QUOTES = 4
 _QUOTE_CHARS = 200
 _TEXT_CHARS = 700
@@ -48,6 +49,7 @@ class Purse:
     """What a question may cost, by whoever pays for it."""
 
     refuses: str | None = None
+    later: str | None = None  # questions at work may use up what is left, so wait for them
     known_cost: bool = False  # there is a money limit, so what it cost has to be known
     most: int = MOST
 
@@ -96,31 +98,49 @@ def choose(
     """The first reader that may have these words, or why there is none. One that belongs to the
     provider who has the words already comes first."""
     theirs, found = set(providers), list[tuple[str, Reader]]()
+    if not may_read(engines, owner):
+        return _no(USED_UP)
     for engine in engines.values():
-        may_read = getattr(engine, "may_read", None)
-        if may_read is not None and not may_read(owner):
-            return _no("Today's token limit is used up.")
         make = getattr(engine, "readers", None)
         for reader in make(models) if make else []:
             found.append((provider(home, reader.engine, reader.name), reader))
     if not found:
         return _no("No model is set that could read its record.")
     found.sort(key=lambda one: one[0] not in theirs)
-    conn, no = home.db.read(), None
-    for whose, reader in found:
-        wrong = sorted(p for p in theirs if not asks.allowed(conn, owner, p, whose))
-        if wrong:
-            no = no or _not_allowed(home, owner, wrong[0], whose)
-            continue
-        names = (reader.engine, pauses.name_of(reader.engine, reader.name))
-        if any(pauses.find(conn, name) for name in names):
-            said = f"{reader.engine} is paused, because its provider does not answer."
-        else:
-            said = reader.refuses(chars, purse.most, known_cost=purse.known_cost) or ""
-        if not said:
+    no = None
+    for _, reader in found:
+        why = refusal(home, home.db.read(), reader, owner, theirs, chars, purse)
+        if why is None:
             return reader
-        no = _no(said)
+        no = why if no is None or why.pair is None else no
     return no or _no("")
+
+
+def refusal(
+    home: Home,
+    conn: sqlite3.Connection,
+    reader: Reader,
+    owner: str,
+    providers: Iterable[str],
+    chars: int,
+    purse: Purse,
+) -> Answer | None:
+    """Why this reader may not have these words now."""
+    whose = provider(home, reader.engine, reader.name)
+    wrong = sorted(p for p in set(providers) if not asks.allowed(conn, owner, p, whose))
+    if wrong:
+        return _not_allowed(home, owner, wrong[0], whose)
+    names = (reader.engine, pauses.name_of(reader.engine, reader.name))
+    if any(pauses.find(conn, name) for name in names):
+        return _no(f"{reader.engine} is paused, because its provider does not answer.")
+    said = reader.refuses(chars, purse.most, known_cost=purse.known_cost)
+    return _no(said) if said else None
+
+
+def may_read(engines: Mapping[str, Engine], owner: str, more: int = 0) -> bool:
+    """Whether a hosted server lets this person use a model, if they use `more` tokens besides."""
+    asked = (getattr(engine, "may_read", None) for engine in engines.values())
+    return all(may(owner, more) for may in asked if may is not None)
 
 
 def _no(why: str) -> Answer:

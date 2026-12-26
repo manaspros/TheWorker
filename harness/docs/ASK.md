@@ -76,6 +76,11 @@ your settings, or your yes for the pair. A command engine is no reader either. W
 - A question costs at most $0.05. It counts for the day of this computer and for the limits of the task that asks,
   never for the one that is asked. What a run costs is known only when it ends, so three questions of it can pass a
   money limit by up to $0.15.
+- While a question is at work it holds back $0.05 and 35,000 tokens of every limit that it counts for, so that
+  questions at the same moment cannot pass a limit together. One that this leaves no room for waits up to a minute.
+  Runs are not held back by it. A question of unknown use counts for 35,000 tokens of a hosted person's day.
+- The $0.05 is reckoned from the price in your settings, or kept by Claude Code itself. A provider that bills more
+  than its price can pass a limit by that one question.
 - If there is a money limit and the reader's cost could not be known, it is not started.
 - A run may ask three questions that start a model. Two are answered at once on this computer, for at most two
   minutes each. A question ends with the run that asked it, and then a guess is charged for it.
