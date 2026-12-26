@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -123,6 +122,8 @@ def ask(args: argparse.Namespace) -> int:
                 other = outside.open_session(home, asker, there, args.session, args.agent)
             else:
                 other = asking.open_task(home, asker, words[0])
+            import asyncio
+
             question = "".join(words if args.session else words[1:])
             pays = answering.purse_of(asker, other)
             said = asyncio.run(
