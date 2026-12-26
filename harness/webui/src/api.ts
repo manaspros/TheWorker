@@ -119,6 +119,30 @@ export interface TaskDetail extends TaskRow {
   bot: BotRef | null;
   waiting_calls: WaitingCall[];
 }
+/** A question about a task, which the task never hears of. */
+export interface TaskAsk {
+  id: string;
+  by: "person" | "agent";
+  /** The title of the task whose agent asked. */
+  by_task: string | null;
+  question: string;
+  way: "state" | "finding" | "reader" | "copy" | "notice" | null;
+  status: "asked" | "running" | "answered" | "not_said" | "refused" | "failed";
+  open: boolean;
+  text: string;
+  why: string;
+  /** Words that code found in the record. */
+  quotes: { step: number; kind: string; text: string }[];
+  dropped: number;
+  changed: string[];
+  /** The two providers that need the person's yes: whose words, and who would read them. */
+  pair: [string, string] | null;
+  step: number | null;
+  step_at: string | null;
+  used_model: boolean;
+  cost_microusd: number | null;
+  created_at: string;
+}
 export interface ChatDetail {
   id: string;
   title: string;

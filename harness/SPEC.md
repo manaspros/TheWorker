@@ -150,6 +150,13 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HO02** Two engines working on one repository get separate worktrees.
 - **HO03** Work is merged only after its proof passes, and never over uncommitted changes.
 
+### Asking about another agent
+- **HF14** Five questions with planted facts get five correct answers while B, the asked agent, works. B's session file before is a prefix of the file after, no question text is in it, B's rows, wake and events are those of a run without questions. Native: requests equal byte for byte.
+- **HF15** The scripted reader or copy calls every tool it was shown, once; the test fails if one was not tried. All are refused; no file, no service request, no row of any table but `asks` differs.
+- **HF16** Code, not the model, lists files that changed since B last touched them. "Checked" is only a quote that code finds in B's record at the named step, or in a file. An answer without one is headed "B did not say this in its record".
+- **HF17** The same call gets a correct answer about a planted fact from Claude, Codex, native, command, and a Claude subagent file (made-up transcripts), and names the way: record, reader or copy.
+- **HF18** A question that a stored record answers starts no model.
+
 ### Web
 - **HW01** A person can chat, see the answer arrive, turn a chat into a task, approve, and see the next wake.
 - **HW02** Hosted: no login, no data. One person cannot read, stream or change another's work.

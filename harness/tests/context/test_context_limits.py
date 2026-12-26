@@ -189,4 +189,5 @@ async def test_a_chat_is_not_offered_the_tools_of_a_task(home: Home, ctx: ToolCo
     chat, task = seen
     assert not names & chat
     assert {"note", "recall", "load_skill"} <= chat
-    assert names <= task
+    assert names - {"ask"} <= task
+    assert "ask" not in task  # it is alone, so there is nobody to ask

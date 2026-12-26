@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +23,7 @@ from ..types import (
     EngineEvent,
     Finished,
     Note,
+    Reader,
     RunRequest,
     Started,
     TextDelta,
@@ -57,6 +58,15 @@ class Metered:
         found = self.engine.probe()
         detail = "" if found.available else "It is not set up. Tell the server's operator."
         return dataclasses.replace(found, detail=detail)
+
+    def readers(self, models: Iterable[str] = ()) -> list[Reader]:
+        """What it uses counts for the person's day like a run. `may_read` is asked first."""
+        readers = getattr(self.engine, "readers", None)
+        return readers(models) if readers else []
+
+    def may_read(self, owner: str) -> bool:
+        used = views.tokens_since(self.home, owner, views.day_start())
+        return used < self.limits.daily_tokens
 
     async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
         owner = views.run_owner(self.home, request.run_id)

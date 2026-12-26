@@ -29,6 +29,10 @@ if "--settings" in args:
 if "--append-system-prompt-file" in args:
     path = args[args.index("--append-system-prompt-file") + 1]
     seen["system"] = Path(path).read_text("utf-8")
+if "--system-prompt-file" in args:
+    path = args[args.index("--system-prompt-file") + 1]
+    seen["whole_system"] = Path(path).read_text("utf-8")
+seen["there"] = os.listdir()
 for value in args:
     if value.endswith("prompt.md"):
         seen["prompt_file"] = Path(value).read_text("utf-8")

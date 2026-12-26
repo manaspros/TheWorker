@@ -26,7 +26,7 @@ import json
 import shlex
 import subprocess
 import tempfile
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,6 +39,7 @@ from ..types import (
     EngineEvent,
     Finished,
     Note,
+    Reader,
     RunRequest,
     Started,
     TextDelta,
@@ -46,6 +47,7 @@ from ..types import (
     ToolStarted,
     Usage,
 )
+from .claude_reader import ClaudeReader
 from .process import clean_env, output_of, resolve_program
 from .refusal import Why, by_status, by_words
 from .stream import (
@@ -128,6 +130,10 @@ class ClaudeEngine:
             resume=True,
             tools=True,
         )
+
+    def readers(self, models: Iterable[str] = ()) -> list[Reader]:
+        """For questions about other agents: the cheapest model, whatever was asked for."""
+        return [ClaudeReader(self._command, self._env())]
 
     async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
         previous = self._totals.get(request.session_id) if request.session_id else None

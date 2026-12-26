@@ -27,6 +27,13 @@ _SCHEDULE = (
     "Repeating work, on the person's yes. when: 'weekday 9am'. run: commands, no model."
     " checks: commands, file:PATH[:TEXT]. One per line."
 )
+_ASK = (
+    "Learn about another task of the same work without disturbing it: it never hears of this."
+    " Without arguments: who is there. `agent`: how that one stands. With `question`: an answer"
+    " from what it was told, said and did, with quotes that code has checked. `tell`: what it must"
+    " know; the person gets that and decides."
+)
+ASK = "ask"
 _WORDS = {"type": "string"}
 _LIST = {"type": "array", "items": _WORDS}
 
@@ -50,6 +57,10 @@ class Controls(Protocol):
 
     def schedule(self, context: ToolContext, action: str, asked: Mapping[str, Any]) -> str:
         """`action` is propose, list or change. `asked` is what the tool was given, cleaned."""
+        ...
+
+    def ask(self, context: ToolContext, agent: str, question: str, tell: str) -> str:
+        """About another task of the same work. Each of the three may be empty."""
         ...
 
     def record_skill_use(self, context: ToolContext, digest: str) -> None:
@@ -107,6 +118,11 @@ def without_change(tools: list[ToolSpec]) -> list[ToolSpec]:
     return found
 
 
+def without_ask(tools: list[ToolSpec]) -> list[ToolSpec]:
+    """For a task that is alone, which therefore has nobody to ask."""
+    return [tool for tool in tools if tool.name != ASK]
+
+
 def control_tools(controls: Controls) -> list[ToolSpec]:
     def propose_next(context: ToolContext, args: Mapping[str, Any]) -> str:
         reason = _text(args, "reason")
@@ -147,6 +163,16 @@ def control_tools(controls: Controls) -> list[ToolSpec]:
             if values:
                 asked[key] = [_text({key: v}, key) for v in values]
         return controls.schedule(context, action, asked)
+
+    def ask(context: ToolContext, args: Mapping[str, Any]) -> str:
+        agent, question, tell = (
+            _text(args, k) if args.get(k) else "" for k in ("agent", "question", "tell")
+        )
+        if (question or tell) and not agent:
+            raise ToolError("Say in `agent` which one. Without arguments, ask lists them.")
+        if question and tell:
+            raise ToolError("Give `question` or `tell`, one of the two.")
+        return controls.ask(context, agent, question, tell)
 
     text = {"type": "string", "minLength": 1}
     return [
@@ -223,6 +249,9 @@ def control_tools(controls: Controls) -> list[ToolSpec]:
             schedule,
             chats=True,
             closed=False,  # the handler refuses what it does not know; saying so costs tokens
+        ),
+        _control(
+            ASK, _ASK, {"agent": _WORDS, "question": _WORDS, "tell": _WORDS}, [], ask, closed=False
         ),
     ]
 

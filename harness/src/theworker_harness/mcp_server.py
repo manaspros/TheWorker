@@ -22,13 +22,14 @@ from mcp.server.stdio import stdio_server
 
 from .codemode.tools import NAMES as CODE_TOOLS
 from .connect.tools import for_run
+from .core.asking import anyone
 from .core.schedules import in_schedule
 from .engines.stream import MCP_NAME
 from .home import Home
 from .native.config import key_names
 from .native.http import ModelError
 from .store.db import canonical
-from .toolbox import Controls, control_tools, toolbox, without_change
+from .toolbox import Controls, control_tools, toolbox, without_ask, without_change
 from .types import Access, ToolContext, ToolError, ToolSpec
 
 TOKEN_VAR = "WORKER_RUN_TOKEN"  # noqa: S105 - a variable name
@@ -145,6 +146,18 @@ def build_server(
     )
 
 
+def offered(home: Home, controls: Controls | None, context: ToolContext) -> list[ToolSpec]:
+    """The harness's own tools that this run has a use for."""
+    tools = toolbox(home, controls)
+    if context.task_id is None and controls is not None:
+        # A chat has no checks, next time or subtasks.
+        hidden = {tool.name for tool in control_tools(controls)}
+        return [tool for tool in tools if tool.name not in hidden]
+    if not in_schedule(home, context):
+        tools = without_change(tools)
+    return tools if anyone(home, context) else without_ask(tools)
+
+
 def serve(
     home: Home, controls: Controls | None = None, environ: Mapping[str, str] | None = None
 ) -> int:
@@ -158,13 +171,7 @@ def serve(
             file=sys.stderr,
         )
         return 1
-    tools = toolbox(home, controls)
-    if context.task_id is None and controls is not None:
-        # A chat has no checks, next time or subtasks.
-        hidden = {tool.name for tool in control_tools(controls)}
-        tools = [tool for tool in tools if tool.name not in hidden]
-    elif not in_schedule(home, context):
-        tools = without_change(tools)
+    tools = offered(home, controls, context)
     connected = for_run(home, context.run_id)
     # The two tools of code mode are needed from the start; direct ones can be looked up.
     on_demand = frozenset(spec.name for spec in connected) - frozenset(CODE_TOOLS)

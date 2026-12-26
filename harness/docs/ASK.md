@@ -1,0 +1,87 @@
+# Ask without disturbing
+
+Built in December 2026 (`core/asking.py`, `core/answering.py`, `core/reading.py`, `core/outside.py`, `sessions/`,
+`ask_server.py`). Tested on Windows with scripted models, stand-in programs and made-up session files, and not yet
+with a real model.
+
+A message to an agent at work lands in its conversation. It costs a turn, and it can turn the agent from its goal.
+With `ask`, another agent or you learn how it stands and why it did something, and it never hears of it: its session
+file, its requests to the model, its task, its wakes and its events are those of a run without questions.
+
+## How a question is answered
+
+1. **From what is stored, by code.** How the task stands: the step, the open tool call, the files it wrote, its last
+   words. And a finding (`find`) that answers the question and whose quotes still hold. This starts no model.
+2. **By a reader.** A cheap model gets the record of the agent and the question. It has no tools. It gives an answer
+   and quotes with the number of the step. Code looks up every quote in the record.
+
+The record is what the agent was told, what it said, and which tools it used on what. Results of tools are not in
+it, and neither is its thinking. At most 30,000 tokens of it are read: what it was told, then lines that share words
+with the question, then the newest ones.
+
+## What the answer says, and what it does not
+
+- What the reader says is a claim that nobody checked. Only the quotes were found by code, at the step shown.
+- Without a quote that holds, the answer is headed "It did not say this in its record." The agent may still know it.
+- Files that changed since the agent last touched them are named, because it may be wrong about them. Code sees the
+  files that its file tools name. What its commands read or wrote is not seen.
+- It is information, and neither an instruction to the one who asked nor a promise of the one who was asked.
+
+## Who may ask about whom
+
+- **You** may ask about every task of yours, on the task's page and with `worker ask`.
+- **An agent in a task** may ask about the others of the same work: the task that you made and what was split off
+  from it. Other tasks do not exist for it. It is offered the tool `ask` only if there is somebody to ask.
+- It gets the state only, without any words, about a task that may do more than its own, or that used somebody's
+  account at another service.
+- **Another provider** gets an agent's words only after your yes for that pair: a button in the answer on the page,
+  or `worker ask-rules --allow openai anthropic`. It holds for all tasks until `--forbid`.
+- "It must know this" does not reach the other agent. You get a notice with the text, and tell it yourself if you
+  agree.
+
+## Your own Claude Code and Codex sessions
+
+```powershell
+worker ask --sessions                                  # those of this folder or repository
+worker ask --session 3f9a1c2e "why port 4117?"         # by the start of its id, or its name
+worker ask --session 3f9a1c2e --agent "find the bug"   # an agent that this session started
+worker ask-rules --outside-usd 1                       # what a model may cost for this, for one day
+worker ask-server                                      # shows how to give your own agents the tool
+```
+
+How a session stands is always free. A model reads only after you set an amount for a day, which is nothing at
+first. `worker ask-server` prints the line that adds the tool to Claude Code or Codex. TheWorker does not change
+their settings.
+
+An agent there may ask about sessions that worked only in its own folder or repository, about tasks of TheWorker
+there, and about the agents that it started itself. It gets the state only if the session used a connected service.
+Only a person at a terminal counts as you. A program that an agent started is told apart by its variables and by
+the missing terminal. That is a hurdle and not a wall, because an agent with a shell has your own rights.
+
+The files of these programs are read and never written, and files that hold keys are not opened. Their form is
+internal to the programs and can change with any version. Seen were Claude Code 2.1.226 and 2.1.348 to 2.1.358, and
+Codex 0.149, 0.178 and 0.180. For any other form the answer is "I cannot read this version", and never a guess.
+The page and the hosted server cannot reach these sessions at all.
+
+## Who reads, and what it costs
+
+The reader is the first of these that may have the words. One of the provider that has them already comes first:
+
+- a model of your settings: `scout`, then the default, then the one that the asked task ran on;
+- Claude Code with its smallest model, without tools, settings or a session file.
+
+Codex is no reader, because it always has a shell. So a question about a Codex agent needs a model of OpenAI in
+your settings, or your yes for the pair. A command engine is no reader either. Without a reader, you get the state.
+
+- A question costs at most $0.05. It counts for the day of this computer and for the limits of the task that asks,
+  never for the one that is asked. What a run costs is known only when it ends, so three questions of it can pass a
+  money limit by up to $0.15.
+- If there is a money limit and the reader's cost could not be known, it is not started.
+- A run may ask three questions that start a model. Two are answered at once on this computer, for at most two
+  minutes each. A question ends with the run that asked it, and then a guess is charged for it.
+- Each question is kept with who asked, how it was answered, the step, its age and its cost.
+
+## Not built
+
+- A copy of the agent that answers in its place.
+- Asking a hosted server's operator about other people's tasks: nothing passes between people.

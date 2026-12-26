@@ -37,6 +37,7 @@ from ..home import Home
 from ..store import events
 from ..types import Access, Check, Contract, Engine, Limits, Look
 from . import (
+    ask_routes,
     auth,
     backend,
     connect_routes,
@@ -410,8 +411,10 @@ def create_app(
     schedule_routes.add_routes(app)
     people_routes.add_routes(app)
     codemode_routes.add_routes(app)
+    ask_routes.add_routes(app)
     if not hosted:
         machine_routes.add_routes(app)
+        ask_routes.add_local_routes(app)
     _page_routes(app, static_dir)
     app.add_middleware(Guard, hosts={*LOOPBACK, *allowed_hosts}, hosted=hosted)
     return app

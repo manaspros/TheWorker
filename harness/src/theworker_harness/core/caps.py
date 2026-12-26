@@ -22,7 +22,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from ..home import LOCAL_OWNER, Home
 from ..store.db import canonical, stamp
 from ..store.events import emit
-from . import clock, contracts, life, notices
+from . import asks, clock, contracts, life, notices
 from .errors import Refused
 from .life import On, Task
 from .schedule import zone
@@ -35,6 +35,7 @@ _TREE = (
     " AND r.task_id IN (WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL"
     " SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id) SELECT id FROM tree)"
 )
+_ASKED_IN_TREE = _TREE.replace("r.task_id", "a.task_id")
 _TOKENS = (
     "coalesce(json_extract(r.usage, '$.input_tokens'), 0)"
     " + coalesce(json_extract(r.usage, '$.output_tokens'), 0)"
@@ -59,6 +60,7 @@ class Use:
     unpriced: int = 0  # runs of unknown cost
     assumed_tokens: int = 0  # what a cap charges for the unmeasured ones
     assumed_microusd: int = 0
+    questions: int = 0  # about other agents, that started a model; not among the runs
 
 
 @dataclass(frozen=True)
@@ -145,6 +147,12 @@ def reached(tx: sqlite3.Connection, task: Task) -> Held | None:
             if said := _over(caps, use, whose, by_person=True):
                 return _hold(tx, schedule.owner, schedule.id, said, start, end)
     return _reached_by_all(tx, by_person=_by_person(tx, task))
+
+
+def held(tx: sqlite3.Connection, *, by_person: bool) -> str | None:
+    """Why nothing that costs may start now, if a cap for all is reached."""
+    found = _reached_by_all(tx, by_person=by_person)
+    return found.on.text if found else None
 
 
 def check_chat(home: Home, *, by_person: bool) -> None:
@@ -245,17 +253,25 @@ def _use(
         f" FROM runs r WHERE r.started_at >= ? AND r.started_at < ?{below}",
         (stamp(start), stamp(end), *([schedule_id] if schedule_id else [])),
     ).fetchall()
+    asked = asks.used(
+        conn,
+        "a.created_at >= ? AND a.created_at < ?" + (_ASKED_IN_TREE if schedule_id else ""),
+        (stamp(start), stamp(end), *([schedule_id] if schedule_id else [])),
+    )
     ended = [r for r in rows if not r["working"]]
     unmeasured = [
         r["engine"] for r in ended if not r["known"] or (r["tokens"] == 0 and r["cost"] is None)
     ]
+    unmeasured += [a.engine for a in asked if not a.working and not a.known]
     unpriced = [r["engine"] for r in ended if r["cost"] is None]
+    unpriced += [a.engine for a in asked if not a.working and a.cost is None]
     largest = _largest(conn) if unmeasured or unpriced else {}
     guess = largest.get("", (0, 0))
     return Use(
         runs=len(rows),
-        tokens=sum(r["tokens"] for r in rows),
-        microusd=sum(r["cost"] or 0 for r in rows),
+        questions=len(asked),
+        tokens=sum(r["tokens"] for r in rows) + sum(a.tokens for a in asked),
+        microusd=sum(r["cost"] or 0 for r in rows) + sum(a.cost or 0 for a in asked),
         unmeasured=len(unmeasured),
         unpriced=len(unpriced),
         assumed_tokens=sum(
@@ -265,6 +281,14 @@ def _use(
             largest.get(e, (0, 0))[1] or guess[1] or _GUESS_MICROUSD for e in unpriced
         ),
     )
+
+
+def guess(conn: sqlite3.Connection, engine: str) -> tuple[int, int]:
+    """The tokens and the money that something of unknown use is charged with."""
+    largest = _largest(conn)
+    tokens, money = largest.get(engine, (0, 0))
+    any_tokens, any_money = largest[""]
+    return tokens or any_tokens or _GUESS_TOKENS, money or any_money or _GUESS_MICROUSD
 
 
 def _largest(conn: sqlite3.Connection) -> dict[str, tuple[int, int]]:
@@ -279,6 +303,11 @@ def _largest(conn: sqlite3.Connection) -> dict[str, tuple[int, int]]:
         max((c for _, c in found.values()), default=0),
     )
     return found
+
+
+def day() -> tuple[datetime, datetime]:
+    """The midnights around this moment, on this computer."""
+    return _day(clock.now(), None)
 
 
 def _day(now: datetime, where: tzinfo | None) -> tuple[datetime, datetime]:

@@ -118,6 +118,26 @@ def by_goal(home: Home, **acts: object) -> Fake:
     return Fake(act)
 
 
+def used_a_connection(home: Home, task_id: str) -> None:
+    """The record of one ended call at another service, made by the task's last run."""
+    with home.db.tx() as tx:
+        tx.execute(
+            "INSERT OR IGNORE INTO bots(id, name, created_by, created_at)"
+            " VALUES ('bot_x', 'Helper', 'local', '2027-01-01T00:00:00Z')"
+        )
+        tx.execute(
+            "INSERT OR IGNORE INTO connections(id, bot_id, name, url, auth, created_at) VALUES"
+            " ('conn_x', 'bot_x', 'notes', 'https://n.example/mcp', 'none', '2027-01-01T00:00:00Z')"
+        )
+        tx.execute(
+            "INSERT INTO calls(id, connection_id, epoch, mode, actor, run_id, task_id, tool,"
+            " args_hash, args_shown, status, created_at, expires_at, ended_at)"
+            " VALUES (?, 'conn_x', 1, 'shared', 'local', ?, ?, 'read', 'h', '{}', 'ok',"
+            " '2027-01-01T00:00:00Z', '2027-01-02T00:00:00Z', '2027-01-01T00:00:01Z')",
+            (f"call_{task_id}", tasks.last_run(tx, task_id), task_id),
+        )
+
+
 def git_in(folder: Path, *args: str) -> str:
     done = subprocess.run(
         ["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@localhost", *args],

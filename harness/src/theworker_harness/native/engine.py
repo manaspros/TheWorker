@@ -9,7 +9,7 @@ import json
 import re
 import threading
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, Sequence
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from dataclasses import dataclass, field, replace
 from importlib.metadata import version
 from typing import Literal, Self, cast, get_args
@@ -26,12 +26,13 @@ from ..context.workspace import read_text
 from ..engines.redact import redacted
 from ..home import Home
 from ..store.db import new_id
-from ..toolbox import Controls, control_tools, without_change
+from ..toolbox import Controls, control_tools, without_ask, without_change
 from ..types import (
     Capabilities,
     EngineEvent,
     Finished,
     Note,
+    Reader,
     RunRequest,
     Started,
     ToolContext,
@@ -40,10 +41,11 @@ from ..types import (
     ToolSpec,
     ToolStarted,
 )
-from .config import load_limit, load_model, load_scout
+from .config import cheap_first, load_limit, load_model, load_scout
 from .files import file_tools
 from .http import ModelError
 from .models import ChatModel, Reply
+from .reader import NativeReader
 
 Search = Literal["auto", "find", "keep"]
 
@@ -60,6 +62,12 @@ def _in_schedule(home: Home, context: ToolContext) -> bool:
     from ..core.schedules import in_schedule  # `core` uses this module's package
 
     return in_schedule(home, context)
+
+
+def _somebody_to_ask(home: Home, context: ToolContext) -> bool:
+    from ..core.asking import anyone
+
+    return anyone(home, context)
 
 
 _BASE = """You do a task for a person, in one workspace folder, through the tools you are given.
@@ -175,6 +183,23 @@ class NativeEngine:
         one._watch = watch
         return one, self._choose(model).name
 
+    def readers(self, models: Iterable[str] = ()) -> list[Reader]:
+        """For questions about other agents: the scout, the default model, then the named ones."""
+        if self._model is not None and not isinstance(self._model, str):
+            return [NativeReader(self._model, self._model.name)]
+        found: list[Reader] = []
+        try:
+            names = [*cheap_first(self._home), *([self._model] if self._model else []), *models]
+        except ModelError:
+            return []
+        for name in dict.fromkeys(names):
+            with suppress(ModelError):  # not in the settings any more, or without its key
+                model = load_model(self._home, name)
+                if key := getattr(model, "key", None):
+                    key.read()
+                found.append(NativeReader(model, name))
+        return found
+
     async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
         stop = threading.Event()
         session: Session | None = None
@@ -237,8 +262,11 @@ class NativeEngine:
         tools = self._tools_for(request, model, stop)
         if ctx.task_id is None:
             tools = [tool for tool in tools if tool.name not in _TASK_ONLY]
-        elif not _in_schedule(self._home, ctx):
-            tools = without_change(tools)
+        else:
+            if not _in_schedule(self._home, ctx):
+                tools = without_change(tools)
+            if not _somebody_to_ask(self._home, ctx):
+                tools = without_ask(tools)
         run = _Run(
             request,
             ctx,

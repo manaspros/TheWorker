@@ -18,7 +18,7 @@ from hashlib import sha256
 
 from ..connect import broker, connections
 from ..connect.model import NotFound
-from ..context import findings
+from ..context import clean, findings
 from ..context.messages import tokens
 from ..context.tools import NOTES_TOKENS, told_notes
 from ..home import Home
@@ -37,6 +37,8 @@ from .life import Task
 _MAX_ANSWERS = 10
 _MAX_SKILLS = 20
 _MAX_STATE = 600
+_MAX_RESULT = 1000  # characters of one finished task's answer, and of all together
+_MAX_RESULTS = 6000
 _LAST_LINE = re.compile(r"^(CANNOT|ASK|NEXT):\s*(\S.*)$")
 _NEXT = re.compile(r"^(\d+)\s*(m|min|minutes|h|hours|d|days)\b\W*(.*)$", re.IGNORECASE)
 
@@ -90,6 +92,8 @@ def build(
         parts.append(f"The person said, oldest first:\n{words}")
     if notices := _notices(conn, task.id):
         parts.append(data("Messages from the harness", notices))
+    if results := _results(conn, task.id):
+        parts.append(data("Results of finished tasks, in their own words", results))
     if children := _subtasks(conn, task.id):
         parts.append(data("Subtasks", children))
     label = "Notes of earlier runs of this task, newest first"
@@ -222,6 +226,32 @@ def _subtasks(conn: sqlite3.Connection, task_id: str) -> str:
         f"{r['id']} {r['title']}: {r['status']}" + (f" ({r['waiting_on']})" * bool(r["waiting_on"]))
         for r in rows
     )
+
+
+def _results(conn: sqlite3.Connection, task_id: str) -> str:
+    """The last answers of done subtasks, and of done tasks that this one needs. What a task
+    learned with somebody's account at another service is not passed on."""
+    rows = conn.execute(
+        "SELECT t.id, t.title, (SELECT r.summary FROM runs r WHERE r.task_id = t.id"
+        "   AND r.status = 'ok' ORDER BY r.rowid DESC LIMIT 1) AS result FROM tasks t"
+        " WHERE t.status = 'done' AND (t.parent_id = ?"
+        "   OR t.id IN (SELECT needs_id FROM task_deps WHERE task_id = ?))"
+        " AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.task_id = t.id) ORDER BY t.rowid DESC",
+        (task_id, task_id),
+    ).fetchall()
+    shown: list[str] = []
+    said = [r for r in rows if r["result"] and r["result"].strip()]
+    for r in said:  # the newest first, so that they are what stays
+        text = clean.text(r["result"].strip())
+        if len(text) > _MAX_RESULT:
+            text = f"{text[:_MAX_RESULT]}\n({len(text) - _MAX_RESULT} characters left out)"
+        one = f"{r['id']} {r['title'][:200]}:\n{text}"
+        if sum(map(len, shown)) + len(one) + 2 * len(shown) > _MAX_RESULTS:
+            break
+        shown.append(one)
+    if left := len(said) - len(shown):
+        shown.append(f"({left} more results are not shown)")
+    return "\n\n".join(reversed(shown))
 
 
 def _skills(home: Home, bot_id: str | None) -> str:

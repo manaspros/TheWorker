@@ -21,6 +21,7 @@ from ..connect.model import ConnectError, Mode, Refused
 from ..connect.paste import Candidate
 from ..home import LOCAL_OWNER, Home
 from ..skills import for_bots, source
+from . import ask_routes
 from .deps import Body, Ctx, Owner, Short
 
 _LOG = logging.getLogger(__name__)
@@ -200,7 +201,10 @@ def _program_routes(app: FastAPI) -> None:
 
     @app.get("/api/programs/notices")
     def told(owner: Owner, state: Ctx) -> list[dict[str, Any]]:
-        return [asdict(t) for t in commands.told(state.home, owner)]
+        """Also what an agent says that another one must know."""
+        return [asdict(t) for t in commands.told(state.home, owner)] + ask_routes.told(
+            state.home, owner
+        )
 
     @app.post("/api/connections/{connection_id}/value")
     def value(connection_id: str, body: VariableValue, owner: Owner, state: Ctx) -> dict[str, Any]:

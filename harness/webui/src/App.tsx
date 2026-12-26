@@ -161,7 +161,7 @@ function useStream(since: number | null) {
         const event = JSON.parse(message.data) as StoredEvent;
         last = event.seq;
         setLive((all) => [...all.slice(-2000), event]);
-        const told = event.data.about === "program" || event.data.about === "skill";
+        const told = ["program", "skill", "ask"].includes(String(event.data.about));
         const said = event.type === "notice" && told ? event.data.text : null;
         if (typeof said === "string") setPrograms((all) => [...all, { seq: event.seq, at: event.at, text: said }]);
         if (event.type !== "text" && !reload)

@@ -190,6 +190,7 @@ BODIES: dict[str, dict[str, Any]] = {
     "/api/chats/{chat_id}/messages": {"text": "hello"},
     "/api/chats/{chat_id}/stop": {},
     "/api/chats/{chat_id}/task": {"goal": "take over"},
+    "/api/tasks/{task_id}/asks": {"question": "What did it find?"},
     "/api/tasks/{task_id}/limits": {"max_attempts": 40},
     "/api/tasks/{task_id}/accept": {"files": [["rules.txt", None, "sha256:0"]]},
     "/api/tasks/{task_id}/wake": {},
@@ -275,6 +276,7 @@ CHECKED_POSTS = {
 OPEN_TO_ALL = {"/api/me", "/api/login", "/api/logout", "/api/signup"}
 # What concerns the computer itself. A hosted server does not have these routes at all.
 LOCAL_ONLY = {
+    ("POST", "/api/ask-pairs"),
     ("POST", "/api/proof"),
     ("GET", "/api/work"),
     ("POST", "/api/work/pause"),

@@ -16,7 +16,7 @@ from ..home import Home
 from ..store.db import parse_time
 from ..store.events import emit
 
-About = Literal["engine", "watch", "cap", "schedule", "program", "skill"]  # two of connect
+About = Literal["engine", "watch", "cap", "schedule", "ask", "program", "skill"]  # two of connect
 _TYPE = "notice"
 
 
@@ -27,6 +27,7 @@ class Notice:
     about: About
     text: str
     task_id: str | None
+    theirs: str = ""  # the part that a program or an agent wrote
 
 
 def tell(
@@ -63,15 +64,19 @@ def tell_once(
     tell(tx, owner, about, text, task_id, theirs=theirs)
 
 
-def recent(home: Home, owner: str, limit: int = 20) -> list[Notice]:
+def recent(home: Home, owner: str, limit: int = 20, *, about: About | None = None) -> list[Notice]:
     """Newest first."""
     rows = home.db.read().execute(
-        "SELECT * FROM events WHERE owner = ? AND type = ? ORDER BY seq DESC LIMIT ?",
-        (owner, _TYPE, limit),
+        "SELECT * FROM events WHERE owner = ? AND type = ?"
+        " AND coalesce(?, json_extract(data, '$.about')) = json_extract(data, '$.about')"
+        " ORDER BY seq DESC LIMIT ?",
+        (owner, _TYPE, about, limit),
     )
     found = []
     for r in rows:
         data = json.loads(r["data"])
         at = parse_time(r["at"])
-        found.append(Notice(r["seq"], at, data["about"], data["text"], r["task_id"]))
+        found.append(
+            Notice(r["seq"], at, data["about"], data["text"], r["task_id"], data.get("theirs", ""))
+        )
     return found

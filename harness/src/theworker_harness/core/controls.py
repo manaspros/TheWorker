@@ -23,7 +23,7 @@ from ..types import (
     ToolContext,
     ToolError,
 )
-from . import life, orchestrate, schedule, schedules, tasks, trials, watches
+from . import asking, life, orchestrate, schedule, schedules, tasks, trials, watches
 from .errors import CoreError
 
 
@@ -79,6 +79,19 @@ class EngineControls:
             if action == "list":
                 return self._mine(context)
             return self._ask(context, action, asked)
+
+    def ask(self, context: ToolContext, agent: str, question: str, tell: str) -> str:
+        with _refusals():
+            task_id = _task(context)
+            tasks.running(self._home.db.read(), task_id, context.run_id)
+            asker = asking.asker_of(self._home, context.owner, task_id, context.run_id)
+            if not agent:
+                return asking.listing(self._home, asker)
+            if tell:
+                return asking.must_know(self._home, asker, agent, tell)
+            if question:
+                return asking.ask(self._home, asker, agent, question)
+            return asking.state(self._home, asker, agent)
 
     def _mine(self, context: ToolContext) -> str:
         from .when import describe, describe_rule

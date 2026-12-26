@@ -48,6 +48,9 @@ class Recorder:
     def schedule(self, context: ToolContext, action: str, asked: Mapping[str, Any]) -> str:
         return self.record("schedule", context, action=action, asked=asked)
 
+    def ask(self, context: ToolContext, agent: str, question: str, tell: str) -> str:
+        return self.record("ask", context, agent=agent, question=question, tell=tell)
+
     def record_skill_use(self, context: ToolContext, digest: str) -> None:
         self.record("skill_use", context, digest=digest)
 
