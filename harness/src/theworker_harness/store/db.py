@@ -24,6 +24,9 @@ import rfc8785
 OLDEST = 5  # what schema.sql makes, and the oldest data that can be brought along
 SCHEMA_VERSION = 7  # the newest file in steps/
 BUSY_MS = 15_000
+# How much of the file a connection keeps in memory: 2 MB by default. A server has dozens of helping
+# threads with a connection each, and would grow by that much for each while its data grows.
+_HELPER_KIB = 256
 
 
 def now() -> str:
@@ -72,6 +75,8 @@ class Db:
             found.execute("PRAGMA foreign_keys=ON")
             found.execute("PRAGMA recursive_triggers=ON")
             found.execute("PRAGMA synchronous=FULL")
+            if threading.current_thread() is not threading.main_thread():
+                found.execute(f"PRAGMA cache_size=-{_HELPER_KIB}")
             self._local.conn = found
         return found
 
