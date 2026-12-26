@@ -1380,6 +1380,23 @@ dd {
 .calls pre {
   max-height: 14rem;
 }
+.asks li {
+  border-top: 1px solid var(--lit);
+  padding: var(--g3) 0;
+  overflow-wrap: anywhere;
+}
+.asks .asked {
+  font-weight: 550;
+}
+.asks .answer {
+  white-space: pre-line;
+}
+.asks blockquote {
+  margin: 0 0 var(--g3);
+}
+.asks {
+  margin-top: var(--g4);
+}
 .finding blockquote {
   margin: 0 0 var(--g3);
 }
@@ -1648,6 +1665,7 @@ label.choice span {
 }
 .told .one {
   display: block;
+  white-space: pre-line; /* the words of an agent stand on lines of their own */
 }
 .told .one + .one {
   margin-top: var(--g2);

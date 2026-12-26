@@ -74,6 +74,10 @@ _REWRITES = [
             rf" `worker wake {_ID}`\.",
             "Accept the change, or restore the files and press Run now.",
         ),
+        (
+            rf'If you agree, tell it yourself: `worker answer {_ID} "your words"`',
+            "If you agree, tell it yourself, in its own task.",
+        ),
         (rf"When that is done, run `worker wake {_ID}`\.", "When that is done, press Run now."),
         (
             r"(See|Run) `worker doctor`( to see what is missing)?\.",

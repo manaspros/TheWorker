@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import secrets
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ..context import clean
@@ -61,6 +61,7 @@ class Answer:
     quotes: list[dict[str, Any]] = field(default_factory=list)  # found by code
     dropped: int = 0  # quotes that are not in the record
     changed: list[str] = field(default_factory=list)
+    pair: list[str] | None = None  # two providers that need the person's yes for this
 
     def stored(self) -> dict[str, Any]:
         return {
@@ -69,6 +70,7 @@ class Answer:
             "quotes": self.quotes,
             "dropped": self.dropped,
             "changed": self.changed,
+            "pair": self.pair,
         }
 
 
@@ -90,25 +92,25 @@ def choose(
     models: Iterable[str],
     chars: int,
     purse: Purse,
-) -> Reader | str:
+) -> Reader | Answer:
     """The first reader that may have these words, or why there is none. One that belongs to the
     provider who has the words already comes first."""
     theirs, found = set(providers), list[tuple[str, Reader]]()
     for engine in engines.values():
         may_read = getattr(engine, "may_read", None)
         if may_read is not None and not may_read(owner):
-            return "Today's token limit is used up."
+            return _no("Today's token limit is used up.")
         make = getattr(engine, "readers", None)
         for reader in make(models) if make else []:
             found.append((provider(home, reader.engine, reader.name), reader))
     if not found:
-        return "No model is set that could read its record."
+        return _no("No model is set that could read its record.")
     found.sort(key=lambda one: one[0] not in theirs)
-    conn, why = home.db.read(), ""
+    conn, no = home.db.read(), None
     for whose, reader in found:
         wrong = sorted(p for p in theirs if not asks.allowed(conn, owner, p, whose))
         if wrong:
-            why = why or _not_allowed(home, owner, wrong[0], whose)
+            no = no or _not_allowed(home, owner, wrong[0], whose)
             continue
         names = (reader.engine, pauses.name_of(reader.engine, reader.name))
         if any(pauses.find(conn, name) for name in names):
@@ -117,21 +119,19 @@ def choose(
             said = reader.refuses(chars, purse.most, known_cost=purse.known_cost) or ""
         if not said:
             return reader
-        why = said
-    return why
+        no = _no(said)
+    return no or _no("")
 
 
-def _not_allowed(home: Home, owner: str, of: str, to: str) -> str:
+def _no(why: str) -> Answer:
+    return Answer("state", "refused", why=why)
+
+
+def _not_allowed(home: Home, owner: str, of: str, to: str) -> Answer:
     if owner != home.owner:
-        return "The model that could read its record is run by somebody else."
-    return (
-        f"Its words would go from {of} to {to}, and the person has not allowed that."
-        f" They can, with: worker ask-rules --allow {_word(of)} {_word(to)}"
-    )
-
-
-def _word(name: str) -> str:
-    return f'"{name}"' if " " in name else name
+        return _no("The model that could read its record is run by somebody else.")
+    why = f"Its words would go from {of} to {to}, and the person has not allowed that."
+    return replace(_no(why), pair=[of, to])
 
 
 async def read(

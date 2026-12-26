@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { post, type Approval, type Check, type TaskDetail } from "./api";
+import { Asking } from "./Asking";
 import { cost, count, next, state, tokens } from "./format";
 import { toInput, when } from "./time";
 import { LimitsForm } from "./WaysOut";
@@ -220,6 +221,8 @@ export function ProofPanel({ task, hosted, onDone }: { task: TaskDetail; hosted:
   return (
     <div className="proof-panel">
       <NextWake task={task} onDone={onDone} />
+
+      <Asking taskId={task.id} />
 
       <section aria-labelledby="h-proof">
         <h2 id="h-proof">Proof</h2>

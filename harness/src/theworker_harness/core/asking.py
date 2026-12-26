@@ -352,6 +352,9 @@ def told(other: Other, ask: Ask) -> str:
     if ask.way == "reader" and ask.status in ("answered", "not_said"):
         return _short(_read(other, ask))
     why = answer.get("why") or "There was no answer in time."
+    if pair := answer.get("pair"):
+        of, to = (f'"{name}"' if " " in name else name for name in pair)
+        why += f" They can, with: worker ask-rules --allow {of} {to}"
     full = other.withheld is None
     return _short(
         f"Your question was not answered: {why} This is its state instead.\n{other.stands(full)}"
@@ -415,6 +418,7 @@ def must_know(home: Home, asker: Asker, wanted: str, text: str) -> str:
             f" {one_line(task.title, 100)!r} must know this:\n{words}\n"
             "Nothing was sent to it. If you agree, tell it yourself:"
             f' `worker answer {task.id} "your words"`',
+            asker.task.id,
             theirs=words,
         )
     return "The person is told, and decides whether to pass it on. The other agent is not told."

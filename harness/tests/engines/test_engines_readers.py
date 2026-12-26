@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from theworker_harness.core import asks, reading
-from theworker_harness.core.reading import Purse
+from theworker_harness.core.reading import Answer, Purse
 from theworker_harness.engines.claude import ClaudeEngine
 from theworker_harness.engines.codex import CodexEngine
 from theworker_harness.engines.command import CommandEngine, CommandSpec
@@ -114,7 +114,8 @@ def test_codex_and_commands_are_no_readers(home: Home) -> None:
         "mine": CommandEngine("mine", CommandSpec(argv=("x",))),
     }
     found = reading.choose(home, engines, "local", ["openai"], [], 100, Purse())
-    assert found == "No model is set that could read its record."
+    assert isinstance(found, Answer)
+    assert found.why == "No model is set that could read its record."
 
 
 def test_the_provider_that_has_the_words_already_comes_first(
@@ -129,7 +130,7 @@ def test_the_provider_that_has_the_words_already_comes_first(
 
     def chosen(*providers: str, models: tuple[str, ...] = (), purse: Purse = Purse()) -> str:  # noqa: B008
         found = reading.choose(home, engines, "local", providers, models, 100_000, purse)
-        return found if isinstance(found, str) else f"{found.engine}/{found.model}"
+        return found.why if isinstance(found, Answer) else f"{found.engine}/{found.model}"
 
     assert chosen("anthropic") == "native/big-1"
     assert chosen("models.example") == "native/small-1"
@@ -153,8 +154,8 @@ def test_hosted_reading_ends_with_the_tokens_of_the_day(home: Home) -> None:
         found = reading.choose(
             home, {"native": engine}, "somebody", ["models.example"], [], 100, Purse()
         )
-        assert isinstance(found, str) != there
-    assert isinstance(
-        said := reading.choose(home, {"native": engine}, "somebody", ["x"], [], 9, Purse()), str
-    )
-    assert "models.example" not in said  # the operator's own matter
+        assert isinstance(found, Answer) != there
+    said = reading.choose(home, {"native": engine}, "somebody", ["x"], [], 9, Purse())
+    assert isinstance(said, Answer)
+    assert said.pair is None
+    assert "models.example" not in said.why  # the operator's own matter

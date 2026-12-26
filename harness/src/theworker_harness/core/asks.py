@@ -274,6 +274,16 @@ def of_run(conn: sqlite3.Connection, run_id: str) -> int:
     return found
 
 
+def open_of(conn: sqlite3.Connection, owner: str) -> int:
+    """Questions of a person that have no answer yet."""
+    found: int = conn.execute(
+        "SELECT count(*) FROM asks WHERE owner = ? AND asked_by = 'person' AND ended_at IS NULL"
+        " AND until > ?",
+        (owner, clock.stamp()),
+    ).fetchone()[0]
+    return found
+
+
 def working(conn: sqlite3.Connection) -> int:
     """On this computer, whoever asked."""
     found: int = conn.execute(

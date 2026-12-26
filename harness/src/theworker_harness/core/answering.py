@@ -83,14 +83,20 @@ async def ask_now(
     question = asking.plain(question)
     if not question:
         return asking.stands(other)
-    known = await asyncio.to_thread(asking.from_code, home, asker, other, question)
+    ask_id, known = await asyncio.to_thread(put, home, asker, other, question)
+    if not known:
+        await answer(home, ask_id, asker, other, question, engines, pays)
+    return asking.told(other, asks.get(home, ask_id))
+
+
+def put(home: Home, asker: Asker, other: Other, question: str) -> tuple[str, bool]:
+    """Store a question, and whether code has answered it already. If not, `answer` comes next."""
+    known = asking.from_code(home, asker, other, question)
     with home.db.tx() as tx:
         ask_id = asking.add(tx, asker, other, question)
         if known is not None:
             asks.end(tx, ask_id, known.way, known.status, known.stored())
-    if known is None:
-        await answer(home, ask_id, asker, other, question, engines, pays)
-    return asking.told(other, asks.get(home, ask_id))
+    return ask_id, known is not None
 
 
 async def answer(
@@ -109,8 +115,8 @@ async def answer(
             result = Answer("state", "refused", why=other.withheld)
             return
         chosen = await _begin(home, ask_id, asker, other, engines, pays)
-        if isinstance(chosen, str):
-            result = Answer("state", "refused", why=chosen)
+        if isinstance(chosen, Answer):
+            result = chosen
             return
         reader, purse = chosen
         result = replace(result, way="reader")
@@ -129,18 +135,18 @@ async def answer(
 
 async def _begin(
     home: Home, ask_id: str, asker: Asker, other: Other, engines: Engines, pays: Pays
-) -> tuple[Reader, Purse] | str:
+) -> tuple[Reader, Purse] | Answer:
     """The reader, once there is a place for it; or why there is none."""
     with home.db.tx() as tx:
         purse = pays(tx)
     if purse.refuses:
-        return purse.refuses
+        return Answer("state", "refused", why=purse.refuses)
     there = await asyncio.to_thread(engines)
     most = min(MAX_TOKENS, sum(tokens(line.text) + 8 for line in other.record.lines)) + 1_000
     reader = await asyncio.to_thread(
         reading.choose, home, there, asker.owner, other.providers, other.models, 4 * most, purse
     )
-    if isinstance(reader, str):
+    if isinstance(reader, Answer):
         return reader
     deadline = time.monotonic() + asks.WAIT_S
     while True:
@@ -149,7 +155,7 @@ async def _begin(
                 asks.begin(tx, ask_id, reader.engine, None, reader.model)
                 return reader, purse
         if time.monotonic() > deadline:
-            return _BUSY
+            return Answer("state", "refused", why=_BUSY)
         await asyncio.sleep(_POLL_S)
 
 
