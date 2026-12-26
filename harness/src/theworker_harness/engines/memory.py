@@ -192,6 +192,28 @@ if sys.platform == "win32":
     )
     _kernel.GlobalMemoryStatusEx.argtypes = (ctypes.POINTER(_Status),)
 
+    class _Optimize(ctypes.Structure):
+        # HEAP_OPTIMIZE_RESOURCES_INFORMATION
+        _fields_ = (("version", wintypes.DWORD), ("flags", wintypes.DWORD))
+
+    _OPTIMIZE_RESOURCES = 3
+    _kernel.HeapSetInformation.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+    )
+
+    def give_back() -> bool:
+        """Hand freed memory back to Windows, which keeps it in reserve for each of our threads.
+        Without this the process grew by about 10 MB over 600 runs although it held no more. It
+        takes a few milliseconds."""
+        how = _Optimize(1, 0)
+        size = ctypes.sizeof(how)
+        # None: all heaps of this process.
+        done = _kernel.HeapSetInformation(None, _OPTIMIZE_RESOURCES, ctypes.byref(how), size)
+        return bool(done)
+
     def total_mb() -> int | None:
         """The memory of this computer, or None if it cannot be found out."""
         status = _Status()
@@ -231,6 +253,9 @@ if sys.platform == "win32":
             _kernel.CloseHandle(snapshot)
 
 else:
+
+    def give_back() -> bool:
+        return False
 
     def total_mb() -> int | None:
         try:

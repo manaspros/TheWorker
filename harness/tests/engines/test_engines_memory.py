@@ -14,6 +14,7 @@ import pytest
 from engine_support import collect, finish_of, pid_alive
 from test_engines_adapters import Fake
 
+from theworker_harness.core import tick
 from theworker_harness.engines import memory, process, registry
 from theworker_harness.engines.process import ChildProcess, clean_env
 from theworker_harness.home import Home
@@ -140,6 +141,16 @@ def test_the_size_of_a_known_process() -> None:
     after = memory.of_process(os.getpid()) // MB
     assert 70 <= after - before <= 120
     del held
+
+
+async def test_HF11_the_loop_gives_freed_memory_back(
+    home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert memory.give_back() is (sys.platform == "win32")  # elsewhere there is nothing to call
+    called: list[int] = []
+    monkeypatch.setattr(memory, "give_back", lambda: called.append(1))
+    await tick.tick(home, {})
+    assert called == [1]
 
 
 def test_a_process_group_from_proc(tmp_path: Path) -> None:

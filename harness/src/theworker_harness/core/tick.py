@@ -55,6 +55,7 @@ from typing import NamedTuple
 
 from ..connect import broker
 from ..context.tools import with_searches
+from ..engines import memory
 from ..home import Home
 from ..skills import place
 from ..skills import registry as skills
@@ -188,6 +189,7 @@ async def _work(
             if loop.time() - swept >= _SWEEP_S:
                 swept = loop.time()
                 await sweep(home)
+                memory.give_back()
                 if revoking is None or revoking.done():
                     revoking = asyncio.create_task(links.revoke(home))  # beside the rest too
             _take_from_the_dead(home)
