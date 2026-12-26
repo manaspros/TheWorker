@@ -90,6 +90,7 @@ class Withdraw(Body):
 class TaskForm(Body):
     goal: Text
     title: Annotated[str, Field(max_length=120)] | None = None
+    task_class: Annotated[str, Field(max_length=100)] = "general"  # the kind of work
     access: Access = "read_only"
     checks: Annotated[list[Check], Field(max_length=20)] = Field(default_factory=list)
     protected: Annotated[list[Short], Field(max_length=20)] = Field(default_factory=list)
@@ -244,6 +245,8 @@ def _new_task(
         _check_engine(state, engine)
     if job and (bot_id or model):
         raise HTTPException(400, "A job uses no engine, so no bot and no model.")
+    if job and form.task_class != "general":
+        raise HTTPException(400, "Only work for an engine has a kind.")
     rule = schedule_routes.rule_from(form.every, form.rule)
     if (form.watch or form.only_on_change) and not rule:
         raise HTTPException(400, "Only a repeating task can watch something. Choose a repeat.")
@@ -311,6 +314,7 @@ def _new_task(
         title=form.title or None,
         engine=engine,
         model=model,
+        task_class=form.task_class,
         access=access,
         contract=backend.make_contract(workspace, form.checks or Contract().checks, form.protected),
         limits=Limits(**given),

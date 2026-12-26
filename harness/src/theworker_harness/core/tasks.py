@@ -8,6 +8,7 @@ and none of them can approve, change a contract, a limit or an access level, or 
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ CLAIMED = "claimed_done"
 RECHECK = "recheck"  # the person must put something right; then the checks run first
 CONTRACT_SET = "contract_set"
 MAX_TEXT = 20_000
+_CLASS = re.compile(r"[a-z0-9][a-z0-9 ._-]{0,39}")
 _FOR_WORK = (("workspaces",), ("worktrees",))
 Also = Callable[[sqlite3.Connection, str], None]  # with the ID of the new task
 
@@ -155,6 +157,17 @@ def _first(rule: str, tz: str, start_at: datetime | None) -> tuple[str, datetime
     return rule, first
 
 
+def class_name(given: str) -> str:
+    """The kind of work, as the person names it. Results are counted by it, so nobody guesses it."""
+    name = " ".join(given.lower().split(" "))
+    if not _CLASS.fullmatch(name):
+        raise Refused(
+            "A kind of work is a short name, for example code or letters: at most 40 letters,"
+            " digits, spaces, dots and dashes."
+        )
+    return name
+
+
 def check_folder(home: Home, folder: Path, access: Access) -> None:
     """The harness's own folder names the commands it starts and holds its records, so no engine
     may write there. The folders it makes for work are the exception."""
@@ -207,6 +220,7 @@ def insert(
         if moment is not None and moment.tzinfo is None:
             raise Refused("A time needs a time zone.")
     zone(tz)
+    task_class = class_name(task_class)
     for other in [*needs, *([parent_id] if parent_id else [])]:
         life.load(tx, other, owner)
     if rule and needs:

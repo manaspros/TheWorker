@@ -349,6 +349,7 @@ def task_detail(home: Home, owner: str, task_id: str) -> Row | None:
         "goal": row["goal"],
         "engine": row["engine"],
         "model": row["model"],
+        "task_class": row["task_class"],
         "access": row["access"],
         "workspace": row["workspace"],
         "parent_id": row["parent_id"],

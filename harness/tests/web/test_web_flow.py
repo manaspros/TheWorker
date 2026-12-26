@@ -256,3 +256,11 @@ def test_HW02_a_row_says_at_once_that_an_open_request_needs_its_own_person(
     assert row(ada, mine) == ("waiting", None)
     approvals.ask(home, quiet, "late", {}, expires_in_s=-1)
     assert row(ada, quiet) == ("waiting", None)
+
+
+def test_a_task_gets_the_class_that_the_form_names(local: TestClient) -> None:
+    made = local.post("/api/tasks", json={"goal": "Fix", "task_class": "code"}, headers=CHANGE)
+    task = local.get(f"/api/tasks/{made.json()['id']}").json()
+    assert task["task_class"] == "code"
+    bad = local.post("/api/tasks", json={"goal": "Fix", "task_class": "<b>"}, headers=CHANGE)
+    assert bad.status_code == 409
