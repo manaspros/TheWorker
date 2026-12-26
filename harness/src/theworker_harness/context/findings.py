@@ -239,6 +239,11 @@ class _Files:
         return any(verify.check(e, self._workspace, self._seen) != "ok" for e in finding.evidence)
 
 
+def is_stale(finding: Finding, workspace: Path) -> bool:
+    """Whether it no longer holds in this folder, which may be another copy of the project."""
+    return _Files(workspace).changed(finding)
+
+
 # Code compares the quotes with the file. Whether the answer follows from them, no code can tell.
 READING = "the answer is a model's reading of them, which nobody checked"
 

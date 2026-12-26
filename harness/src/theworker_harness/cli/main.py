@@ -32,7 +32,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="store_true", help="print the version")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND", parser_class=Parser)
     for group in (
-        init, tasks, ask, schedule, models, chat, serve, system, skills, bots, signin, demo
+        init,
+        tasks,
+        ask,
+        schedule,
+        models,
+        chat,
+        serve,
+        system,
+        skills,
+        bots,
+        signin,
+        demo,
     ):
         group.register(commands)
     return parser
