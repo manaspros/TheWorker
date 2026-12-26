@@ -115,8 +115,11 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 
 ### Findings and memory
 - **HF10** A false answer with a true quote never appears as checked: not in a prompt, by `recall`, at the command line or on the page.
-- **HF11** A child of a child passes the memory limit: the whole tree is gone, files, events and usage are
-  kept, a fresh run is started, and there is no endless loop.
+- **HF11** Memory does not grow, and it has a limit. (a) Over 1,000 scripted runs with outputs of 1 MB,
+  failures and tool calls, the private memory of TheWorker itself stays within 10%: the median of runs 950 to
+  1,000 against runs 50 to 100. Programs and handles are back to the start. (b) A child of a child passes the
+  limit: the whole tree is gone, files, events and usage are kept, a fresh run is started, and there is no
+  endless loop. A program that ended for its memory is never a good run, whatever it said.
 
 ### Engines
 - **HE01** Claude Code completes a task end to end (live).

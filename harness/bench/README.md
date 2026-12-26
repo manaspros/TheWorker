@@ -72,6 +72,29 @@ In config.toml:
 - `search` under `[engines.native]` is `auto`. `keep` never removes anything, and a conversation that outgrows
   the window then fails. `find` is the second model of round 1. It has not been tried since.
 
+## Does TheWorker itself grow?
+
+[`steady.py`](steady.py) lets the real loop do 1,000 tasks in one process, with stand-ins for the engines: tool
+calls and outputs of 1 MB, and every fourth run breaks. It notes the private memory after each run.
+
+| | Median of runs 50 to 100 | Median of runs 950 to 1,000 | Growth |
+|---|---|---|---|
+| As it was | 84.0 MB | 106.3 MB | 26.5% |
+| Less of the database in memory for each thread | 84.9 MB | 95.7 MB | 12.8% |
+| Freed memory given back every half minute | 83.9 MB | 96.4 MB | 14.9% |
+| Freed memory given back after each run | 83.6 MB | 89.3 MB | 6.8% |
+
+The goal is at most 10%. No program was left over, and there were no more open handles than at the start.
+
+The first cause was the database: each of about 26 helping threads kept up to 2 MB of it. Now it is 256 KB. The
+second was Windows, which keeps freed memory in reserve. The number of Python's objects stayed the same.
+
+The margin is small. In the last row the median of some 50 runs before the end was up to 9.8% higher than at the
+start, and each row is one measurement. Most of the growth comes in the first 600 runs, and then it levels off.
+
+This was measured on one Windows computer that was busy with other work, and without the page open. It says
+nothing about the memory of real engines, for which there is the limit in config.toml.
+
 ## Running it
 
 `uv run python -m bench.round4` plays round 4 offline with a scripted model, at no cost. These print the recorded
@@ -83,6 +106,8 @@ uv run python -m bench.round2 --report
 uv run python -m bench.round3 --report
 uv run python -m bench.round4 --report
 ```
+
+`uv run python -m bench.steady` measures the memory again, in 10 to 30 minutes.
 
 The product no longer has `cut` and `after`. To play those rounds again, take the code of commit dfc13f8 for
 round 1 and of 9bf5cb0 for rounds 2 and 3. That costs money and needs a key. The raw rows are
