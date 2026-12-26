@@ -267,8 +267,14 @@ def _up_to_date(root: Path, folder: Path, title: str) -> str | Blocked:
         _own(root, repo)
         base = git.must(repo.top, "rev-parse", "HEAD")
         git.refuse_nested(root, base)
-    except git.Unsafe as unsafe:
+        out = [link for link in _lead_out(root) if _would_be_added(root, link)]
+    except (git.Unsafe, OSError) as unsafe:
         return Blocked(str(unsafe))
+    if out:
+        return Blocked(
+            f"{out[0]} is a link to another folder, whose files would get into a commit. Remove the"
+            " link, or let git ignore it. Then wake the task."
+        )
     unfinished = _conflicts(root)
     if unfinished:
         return Blocked(f"A merge in {root} is not finished: {_names(unfinished)}. Finish it there.")
@@ -309,27 +315,35 @@ def _only_ours(home: Home, root: Path, repo: git.Repo) -> None:
         f"refs/heads/worker/{root.name}"
     ):
         raise git.Unsafe(f"{root} is not on its own branch.")
-    if out := _leads_out(root):
-        raise git.Unsafe(f"{out} leads to another place.")
+    if out := _lead_out(root):
+        raise git.Unsafe(f"{out[0]} leads to another place.")
 
 
-def _leads_out(root: Path) -> Path | None:
-    """A link inside to a folder outside. On Windows git takes a junction for a folder: `reset` and
-    `worktree remove` would delete the files behind it. Elsewhere git removes only the link."""
+def _lead_out(root: Path) -> list[Path]:
+    """Links inside to folders outside. On Windows git takes a junction for a folder: `add` would
+    commit the files behind it, and `reset` and `worktree remove` would delete them. Elsewhere git
+    sees only the link."""
     if sys.platform != "win32":
-        return None
+        return []
 
     def unreadable(error: OSError) -> None:
         raise error
 
-    inside = root.resolve()
+    inside, out = root.resolve(), []
     for at, names, _ in os.walk(root, onerror=unreadable):  # it does not go through links
         for name in names:
             found = Path(at, name)
             linked = found.is_junction() or found.is_symlink()
             if linked and not found.resolve().is_relative_to(inside):
-                return found
-    return None
+                out.append(found)
+    return out
+
+
+def _would_be_added(root: Path, link: Path) -> bool:
+    """`add` leaves out what git ignores, unless something there is in the index already."""
+    name = link.relative_to(root).as_posix()
+    ignored = git.run(root, "check-ignore", "-q", "--", name)[0] == 0
+    return not ignored or git.run(root, "ls-files", "--", f":(top,literal){name}")[1] != ""
 
 
 def _put_aside(home: Home, root: Path, folder: Path, run_id: str) -> bool:
@@ -446,11 +460,11 @@ def _remove(root: Path, folder: Path, branch: str) -> str | None:
         repo = _repo(folder)
         _own(root, repo)
         git.refuse_nested(root)
-        out = _leads_out(root)
+        out = _lead_out(root)
     except (git.Unsafe, OSError) as unsafe:
         return str(unsafe)
-    if out is not None:
-        return f"{out} leads to another folder, whose files would be deleted too."
+    if out:
+        return f"{out[0]} leads to another folder, whose files would be deleted too."
     status = git.must(root, "status", "--porcelain", "--ignored", _SHALLOW)
     left = [
         name

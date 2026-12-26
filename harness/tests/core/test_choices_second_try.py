@@ -358,3 +358,32 @@ def test_a_work_folder_with_a_link_to_another_folder_is_kept(
     kept = orchestrate._remove(root, repo, "worker/t")
     assert everything(outside) == {"read.txt": b"precious"}
     assert (kept is not None) == (sys.platform == "win32")
+
+
+@pytest.mark.parametrize("name", ["new", "docs", "cache"])
+def test_what_a_link_inside_leads_to_is_not_committed(
+    home: Home, repo: Path, tmp_path: Path, name: str
+) -> None:
+    (repo / "docs").mkdir()
+    (repo / "docs" / "read.txt").write_text("x", "utf-8")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "docs")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "read.txt").write_text("private", "utf-8")
+    root = own(home, repo)
+    if name == "docs":
+        (root / "docs" / "read.txt").unlink()
+        (root / "docs").rmdir()
+    link(root / name, outside)
+    before = git_in(root, "rev-parse", "HEAD")
+    done = orchestrate._up_to_date(root, repo, "Part")
+    if sys.platform == "win32" and name != "cache":  # git ignores the cache, so it is not added
+        assert isinstance(done, orchestrate.Blocked)
+        assert "is a link to another folder" in done.text
+        assert git_in(root, "rev-parse", "HEAD") == before
+        assert git_in(root, "diff", "--cached", "--name-only") == ""
+    else:
+        assert isinstance(done, str)
+        assert "private" not in git_in(root, "log", "-p", "HEAD")
+    assert everything(outside) == {"read.txt": b"private"}
