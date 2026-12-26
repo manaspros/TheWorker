@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -318,24 +319,6 @@ else:
                 self._group = None
 
 
-def output_of(
-    argv: Sequence[str], env: Mapping[str, str], timeout_s: float = 30
-) -> tuple[int, str]:
-    """Exit code and combined output of a short command such as `--version`."""
-    done = subprocess.run(
-        [*resolve_program(argv[0], env), *argv[1:]],
-        env=dict(env),
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout_s,
-        creationflags=_CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-        check=False,
-    )
-    return done.returncode, f"{done.stdout}\n{done.stderr}".strip()
-
-
 def _pipe[T](stream: T | None) -> T:
     if stream is None:
         raise RuntimeError("the process was started without this pipe")
@@ -515,3 +498,28 @@ class ChildProcess:
                 stdin.write(prompt.encode("utf-8", errors="replace"))
                 await stdin.drain()
             stdin.close()
+
+
+async def ask(
+    argv: Sequence[str], env: Mapping[str, str], timeout_s: float = 30
+) -> tuple[int, str]:
+    """Exit code and combined output of a short command such as `--version`. After the time limit
+    it raises `TimeoutExpired`, also when something that the command started still runs."""
+    async with await ChildProcess.start(
+        argv, cwd=Path.cwd(), env=env, timeout_s=timeout_s
+    ) as child:
+        said = [line.text async for line in child.lines()]
+        code = await child.wait()
+        if child.timed_out:
+            raise subprocess.TimeoutExpired(list(argv), timeout_s)
+        if child.over_memory:
+            raise OSError(memory.over(child.limit_mb))
+        return code, "\n".join([*said, child.stderr_tail]).strip()
+
+
+def output_of(
+    argv: Sequence[str], env: Mapping[str, str], timeout_s: float = 30
+) -> tuple[int, str]:
+    """`ask` for a caller that waits. It may be inside an event loop, so this gets its own."""
+    with ThreadPoolExecutor(1, "ask") as pool:
+        return pool.submit(asyncio.run, ask(argv, env, timeout_s)).result()

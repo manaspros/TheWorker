@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
-from engine_support import collect, finish_of
+from engine_support import collect, finish_of, pid_alive
 from test_engines_adapters import Fake
 
 import theworker_harness
+from theworker_harness.engines.codex import CodexEngine
+from theworker_harness.engines.process import clean_env, output_of
 from theworker_harness.types import Access, Note
 
 pytest_plugins = ("test_engines_adapters",)
@@ -84,6 +90,79 @@ async def test_a_codex_that_cannot_list_its_features_runs_and_says_so(fake: Fake
     assert finish_of(events).status == "ok"
     assert "--disable" not in fake.seen["args"]
     assert [e.kind for e in events if isinstance(e, Note)].count("features_not_switched_off") == 1
+
+
+async def test_codex_is_asked_once_for_the_same_program(fake: Fake) -> None:
+    """The question comes before the time limit of a run starts, so it must not come each time."""
+    fake.replay("codex_tools")
+    bin_ = fake.folder / "codex" / "bin"
+    bin_.mkdir(parents=True)
+    program = bin_ / "codex.py"
+    shutil.copy(Path(__file__).with_name("fake_cli.py"), program)
+    about = bin_.parent / "package.json"
+    about.write_text('{"version": "0.180.0"}', "utf-8")
+    command = [sys.executable, str(program), "replay", str(fake.folder)]
+    engine = CodexEngine(fake.home, command=command)
+
+    async def asked_after_a_run() -> int:
+        await collect(engine.run(fake.request()))
+        return len((fake.folder / "asked.txt").read_text())
+
+    assert await asked_after_a_run() == 1
+    assert await asked_after_a_run() == 1
+    assert switched_off(fake.seen["args"]) == ["hooks"]
+
+    # An update. npm gives all files the same old date, and the first file is often the same.
+    (fake.folder / "features.txt").write_text("apps   stable   true\n", "utf-8")
+    about.write_text('{"version": "0.181.0"}', "utf-8")
+    assert await asked_after_a_run() == 2
+    assert switched_off(fake.seen["args"]) == ["apps"]
+    with program.open("a") as file:
+        file.write("# changed\n")
+    assert await asked_after_a_run() == 3
+    assert await asked_after_a_run() == 3
+
+    # A program behind a launcher can change without a trace. Then the run fails, once.
+    (fake.folder / "replay.jsonl").write_text("", "utf-8")
+    assert await asked_after_a_run() == 3
+    assert await asked_after_a_run() == 4
+
+
+async def test_a_codex_that_could_not_say_is_asked_again(fake: Fake) -> None:
+    (fake.folder / "features.txt").rename(fake.folder / "later.txt")
+    fake.replay("codex_tools")
+    engine = fake.engine("codex")
+    await collect(engine.run(fake.request()))
+    (fake.folder / "later.txt").rename(fake.folder / "features.txt")
+    await collect(engine.run(fake.request()))
+    assert switched_off(fake.seen["args"]) == ["hooks"]
+
+
+@pytest.mark.parametrize("hangs", [True, False])
+def test_a_short_question_ends_in_time_with_all_that_it_started(
+    tmp_path: Path, hangs: bool
+) -> None:
+    """Its child holds the pipe open, which once made a limit of 3 s last 26 s."""
+    code = (
+        "import pathlib, subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(25)'])\n"
+        f"pathlib.Path({str(tmp_path / 'pid')!r}).write_text(str(child.pid))\n"
+        "print('0.180.0', flush=True); print('more', file=sys.stderr, flush=True)\n"
+        f"time.sleep({25 if hangs else 0})\n"
+    )
+    began = time.monotonic()
+    if hangs:
+        with pytest.raises(subprocess.TimeoutExpired):
+            output_of([sys.executable, "-c", code], clean_env(), timeout_s=3)
+    else:
+        assert output_of([sys.executable, "-c", code], clean_env()) == (0, "0.180.0\nmore")
+    assert time.monotonic() - began < 15
+    pid = int((tmp_path / "pid").read_text())
+    for _ in range(100):
+        if not pid_alive(pid):
+            return
+        time.sleep(0.05)
+    pytest.fail("what it started still runs")
 
 
 def test_only_one_place_writes_each_command_line() -> None:
