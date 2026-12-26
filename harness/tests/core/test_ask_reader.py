@@ -424,8 +424,18 @@ async def test_a_run_that_is_stopped_stops_its_reader(home: Home, workspace: Pat
     assert ask.cost_microusd is None  # not known, so the limits are charged with a guess
 
 
+FACTS = {"port": "4117", "city": "Pune", "colour": "ochre", "editor": "Asha", "paper": "A5"}
+
+
+class Later(Asking):
+    """Asks when the other has looked at every fact."""
+
+    def _begun(self) -> bool:
+        return asking.open_task(self.home, PERSON, self.about).record.steps >= len(FACTS)
+
+
 async def test_HF14_the_asked_agent_does_the_same_as_without_questions(tmp_path: Path) -> None:
-    questions = [f"Why that port, number {n}?" for n in range(5)]
+    questions = [f"Which {thing}, for number {n}?" for n, thing in enumerate(FACTS)]
     sent, stored = [], []
     for number, asked in enumerate((questions, [])):
         home = Home.open(tmp_path / f"home{number}")
@@ -442,7 +452,7 @@ async def test_HF14_the_asked_agent_does_the_same_as_without_questions(tmp_path:
         )
         for of, to in (("native busy", "ask"), ("native busy", "native small")):
             asks.allow(home, "local", of, to, True)
-        asker = Asking(home, "b", asked[:3], name="ask")
+        asker = Later(home, "b", asked[:3], name="ask")
         gate = asyncio.Event()
 
         class Gated(Scripted):
@@ -454,7 +464,11 @@ async def test_HF14_the_asked_agent_does_the_same_as_without_questions(tmp_path:
                 async for part in super().stream(system, messages, tools):
                     yield part
 
-        model = Gated([ToolCall("1", "read_file", {"path": "ports.ini"}), BECAUSE], name="busy")
+        looks = [
+            ToolCall(str(n), "read_file", {"path": f"{thing}-{fact}.txt"})
+            for n, (thing, fact) in enumerate(FACTS.items())
+        ]
+        model = Gated([looks, BECAUSE], name="busy")
 
         class Two(NativeEngine):
             """B works with one model, and questions are read by another."""
@@ -462,8 +476,14 @@ async def test_HF14_the_asked_agent_does_the_same_as_without_questions(tmp_path:
             def readers(self, models: Any = ()) -> Any:
                 return NativeEngine(self._home, Scripted([told] * 3, name="small")).readers()
 
-        def told(_s: str, _m: Sequence[Message], _t: Sequence[ToolSpec]) -> str:
-            return reply("It reads ports.ini.", (1, "read_file: ports.ini"))
+        def told(_s: str, messages: Sequence[Message], _t: Sequence[ToolSpec]) -> str:
+            lines = messages[0].text.splitlines()
+            thing = next(m[1] for x in reversed(lines) if (m := re.search(r"Which (\w+), for", x)))
+            line = next(x for x in lines if x.startswith("[step") and f"{thing}-" in x)
+            head = re.match(r"\[step (\d+), \w+\] (.*)", line)
+            assert head
+            fact = head[2].split("-")[1].removesuffix(".txt")
+            return reply(f"The {thing} is {fact}.", (int(head[1]), head[2]))
 
         files: dict[str, bytes] = {}
 
@@ -480,7 +500,9 @@ async def test_HF14_the_asked_agent_does_the_same_as_without_questions(tmp_path:
         engines: dict[str, Engine] = {"native": Two(home, model), "ask": asker}
         await asyncio.gather(tick.tick(home, engines, max_parallel=2), let_go())
         assert len(asker.said) == len(asked)
-        assert all('did: "read_file: ports.ini"' in x for x in asker.said), asker.said
+        for said, (thing, fact) in zip(asker.said, FACTS.items(), strict=False):
+            assert f"The {thing} is {fact}." in said
+            assert f'did: "read_file: {thing}-{fact}.txt"' in said
         task = tasks.get(home, "local", b)
         assert task.status == "done"
         now = {p.name: p.read_bytes() for p in (home.path / "sessions").glob("*")}
