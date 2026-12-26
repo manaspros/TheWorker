@@ -463,7 +463,7 @@ async def test_HF14_the_asked_agent_does_the_same_as_without_questions(tmp_path:
                 return NativeEngine(self._home, Scripted([told] * 3, name="small")).readers()
 
         def told(_s: str, _m: Sequence[Message], _t: Sequence[ToolSpec]) -> str:
-            return reply("It reads ports.ini.", (1, "ports.ini"))
+            return reply("It reads ports.ini.", (1, "read_file: ports.ini"))
 
         files: dict[str, bytes] = {}
 
