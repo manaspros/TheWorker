@@ -189,7 +189,6 @@ async def _work(
             if loop.time() - swept >= _SWEEP_S:
                 swept = loop.time()
                 await sweep(home)
-                memory.give_back()
                 if revoking is None or revoking.done():
                     revoking = asyncio.create_task(links.revoke(home))  # beside the rest too
             _take_from_the_dead(home)
@@ -241,6 +240,8 @@ async def _work(
                 if error := finished.exception():
                     # Its lease runs out, and the sweeper starts the task again.
                     _log.error("a run could not be stored", exc_info=error)
+            if done - {stopping}:
+                memory.give_back()
         if stop is None:
             if revoking and halt.state(home) != "stopped":
                 await revoking

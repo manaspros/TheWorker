@@ -571,8 +571,9 @@ memory_gb = 12
 ```
 
 This is no wall: a program that takes a lot of memory within two seconds can pass the limit before it is
-stopped. On macOS and Linux a program that starts its own session is not counted. `worker doctor` shows
-the limit and what TheWorker and its running engines use now.
+stopped. On macOS and Linux a program that starts its own session is not counted. The built-in engine runs
+inside TheWorker, so of it only the commands that it starts are counted, each by itself. `worker doctor`
+shows the limit and what TheWorker and its running engines use now.
 
 A cap for a day covers all work on this computer together, and pauses it until the next day.
 

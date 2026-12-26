@@ -14,8 +14,9 @@ import pytest
 from engine_support import collect, finish_of, pid_alive
 from test_engines_adapters import Fake
 
-from theworker_harness.core import tick
+from theworker_harness.core import tasks, tick
 from theworker_harness.engines import memory, process, registry
+from theworker_harness.engines.command import CommandEngine, CommandSpec
 from theworker_harness.engines.process import ChildProcess, clean_env
 from theworker_harness.home import Home
 from theworker_harness.types import Usage
@@ -143,14 +144,18 @@ def test_the_size_of_a_known_process() -> None:
     del held
 
 
-async def test_HF11_the_loop_gives_freed_memory_back(
-    home: Home, monkeypatch: pytest.MonkeyPatch
+async def test_HF11_each_ended_run_gives_freed_memory_back(
+    home: Home, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert memory.give_back() is (sys.platform == "win32")  # elsewhere there is nothing to call
     called: list[int] = []
     monkeypatch.setattr(memory, "give_back", lambda: called.append(1))
     await tick.tick(home, {})
-    assert called == [1]
+    assert called == []
+    tasks.create(home, home.owner, "Do it", workspace, engine="say")
+    say = CommandEngine("say", CommandSpec(argv=(sys.executable, "-c", "print('done')")))
+    await tick.tick(home, {"say": say})
+    assert called
 
 
 def test_a_process_group_from_proc(tmp_path: Path) -> None:

@@ -205,9 +205,9 @@ if sys.platform == "win32":
     )
 
     def give_back() -> bool:
-        """Hand freed memory back to Windows, which keeps it in reserve for each of our threads.
-        Without this the process grew by about 10 MB over 600 runs although it held no more. It
-        takes a few milliseconds."""
+        """Hand freed memory back to Windows, which keeps more and more of it in reserve for our
+        many threads, although we hold no more than before. It takes a few milliseconds, and is
+        needed after each run: once in half a minute did not help."""
         how = _Optimize(1, 0)
         size = ctypes.sizeof(how)
         # None: all heaps of this process.
