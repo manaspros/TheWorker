@@ -51,7 +51,7 @@ function Answer({ ask, onAgain }: { ask: TaskAsk; onAgain: (question: string) =>
           ))}
         </>
       )}
-      {ask.dropped > 0 && <p className="muted">Left out, because they are not in its record: {ask.dropped} quotes.</p>}
+      {ask.dropped > 0 && <p className="muted">Quotes left out, because they are not in its record: {ask.dropped}</p>}
       {ask.changed.length > 0 && (
         <p className="unchecked">Changed since it last touched them: {ask.changed.join(", ")}</p>
       )}

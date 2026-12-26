@@ -142,10 +142,10 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HO03** Work is merged only after its proof passes, and never over uncommitted changes.
 
 ### Asking about another agent
-- **HF14** Five questions with planted facts get five correct answers while the asked agent works. Its session file before is a prefix of the file after, no question text is in it, and its rows, wake and events are those of a run without questions. For the built-in engine its requests are equal byte for byte.
-- **HF15** The scripted reader calls a tool, although it is shown none. It is refused; no file, no service request, no row of any table but `asks` differs.
-- **HF16** Code, not the model, lists files that changed since the asked agent last touched them. "Found" is only a quote that code finds in its record at the named step. An answer without one is headed "It did not say this in its record."
-- **HF17** The same call gets a correct answer about a planted fact from Claude, Codex, native, command, and a Claude subagent file (made-up transcripts), and names the way.
+- **HF14** Five questions with planted facts get five correct answers while B, the asked agent, works. B's session file before is a prefix of the file after, no question text is in it, B's rows, wake and events are those of a run without questions. Native: requests equal byte for byte.
+- **HF15** The scripted reader or copy calls every tool it was shown, once; the test fails if one was not tried. All are refused; no file, no service request, no row of any table but `asks` differs.
+- **HF16** Code, not the model, lists files that changed since B last touched them. "Checked" is only a quote that code finds in B's record at the named step, or in a file. An answer without one is headed "B did not say this in its record".
+- **HF17** The same call gets a correct answer about a planted fact from Claude, Codex, native, command, and a Claude subagent file (made-up transcripts), and names the way: record, reader or copy.
 - **HF18** A question that a stored record answers starts no model.
 
 ### Web
