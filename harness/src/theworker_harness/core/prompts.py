@@ -18,7 +18,8 @@ from hashlib import sha256
 
 from ..connect import broker, connections
 from ..connect.model import NotFound
-from ..context.findings import Findings, render
+from ..context import findings
+from ..context.messages import tokens
 from ..home import Home
 from ..skills import for_bots
 from ..types import (
@@ -90,10 +91,10 @@ def build(
         parts.append(data("Messages from the harness", notices))
     if children := _subtasks(conn, task.id):
         parts.append(data("Subtasks", children))
-    if found := Findings(home.db).current(task.owner, task.workspace):
-        parts.append(
-            data("Already found out about this folder", "\n\n".join(render(f) for f in found))
-        )
+    if found := findings.Findings(home.db).current(task.owner, task.workspace):
+        label = "Already found out about this folder"
+        room = findings.TOLD_TOKENS - tokens(data(label, ""))
+        parts.append(data(label, findings.told(found, room, recall=tools)))
     if tools and (known := _skills(home, task.bot_id)):
         parts.append(data("Skills you can load with skill_load", known))
     if done := broker.made(conn, task.id):

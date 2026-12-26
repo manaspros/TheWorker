@@ -21,11 +21,20 @@ class QuoteError(ToolError):
     """The quote is not in the file."""
 
 
-def check(evidence: Evidence, workspace: Path) -> State:
-    """Whether the evidence still holds in the file as it is now."""
+def check(evidence: Evidence, workspace: Path, seen: dict[str, str | None] | None = None) -> State:
+    """Whether the evidence still holds in the file as it is now. `seen` keeps the hash of each file
+    for the next call, so that a file that has changed is read once and not for each finding."""
+    if seen is not None and evidence.path in seen:
+        known = seen[evidence.path]
+        if known != evidence.file_sha256:
+            return "missing" if known is None else "stale"
     try:
         file = read_text(workspace, evidence.path)
     except ToolError:
+        file = None
+    if seen is not None:
+        seen[evidence.path] = None if file is None else file.sha256
+    if file is None:
         return "missing"
     if file.sha256 != evidence.file_sha256:
         return "stale"

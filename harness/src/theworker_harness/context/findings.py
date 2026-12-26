@@ -14,6 +14,7 @@ from ..store.db import Db, canonical, new_id, now
 from ..types import Evidence, Finding, ToolContext, ToolError
 from . import clean, verify
 from .blobs import short
+from .messages import tokens
 from .workspace import folder_state
 
 # An "absent" answer has no file to watch. It holds only while no readable file has changed.
@@ -21,6 +22,12 @@ _STATE = "Folder state "
 
 MAX_ANSWER_CHARS = 2_000
 MAX_QUOTES = 12
+_MOST_ROWS = 500  # how many of the newest are looked at for ones that are still true
+
+# In the prompt of a new run (`told`).
+TOLD_TOKENS = 1_200
+_TOLD_QUOTES = 2
+_TOLD_CHARS = 200  # of a question and of a quoted line
 
 # What a model fills in to report a search. `question` is added where it is not known already.
 CLAIM: dict[str, Any] = {
@@ -136,7 +143,7 @@ class Findings:
         if row is None:
             return None
         skip = row["status"] == "absent" and not watch_folder
-        return _parse(row) if skip else _read(row, workspace)
+        return _parse(row) if skip else _read(row, _Files(workspace))
 
     def answering(self, owner: str, workspace: Path, question: str) -> Finding | None:
         """The newest current answer to the same question, or None.
@@ -144,21 +151,23 @@ class Findings:
         "Same" means the same words in the same order. Anything looser would sooner or later
         answer a question about one thing with a fact about another.
         """
-        wanted = _words(clean.text(question))
-        for row in self._newest(owner, workspace, 500):
-            if _words(row["question"]) == wanted and is_current(f := _read(row, workspace)):
+        wanted, files = _words(clean.text(question)), _Files(workspace)
+        for row in self._newest(owner, workspace, _MOST_ROWS):
+            if _words(row["question"]) == wanted and is_current(f := _read(row, files)):
                 return f
         return None
 
     def current(self, owner: str, workspace: Path, limit: int = 10) -> list[Finding]:
-        """For a new run's prompt: what is already known about this folder and still true."""
+        """For a new run's prompt: what is already known about this folder and still true, newest
+        first. Stale ones do not count towards the limit."""
         found: dict[str, Finding] = {}
-        for row in self._newest(owner, workspace, limit * 5):
+        files = _Files(workspace)
+        for row in self._newest(owner, workspace, _MOST_ROWS):
+            if len(found) == limit:
+                break
             asked = _words(row["question"])
-            if len(found) < limit and asked not in found:
-                finding = _read(row, workspace)
-                if is_current(finding):
-                    found[asked] = finding
+            if asked not in found and is_current(finding := _read(row, files)):
+                found[asked] = finding
         return list(found.values())
 
     def _newest(self, owner: str, workspace: Path, limit: int) -> list[sqlite3.Row]:
@@ -189,11 +198,20 @@ def is_current(finding: Finding) -> bool:
     return not finding.stale and finding.status in ("found", "absent")
 
 
-def is_stale(finding: Finding, workspace: Path) -> bool:
-    if finding.status == "absent":
-        state = next((s for s in finding.searched if s.startswith(_STATE)), "")
-        return state != _STATE + folder_state(workspace)
-    return any(verify.check(e, workspace) != "ok" for e in finding.evidence)
+class _Files:
+    """The folder as it is during one look, in which each file is read as seldom as possible."""
+
+    def __init__(self, workspace: Path) -> None:
+        self._workspace = workspace
+        self._seen: dict[str, str | None] = {}
+        self._state = ""
+
+    def changed(self, finding: Finding) -> bool:
+        if finding.status == "absent":
+            self._state = self._state or folder_state(self._workspace)
+            state = next((s for s in finding.searched if s.startswith(_STATE)), "")
+            return state != _STATE + self._state
+        return any(verify.check(e, self._workspace, self._seen) != "ok" for e in finding.evidence)
 
 
 # Code compares the quotes with the file. Whether the answer follows from them, no code can tell.
@@ -228,6 +246,48 @@ def render(finding: Finding) -> str:
     return "\n".join(lines)
 
 
+def told(found: Sequence[Finding], limit: int, *, recall: bool) -> str:
+    """Current findings for a new run, inside `limit` tokens: the answers, each with two short
+    quotes and its id. One that does not fit is left out whole and counted. `recall` is whether the
+    engine has that tool."""
+    head = f"The quoted lines are in the files; {READING}."
+    if recall:
+        head += " recall with an id shows all of a finding."
+    left = "{} more did not fit." + (" recall without an id lists them." if recall else "")
+    parts, out = [head], 0
+    room = limit - tokens(head) - tokens(left) - 2  # two for the count and the line around it
+    for finding in found:
+        part = _brief(finding)
+        size = tokens(part) + 1
+        if size <= room:
+            parts.append(part)
+            room -= size
+        else:
+            out += 1
+    if out:
+        parts.append(left.format(out))
+    return "\n\n".join(parts)
+
+
+def _brief(finding: Finding) -> str:
+    lines = [f"{finding.id} {_short(finding.question)}"]
+    if finding.status == "absent":
+        lines.append("Not present in the files searched.")
+    lines.append(f"Answer: {finding.answer}")
+    for item in finding.evidence[:_TOLD_QUOTES]:
+        lines += [f"{item.path}:{item.start}", f"  | {_short(item.quote)}"]
+    more = len(finding.evidence) - _TOLD_QUOTES
+    if more > 0:
+        lines.append(f"{more} more {'quote' if more == 1 else 'quotes'}")
+    return "\n".join(lines)
+
+
+def _short(text: str) -> str:
+    """One line. What is cut off is marked, so that nobody takes the rest for the whole."""
+    line = " ".join(text.split())
+    return line if len(line) <= _TOLD_CHARS else f"{line[:_TOLD_CHARS]} (cut)"
+
+
 def _parse(row: sqlite3.Row) -> Finding:
     return Finding(
         id=row["id"],
@@ -240,9 +300,9 @@ def _parse(row: sqlite3.Row) -> Finding:
     )
 
 
-def _read(row: sqlite3.Row, workspace: Path) -> Finding:
+def _read(row: sqlite3.Row, files: _Files) -> Finding:
     finding = _parse(row)
-    return finding.model_copy(update={"stale": is_stale(finding, workspace)})
+    return finding.model_copy(update={"stale": files.changed(finding)})
 
 
 def _key(workspace: Path) -> str:
