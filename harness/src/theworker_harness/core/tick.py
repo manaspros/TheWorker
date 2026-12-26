@@ -76,6 +76,7 @@ from . import (
     approvals,
     caps,
     chat,
+    choices,
     clock,
     contracts,
     halt,
@@ -645,6 +646,12 @@ def _choose(
         return On("event", f"Waiting for the engine {task.engine}: {why}")
     if not usable:
         return On("event", "Waiting for an engine: none can run here. See `worker doctor`.")
+
+    def can(engine: str, model: str | None) -> bool:
+        return engine in usable and pauses.holds(tx, pauses.name_of(engine, model)) is None
+
+    if planned := choices.pick(tx, home, task, usable, can):
+        return planned
     named = None if task.engine == "auto" else task.engine
     names = [named] if named else usable
     if task.wake is None or task.wake.kind != "manual":  # a person who wakes it wants a try
@@ -724,7 +731,10 @@ def _take(
             ),
         )
         if picked is not None:
-            tx.execute("INSERT INTO run_models(run_id, asked) VALUES (?,?)", (run_id, picked.asked))
+            tx.execute(
+                "INSERT INTO run_models(run_id, asked, pick, choice_id) VALUES (?,?,?,?)",
+                (run_id, picked.asked, picked.pick, picked.choice_id),
+            )
         emit(
             tx,
             task.owner,
@@ -1287,6 +1297,8 @@ def finish(
         suspended: list[str] = []
         if proof is not None and not outdated:
             suspended = reward.settle(tx, task, proof)
+        if claim.picked is not None and claim.picked.pick == "first":
+            choices.after_run(tx, home, claim.picked)
         if claim.run_id is not None and progress is not None:
             count = 0
             if progress == task.progress_hash:

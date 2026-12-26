@@ -17,6 +17,9 @@ from typing import Any, Literal
 from ..home import Home
 
 Kind = Literal["claude", "codex", "native", "command"]
+# Why a run got its model: as always, as the cheaper one that tries first, as the usual one that a
+# draw put first, or as the usual one after the cheaper one failed.
+Pick = Literal["usual", "first", "drawn", "after"]
 _KINDS: tuple[Kind, ...] = ("claude", "codex", "native")
 _ADDRESS = {"claude": "ANTHROPIC_BASE_URL", "codex": "OPENAI_BASE_URL"}
 _NATIVE = {"anthropic": "https://api.anthropic.com", "openai": "https://api.openai.com/v1"}
@@ -64,6 +67,9 @@ class Picked:
     engine: str
     model: str | None  # what the engine is told; None leaves it to its config
     asked: str | None  # the same, with what its config says
+    pick: Pick = "usual"
+    choice_id: str | None = None
+    failed_run: str | None = None  # of another model, if this run comes right after it
 
 
 def kind(engine: str) -> Kind:
@@ -102,6 +108,37 @@ def known(home: Home, engine: str, name: str | None = None) -> Known:
     passed = options.get("pass_env")
     given = variable and isinstance(passed, list) and variable in passed
     return Known(engine, name, None, os.environ.get(variable or "", "") if given else "")
+
+
+def where(model: Known) -> str:
+    """Who gets to read what this model reads."""
+    if model.address:
+        return model.address
+    own = {"claude": "your Claude Code sign-in", "codex": "your Codex sign-in"}
+    return own.get(model.kind, "an address that the config does not name")
+
+
+def tells_cost(home: Home, model: Known) -> bool:
+    """Whether a run with this model ends with a known cost (R12)."""
+    if model.kind == "native":
+        return bool(_table(config(home), "models", model.name or "", "price"))
+    return model.kind == "claude"
+
+
+def may_run_commands(home: Home) -> bool:
+    """Whether the built-in engine is allowed any command, and not only those of the checks."""
+    return _table(config(home), "engines", "native").get("commands") is True
+
+
+def readable(home: Home) -> bool:
+    """Whether the config can be read now. Somebody may be in the middle of changing it."""
+    try:
+        tomllib.loads(home.config_file.read_text("utf-8-sig"))
+    except FileNotFoundError:
+        return True
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return False
+    return True
 
 
 def same(asked: str | None, said: str | None) -> bool:

@@ -38,6 +38,8 @@ class Try:
     asked: str | None
     named: bool  # the person chose the engine or the model, so it is no draw
     mixed: bool
+    pick: models.Pick
+    choice_id: str | None
     cut_off: bool
     running: bool
     first: bool
@@ -64,6 +66,7 @@ def tries(
         f"SELECT r.id, r.task_id, t.task_class, t.workspace, t.parent_id, r.engine, r.usage,"  # noqa: S608
         f" {models.SAID} AS said, coalesce(m.asked, t.model) AS asked, r.model, r.status,"
         " t.engine <> 'auto' OR t.model IS NOT NULL AS named, coalesce(m.mixed, 0) AS mixed,"
+        " coalesce(m.pick, 'usual') AS pick, m.choice_id,"
         f" {models.CUT_OFF.format(r='r')} AS cut, r.cost_microusd AS cost, r.started_at AS at,"
         " t.status IN ('done','failed','cancelled','expired') AS closed,"
         " coalesce(json_extract(r.usage, '$.input_tokens'), 0) AS tokens_in,"
@@ -97,6 +100,8 @@ def tries(
                 asked=r["asked"],
                 named=bool(r["named"]),
                 mixed=bool(r["mixed"]),
+                pick=r["pick"],
+                choice_id=r["choice_id"],
                 cut_off=bool(r["cut"]),
                 running=r["status"] == "running",
                 first=first and not r["cut"],
