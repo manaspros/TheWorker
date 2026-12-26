@@ -602,6 +602,11 @@ network drives.
 | `tick.log` | output of scheduled ticks |
 | `sessions/`, `worktrees/`, `workspaces/` | conversations of the built-in engine, copies for subtasks, hosted users' folders |
 
+Runs of Claude Code refuse messages from your other Claude Code sessions, which are not told so. A setting
+of your organization that accepts them stands above this. A run with full access can still write to your
+other sessions. Runs of Codex start without your Codex apps, plugins, hooks and agents. An old version that
+cannot list its features keeps them on, and the run says so. Whether `codex queue` reaches a run is not known.
+
 What an engine reads or is told goes to whoever runs its model. Claude Code and Codex use your own
 login with them.
 

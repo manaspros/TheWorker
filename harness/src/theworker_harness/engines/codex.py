@@ -15,13 +15,22 @@ sandbox is selected for the run; it sets permissions on the workspace folder. It
 in a folder whose permissions admit the owner alone, such as one from `tempfile.mkdtemp`.
 Codex's workspace-write also allows the system temp folder.
 
+The apps, plugins, hooks and agents that the person has in Codex are switched off for our runs: the
+sandbox holds commands only, and `--ignore-user-config` leaves `hooks.json` and the apps of the
+ChatGPT account on. Codex refuses to start on the name of a feature that it does not know, so it is
+asked first which ones it has. If it cannot say, the run starts with them on and a note says so.
+Another session can put a message in line for one of our threads with `codex queue`. No flag of
+0.180.0 refuses that, and whether a run of `codex exec` ever reads it is not known.
+
 Codex has no turn or cost flags, so the harness stops a run after `max_turns` tool calls; cost
 is unknown.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Sequence
@@ -60,6 +69,19 @@ _SANDBOX = {
     "workspace_write": "workspace-write",
     "full": "danger-full-access",
 }
+# What would let others act in a run, or a run act as the person elsewhere.
+_SWITCHED_OFF = {
+    "apps",
+    "browser_use",
+    "browser_use_external",
+    "codex_hooks",  # the older name
+    "computer_use",
+    "hooks",
+    "multi_agent",
+    "multi_agent_v2",
+    "plugins",
+}
+_FEATURE = re.compile(r"^(\w+) +\w[\w ]*? +(?:true|false)$", re.MULTILINE)
 _TOOL_ITEMS = {"command_execution", "mcp_tool_call", "tool_call", "file_change", "web_search"}
 # The request may have been worked on before the connection broke.
 _CUT_OFF = ("stream disconnected", "server response")
@@ -117,8 +139,12 @@ class CodexEngine:
         previous = self._totals.get(request.session_id) if request.session_id else None
         translator = _Translator(request, request.model or self._model, previous)
         prompt = f"{request.system}\n\n{request.prompt}" if request.system else request.prompt
+        # Asked for each run: it takes a moment, and an update may come while we run for weeks.
+        features = await asyncio.to_thread(self._features)
+        if not features:
+            yield Note("features_not_switched_off", {})
         events = run_process(
-            self._argv(request),
+            self._argv(request, features),
             cwd=request.cwd,
             env=clean_env(
                 ("CODEX_HOME", *self._pass_env),
@@ -139,8 +165,19 @@ class CodexEngine:
         finally:
             await events.aclose()  # type: ignore[attr-defined]
 
-    def _argv(self, request: RunRequest) -> list[str]:
+    def _features(self) -> list[str]:
+        """The features to switch off that this version has."""
+        env = clean_env(("CODEX_HOME", *self._pass_env))
+        try:
+            code, said = output_of([*self._command, "features", "list"], env)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        return sorted(_SWITCHED_OFF.intersection(_FEATURE.findall(said))) if code == 0 else []
+
+    def _argv(self, request: RunRequest, features: Sequence[str]) -> list[str]:
         argv = [*self._command, "exec", "--sandbox", _SANDBOX[request.access]]
+        for feature in features:
+            argv += ["--disable", feature]
         argv += ["-C", str(request.cwd), "--ignore-rules"]
         if request.access != "full":
             argv += ["--web-search", "disabled"]

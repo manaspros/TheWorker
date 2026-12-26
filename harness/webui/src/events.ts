@@ -136,6 +136,9 @@ export function timeline(events: StoredEvent[]): { items: Item[]; streaming: str
         items.push({ kind: "kept", seq, at, kept: { removed: num(inner.tokens_removed), findings } });
       } else if (data.kind === "stale") {
         items.push({ kind: "notice", seq, at, text: text(inner.text), bad: false });
+      } else if (data.kind === "features_not_switched_off") {
+        const said = "Your Codex apps, plugins and hooks could not be switched off for this run.";
+        items.push({ kind: "notice", seq, at, text: said, bad: false });
       }
     } else if (type === "chat_error") {
       items.push({ kind: "notice", seq, at, text: text(data.message), bad: true });

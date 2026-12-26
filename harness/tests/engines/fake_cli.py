@@ -11,6 +11,12 @@ import time
 from pathlib import Path
 
 behaviour, folder = sys.argv[1], Path(sys.argv[2])
+if sys.argv[3:] == ["features", "list"]:  # Codex names what can be switched off
+    known = folder / "features.txt"
+    if not known.exists():
+        sys.exit("error: unrecognized subcommand 'features'")
+    print(known.read_text("utf-8"))
+    sys.exit()
 sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 prompt = sys.stdin.buffer.read().decode("utf-8")
 args = sys.argv[3:]
@@ -18,6 +24,8 @@ args = sys.argv[3:]
 seen = {"args": args, "prompt": prompt, "env": dict(os.environ), "cwd": os.getcwd()}
 if "--mcp-config" in args:
     seen["mcp"] = json.loads(Path(args[args.index("--mcp-config") + 1]).read_text("utf-8"))
+if "--settings" in args:
+    seen["settings"] = json.loads(Path(args[args.index("--settings") + 1]).read_text("utf-8"))
 if "--append-system-prompt-file" in args:
     path = args[args.index("--append-system-prompt-file") + 1]
     seen["system"] = Path(path).read_text("utf-8")

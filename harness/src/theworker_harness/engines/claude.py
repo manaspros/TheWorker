@@ -14,6 +14,10 @@ Access is enforced by Claude Code's permission rules, not by a sandbox:
   sandbox. An allowed command can run code from files the engine just edited, with the person's
   own rights.
 - full: every tool, no permission checks. The core asks the person before using it.
+
+A run refuses messages from the person's other Claude Code sessions, which would reach it between
+two tool calls otherwise (https://code.claude.com/docs/en/cross-session-messaging). Managed settings
+of an organization stand above ours. A version that does not know the setting ignores it.
 """
 
 from __future__ import annotations
@@ -68,6 +72,7 @@ _SETTINGS_ENV = {
     "DISABLE_AUTOUPDATER": "1",
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
 }
+_SETTINGS = {"crossSessionInbound": "refuse"}
 _REFUSED: dict[str, Why] = {
     "authentication_failed": "key",
     "oauth_org_not_allowed": "key",
@@ -154,6 +159,8 @@ class ClaudeEngine:
         return clean_env((*_ENV, *self._pass_env), {**_SETTINGS_ENV, **run})
 
     def _argv(self, request: RunRequest, folder: Path) -> list[str]:
+        settings = folder / "settings.json"
+        settings.write_text(json.dumps(_SETTINGS), "utf-8")
         argv = [
             *self._command,
             "-p",
@@ -163,6 +170,8 @@ class ClaudeEngine:
             "--include-partial-messages",
             "--setting-sources",
             "",
+            "--settings",
+            str(settings),
             "--strict-mcp-config",
             "--permission-prompts",
             "none",

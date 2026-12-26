@@ -348,6 +348,10 @@ class Printer:
         elif isinstance(event, Note) and event.kind == "access_not_enforced":
             asked = "read only" if event.data.get("asked") == "read_only" else "this folder"
             self.line(f"  (This engine cannot be limited to {asked}. It can do what you can.)")
+        elif isinstance(event, Note) and event.kind == "features_not_switched_off":
+            self.line(
+                "  (Your Codex apps, plugins and hooks could not be switched off for this run.)"
+            )
         elif isinstance(event, Note):
             detail = ", ".join(f"{k}={one_line(str(v), 40)}" for k, v in event.data.items())
             self.line(f"  ({event.kind}: {detail})")

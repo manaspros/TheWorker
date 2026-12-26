@@ -82,6 +82,7 @@ class Fake:
 def fake(tmp_path: Path, home: Home, workspace: Path) -> Fake:
     folder = tmp_path / "fake"
     folder.mkdir()
+    (folder / "features.txt").write_text("hooks   stable   true\n", "utf-8")
     return Fake(folder, home, workspace)
 
 
