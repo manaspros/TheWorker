@@ -1070,7 +1070,11 @@ async def _attempt(
         await contracts.look_before(home, task, _LOOK_S)
         ability = abilities.get(claim.engine)
         tools = ability is not None and ability.tools
-        request = _request(home, claim, tools=tools)
+        told = claim
+        if claim.picked is not None and (failed := claim.picked.failed_run):
+            clean = await orchestrate.put_aside(home, task, failed)
+            told = replace(claim, reason=f"{claim.reason}\n{choices.NOTE[clean]}")
+        request = _request(home, told, tools=tools)
         paused = pauses.find(home.db.read(), _engine_of(claim)) is not None
 
         def current(conn: sqlite3.Connection) -> Task:
@@ -1441,7 +1445,9 @@ def _next(
     if broke and planned.kind == "retry" and finished is not None:
         told = plain_error(finished.status, finished.stopped, finished.error)
         reason = f"The engine did not finish: {told or finished.status}"
-    life.wait(tx, task, at=planned.at, kind=planned.kind, reason=reason)
+    first = claim.picked is not None and claim.picked.pick == "first"
+    at = clock.now() if first and planned.kind == "retry" and not broke else planned.at
+    life.wait(tx, task, at=at, kind=planned.kind, reason=reason)
     if planned.kind == "proposed":
         watches.follow(tx, task, claim.run_id, planned.at)
 

@@ -40,6 +40,11 @@ from .life import Task
 from .model_counts import Try, folder_of, place, tries
 from .models import Known, Picked
 
+# For the model that goes on, by whether the folder is clean.
+NOTE = {
+    True: "Another model tried first; its work was put aside, and the folder is clean.",
+    False: "Another model tried first; its changes are still in the folder.",
+}
 Unit = Literal["money", "tokens", "tries"]
 Status = Literal["suggested", "yes", "no", "stopped"]
 

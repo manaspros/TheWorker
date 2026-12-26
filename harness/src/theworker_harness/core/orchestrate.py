@@ -284,6 +284,43 @@ def _up_to_date(root: Path, folder: Path, title: str) -> str | Blocked:
     return git.must(root, "rev-parse", "HEAD")
 
 
+async def put_aside(home: Home, task: Task, run_id: str) -> bool:
+    """Give the next model the folder as the parent has it. The work of `run_id`, which another
+    model did and which failed its checks, is kept under a ref. Only in a worktree of our own: in a
+    person's folder nothing is ever reset. False when the work is still in the folder."""
+    root = tasks.worktree_root(home, task)
+    if root is None:
+        return False
+    return await asyncio.to_thread(_put_aside, root, _parent_folder(home, task), run_id)
+
+
+def _put_aside(root: Path, folder: Path, run_id: str) -> bool:
+    ref = f"refs/worker/failed/{run_id}"
+    try:
+        repo = _repo(folder)
+        _own(root, repo)
+        base = git.must(repo.top, "rev-parse", "HEAD")
+        kept = git.run(root, "rev-parse", "--verify", "--quiet", ref)
+        if kept[0] != 0:
+            git.refuse_nested(root, base)
+            if _conflicts(root):
+                return False
+            git.must(root, "add", "-A")
+            if git.run(root, "diff", *_PLAIN, "--cached", "--quiet")[0] != 0:
+                git.must(root, "commit", *_QUIET, "-m", "Work of another model that failed")
+            git.must(root, "update-ref", ref, "HEAD")
+        # From here on it can be repeated. After a crash the folder may hold work of the next model:
+        # then its branch has left the kept commit, or nothing was kept.
+        head = git.must(root, "rev-parse", "HEAD")
+        theirs = git.must(root, "rev-parse", ref)
+        if head == theirs and git.run(root, "merge-base", "--is-ancestor", head, base)[0] != 0:
+            git.must(root, "reset", "--hard", "--quiet", base)
+            git.must(root, "clean", "-fdq")
+    except (git.Unsafe, RuntimeError, OSError, subprocess.SubprocessError):
+        return False  # it goes on with what is there
+    return True
+
+
 def _conflicts(root: Path) -> str:
     return git.run(root, "diff", *_PLAIN, "--name-only", "--diff-filter=U")[1]
 
