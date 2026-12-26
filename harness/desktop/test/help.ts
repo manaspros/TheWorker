@@ -8,7 +8,7 @@ import { Harness, isAlive } from "../src/harness.js";
 import { readLink } from "../src/rules.js";
 
 export const ROOT = join(__dirname, "..", "..");
-export const PYTHON = join(ROOT, "var", "runtime-3", "runtime", process.platform === "win32" ? "python.exe" : "bin/python3");
+export const PYTHON = join(ROOT, "var", "runtime-4", "runtime", process.platform === "win32" ? "python.exe" : "bin/python3");
 
 const freePort = () =>
   new Promise<number>((resolve) => {

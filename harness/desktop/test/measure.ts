@@ -12,7 +12,7 @@ import { isAlive } from "../src/harness.js";
 import { look, searchFolders, thisMachine } from "../src/programs.js";
 import { cleanUp, demoTask, enter, lines, pidOf, place, ROOT, task, times, until, type Place } from "./help.js";
 
-const EXE = join(ROOT, "var", process.env.MEASURE ?? "package-3", "TheWorker trial-win32-x64", "TheWorker trial.exe");
+const EXE = join(ROOT, "var", process.env.MEASURE ?? "package-4", "TheWorker trial-win32-x64", "TheWorker trial.exe");
 const keep = ["SystemRoot", "SystemDrive", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramData", "TEMP", "TMP", "USERNAME", "COMPUTERNAME"];
 const short = Object.fromEntries(keep.map((k) => [k, process.env[k] ?? ""]));
 short.PATH = `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`;

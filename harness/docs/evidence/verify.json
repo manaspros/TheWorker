@@ -1,6 +1,6 @@
 {
- "date": "2026-12-26T03:12:48+00:00",
- "commit": "2c08f02",
+ "date": "2026-12-26T06:10:29+00:00",
+ "commit": "36edee5",
  "uncommitted": false,
  "platform": "win32",
  "totals": {
@@ -20,7 +20,7 @@
    "id": "HL02",
    "result": "PASS",
    "how": "real process",
-   "evidence": "worker processes killed mid-run: 28 passed: a worker killed at any stage[claimed-True] (+27 more)"
+   "evidence": "worker processes killed mid-run: 28 passed: a living worker is never dead and a killed one is soon (+27 more)"
   },
   {
    "id": "HL03",
@@ -98,7 +98,7 @@
    "id": "HD07",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "30 passed: the page hears when a result does not prove its own run (+29 more)"
+   "evidence": "30 passed: a run that does nothing is not done by the last answer[False] (+29 more)"
   },
   {
    "id": "HA01",
@@ -290,7 +290,7 @@
    "id": "HO03",
    "result": "PASS",
    "how": "real process",
-   "evidence": "real git merges: 24 passed: a setting that names a program is refused[filter.x.clean] (+23 more)"
+   "evidence": "real git merges: 24 passed: unproven work is not merged (+23 more)"
   },
   {
    "id": "HW01",
@@ -350,7 +350,7 @@
    "id": "HT05",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "52 passed: a provider that refuses gives its word and our time[fake-down] (+51 more)"
+   "evidence": "52 passed: three hours without a provider (+51 more)"
   },
   {
    "id": "HT06",
@@ -464,13 +464,13 @@
    "id": "HB03",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "5 passed: a person signs in once and the waiting call runs once (+4 more)"
+   "evidence": "5 passed: a card then the stored call once (+4 more)"
   },
   {
    "id": "HB04",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "8 passed: a sign in that was declined or came elsewhere stores nothing (+7 more)"
+   "evidence": "8 passed: a sign in belongs to the epoch it was started in (+7 more)"
   },
   {
    "id": "HB05",
@@ -554,7 +554,7 @@
    "id": "HU03",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "334 passed; 1 skipped: nothing runs before the yes (+333 more)"
+   "evidence": "347 passed; 1 skipped: what is missing is said before the yes and can come later[npm] (+346 more)"
   },
   {
    "id": "HU04",
@@ -584,7 +584,7 @@
    "id": "HU08",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "23 passed: a bot saved and opened (+22 more)"
+   "evidence": "23 passed: the file has no secret (+22 more)"
   },
   {
    "id": "HU09",

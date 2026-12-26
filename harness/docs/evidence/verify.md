@@ -1,15 +1,15 @@
 # Evidence for SPEC.md section 4
 
-Made by `scripts/verify.py` on 2026-12-26T03:12:48+00:00 at 2c08f02, on win32.
+Made by `scripts/verify.py` on 2026-12-26T06:10:29+00:00 at 36edee5, on win32.
 
 103 PASS, 1 FAIL, 4 NOT RUN.
 A live record is the saved result of an earlier run, not a run made now.
-The offline tests ran at 2026-12-26T02:14:47+05:30.
+The offline tests ran at 2026-12-26T11:23:09+05:30.
 
 | ID | Result | How shown | Evidence |
 |---|---|---|---|
 | HL01 | PASS | offline test | 6 passed: random operations never break the rules[0] (+5 more) |
-| HL02 | PASS | real process | worker processes killed mid-run: 28 passed: a worker killed at any stage[claimed-True] (+27 more) |
+| HL02 | PASS | real process | worker processes killed mid-run: 28 passed: a living worker is never dead and a killed one is soon (+27 more) |
 | HL03 | PASS | offline test | 2 passed: a missed wake fires once (+1 more) |
 | HL04 | PASS | offline test | 20 passed: waiting for someone else is not going in circles[NEXT: 2 h waiting for (+19 more) |
 | HL05 | PASS | offline test | 3 passed: a wait does not forget the runs that changed nothing (+2 more) |
@@ -22,7 +22,7 @@ The offline tests ran at 2026-12-26T02:14:47+05:30.
 | HD04 | PASS | offline test | 1 passed: the same contract gives every engine the same verdict |
 | HD05 | PASS | offline test | 2 passed: without a contract only the person ends it (+1 more) |
 | HD06 | PASS | offline test | 5 passed: a refactor is not done while the run left something open[proposal] (+4 more) |
-| HD07 | PASS | offline test | 30 passed: the page hears when a result does not prove its own run (+29 more) |
+| HD07 | PASS | offline test | 30 passed: a run that does nothing is not done by the last answer[False] (+29 more) |
 | HA01 | PASS | offline test | 3 passed: an approval is exact and used once (+2 more) |
 | HA02 | PASS | offline test | 7 passed: controls have no way to approve or raise anything (+6 more) |
 | HA03 | PASS | offline test | 3 passed: settings that count only in the work folder start no program[onbranch: (+2 more) |
@@ -54,7 +54,7 @@ The offline tests ran at 2026-12-26T02:14:47+05:30.
 | HR03 | PASS | offline test | 2 passed: why shows the counts that moved the choice (+1 more) |
 | HO01 | PASS | offline test | 2 passed: needs run in order and the rest together (+1 more) |
 | HO02 | PASS | real process | real git worktrees: 1 passed: two writers get their own worktrees and both are merged |
-| HO03 | PASS | real process | real git merges: 24 passed: a setting that names a program is refused[filter.x.clean] (+23 more) |
+| HO03 | PASS | real process | real git merges: 24 passed: unproven work is not merged (+23 more) |
 | HW01 | PASS | offline test | 16 passed: chat make a task approve and see the next wake (+15 more) |
 | HW02 | PASS | offline test | 16 passed: only ones own tasks (+15 more) |
 | HW03 | PASS | offline test | 21 passed: hosted gets no engine that runs on this computer (+20 more) |
@@ -64,7 +64,7 @@ The offline tests ran at 2026-12-26T02:14:47+05:30.
 | HT02 | PASS | offline test | 5 passed: a change during the run is found by the next look (+4 more) |
 | HT03 | PASS | offline test | 2 passed: a failing look is neither changed nor unchanged (+1 more) |
 | HT04 | PASS | offline test | 11 passed: checks that now pass finish a waiting task without an engine[retry] (+10 more) |
-| HT05 | PASS | offline test | 52 passed: a provider that refuses gives its word and our time[fake-down] (+51 more) |
+| HT05 | PASS | offline test | 52 passed: three hours without a provider (+51 more) |
 | HT06 | PASS | offline test | 29 passed: the person is told at once and a named engine waits[refusal0] (+28 more) |
 | HT07 | PASS | offline test | 7 passed: timed work stops at its share and goes on after midnight (+6 more) |
 | HT08 | FAIL | offline test | known, not met: at most one run in twenty is needless; 1 passed |
@@ -83,8 +83,8 @@ The offline tests ran at 2026-12-26T02:14:47+05:30.
 | HP13 | PASS | offline test | 1 passed: every kind of schedule is in the feed with its last result |
 | HB01 | PASS | offline test | 1 passed: shared one sign in serves two members and names each |
 | HB02 | PASS | offline test | 2 passed: per person each uses only their own (+1 more) |
-| HB03 | PASS | offline test | 5 passed: a person signs in once and the waiting call runs once (+4 more) |
-| HB04 | PASS | offline test | 8 passed: a sign in that was declined or came elsewhere stores nothing (+7 more) |
+| HB03 | PASS | offline test | 5 passed: a card then the stored call once (+4 more) |
+| HB04 | PASS | offline test | 8 passed: a sign in belongs to the epoch it was started in (+7 more) |
 | HB05 | PASS | offline test | 21 passed: private and odd addresses are refused hosted[http://notes.example/mcp] (+20 more) |
 | HB06 | PASS | offline test | 8 passed: no secret reaches the page its storage its history or the access log (+7 more) |
 | HB07 | PASS | offline test | 2 passed: results stay with the person and the chat (+1 more) |
@@ -98,12 +98,12 @@ The offline tests ran at 2026-12-26T02:14:47+05:30.
 | HB15 | PASS | offline test | 18 passed: a call asks for a sign in and an approval then finishes by itself[desk (+17 more) |
 | HU01 | PASS | offline test | 108 passed: an address with very many parts is answered at once (+107 more) |
 | HU02 | PASS | offline test | 9 passed: no value is stored or shown in the open (+8 more) |
-| HU03 | PASS | offline test | 334 passed; 1 skipped: nothing runs before the yes (+333 more) |
+| HU03 | PASS | offline test | 347 passed; 1 skipped: what is missing is said before the yes and can come later[npm] (+346 more) |
 | HU04 | PASS | offline test | 18 passed: only the named variables (+17 more) |
 | HU05 | PASS | offline test | 5 passed: no program on a server (+4 more) |
 | HU06 | PASS | offline test | 18 passed: a program that breaks at the start says so (+17 more) |
 | HU07 | PASS | offline test | 15 passed: a skill from a zip to a changed one (+14 more) |
-| HU08 | PASS | offline test | 23 passed: a bot saved and opened (+22 more) |
+| HU08 | PASS | offline test | 23 passed: the file has no secret (+22 more) |
 | HU09 | PASS | offline test | 19 passed: the schema of version 5 does not change (+18 more) |
 | HM01 | PASS | offline test | 37 passed: on only two tools are listed and off tools cannot be called (+36 more) |
 | HM02 | PASS | offline test | 34 passed: more calls than a program may make (+33 more) |

@@ -8,7 +8,7 @@ test("HK05 only the local server stays in the window", () => {
   assert.equal(wayFor(`${BASE}connect/abc`, BASE), "stay");
   for (const outside of [
     "https://example.com/",
-    "http://127.0.0.1:8867/",
+    "http://127.0.0.1:8868/",
     "http://localhost:8865/",
     "https://127.0.0.1:8865/",
     "http://127.0.0.1:8865@example.com/",

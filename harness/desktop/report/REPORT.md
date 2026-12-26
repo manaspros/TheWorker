@@ -1,14 +1,14 @@
 # Desktop app trial: what works, what was measured, what is missing
 
-26 December 2026, Windows 11, Core Ultra 9 185H, 32 GB. This is the third trial, with the finished harness (commit eba45c4). The computer was busy (CPU 70 to 100 %), so all times are slow ones. Only fake agents, demo tasks and stand-in registries ran. No real Claude Code or Codex run was started.
+26 December 2026, Windows 11, Core Ultra 9 185H, 32 GB. This is the third trial, first with the harness of commit eba45c4 (`package-3`), then built again as `package-4` with commit 36edee5. Times and memory were measured on `package-3` and not again. The computer was busy (CPU 70 to 100 %), so all times are slow ones. Only fake agents, demo tasks and stand-in registries ran. No real Claude Code or Codex run was started.
 
 ## Try it
 
 In PowerShell, from the repository:
 
-    & "harness\desktop\var\package-3\TheWorker trial-win32-x64\TheWorker trial.exe"
+    & "harness\desktop\var\package-4\TheWorker trial-win32-x64\TheWorker trial.exe"
 
-- It has its own data (`%APPDATA%\TheWorker trial 3`) and its own port (8867). The older trials can stay open beside it, and their folders and data were not touched. It does not take over their tasks.
+- It has its own data (`%APPDATA%\TheWorker trial 4`) and its own port (8868). The older trials can stay open beside it, and their folders and data were not touched. It does not take over their tasks.
 - **Start uses the owner's real Claude or Codex plan**, once per task. Opening the window and looking around costs nothing.
 - To stop it all: the sign beside the clock, "Stop everything", then "Quit". It stays stopped until "Start" is pressed.
 - The folder must stay where it is. Schedules hold its path, and services in Python run on the Python in it.
@@ -32,11 +32,12 @@ Done in the packaged app as a person does it: paste, look, read the exact comman
 | | Python (`uvx tiny-notes`) | npm (`npx -y tiny-notes@latest`) |
 |---|---|---|
 | Before the yes | Exact version and checksum. Nothing is fetched ([picture](pictures/13-service-before-the-yes.png)) | The same |
-| After the yes | Installed with 1 package that it needs, on the app's own Python | **Without Node it stops:** "Npm is not on this computer. Install it, then try again." ([picture](pictures/15-service-without-node.png)) |
-| Then | Tested, one tool tried: works ([picture](pictures/14-service-works.png)) | Once Node was there, "Try again" was enough. Tested, one tool tried: works |
+| After the yes | Installed with 1 package that it needs, on the app's own Python | **Without Node it is "Not ready":** "This service needs npm, which is not on this computer: it comes with Node.js from https://nodejs.org. Install it, then try again." The same is said before the yes ([picture](pictures/15-service-without-node.png)) |
+| Then | Tested, one tool tried: works ([picture](pictures/14-service-works.png)) | Once Node was there, "Try again" was enough, without a restart. Tested, one tool tried: works |
 
 - **The app's own Python was found, but that alone was not enough.** The harness installs Python services with uv, and a new computer has none. The first build of this package stopped with "Uv is not on this computer." So the package now brings uv 0.7.19 (52 MB). A uv of the person's own is used first.
-- **For npm services a person has to install Node.js.** The app does not bring it. The message says "Npm" and not "Node.js", and the service is shown as "On" although nothing of it is there. Both texts belong to the harness, so I did not change them.
+- **For npm services a person has to install Node.js.** The app does not bring it, but says where to get it, and finds it while it runs.
+- **How the npm check stays the same on every computer.** The harness also reads the PATH in the Windows registry, so it would find the Node that is installed here. The check runs the app's own Python with one change: what it reads as that PATH comes from a file. Node then arrives in a folder that only this file names. Without the stand-in the check fails here, as it should. The product has no switch for this.
 
 ## What changed in the second trial
 
@@ -145,17 +146,16 @@ Both were found with the short PATH, with and without the PATH from the registry
 
 ### Tests
 
-29 unit tests and 20 end-to-end tests pass on the final code, and both service checks on the package. The end-to-end tests drive the real app with fake agents, three at a time. One of them waits for a real scheduled minute and takes about a minute.
+29 unit tests and 20 end-to-end tests pass on the final code, and both service checks on `package-4`. The end-to-end tests drive the same built files and the same Python, but not the packaged program itself: its safety settings do not let a test tool in. The end-to-end tests drive the real app with fake agents, two files at a time. One of them waits for a real scheduled minute and takes about a minute.
 
     npm test ; npm run e2e
 
 ## What the harness could still add
 
-1. **Say "Node.js"** when npm is missing, with where to get it, and do not show a service as "On" before its package is there.
-2. **End without a stop.** `/api/work/stop` is remembered, so the app still ends the process when work should end with the window. Nothing runs at that moment.
-3. **On the page**: a line on what happened since the last visit, the cursor in the field, a link to the app's settings. The sign-in window of a connection needs the page's session, so it fails in the normal browser that the app sends it to.
-4. A failed check waits 5 minutes for the second try. If the person changes a file during the run, that also counts as failed and costs a second run.
-5. **`monty.exe`** could be loaded when code mode is first used, to keep the package small.
+1. **End without a stop.** `/api/work/stop` is remembered, so the app still ends the process when work should end with the window. Nothing runs at that moment.
+2. **On the page**: a line on what happened since the last visit, the cursor in the field, a link to the app's settings. The sign-in window of a connection needs the page's session, so it fails in the normal browser that the app sends it to.
+3. A failed check waits 5 minutes for the second try. If the person changes a file during the run, that also counts as failed and costs a second run.
+4. **`monty.exe`** could be loaded when code mode is first used, to keep the package small.
 
 ## Known gaps
 
@@ -167,7 +167,7 @@ Both were found with the short PATH, with and without the PATH from the registry
 
 ## Not checked
 
-The change of the lock on a really slow end of a process (the test holds the file instead). Keeping the computer awake for real: only the switch was tested, with no work due. macOS, Linux, a real restart of the computer, signing, an installer, updates. The sign beside the clock itself (its menu was tested, not the icon), the maker's real sign-in window, a real login item: their code ran only against fakes, because nothing may be registered here. No real model has done the three examples, and no real person has tried the first start.
+A real installer of Node.js and the PATH that it really writes. A real registry of packages. The start times of `package-4`. The change of the lock on a really slow end of a process (the test holds the file instead). Keeping the computer awake for real: only the switch was tested, with no work due. macOS, Linux, a real restart of the computer, signing, an installer, updates. The sign beside the clock itself (its menu was tested, not the icon), the maker's real sign-in window, a real login item: their code ran only against fakes, because nothing may be registered here. No real model has done the three examples, and no real person has tried the first start.
 
 ## What stays, what goes
 

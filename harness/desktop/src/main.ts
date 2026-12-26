@@ -31,7 +31,7 @@ const AGENTS: Record<Name, { label: string; maker: string; page: string; signIn:
 const NAMES = Object.keys(AGENTS) as Name[];
 
 // A trial keeps to its own folder, so that it never touches the data of a real harness.
-app.setPath("userData", process.env.WORKER_APP_DATA || join(app.getPath("appData"), "TheWorker trial 3"));
+app.setPath("userData", process.env.WORKER_APP_DATA || join(app.getPath("appData"), "TheWorker trial 4"));
 const data = app.getPath("userData");
 mkdirSync(data, { recursive: true });
 const option = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -83,7 +83,7 @@ function change(part: Partial<Settings>): void {
 
 function findPython(): string {
   const file = process.platform === "win32" ? "python.exe" : "bin/python3";
-  const own = [join(process.resourcesPath, "runtime", file), join(__dirname, "..", "..", "var", "runtime-3", "runtime", file)];
+  const own = [join(process.resourcesPath, "runtime", file), join(__dirname, "..", "..", "var", "runtime-4", "runtime", file)];
   return process.env.WORKER_APP_PYTHON || (own.find(existsSync) ?? "python-is-missing");
 }
 
@@ -109,7 +109,7 @@ const harness = new Harness({
   data,
   home: option("home") || process.env.WORKER_APP_HOME || join(data, "harness"),
   otherHomes: homesInTerminals(process.env, process.platform, quiet ? null : homedir()),
-  port: Number(process.env.WORKER_APP_PORT) || 8867,
+  port: Number(process.env.WORKER_APP_PORT) || 8868,
   starter: detached(python, startFolder, path),
 });
 
