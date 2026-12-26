@@ -22,7 +22,10 @@ function facts(ask: TaskAsk): string {
   const parts = [ask.open ? "Reading its record…" : (WAY[ask.way ?? "state"] ?? "")];
   if (ask.step !== null && ask.way !== "notice")
     parts.push(`step ${String(ask.step)}${ask.step_at ? `, ${when(ask.step_at)}` : ""}`);
-  if (ask.used_model && !ask.open) parts.push(`cost ${cost(ask.cost_microusd)}`);
+  if (ask.used_model && !ask.open) {
+    const small = ask.cost_microusd !== null && ask.cost_microusd > 0 && ask.cost_microusd < 100;
+    parts.push(small ? "cost less than $0.0001" : `cost ${cost(ask.cost_microusd)}`);
+  }
   return parts.filter(Boolean).join(" · ");
 }
 
@@ -37,6 +40,7 @@ function Answer({ ask, onAgain }: { ask: TaskAsk; onAgain: (question: string) =>
         {when(ask.created_at)}
       </p>
       {ask.status === "not_said" && <p className="unchecked">It did not say this in its record.</p>}
+      {ask.text && ask.used_model && <p className="muted">What the model that read it says. Nobody checked it:</p>}
       {ask.text && <p className="answer">{ask.text}</p>}
       {ask.quotes.length > 0 && (
         <>

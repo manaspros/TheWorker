@@ -54,14 +54,16 @@ def test_HF16_a_question_on_the_page_shows_what_was_found_and_what_was_not_said(
         expect(first).to_contain_text("For the board.", timeout=20_000)
         expect(first.locator("blockquote")).to_contain_text(GOAL)
         expect(first).to_contain_text("A cheap model read its record · step 0")
-        expect(first).to_contain_text("cost $")
+        expect(first).to_contain_text("cost less than $0.0001")
         expect(part.get_by_label("Your question")).to_have_value("")
 
         part.get_by_label("Your question").fill("Which port did it want?")
         ask.click()
         expect(answers).to_have_count(2)
         expect(first).to_contain_text(
-            "It did not say this in its record.It wanted port 4117.", timeout=20_000
+            "It did not say this in its record."
+            "What the model that read it says. Nobody checked it:It wanted port 4117.",
+            timeout=20_000,
         )
         expect(first.locator("blockquote")).to_have_count(0)
         expect(first).to_contain_text("Quotes left out, because they are not in its record: 1")
