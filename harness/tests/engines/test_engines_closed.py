@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -84,6 +85,67 @@ async def test_a_codex_that_cannot_list_its_features_runs_and_says_so(fake: Fake
     assert finish_of(events).status == "ok"
     assert "--disable" not in fake.seen["args"]
     assert [e.kind for e in events if isinstance(e, Note)].count("features_not_switched_off") == 1
+
+
+def starts() -> dict[str, list[str]]:
+    """Every function of ours that writes a command line for a `claude` or `codex` that works, and
+    is not only asked for its version, its sign-in or its features."""
+    root = Path(theworker_harness.__file__).parent
+    found: dict[str, list[str]] = {"claude": [], "codex": []}
+    for file in root.rglob("*.py"):
+        for function in ast.walk(ast.parse(file.read_text("utf-8"))):
+            if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            for line in ast.walk(function):
+                if not isinstance(line, ast.List | ast.Tuple):
+                    continue
+                words = [x.value for x in line.elts if isinstance(x, ast.Constant)]
+                command = any(
+                    isinstance(x, ast.Starred) and ast.unparse(x.value).endswith("command")
+                    for x in line.elts
+                )
+                named = {"claude", "codex"} & {w for w in words if isinstance(w, str)}
+                place = f"{file.relative_to(root).as_posix()}:{function.name}"
+                if {"-p", "--print"} & {*words} and (command or isinstance(line, ast.List)):
+                    found["claude"].append(place)
+                elif "exec" in words and (command or named):
+                    found["codex"].append(place)
+    return found
+
+
+async def _run(fake: Fake, name: str) -> None:
+    fake.replay(f"{name}_tools")
+    await collect(fake.engine(name).run(fake.request()))
+
+
+async def _read(fake: Fake, name: str) -> None:
+    fake.replay(f"{name}_tools")
+    (reader,) = fake.engine(name).readers()  # type: ignore[attr-defined]
+    await reader.read("x", "y", timeout_s=30, max_microusd=1)
+
+
+STARTS = {
+    "claude": {"engines/claude.py:_argv": _run, "engines/claude_reader.py:_argv": _read},
+    "codex": {"engines/codex.py:_argv": _run},
+}
+
+
+async def test_every_start_of_an_engine_is_closed_to_the_persons_other_sessions(fake: Fake) -> None:
+    """A new place that starts one is not in the list above, and has to be added to be tried."""
+    (fake.folder / "features.txt").write_text(FEATURES, "utf-8")
+    assert {name: sorted(places) for name, places in starts().items()} == {
+        name: sorted(places) for name, places in STARTS.items()
+    }
+    for place, start in STARTS["claude"].items():
+        await start(fake, "claude")
+        args = fake.seen["args"]
+        assert fake.seen.get("settings") == {"crossSessionInbound": "refuse"}, place
+        assert args[args.index("--setting-sources") + 1] == "", place
+        assert "--strict-mcp-config" in args, place
+    for place, start in STARTS["codex"].items():
+        await start(fake, "codex")
+        assert {"--ignore-user-config", "--ignore-rules"} <= {*fake.seen["args"]}, place
+        assert {"apps", "hooks", "plugins"} <= {*switched_off(fake.seen["args"])}, place
 
 
 def test_only_one_place_writes_each_command_line() -> None:
