@@ -18,6 +18,7 @@ from .tasks import _guarded, _json_ready
 
 if TYPE_CHECKING:
     from ..core.choices import Choice, Limit, Terms
+    from ..core.drops import Seen
     from ..core.model_counts import Line
     from ..home import Home
 
@@ -225,7 +226,7 @@ def usd(micro: int | None) -> str:
 
 def list_(args: argparse.Namespace) -> int:
     def work() -> int:
-        from ..core import choices, clock, model_counts, models, suggestions
+        from ..core import choices, clock, drops, model_counts, models, suggestions
 
         home = open_home(args)
         if models.listed(home):
@@ -234,9 +235,11 @@ def list_(args: argparse.Namespace) -> int:
         found = model_counts.lines(home, home.owner)
         made = choices.all_(conn, home.owner)
         running = [(c, choices.account(conn, home, c)) for c in made if c.status == "yes"]
+        seen = drops.look(home, home.owner)
         if args.json:
             print_json(
                 {
+                    "drops": [_json_ready(asdict(d)) for d in seen],
                     "lines": [_line(x) for x in found],
                     "choices": [_choice(c) for c in made],
                     "accounts": {c.id: _json_ready(asdict(a)) for c, a in running},
@@ -244,6 +247,7 @@ def list_(args: argparse.Namespace) -> int:
             )
             return OK
         _say_lines(found)
+        _say_drops(seen)
         for choice, account in running:
             _say_choice(choice, "tries first", choices.how_it_goes(choice, account), "stop")
         for choice in made:
@@ -255,6 +259,19 @@ def list_(args: argparse.Namespace) -> int:
         return OK
 
     return _guarded(work)
+
+
+def _say_drops(seen: list[Seen]) -> None:
+    from ..core import drops
+
+    for one in seen:
+        if one.dropped:
+            say(clean(drops.in_words(one)))
+    if few := [one for one in seen if one.dropped is None]:
+        names = ", ".join(dict.fromkeys(clean(one.label) for one in few))
+        say("Whether a model got worse is looked at once a week, against the time before. With")
+        say(f"under 10 first tries in four weeks nobody can tell: {names}.")
+        say()
 
 
 def _choice(choice: Choice) -> dict[str, Any]:

@@ -17,7 +17,7 @@ from pathlib import Path
 from ..connect.person import is_a_run
 from ..home import Home
 from ..store.db import parse_time
-from . import cheaper, choices, clock, life, models, notices
+from . import cheaper, choices, clock, drops, life, models, notices
 from .choices import Choice, Terms
 from .errors import Refused
 from .model_counts import Try, place, tries
@@ -39,9 +39,10 @@ def look_if_due(home: Home, usable: Sequence[str]) -> None:
             tx.execute(
                 "INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)", (_LOOKED, clock.stamp())
             )
+        drops.tell(home, home.owner)
         look(home, home.owner, usable)
     except Exception:  # due work must not wait for it
-        _log.exception("could not look for a cheaper model")
+        _log.exception("could not look at the models")
 
 
 def look(home: Home, owner: str, usable: Sequence[str]) -> None:
