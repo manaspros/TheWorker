@@ -16,7 +16,7 @@ from ..home import Home
 from ..store.db import parse_time
 from ..store.events import emit
 
-About = Literal["engine", "watch", "cap", "schedule", "program", "skill"]  # two of connect
+About = Literal["engine", "watch", "cap", "schedule", "ask", "program", "skill"]  # two of connect
 _TYPE = "notice"
 
 

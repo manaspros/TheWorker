@@ -29,6 +29,7 @@ _CONTROL_NAMES = [
     "add_subtask",
     "cannot_do",
     "schedule",
+    "ask",
 ]
 
 
@@ -36,7 +37,7 @@ def _context(workspace: Path, task_id: str | None = "task_1") -> ToolContext:
     return ToolContext("run_1", "local", workspace, "workspace_write", task_id=task_id)
 
 
-def test_the_control_tools_are_these_seven(home: Home) -> None:
+def test_the_control_tools_are_these_eight(home: Home) -> None:
     tools = control_tools(Recorder(home))
     assert [t.name for t in tools] == _CONTROL_NAMES
     assert all(t.effect == "control" for t in tools)

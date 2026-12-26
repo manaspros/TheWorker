@@ -23,6 +23,7 @@ from __future__ import annotations
 import tomllib
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, ValidationError
 
@@ -163,3 +164,20 @@ def _build(home: Home, name: str, models: dict[str, ModelConfig]) -> ChatModel:
         extra=config.extra,
         window=config.window,
     )
+
+
+def provider_of(home: Home, name: str | None) -> str | None:
+    """Who runs this model: the host of its address. `name` is as in the config or as the provider
+    calls it; without one, the default. None if the config does not have it."""
+    try:
+        config = _read(home)
+    except ModelError:
+        return None
+    wanted = name or config.native
+    found = config.models.get(wanted or "") or next(
+        (m for m in config.models.values() if m.model == wanted), None
+    )
+    if found is None:
+        return None
+    default = "https://api.anthropic.com" if found.api == "anthropic" else "https://api.openai.com"
+    return urlsplit(found.base_url or default).hostname

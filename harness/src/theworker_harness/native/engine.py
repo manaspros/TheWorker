@@ -26,7 +26,7 @@ from ..context.workspace import read_text
 from ..engines.redact import redacted
 from ..home import Home
 from ..store.db import new_id
-from ..toolbox import Controls, control_tools, without_change
+from ..toolbox import Controls, control_tools, without_ask, without_change
 from ..types import (
     Capabilities,
     EngineEvent,
@@ -60,6 +60,12 @@ def _in_schedule(home: Home, context: ToolContext) -> bool:
     from ..core.schedules import in_schedule  # `core` uses this module's package
 
     return in_schedule(home, context)
+
+
+def _somebody_to_ask(home: Home, context: ToolContext) -> bool:
+    from ..core.asking import anyone
+
+    return anyone(home, context)
 
 
 _BASE = """You do a task for a person, in one workspace folder, through the tools you are given.
@@ -237,8 +243,11 @@ class NativeEngine:
         tools = self._tools_for(request, model, stop)
         if ctx.task_id is None:
             tools = [tool for tool in tools if tool.name not in _TASK_ONLY]
-        elif not _in_schedule(self._home, ctx):
-            tools = without_change(tools)
+        else:
+            if not _in_schedule(self._home, ctx):
+                tools = without_change(tools)
+            if not _somebody_to_ask(self._home, ctx):
+                tools = without_ask(tools)
         run = _Run(
             request,
             ctx,
