@@ -27,6 +27,12 @@ export function mayLoad(address: string, base: string): boolean {
   return url.origin === new URL(base).origin;
 }
 
+/** A file that the page of the server made itself. Its address names the page that made it. */
+export function maySave(address: string, base: string): boolean {
+  const url = parsed(address);
+  return url?.protocol === "blob:" && url.origin === new URL(base).origin;
+}
+
 /** Copying a link is the only permission that the page uses. */
 export function mayUse(permission: string, asking: string, base: string): boolean {
   return permission === "clipboard-sanitized-write" && parsed(asking)?.origin === new URL(base).origin;

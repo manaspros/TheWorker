@@ -4,10 +4,11 @@ A window, a sign beside the clock, and the harness as a program of its own behin
 What was measured and what is missing: [report/REPORT.md](report/REPORT.md).
 
     npm install
-    npm run runtime      # a Python of its own with the harness in it, needs uv
-    npm run package      # the folder to try: var/package-2/TheWorker trial-win32-x64
+    npm run runtime      # a Python of its own with the harness and uv in it, needs uv
+    npm run package      # the folder to try: var/package-3/TheWorker trial-win32-x64
     npm test             # unit tests
     npm run e2e          # the app itself, windows far outside the screen and without focus
+    node out/test/service.js python   # adds a service in the packaged app, from stand-in registries. Also: npm
 
 | File | What it does |
 |---|---|
@@ -22,4 +23,9 @@ What was measured and what is missing: [report/REPORT.md](report/REPORT.md).
 | `src/programs.ts` | finds Claude Code and Codex without the PATH of a shell |
 | `src/login.ts` | starting after sign-in, behind one small interface |
 
-The trial has its own data in `%APPDATA%\TheWorker trial 2` and its own port, 8866. It does not touch another harness.
+**The current folder is `var/package-3`.** `var/package` and `var/package-2` are older trials. Each has its own data and port, so they can stay open side by side, and none touches another harness.
+
+| Folder | Data | Port |
+|---|---|---|
+| `var/package-3` (current) | `%APPDATA%\TheWorker trial 3` | 8867 |
+| `var/package-2` | `%APPDATA%\TheWorker trial 2` | 8866 |

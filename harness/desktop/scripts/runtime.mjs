@@ -1,10 +1,10 @@
-// Makes var/runtime-2/runtime: a Python of its own with the harness from this repository in it. Needs uv.
+// Makes var/runtime-3/runtime: a Python of its own with the harness from this repository in it. Needs uv.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
-const [made, base, wheels] = ["runtime-2/runtime", "python", "wheels-2"].map((n) => join(root, "var", n));
+const [made, base, wheels] = ["runtime-3/runtime", "python", "wheels-3"].map((n) => join(root, "var", n));
 const uv = (...args) => execFileSync("uv", args, { cwd: root, stdio: "inherit" });
 
 mkdirSync(wheels, { recursive: true });
@@ -19,4 +19,6 @@ if (!existsSync(made)) {
 const python = join(made, process.platform === "win32" ? "python.exe" : "bin/python3");
 const wheel = join(wheels, readdirSync(wheels).filter((n) => n.endsWith(".whl")).sort().at(-1));
 uv("pip", "install", "--python", python, "--break-system-packages", "--reinstall-package", "theworker-harness", wheel);
+// The harness installs a service in Python with uv. A new computer has none.
+uv("pip", "install", "--python", python, "--target", join(made, "tools"), "uv==0.7.19");
 execFileSync(python, ["-I", "-m", "compileall", "-q", join(made, process.platform === "win32" ? "Lib" : "lib")]);

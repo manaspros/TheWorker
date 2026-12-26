@@ -1,20 +1,44 @@
 # Desktop app trial: what works, what was measured, what is missing
 
-25 December 2026, Windows 11, Core Ultra 9 185H, 32 GB. This is the second trial. The computer was busy the whole time (CPU 57 to 100 %), so all times are slow ones. Only fake agents and demo tasks ran. No real Claude Code or Codex run was started.
+26 December 2026, Windows 11, Core Ultra 9 185H, 32 GB. This is the third trial, with the finished harness (commit eba45c4). The computer was busy (CPU 70 to 100 %), so all times are slow ones. Only fake agents, demo tasks and stand-in registries ran. No real Claude Code or Codex run was started.
 
 ## Try it
 
 In PowerShell, from the repository:
 
-    & "harness\desktop\var\package-2\TheWorker trial-win32-x64\TheWorker trial.exe"
+    & "harness\desktop\var\package-3\TheWorker trial-win32-x64\TheWorker trial.exe"
 
-- It has its own data (`%APPDATA%\TheWorker trial 2`) and its own port (8866). The first trial can stay open beside it, and its folder and data were not touched. It does not take over the tasks of the first one.
+- It has its own data (`%APPDATA%\TheWorker trial 3`) and its own port (8867). The older trials can stay open beside it, and their folders and data were not touched. It does not take over their tasks.
 - **Start uses the owner's real Claude or Codex plan**, once per task. Opening the window and looking around costs nothing.
 - To stop it all: the sign beside the clock, "Stop everything", then "Quit". It stays stopped until "Start" is pressed.
-- The folder must stay where it is, because schedules hold its path.
-- The harness inside was built from the working tree on 25 December at 23:27. Files of the harness changed after that and are not in it. To take them in: `npm run runtime`, then `npm run package`.
+- The folder must stay where it is. Schedules hold its path, and services in Python run on the Python in it.
 
-## What changed since the first trial
+## New in the third trial
+
+| Change in the harness | In the app |
+|---|---|
+| `left_over`: a result of an earlier run is no proof | A repeat whose agent writes nothing is no longer called done. Tested for "Three easy dinners" and Downloads. The same answer, written again, counts |
+| `passed_before`: the check passed without the work | The first task then says "It is not checked" and why. The app showed "Done, and checked." before. Unit test only: the examples delete the old answer first, so I know no way to get there with them |
+| Services are fetched only after the yes | Works in the packaged app, see below |
+| `worker skills approve` asks, or needs `--yes` | Nothing to change: the app never calls it |
+| The bot page | Works. "Download" of a bot as a file did nothing, because the app refused every download. Files that the page itself made are now saved, after asking where. In the test the place was given, so the dialog itself was not seen |
+
+The first start, the first task, "Stop everything" and pause needed no other change.
+
+### Adding a service
+
+Done in the packaged app as a person does it: paste, look, read the exact command, approve, test, try one tool. The app saw a new user folder without uv, Node and other Pythons. The registries were the stand-ins of the harness's own tests.
+
+| | Python (`uvx tiny-notes`) | npm (`npx -y tiny-notes@latest`) |
+|---|---|---|
+| Before the yes | Exact version and checksum. Nothing is fetched ([picture](pictures/13-service-before-the-yes.png)) | The same |
+| After the yes | Installed with 1 package that it needs, on the app's own Python | **Without Node it stops:** "Npm is not on this computer. Install it, then try again." ([picture](pictures/15-service-without-node.png)) |
+| Then | Tested, one tool tried: works ([picture](pictures/14-service-works.png)) | Once Node was there, "Try again" was enough. Tested, one tool tried: works |
+
+- **The app's own Python was found, but that alone was not enough.** The harness installs Python services with uv, and a new computer has none. The first build of this package stopped with "Uv is not on this computer." So the package now brings uv 0.7.19 (52 MB). A uv of the person's own is used first.
+- **For npm services a person has to install Node.js.** The app does not bring it. The message says "Npm" and not "Node.js", and the service is shown as "On" although nothing of it is there. Both texts belong to the harness, so I did not change them.
+
+## What changed in the second trial
 
 | Before | Now |
 |---|---|
@@ -77,24 +101,23 @@ How the five decisions were built:
 
 ## Measured
 
-Packaged app, started with the short PATH that Explorer gives, windows far outside the screen, same script as before (`node out/test/measure.js start|kill|clis`). The load of the computer was similar but not the same.
+Packaged app, started with the short PATH that Explorer gives, windows far outside the screen, same script each time (`node out/test/measure.js start|kill|clis`). The load of the computer was not the same: CPU 57 to 85 % for the second trial, 70 to 100 % for the third.
 
-| What | Before | Now |
-|---|---|---|
-| Click to the first visible screen, first start | 0.75 to 1.5 s, one series up to 8.6 s | 0.8 to 2.3 s |
-| Claude Code and Codex known (fakes) | 0.7 to 1.3 s, up to 6.5 s | 0.8 to 2.4 s |
-| Click to a ready background program | 7.5 to 14.5 s | **2.5 to 4.8 s** |
-| Click to a started first task, Enter pressed at once | 15.7 to 23.8 s | **3.0 to 4.2 s** |
-| Next start, background program off: click to the page | 7.0 to 11.0 s | **2.7 to 6.0 s** |
-| Next start, background program on: click to the page | 0.7 to 3.3 s | 0.6 to 1.6 s, once 5.3 s |
-| Memory of the app with its window | 230 MB private, 490 to 640 MB working set | 233 to 243 MB private, 520 to 640 MB working set |
-| Memory of the background program | 55 MB private, 70 MB working set | 60 MB private, 80 MB working set |
-| Package with Python | 486 MB | 534 MB |
-| Of that, Python and the harness | 128 MB | 176 MB |
+| What | First trial | Second | Third (now) |
+|---|---|---|---|
+| Click to the first visible screen, first start | 0.75 to 1.5 s, one series up to 8.6 s | 0.8 to 2.3 s | 0.7 to 2.0 s |
+| Claude Code and Codex known (fakes) | 0.7 to 1.3 s, up to 6.5 s | 0.8 to 2.4 s | 0.6 to 1.6 s |
+| Click to a ready background program | 7.5 to 14.5 s | 2.5 to 4.8 s | 3.1 to 5.5 s |
+| Click to a started first task, Enter pressed at once | 15.7 to 23.8 s | 3.0 to 4.2 s | 3.8 to 5.2 s |
+| Next start, background program off: click to the page | 7.0 to 11.0 s | 2.7 to 6.0 s | 3.5 to 8.3 s |
+| Next start, background program on: click to the page | 0.7 to 3.3 s | 0.6 to 1.6 s, once 5.3 s | 0.6 to 1.5 s |
+| Memory of the app with its window, private | 230 MB | 233 to 243 MB | 220 to 261 MB |
+| The same, working set | 490 to 640 MB | 520 to 640 MB | 474 to 631 MB |
+| Memory of the background program | 55 MB private, 70 MB working set | 60 and 80 MB | 61 and 80 MB |
+| Package with Python | 486 MB | 534 MB | **586 MB** |
+| Of that, Python, the harness and uv | 128 MB | 176 MB | **228 MB** |
 
-"Now" is three first starts and five to six next starts. The first task no longer needs a second start of the background program: the tests count exactly one, also after an install and a sign-in. The package grew by 48 MB, all of it `pydantic-monty`, a new dependency of the harness. Its `monty.exe` alone is 36 MB.
-
-Inside the harness, best of three: loading `web/app.py` 1.4 s (before 3.4 s), making the app 0.5 s, all else 0.2 s. The port check that took 2.0 s is gone.
+"Now" is three first starts and six next starts of each kind. Several times are a little longer than in the second trial. The load was higher too, so I cannot say whether the harness itself became slower. The package grew by 52 MB, and that is uv.
 
 Presses and typed fields up to the started task are the same as before:
 
@@ -113,22 +136,22 @@ The maker's own pages for installing and signing in come on top.
 | Window closed | The demo task finished, one run |
 | App ended normally | The demo task finished, and the next app connected to the same background program |
 | App killed | The background program lived on, the demo task finished, one run |
-| Background program killed, app open | Its running command ended too. The app had a new one after 4.1 s (before 6.9 s). The task started again by itself and was done 115 s after the kill (before 118 s), two runs. The demo itself takes 20 s |
+| Background program killed, app open | Its running command ended too. The app had a new one after 3.3 s (second trial 4.1 s). The task started again by itself and was done 24 s after the kill (second trial 115 s), two runs. The demo itself takes 20 s |
 | "Stop everything", then a new start of the app | Nothing runs. After "Start" the task that was cut off is done |
 
 ### Finding Claude Code and Codex
 
-Both were found with the short PATH, with and without the PATH from the registry, and with version and sign-in, in under 1 s. The detached harness without a terminal also got "signed in" from both, by their own status commands. That does not prove that a real run works there.
+Both were found with the short PATH, with and without the PATH from the registry, and with version and sign-in, in 1.6 to 2.0 s (under 1 s in the second trial). The detached harness without a terminal also got "signed in" from both, by their own status commands. That does not prove that a real run works there.
 
 ### Tests
 
-28 unit tests and 18 end-to-end tests pass on the final code. The end-to-end tests drive the real app with fake agents, three at a time. One of them waits for a real scheduled minute and takes about a minute.
+29 unit tests and 20 end-to-end tests pass on the final code, and both service checks on the package. The end-to-end tests drive the real app with fake agents, three at a time. One of them waits for a real scheduled minute and takes about a minute.
 
     npm test ; npm run e2e
 
 ## What the harness could still add
 
-1. **Clear old results before each run.** A repeat without a list ("Three easy dinners") finds the answer of last week in its folder. If the agent then writes nothing, the old answer passes the check. The same holds for "run now" on any repeat. A command that runs before the work would solve it.
+1. **Say "Node.js"** when npm is missing, with where to get it, and do not show a service as "On" before its package is there.
 2. **End without a stop.** `/api/work/stop` is remembered, so the app still ends the process when work should end with the window. Nothing runs at that moment.
 3. **On the page**: a line on what happened since the last visit, the cursor in the field, a link to the app's settings. The sign-in window of a connection needs the page's session, so it fails in the normal browser that the app sends it to.
 4. A failed check waits 5 minutes for the second try. If the person changes a file during the run, that also counts as failed and costs a second run.

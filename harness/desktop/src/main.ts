@@ -3,10 +3,10 @@ import { app, ipcMain, Menu, protocol, Tray, type IpcMainInvokeEvent, type MenuI
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { ask, call, type TaskRow, type Work } from "./client.js";
 import { askFolder, loginItems, openOutside, quiet, readMachine, startSignIn } from "./computer.js";
-import { answerOf, deskFor, EXAMPLES, MOST_TEXT, offerNow, readList, readProof, readyExample, repeat, stageOf, startFirst, type First, type TaskDetail } from "./first.js";
+import { answerOf, deskFor, EXAMPLES, MOST_TEXT, offerNow, provesNothing, readList, readProof, readyExample, repeat, stageOf, startFirst, type First, type TaskDetail } from "./first.js";
 import { Harness, homesInTerminals } from "./harness.js";
 import { onlyOne } from "./lock.js";
 import { startAtLogin } from "./login.js";
@@ -31,7 +31,7 @@ const AGENTS: Record<Name, { label: string; maker: string; page: string; signIn:
 const NAMES = Object.keys(AGENTS) as Name[];
 
 // A trial keeps to its own folder, so that it never touches the data of a real harness.
-app.setPath("userData", process.env.WORKER_APP_DATA || join(app.getPath("appData"), "TheWorker trial 2"));
+app.setPath("userData", process.env.WORKER_APP_DATA || join(app.getPath("appData"), "TheWorker trial 3"));
 const data = app.getPath("userData");
 mkdirSync(data, { recursive: true });
 const option = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -83,7 +83,7 @@ function change(part: Partial<Settings>): void {
 
 function findPython(): string {
   const file = process.platform === "win32" ? "python.exe" : "bin/python3";
-  const own = [join(process.resourcesPath, "runtime", file), join(__dirname, "..", "..", "var", "runtime-2", "runtime", file)];
+  const own = [join(process.resourcesPath, "runtime", file), join(__dirname, "..", "..", "var", "runtime-3", "runtime", file)];
   return process.env.WORKER_APP_PYTHON || (own.find(existsSync) ?? "python-is-missing");
 }
 
@@ -103,12 +103,13 @@ function startFolder(): string {
   return empty;
 }
 
-const path = async () => pathForHarness(await readMachine(settings.programs));
+// Last, so that a uv of the person's own is used before the one that comes with the app.
+const path = async () => [pathForHarness(await readMachine(settings.programs)), join(dirname(python), process.platform === "win32" ? "" : "..", "tools", "bin")].join(delimiter);
 const harness = new Harness({
   data,
   home: option("home") || process.env.WORKER_APP_HOME || join(data, "harness"),
   otherHomes: homesInTerminals(process.env, process.platform, quiet ? null : homedir()),
-  port: Number(process.env.WORKER_APP_PORT) || 8866,
+  port: Number(process.env.WORKER_APP_PORT) || 8867,
   starter: detached(python, startFolder, path),
 });
 
@@ -157,6 +158,13 @@ function stageNow(): { stage: Stage; until: string | null } {
   return as(found && !ready().length ? "need" : "soon");
 }
 
+/** The app's own proof counts only as long as the server does not call it one of an earlier run. */
+function proofNow(example: ExampleId): Proof | null {
+  proof = readProof(desk(example)) ?? proof;
+  const why = detail && provesNothing(detail);
+  return why ? { ok: false, why } : proof;
+}
+
 function taskView(): TaskView | null {
   const { sent } = settings;
   if (!sent) return null;
@@ -171,7 +179,7 @@ function taskView(): TaskView | null {
     stage, until,
     list: sent.example && sent.first ? readList(desk(sent.example)) : [],
     // Shown as proof only together with the server's own word that the check passed.
-    proof: sent.example && over ? (proof = readProof(desk(sent.example)) ?? proof) : null,
+    proof: sent.example && over ? proofNow(sent.example) : null,
     answer: detail && over ? answerOf(detail) : "",
     offer: sent.first && offerNow(sent.first, stage, { daily: sent.daily, keep: sent.keep }),
     daily: sent.daily,

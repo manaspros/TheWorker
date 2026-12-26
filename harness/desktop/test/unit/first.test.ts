@@ -16,6 +16,10 @@ const SOON = "2026-12-25T10:05:00Z";
 test("done is called checked only with a proof that passed", () => {
   assert.equal(stage({ status: "done", proof: { passed: true } }), "checked");
   assert.equal(stage({ status: "done" }), "unchecked");
+  const passed = { status: "done", proof: { passed: true } };
+  assert.equal(stage({ ...passed, checks: [{ kind: "command", status: "pass", why: null }] }), "checked");
+  assert.equal(stage({ ...passed, checks: [{ kind: "command", status: "pass", why: "passed_before" }] }), "unchecked", "it passed without the work too");
+  assert.equal(stage({ ...stop("gave_up"), checks: [{ kind: "command", status: "needs_person", detail: "x", why: "left_over" }] }), "unchecked");
   assert.equal(stage({ ...stop("question"), checks: [{ kind: "person", status: "needs_person" }] }), "unchecked");
   assert.equal(stage({ ...stop("gave_up"), checks: [{ kind: "command", status: "fail" }] }), "unchecked");
   assert.equal(stage(stop("question")), "asks");

@@ -238,3 +238,34 @@ test("a failed start says what to do, keeps the task, and tries again", LONG, as
   await stage(own, "running");
   assert.equal((await call<unknown[]>(await enter(p), "api/tasks")).length, 1);
 });
+
+for (const kind of ["dinners", "downloads"]) test(`a repeat of ${kind} that writes nothing is not called done because of the answer of last time`, LONG, async (t) => {
+  const p = await place("ready", false);
+  writeFileSync(join(p.programs, "seconds"), "1");
+  const { own } = await run(t, p);
+  await own.waitForSelector("#task:focus");
+  await own.click(`#eg-${kind}`);
+  await own.keyboard.press("Enter");
+  await stage(own, "checked");
+  await own.click("#yes");
+  await own.waitForSelector("text=Keep working when I close the window");
+  const s = await enter(p);
+  const [plan] = await call<{ id: string }[]>(s, "api/schedules");
+  type Row = { id: string; status: string; checks: { status: string; why: string | null; detail: string }[] };
+  const again = async () => {
+    const known = new Set((await call<Row[]>(s, "api/tasks")).map((r) => r.id));
+    await call(s, `api/schedules/${plan?.id}/run`, {});
+    const id = (await until("the repeat", 20, async () => (await call<Row[]>(s, "api/tasks")).find((r) => !known.has(r.id)))).id;
+    return until("its check", 40, async () => {
+      const row = await call<Row>(s, `api/tasks/${id}`);
+      return row.checks[0]?.status && !["running", "ready"].includes(row.status) ? row : null;
+    });
+  };
+  const honest = await again();
+  assert.deepEqual([honest.status, honest.checks[0]?.why], ["done", null], "the same answer, written again, counts");
+  writeFileSync(join(p.programs, "lazy"), "");
+  const lazy = await again();
+  assert.notEqual(lazy.status, "done");
+  assert.equal(lazy.checks[0]?.why, "left_over");
+  assert.match(lazy.checks[0]?.detail ?? "", /answer\.json is still the one from an earlier run/);
+});

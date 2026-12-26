@@ -144,13 +144,21 @@ export interface TaskDetail {
   /** Why it stands still, as one fixed word, and who named the time of the next try. */
   stop: { why: string; next_try: string | null; next_try_by: "provider" | "us" | null } | null;
   proof: { passed: boolean } | null;
-  checks: { kind: string; status: string | null }[];
+  /** `why`: the check would pass, but it proves nothing about this run. */
+  checks: { kind: string; status: string | null; detail?: string | null; why?: "left_over" | "passed_before" | null }[];
   runs: { status: string; summary: string | null; started_at: string; ended_at: string | null }[];
+}
+
+/** Why a check that passes is still no proof of this run, in a sentence, or null. */
+export function provesNothing(task: TaskDetail): string | null {
+  const check = task.checks.find((c) => c.why);
+  if (!check) return null;
+  return check.why === "left_over" && check.detail ? check.detail : "The check passed before the work started too, so it does not show what was done.";
 }
 
 export function stageOf(task: TaskDetail): { stage: Stage; until: string | null } {
   const plain = (stage: Stage) => ({ stage, until: null });
-  if (task.status === "done") return plain(task.proof?.passed ? "checked" : "unchecked");
+  if (task.status === "done") return plain(task.proof?.passed && !provesNothing(task) ? "checked" : "unchecked");
   if (["cancelled", "expired", "failed"].includes(task.status)) return plain("stopped");
   const { stop } = task;
   switch (stop?.why) {

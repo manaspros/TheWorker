@@ -1,10 +1,10 @@
 /** The one window: the app's own screen, and over it the page of the harness, each with its own rules. */
 import { app, BrowserWindow, nativeTheme, net, session, WebContentsView, type WebContents } from "electron";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Session } from "./client.js";
 import { openOutside, quiet } from "./computer.js";
-import { mayLoad, mayUse, wayFor } from "./rules.js";
+import { mayLoad, maySave, mayUse, wayFor } from "./rules.js";
 import type { View } from "./view.js";
 
 export const OWN = "app://worker/";
@@ -46,7 +46,13 @@ function rules(partition: string, base: () => string) {
   kept.setPermissionCheckHandler((_, permission, origin) => mayUse(permission, origin, base()));
   kept.setDevicePermissionHandler(() => false);
   kept.webRequest.onBeforeRequest((details, answer) => answer({ cancel: !mayLoad(details.url, base()) }));
-  kept.on("will-download", (event) => event.preventDefault());
+  // Only what the page made itself, such as a bot as a file. The person is asked where to put it.
+  kept.on("will-download", (event, item) => {
+    if (!maySave(item.getURL(), base())) return event.preventDefault();
+    const name = basename(item.getFilename());
+    if (quiet) item.setSavePath(join(app.getPath("userData"), name));
+    else item.setSaveDialogOptions({ defaultPath: join(app.getPath("downloads"), name) });
+  });
   return kept;
 }
 

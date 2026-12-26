@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mayCall, mayLoad, mayUse, readLink, wayFor } from "../../src/rules.js";
+import { mayCall, mayLoad, maySave, mayUse, readLink, wayFor } from "../../src/rules.js";
 
 const BASE = "http://127.0.0.1:8865/";
 
@@ -8,7 +8,7 @@ test("HK05 only the local server stays in the window", () => {
   assert.equal(wayFor(`${BASE}connect/abc`, BASE), "stay");
   for (const outside of [
     "https://example.com/",
-    "http://127.0.0.1:8866/",
+    "http://127.0.0.1:8867/",
     "http://localhost:8865/",
     "https://127.0.0.1:8865/",
     "http://127.0.0.1:8865@example.com/",
@@ -28,6 +28,12 @@ test("the page loads from the local server only", () => {
   assert.ok(mayLoad("data:image/png;base64,AA", BASE));
   assert.ok(!mayLoad("https://example.com/a.js", BASE));
   assert.ok(!mayLoad("file:///C:/a", BASE));
+});
+
+test("only a file that the page made itself is saved", () => {
+  assert.ok(maySave(`blob:${BASE}0f5e`, BASE));
+  for (const other of [`${BASE}api/bots`, "blob:https://example.com/0f5e", "blob:null/0f5e", "data:text/plain,a", "https://example.com/a.exe", ""])
+    assert.ok(!maySave(other, BASE), other);
 });
 
 test("copying is the only permission", () => {

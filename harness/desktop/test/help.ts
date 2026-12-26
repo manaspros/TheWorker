@@ -8,7 +8,7 @@ import { Harness, isAlive } from "../src/harness.js";
 import { readLink } from "../src/rules.js";
 
 export const ROOT = join(__dirname, "..", "..");
-export const PYTHON = join(ROOT, "var", "runtime-2", "runtime", process.platform === "win32" ? "python.exe" : "bin/python3");
+export const PYTHON = join(ROOT, "var", "runtime-3", "runtime", process.platform === "win32" ? "python.exe" : "bin/python3");
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -20,7 +20,7 @@ const freePort = () =>
 
 /**
  * A stand-in for Claude Code, installed as npm does it. It answers in the real format and costs nothing.
- * Files beside it change what it does: `seconds`, `wrong` (an answer that does not hold), `limit`, `refused`.
+ * Files beside it change what it does: `seconds`, `wrong` (an answer that does not hold), `lazy` (says it is done and writes nothing), `limit`, `refused`.
  */
 const FAKE = `const fs=require("fs"),path=require("path");const at=(f)=>path.join(__dirname,f),args=process.argv.slice(2).join(" ");
 const has=(f)=>fs.existsSync(at(f));fs.appendFileSync(at("asked.txt"),args.slice(0,40)+"\\n");
@@ -34,7 +34,9 @@ setTimeout(()=>{
 if(has("refused"))return end("Not logged in · Please run /login",true);
 if(has("limit")){say({type:"rate_limit_event",rate_limit_info:{status:"rejected",resetsAt:Number(fs.readFileSync(at("limit"),"utf8"))}});return end("You've hit your session limit",true)}
 let text="The folder is empty. I changed nothing.";
-if(fs.existsSync("list.txt")){const n=fs.readFileSync("list.txt","utf8").trim().split("\\n").length-1;
+if(path.basename(path.dirname(process.cwd()))==="dinners"){text="I am done. The answer is in the file.";
+if(!has("lazy"))fs.writeFileSync("answer.json",JSON.stringify({intro:"Three dinners.",dinners:["Soup","Rice","Pasta"].map((name)=>({name,minutes:20,needs:["onions"]})),to_buy:["onions"],outro:""}))}
+if(fs.existsSync("list.txt")&&!has("lazy")){const n=fs.readFileSync("list.txt","utf8").trim().split("\\n").length-1;
 const answer=path.basename(path.dirname(process.cwd()))==="downloads"
 ?{intro:"Two kinds of files take most of the space, and you probably don’t need them any more:",groups:[{name:"Setup files that were needed only once",items:has("wrong")?[999]:[1,2]},{name:"Videos from last year",items:[3]}],outro:"I would keep the letters and the pictures."}
 :{intro:"You could do without one of them.",apps:Array.from({length:n},(_,i)=>({item:i+1,what:"It opens faster when it is already there.",needed:i>0})),outro:""};
