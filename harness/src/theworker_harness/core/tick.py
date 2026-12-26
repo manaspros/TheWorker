@@ -73,6 +73,7 @@ from ..types import (
     Usage,
 )
 from . import (
+    answering,
     approvals,
     asks,
     caps,
@@ -100,6 +101,7 @@ from .contracts import Proof
 from .errors import Refused
 from .life import On, Task
 from .pauses import Pause
+from .reading import Purse
 from .schedule import Planned, back_off, clamp, next_time, parse_proposal
 from .stream import Recorder, drive, plain_error
 from .workspace import fingerprint, overlap
@@ -894,6 +896,25 @@ def _tokens_left(tx: sqlite3.Connection, task: Task) -> int | None:
     return min(left) if left else None
 
 
+def _purse(tx: sqlite3.Connection, task: Task) -> Purse:
+    """Whether the limits of a task at work leave something for a question about another agent. What
+    its own run costs is known when that has ended, so questions can pass a money limit by a little:
+    three of them, at the most that one may cost."""
+    known_cost = False
+    for spender in _budgets(tx, task):
+        limits, spent = spender.limits, _spent(tx, spender.id)
+        known_cost = known_cost or limits.max_microusd is not None
+        if limits.max_microusd is not None and spent.money >= limits.max_microusd:
+            return Purse("The money limit is used up.")
+        if limits.max_tokens is not None and spent.tokens >= limits.max_tokens:
+            return Purse("The token limit is used up.")
+    if held := caps.reached(tx, task):
+        return Purse(held.on.text)
+    if (left := _tokens_left(tx, task)) is not None and left <= 1:
+        return Purse("The token limit is used up.")
+    return Purse(known_cost=known_cost)
+
+
 # --- Working --------------------------------------------------------------------------------------
 
 
@@ -1066,9 +1087,17 @@ async def _attempt(
         def current(conn: sqlite3.Connection) -> Task:
             return fenced(conn, claim)
 
+        def able() -> dict[str, Engine]:
+            there = {name for name, found in abilities.items() if found.available}
+            return {name: engine for name, engine in engines.items() if name in there}
+
+        def pays(tx: sqlite3.Connection) -> Purse:
+            return _purse(tx, fenced(tx, claim))
+
         async with (
             trials.offered(home, claim.run_id, current) if tools else nullcontext(),
             broker.offered(home, claim.run_id) if tools and task.bot_id else nullcontext(),
+            answering.offered(home, claim.run_id, able, pays) if tools else nullcontext(),
         ):
             async for event in drive(engines[claim.engine], request):
                 if isinstance(event, Note) and event.kind == "usage":

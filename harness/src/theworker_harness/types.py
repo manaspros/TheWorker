@@ -248,6 +248,31 @@ class Engine(Protocol):
         ...
 
 
+class Reader(Protocol):
+    """A model that answers from what it is given. It has no tools, and it keeps no conversation."""
+
+    @property
+    def engine(self) -> str: ...
+
+    @property
+    def name(self) -> str | None:
+        """As the settings call the model. Whose computers it runs on follows from it."""
+        ...
+
+    @property
+    def model(self) -> str:
+        """For display."""
+        ...
+
+    def refuses(self, chars: int, max_microusd: int, *, known_cost: bool) -> str | None:
+        """Why it should not be given this much text, or None."""
+        ...
+
+    async def read(
+        self, system: str, prompt: str, *, timeout_s: float, max_microusd: int
+    ) -> Finished: ...
+
+
 # --- Harness tools (the same set for the native loop and for `worker mcp`) ------------------------
 
 

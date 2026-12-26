@@ -16,7 +16,7 @@ from .form import CannotRead, Found, parsed, when, whole_lines, words
 WHOSE = "Codex"
 _SILENT = {"Reasoning", "ContextCompaction"}
 _OLD = {"user_message", "agent_message"}
-_SERVICE = re.compile(rb"mcp__(?!worker-ask__|worker__)")
+_SERVICE = re.compile(rb"mcp__(?!worker-ask__)")
 _CALLS = {"custom_tool_call", "function_call"}
 
 
@@ -68,6 +68,8 @@ def _item(made: Builder, item: dict[str, Any], record: dict[str, Any], version: 
         name, given = "file_change", {"changes": [{"path": p} for p in item["changes"]]}
     elif type_ == "McpToolCall":
         name = f"mcp__{item.get('server')}__{item.get('tool')}"
+        if item.get("server") == "worker":
+            made.uses_connections()  # a run of ours, whose tools can be those of a service
     elif type_ == "CollabAgentToolCall":
         name = f"agent {item.get('tool')}"
     elif type_ == "Extension":

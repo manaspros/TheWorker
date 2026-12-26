@@ -28,7 +28,7 @@ _COPIES = {"system", "api-request-blob"}
 _NOT_TOLD = {"task-notification", "auto-continuation"}
 _ADDED = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.DOTALL)
 _PRINTED = ("<local-command-", "<bash-stdout>", "<bash-stderr>", "<task-notification>")
-_OURS = ("mcp__worker-ask__", "mcp__worker__")
+_OURS = "mcp__worker-ask__"  # the tools of a run of ours can be those of a connected service
 _MARK = "marker_only_not_a_tool_call"  # says that a service is connected, and not that it was used
 
 
@@ -111,6 +111,8 @@ def _talk(made: Builder, record: dict[str, Any], version: str | None) -> None:
         elif type_ in ("tool_use", "server_tool_use"):
             given = block.get("input")
             name = str(block.get("name"))
+            if _services([name]):
+                made.uses_connections()
             made.started(str(block.get("id")), name, given if isinstance(given, dict) else {}, at)
         elif isinstance(type_, str) and type_.endswith("tool_result"):
             made.finished(str(block.get("tool_use_id")), at, not block.get("is_error"))

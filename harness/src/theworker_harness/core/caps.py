@@ -149,6 +149,12 @@ def reached(tx: sqlite3.Connection, task: Task) -> Held | None:
     return _reached_by_all(tx, by_person=_by_person(tx, task))
 
 
+def held(tx: sqlite3.Connection, *, by_person: bool) -> str | None:
+    """Why nothing that costs may start now, if a cap for all is reached."""
+    found = _reached_by_all(tx, by_person=by_person)
+    return found.on.text if found else None
+
+
 def check_chat(home: Home, *, by_person: bool) -> None:
     with home.db.tx() as tx:
         held = _reached_by_all(tx, by_person=by_person)

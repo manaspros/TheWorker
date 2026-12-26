@@ -9,7 +9,7 @@ import json
 import re
 import threading
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, Sequence
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from dataclasses import dataclass, field, replace
 from importlib.metadata import version
 from typing import Literal, Self, cast, get_args
@@ -32,6 +32,7 @@ from ..types import (
     EngineEvent,
     Finished,
     Note,
+    Reader,
     RunRequest,
     Started,
     ToolContext,
@@ -40,10 +41,11 @@ from ..types import (
     ToolSpec,
     ToolStarted,
 )
-from .config import load_limit, load_model, load_scout
+from .config import cheap_first, load_limit, load_model, load_scout
 from .files import file_tools
 from .http import ModelError
 from .models import ChatModel, Reply
+from .reader import NativeReader
 
 Search = Literal["auto", "find", "keep"]
 
@@ -180,6 +182,23 @@ class NativeEngine:
         one = copy.copy(self)
         one._watch = watch
         return one, self._choose(model).name
+
+    def readers(self, models: Iterable[str] = ()) -> list[Reader]:
+        """For questions about other agents: the scout, the default model, then the named ones."""
+        if self._model is not None and not isinstance(self._model, str):
+            return [NativeReader(self._model, self._model.name)]
+        found: list[Reader] = []
+        try:
+            names = [*cheap_first(self._home), *([self._model] if self._model else []), *models]
+        except ModelError:
+            return []
+        for name in dict.fromkeys(names):
+            with suppress(ModelError):  # not in the settings any more, or without its key
+                model = load_model(self._home, name)
+                if key := getattr(model, "key", None):
+                    key.read()
+                found.append(NativeReader(model, name))
+        return found
 
     async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
         stop = threading.Event()

@@ -174,10 +174,18 @@ def provider_of(home: Home, name: str | None) -> str | None:
     except ModelError:
         return None
     wanted = name or config.native
-    found = config.models.get(wanted or "") or next(
-        (m for m in config.models.values() if m.model == wanted), None
-    )
-    if found is None:
-        return None
-    default = "https://api.anthropic.com" if found.api == "anthropic" else "https://api.openai.com"
-    return urlsplit(found.base_url or default).hostname
+    named = config.models.get(wanted or "")
+    those = [named] if named else [m for m in config.models.values() if m.model == wanted]
+    hosts = {_host(m) for m in those}
+    return hosts.pop() if len(hosts) == 1 else None  # two that sell it: not known which
+
+
+def _host(model: ModelConfig) -> str | None:
+    default = "https://api.anthropic.com" if model.api == "anthropic" else "https://api.openai.com"
+    return urlsplit(model.base_url or default).hostname
+
+
+def cheap_first(home: Home) -> list[str]:
+    """The names of the scout and of the default model, as far as they are set."""
+    config = _read(home)
+    return [name for name in dict.fromkeys((config.scout, config.native)) if name]

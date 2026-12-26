@@ -22,8 +22,9 @@ Status = Literal["asked", "running", "answered", "not_said", "refused", "failed"
 PER_RUN = 3  # questions of one run that start a model, and as many notes for the person
 AT_ONCE = 2  # on this computer
 SECONDS = 120.0
-_WAIT_S = 60.0  # for a place, and for the process that holds the run
+WAIT_S = 60.0  # for a place, and for the process that holds the run
 _PAIR = "ask.pair."
+_SERVED = "ask.run."
 _OUTSIDE = "ask.outside_microusd"
 
 
@@ -89,7 +90,7 @@ def add(
             step,
             stamp(step_at) if step_at else None,
             stamp(now),
-            stamp(now + timedelta(seconds=SECONDS + _WAIT_S)),
+            stamp(now + timedelta(seconds=SECONDS + WAIT_S)),
         ),
     )
     return ask_id
@@ -233,6 +234,52 @@ def outside_left(conn: sqlite3.Connection) -> int:
     ):
         left -= caps.guess(conn, one.engine)[1] if one.cost is None else one.cost
     return max(0, left)
+
+
+def serve(tx: sqlite3.Connection, run_id: str) -> None:
+    """The process that holds this run answers its questions."""
+    tx.execute(
+        "DELETE FROM settings WHERE substr(key, 1, ?) = ? AND substr(key, ?) NOT IN"
+        " (SELECT id FROM runs WHERE status = 'running')",
+        (len(_SERVED), _SERVED, len(_SERVED) + 1),
+    )
+    tx.execute("INSERT INTO settings(key, value) VALUES (?, '')", (_SERVED + run_id,))
+
+
+def serve_no_more(tx: sqlite3.Connection, run_id: str) -> None:
+    tx.execute("DELETE FROM settings WHERE key = ?", (_SERVED + run_id,))
+    for ask_id in waiting(tx, run_id):
+        end(tx, ask_id, "state", "failed", {"why": "The run that asked has ended."})
+
+
+def served(conn: sqlite3.Connection, run_id: str | None) -> bool:
+    query = "SELECT 1 FROM settings WHERE key = ?"
+    return bool(run_id) and conn.execute(query, (f"{_SERVED}{run_id}",)).fetchone() is not None
+
+
+def waiting(conn: sqlite3.Connection, run_id: str) -> list[str]:
+    """Questions of a run that nobody has taken up yet."""
+    rows = conn.execute(
+        "SELECT id FROM asks WHERE run_id = ? AND status = 'asked' ORDER BY rowid", (run_id,)
+    )
+    return [r["id"] for r in rows]
+
+
+def of_run(conn: sqlite3.Connection, run_id: str) -> int:
+    """Its questions that started a model, or are about to."""
+    found: int = conn.execute(
+        "SELECT count(*) FROM asks WHERE run_id = ? AND (engine IS NOT NULL OR ended_at IS NULL)",
+        (run_id,),
+    ).fetchone()[0]
+    return found
+
+
+def working(conn: sqlite3.Connection) -> int:
+    """On this computer, whoever asked."""
+    found: int = conn.execute(
+        "SELECT count(*) FROM asks WHERE status = 'running' AND until > ?", (clock.stamp(),)
+    ).fetchone()[0]
+    return found
 
 
 def begin(
