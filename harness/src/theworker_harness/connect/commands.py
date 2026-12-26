@@ -33,7 +33,14 @@ from ..engines.redact import HIDDEN
 from ..home import Home
 from ..store.db import canonical, new_id, now, parse_time
 from . import connections, forms, lookup, packages, paste, person, rows, site, watched
-from .model import NotFound, Refused, Stopped
+from .model import (
+    ConnectError,
+    MissingProgram,
+    NotFound,
+    Refused,
+    State,
+    Stopped,
+)
 from .packages import Package
 from .paste import Item
 from .rows import Link
@@ -558,7 +565,7 @@ def view(home: Home, by: str, connection_id: str) -> View:
         version=command.version,
         hashes=command.hashes,
         publisher=shown_line(command.publisher) if command.publisher else None,
-        fetched=None if not command.hashes else made is not None,
+        fetched=None if not command.hashes else made is not None and packages.can_start(made),
         parts=tuple(brief(" ".join(p.split(" ")[:2]), 120) for p in made.parts) if made else (),
         fixed=command.fixed,
         files=tuple(map(shown_line, watched.there(made.files if made else command.files))),
@@ -616,6 +623,10 @@ def _notes(conn: sqlite3.Connection, command: Command, kept: _Kept) -> Iterator[
 
 
 def _of_a_package(command: Command) -> Iterator[str]:
+    try:
+        _need_programs(command)
+    except MissingProgram as error:
+        yield f"Warning: {error} Nothing of it runs until then, also after your yes."
     yield from command.warnings
     name = f"{(command.package or '').partition(':')[2]} {command.version}"
     if command.made is None:
@@ -866,7 +877,7 @@ async def fetch(home: Home, connection_id: str) -> None:
         return
     if command.made is not None:
         there = await asyncio.to_thread(packages.intact, command.made)
-        if there:
+        if there and packages.can_start(command.made):
             return
     _need_person()
     package = packages.of(command.asked)
@@ -919,6 +930,29 @@ def _to_fetch(conn: sqlite3.Connection, connection_id: str) -> Command | None:
 # --- Starting -------------------------------------------------------------------------------------
 
 
+def _need_programs(command: Command) -> None:
+    """A package that is here needs only what runs it. Otherwise it has to be fetched first."""
+    if command.hashes and not (command.made and packages.can_start(command.made)):
+        kind = (command.package or "").partition(":")[0]
+        packages.need_installer(kind, command.python)
+
+
+def state(home: Home, held: Link) -> State:
+    """Whether it could be started now, by the same look as the start itself, without reading what
+    is in its files. That is compared when it starts."""
+    try:
+        _ready(home, held, quick=True)
+    except Stopped as error:
+        if error.reason == "not_approved":
+            return State.of("look", next_=error.next)
+        if held.status != "on":
+            return State.of("off")
+        return State.of("not_ready", str(error), error.next)
+    except ConnectError as error:  # the vault cannot be opened
+        return State.of("not_ready" if held.status == "on" else "off", str(error))
+    return State.of("on" if held.status == "on" else "off")
+
+
 def allowed(home: Home, held: Link) -> bool:
     """Whether a program that runs may go on: nothing about it changed since it was started."""
     if site.is_hosted(home):
@@ -935,8 +969,8 @@ def allowed(home: Home, held: Link) -> bool:
     return row is not None
 
 
-def to_run(home: Home, held: Link) -> Start:
-    """What to start for this connection, or `Stopped`. There is no other way to one."""
+def _ready(home: Home, held: Link, *, quick: bool) -> tuple[Command, _Kept]:
+    """What is approved, or `Stopped` with why it cannot be started. `quick` does not read files."""
     if site.is_hosted(home):
         raise Stopped("server", ON_A_SERVER)
     conn = home.db.read()
@@ -950,31 +984,52 @@ def to_run(home: Home, held: Link) -> Start:
         raise Stopped(
             "not_approved", f"The command of {held.name} waits for the yes of an admin of the bot."
         )
+    try:
+        _need_programs(command)
+    except MissingProgram as error:
+        raise Stopped("missing_program", str(error), next_=error.next) from error
     made = command.made
     if command.hashes and made is None:
-        raise Stopped(NOT_FETCHED, f"The package of {held.name} is not fetched yet.")
-    files = made.files if made else command.files
-    if what := watched.changed(files):
+        raise Stopped(
+            NOT_FETCHED,
+            f"The package of {held.name} is not fetched yet.",
+            next_="Test it: that fetches it.",
+        )
+    if made and not packages.can_start(made):
+        raise Stopped(
+            NOT_FETCHED,
+            f"What runs {held.name} was moved on this computer, so its package has to be fetched"
+            " again.",
+            next_="Look at the command again: that fetches it.",
+        )
+    if not made and os.path.isabs(command.argv[0]) and not os.path.isfile(command.argv[0]):
+        raise Stopped("not_found", f"The program of {held.name} is not on this computer any more.")
+    if what := watched.changed(made.files if made else command.files, only_names=quick):
         raise Stopped("changed", _not_approved(what, held.name))
-    if made and not packages.intact(made):
+    if made and not quick and not packages.intact(made):
         raise Stopped(
             "changed",
             f"A file in the package of {held.name} is not as it was installed. An admin has to look"
             " at it again.",
         )
-    if near := _newly_near(conn, command):
+    if _newly_near(conn, command):  # the view, which only admins see, names the folder
         raise Stopped(
             "changed",
-            f"A bot can write in {', '.join(near)} now, where the program of {held.name} lies. An"
-            " admin has to look at it again.",
+            f"A bot can write in the folder where the program of {held.name} lies now. An admin has"
+            " to look at it again.",
         )
-    kept = _kept(home, conn, held.id)
-    values = kept.values
-    if missing := [n for n in command.variables if n not in values]:
+    kept = _kept(home, conn, held.id) if command.variables else _Kept()
+    if missing := [n for n in command.variables if n not in kept.values]:
         raise Stopped("missing_value", f"{held.name} needs a value for {', '.join(missing)}.")
     if any(kept.marks.get(n, "") != mark for n, mark in command.bound.items()):
         raise Stopped("changed", f"A value in the command of {held.name} is not the approved one.")
-    argv = command.argv
+    return command, kept
+
+
+def to_run(home: Home, held: Link) -> Start:
+    """What to start for this connection, or `Stopped`. There is no other way to one."""
+    command, kept = _ready(home, held, quick=False)
+    made, values, argv = command.made, kept.values, command.argv
     if made:
         package = packages.of(command.asked)
         argv = (*made.argv, *(package.args if package else ()))
@@ -987,7 +1042,7 @@ def to_run(home: Home, held: Link) -> Start:
         Path(command.folder),
         # Python would write beside the files that are checked at the next start.
         _environment(own, named) | ({"PYTHONDONTWRITEBYTECODE": "1"} if made else {}),
-        files,
+        made.files if made else command.files,
         held.name,
     )
 

@@ -133,8 +133,8 @@ class Changed:
     was_there: bool  # when the command was approved
 
 
-def changed(files: Mapping[str, str]) -> Changed | None:
-    """The first file that is not as it was approved."""
+def changed(files: Mapping[str, str], *, only_names: bool = False) -> Changed | None:
+    """The first file that is not as it was approved. `only_names` does not read what is in them."""
     for path, known in files.items():
         name = Path(path).name
         if known == MISSING or (known == ABSENT and os.path.lexists(path)):
@@ -142,7 +142,7 @@ def changed(files: Mapping[str, str]) -> Changed | None:
         if known == ABSENT:
             continue
         try:
-            same = packages.digest_of(path) == known
+            same = os.path.isfile(path) if only_names else packages.digest_of(path) == known
         except OSError:
             same = False
         if not same:

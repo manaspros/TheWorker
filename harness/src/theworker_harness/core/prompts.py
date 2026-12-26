@@ -14,8 +14,10 @@ import shlex
 import sqlite3
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 
-from ..connect import broker
+from ..connect import broker, connections
+from ..connect.model import NotFound
 from ..context.findings import Findings, render
 from ..home import Home
 from ..skills import for_bots
@@ -32,6 +34,7 @@ from .life import Task
 
 _MAX_ANSWERS = 10
 _MAX_SKILLS = 20
+_MAX_STATE = 600
 _LAST_LINE = re.compile(r"^(CANNOT|ASK|NEXT):\s*(\S.*)$")
 _NEXT = re.compile(r"^(\d+)\s*(m|min|minutes|h|hours|d|days)\b\W*(.*)$", re.IGNORECASE)
 
@@ -54,6 +57,10 @@ add_subtask, request_done."""
 _CONNECTIONS = """\
 Tools named service__tool act at another service, with the account that the bot's admins chose. You
 cannot choose the account. A call may have to wait for a person; then you are told so."""
+
+_NOT_READY = """\
+These services of yours cannot be used now, so you may not see their tools. If one is needed, tell
+the person why and what to do:"""
 
 _WITHOUT_TOOLS = """\
 To tell the harness something, end your answer with one line in one of these forms:
@@ -96,16 +103,40 @@ def build(
     if reason:
         parts.append(data("Why you were started now", reason))
     system = f"{SYSTEM}\n{_WITH_TOOLS if tools else _WITHOUT_TOOLS}"
-    return system + bot_words(conn, task.bot_id), "\n\n".join(parts)
+    return system + bot_words(home, task.bot_id, task.owner), "\n\n".join(parts)
 
 
-def bot_words(conn: sqlite3.Connection, bot_id: str | None) -> str:
-    """What the admins of the bot wrote. It stands as instructions, below our own."""
+def bot_words(home: Home, bot_id: str | None, person: str) -> str:
+    """What the admins of the bot wrote. It stands as instructions, below our own. `person` is
+    whom it works for."""
     if bot_id is None:
         return ""
-    row = conn.execute("SELECT name, instructions FROM bots WHERE id = ?", (bot_id,)).fetchone()
+    query = "SELECT name, instructions FROM bots WHERE id = ?"
+    row = home.db.read().execute(query, (bot_id,)).fetchone()
     said = f" Its admins say:\n{row['instructions']}" if row["instructions"] else ""
-    return f"\n\nYou are {row['name']}, a bot that a team shares.{said}\n{_CONNECTIONS}"
+    words = f"\n\nYou are {row['name']}, a bot that a team shares.{said}\n{_CONNECTIONS}"
+    return words + _not_ready(home, bot_id, person)
+
+
+def _not_ready(home: Home, bot_id: str, person: str) -> str:
+    """The services that cannot be started now, in the words that the bot's page has for this
+    person: a member does not hear what is only for an admin."""
+    try:
+        states = [(c.name, c.state) for c in connections.list_(home, person, bot_id)]
+    except NotFound:  # no member any more
+        return ""
+    found = [
+        " ".join(f"{name}: {now.word}. {now.why or ''} {now.next or ''}".split())[:_MAX_STATE]
+        for name, now in states
+        if now.code == "not_ready"
+    ]
+    if not found:
+        return ""
+    # A line may name a file that somebody else has put there. The mark comes from the lines, so
+    # they cannot contain it, and the system text stays the same as long as they do.
+    lines = "\n".join(found)
+    mark = f"data-{sha256(lines.encode()).hexdigest()[:16]}"
+    return f"\n{_NOT_READY}\n<{mark}>\n{lines}\n</{mark}>"
 
 
 def _contract(home: Home, task: Task) -> str:

@@ -16,11 +16,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.connect.standin import Standin
+from tests.connect.test_missing import Computer
+from tests.connect.test_packages import Registry
+from tests.connect.test_packages import registry as registry_of_npm
 from theworker_harness.connect import bots, registry
 from theworker_harness.home import Home
 from theworker_harness.web import auth
 
 from .conftest import CHANGE
+
+__all__ = ["registry_of_npm"]  # a fixture
 
 KEY = "zq81Xk2pLm9vTr4wYs7uBn3cHd6f"  # invented
 PROGRAM = Path(__file__).parents[1] / "connect" / "program.py"
@@ -116,6 +121,38 @@ def test_HU01_HU03_HU06_a_program_from_paste_to_a_tried_tool(
     gone = page.post(f"{link}/value", {"name": "NOTES_KEY", "value": None})
     assert gone["variables"][0]["given"] is False
     assert KEY not in page.seen
+
+
+def test_HU03_a_service_that_misses_npm_is_not_on(
+    page: Page,
+    bot: str,
+    registry_of_npm: Registry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def state() -> Any:
+        return page.get(f"/bots/{bot}")["connections"][0]["state"]
+
+    computer = Computer(tmp_path / "no programs", monkeypatch)
+    line = "npx -y tiny-notes@1.4.2"
+    (found,) = page.post("/services/read", {"text": line})["candidates"]
+    body = {"source": "text", "what": line, "mark": found["mark"]}
+    link = f"/connections/{page.post(f'/bots/{bot}/services', body)['connection_id']}"
+    seen = page.get(f"{link}/command")
+    assert seen["notes"][0].startswith("Warning: This service needs npm, which is not on this")
+    assert (state()["code"], state()["word"]) == ("look", "Look at it")
+    page.post(f"{link}/approve", {"digest": seen["digest"]})
+    why = page.post(f"{link}/prepare", {}, 409)
+    assert why.startswith("This service needs npm")
+    assert state() == {
+        "code": "not_ready",
+        "word": "Not ready",
+        "why": why,
+        "next": "Install it, then try again.",
+    }
+    computer.install()
+    assert page.post(f"{link}/prepare", {})["fetched"]
+    assert state() == {"code": "on", "word": "On", "why": None, "next": None}
 
 
 def test_HU04_a_value_that_is_no_secret_is_marked(page: Page, bot: str, pasted: str) -> None:

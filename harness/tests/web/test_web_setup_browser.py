@@ -21,6 +21,7 @@ from playwright.sync_api import Browser, FilePayload, Locator, Page, expect
 
 from tests.connect.standin import Standin
 from tests.connect.test_bring import NOTES, Stand, entry
+from tests.connect.test_missing import Computer
 from tests.connect.test_packages import Registry
 from theworker_harness.codemode import switch, where
 from theworker_harness.connect import adding, bots, commands, connections, registry, rows, tools
@@ -790,3 +791,46 @@ def test_HU03_a_warning_stands_out_and_files_left_behind_are_said(
     assert (folder / "kept.txt").exists()
     picture(page, "118-folder-that-stays-desktop-dark")
     assert problems == []
+
+
+def test_HU03_a_service_that_cannot_be_started_says_so_and_goes_on_after_the_installation(
+    browser: Browser,  # noqa: F811
+    server: Running,
+    advised: _Advised,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    problems: list[str],  # noqa: F811
+) -> None:
+    """A computer without npm: said before the yes, "Not ready" after, one click later "On"."""
+    computer = Computer(tmp_path / "no programs", monkeypatch)
+    bot = a_bot(server.home)
+    page = _open(browser, server, problems, scheme="dark")
+    page.goto(at(server, f"/bot/{bot}"))
+    paste(page, "npx -y tiny-notes@1.4.2")
+    page.get_by_role("button", name="Add it and read the exact command").click()
+    program = page.get_by_role("region", name="The program")
+    warning = program.get_by_text("Warning: This service needs npm")
+    expect(warning).to_be_visible(timeout=60_000)
+    expect(warning.get_by_role("link")).to_have_attribute("href", "https://nodejs.org")
+    expect(row(page, "^tiny-notes *Look at it")).to_be_visible()
+    approve = program.get_by_role("button", name="Approve exactly this command")
+    expect(approve).to_be_enabled()
+    approve.click()
+
+    expect(row(page, "^tiny-notes *Not ready")).to_be_visible(timeout=60_000)
+    card = sheet(page, "tiny-notes")
+    expect(card.locator(".tag")).to_have_text("Not ready")
+    said = card.locator(".not-ready")
+    expect(said).to_contain_text("This service needs npm, which is not on this computer")
+    expect(said).to_contain_text("Install it, then try again.")
+    expect(card.get_by_text("Install it, then try again.")).to_have_count(1)
+    expect(card.get_by_text("it is fetched at the first start")).to_have_count(0)
+    picture(page, "119-not-ready-without-npm-desktop-dark")
+
+    computer.install()
+    program.get_by_role("button", name="Try again").click()
+    expect(row(page, "^tiny-notes *On")).to_be_visible(timeout=60_000)
+    expect(card.locator(".not-ready")).to_have_count(0)
+    expect(card.locator(".tag")).to_have_count(0)
+    expect(program.get_by_text(re.compile(r"packages? (was|were) installed$"))).to_be_visible()
+    assert [p for p in problems if "409" not in p] == []

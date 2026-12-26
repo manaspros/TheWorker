@@ -289,10 +289,12 @@ def plainly(error: BaseException) -> str:
     return "it could not be reached, or did not answer as an MCP server does"
 
 
-def reason(error: BaseException) -> str:
-    """One word for why a service could not be used, see `trying`."""
-    if needs_sign_in(error):
-        return "sign_in"
+def stopped(error: BaseException) -> Stopped | None:
+    return next((one for one in _chain(error) if isinstance(one, Stopped)), None)
+
+
+def _chain(error: BaseException) -> list[BaseException]:
+    """It, and everything that led to it."""
     chain: list[BaseException] = []
     todo: list[BaseException | None] = [error]
     while todo:
@@ -302,6 +304,14 @@ def reason(error: BaseException) -> str:
         chain.append(one)
         todo += [one.__cause__, one.__context__]
         todo += one.exceptions if isinstance(one, BaseExceptionGroup) else []
+    return chain
+
+
+def reason(error: BaseException) -> str:
+    """One word for why a service could not be used, see `trying`."""
+    if needs_sign_in(error):
+        return "sign_in"
+    chain = _chain(error)
     for one in chain:
         if isinstance(one, Stopped):
             return one.reason

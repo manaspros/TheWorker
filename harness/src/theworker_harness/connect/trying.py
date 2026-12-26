@@ -14,27 +14,11 @@ from datetime import datetime
 from ..home import Home
 from ..store.db import new_id, now, parse_time
 from . import broker, connections, rows, site
-from .model import Refused, Stopped
+from .model import NEXT, Refused, Stopped
 from .rows import Link
 
 _KEPT = 50  # of one connection
 _MOST_CHARS = 16_000  # of a kept result
-
-_NEXT = {
-    "private": "On a server, only public addresses can be used.",
-    "unreachable": "Look for a typing error in the address, and check your network.",
-    "no_answer": "Try again later. If it stays so, ask those who run the service.",
-    "no_service": "Most of these addresses end in /mcp. Trying it changes nothing.",
-    "server": "Add a service with an address instead.",
-    "not_approved": "Look at the command, and say yes to it if it is right.",
-    "changed": "Look at the command again. Say yes only if you know why the file changed.",
-    "not_prepared": "Prepare it again. If it stays so, look for another version of the package.",
-    "missing_value": "Fill it in, then try again.",
-    "not_found": "Look at the command again: the program was moved or removed.",
-    "stopped": "Read what it wrote. Often a value is missing or wrong.",
-    "service_error": "Read what it says, and change what you filled in.",
-    "unknown": "This tool says that it only reads, so you can try it again.",
-}
 
 
 @dataclass(frozen=True)
@@ -98,7 +82,7 @@ async def use(home: Home, person: str, connection_id: str, tool: str, args: obje
     text = done.text
     if text and len(text) > _MOST_CHARS:
         text = f"{text[:_MOST_CHARS]}\n[{len(text) - _MOST_CHARS} characters left out]"
-    end = replace(end, next=end.next or _NEXT.get(end.reason), result=text, call_id=done.call_id)
+    end = replace(end, next=end.next or NEXT.get(end.reason), result=text, call_id=done.call_id)
     return _keep(home, held, person, tool, end, began)
 
 
@@ -137,7 +121,7 @@ def _why(home: Home, held: Link, error: BaseException) -> _End:
         said, output = str(error), error.output
         if output:
             output = broker.cleaned(output, wire.in_use(home, held, None, None))
-        return _End(reason, said, _NEXT.get(reason), result=output or None)
+        return _End(reason, said, error.next, result=output or None)
     host = site.host_of(held.url)
     words = {
         "private": f"{host} is an address in a private network, so it was not contacted.",
@@ -145,7 +129,7 @@ def _why(home: Home, held: Link, error: BaseException) -> _End:
         "no_answer": f"{host} did not answer in time.",
         "no_service": "There is something at this address, but no service for bots.",
     }
-    return _End(reason, words.get(reason, f"{wire.plainly(error)}."), _NEXT.get(reason))
+    return _End(reason, words.get(reason, f"{wire.plainly(error)}."), NEXT.get(reason))
 
 
 def _sign_in(held: Link) -> _End:

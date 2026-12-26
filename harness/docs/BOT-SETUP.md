@@ -64,8 +64,15 @@ What was decided while building it, and changed after a review tried to get arou
 - A Python package has to fit a Python that is surely here: one of uv's own, or the one that runs the harness. "Latest"
   is the newest version that does, and the card says if there is a newer one. No Python is started to find this out.
 
+- If npm (which comes with Node.js), uv or the Python for it is not on this computer, the card says so before the yes,
+  with where to get it, and that nothing runs until then. The harness looks for them as the start does and starts none.
+  The yes can be given all the same. What is installed later is found without a restart of the harness.
+
 **After the yes**
 
+- A program is "On" only if it could be started now. Otherwise it is "Not ready", with the reason and the next step, in
+  the same words on the page, at the command line and for the bot: something is not installed, the package is not
+  fetched yet, a value is missing, or a file is gone. Whether a file was changed is only seen at the start.
 - The yes covers the whole command, the version and the checksum. The harness then fetches the package. If its checksum
   is another one, or names a second file beside the approved one, it is not installed. If anything goes wrong, nothing stays that could start.
 - This is refused for a process of a run and on a server, like the yes itself. If the page was closed before, the

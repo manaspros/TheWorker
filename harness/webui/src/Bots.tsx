@@ -23,7 +23,7 @@ import { go, useLoad, useSend } from "./hooks";
 import { Program } from "./Program";
 import { useSkills } from "./Skills";
 import { Trying } from "./Trying";
-import { MODES, Problem } from "./words";
+import { MODES, Problem, NotReady } from "./words";
 
 const POLICIES: [Policy, string][] = [
   ["allow", "Allow"],
@@ -286,8 +286,8 @@ const PARTS = [
 ] as const;
 
 const accountState = (c: Connection) =>
-  c.kind === "program" && !c.approved
-    ? "Look at it"
+  c.kind === "program"
+    ? c.state.word
     : !c.enabled
       ? "Off"
       : c.auth === "none"
@@ -494,7 +494,11 @@ function ConnectionCard({
     <article className="connection" aria-label={connection.name}>
       <h3 className="big">
         {connection.name} <span className="muted">{program ? "a program on this computer" : `at ${placeOf(connection)}`}</span>
-        {!connection.enabled && connection.approved && <span className="tag">Off</span>}
+        {connection.state.code === "not_ready" ? (
+          <span className="tag">{connection.state.word}</span>
+        ) : (
+          !connection.enabled && connection.approved && <span className="tag">Off</span>
+        )}
       </h3>
       {connection.warnings.map((w) => (
         <p key={w} className="error">
@@ -505,9 +509,12 @@ function ConnectionCard({
         admin ? (
           <Program connection={connection} version={version} onChanged={onChanged} />
         ) : (
-          <p className="muted">
-            {connection.approved ? "An admin approved its command." : "It waits for the yes of an admin."}
-          </p>
+          <>
+            <p className="muted">
+              {connection.approved ? "An admin approved its command." : "It waits for the yes of an admin."}
+            </p>
+            <NotReady state={connection.state} />
+          </>
         )
       ) : connection.auth === "none" ? (
         <p className="muted">This service asks for no sign-in.</p>

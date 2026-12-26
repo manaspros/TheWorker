@@ -21,6 +21,7 @@ from ..home import Home
 from ..store.db import canonical, new_id, now, parse_time
 from . import late, names, rows, site, vault
 from .model import (
+    FOR_AN_ADMIN,
     AuthKind,
     ClientApp,
     Connection,
@@ -29,6 +30,7 @@ from .model import (
     NotFound,
     Policy,
     Refused,
+    State,
     Tool,
 )
 from .rows import Link
@@ -197,7 +199,7 @@ def _address(url: str, key_in: str, auth: AuthKind, hosted: bool) -> str:
 
 def get(home: Home, person: str, connection_id: str) -> Connection:
     conn = home.db.read()
-    return _view(conn, rows.link_for(conn, connection_id, person), person)
+    return _view(home, conn, rows.link_for(conn, connection_id, person), person)
 
 
 def list_(home: Home, person: str, bot_id: str) -> list[Connection]:
@@ -207,7 +209,7 @@ def list_(home: Home, person: str, bot_id: str) -> list[Connection]:
         "SELECT * FROM connections WHERE bot_id = ? AND status <> 'removed' ORDER BY name",
         (bot_id,),
     ).fetchall()
-    return [_view(conn, Link.of(r), person) for r in found]
+    return [_view(home, conn, Link.of(r), person) for r in found]
 
 
 def tools(home: Home, person: str, connection_id: str) -> list[Tool]:
@@ -578,7 +580,7 @@ def _left_out(conn: sqlite3.Connection, held: Link) -> int:
     return given(conn, [r["id"] for r in on])[1][held.id]
 
 
-def _view(conn: sqlite3.Connection, held: Link, person: str) -> Connection:
+def _view(home: Home, conn: sqlite3.Connection, held: Link, person: str) -> Connection:
     sign_in = rows.usable(conn, held, person)
     warnings = []
     admin = rows.role(conn, held.bot_id, person) == "admin"
@@ -617,4 +619,16 @@ def _view(conn: sqlite3.Connection, held: Link, person: str) -> Connection:
         kind="program" if site.is_program(held.url) else "remote",
         approved=_approved(conn, held),
         key_in=held.key_in,
+        state=_state(home, held, admin),
     )
+
+
+def _state(home: Home, held: Link, admin: bool) -> State:
+    if not site.is_program(held.url):
+        return State.of("on" if held.status == "on" else "off")
+    from . import commands  # which needs this module
+
+    found = commands.state(home, held)
+    if admin or found.code in ("on", "off"):
+        return found
+    return State.of(found.code, next_=FOR_AN_ADMIN)

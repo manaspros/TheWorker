@@ -357,6 +357,7 @@ def approve(args: argparse.Namespace) -> int:
         import asyncio
 
         from ..connect import commands
+        from ..connect.model import MissingProgram
         from .bots import find_connection
 
         found = find_connection(home, args.connection)
@@ -374,7 +375,12 @@ def approve(args: argparse.Namespace) -> int:
         commands.approve(home, home.owner, found.id, seen.digest, any_version=args.any_version)
         if seen.fetched is False:
             say("Approved. Now the package and what it needs are fetched. This can take minutes.")
-            seen = asyncio.run(commands.prepare(home, home.owner, found.id))
+            try:
+                seen = asyncio.run(commands.prepare(home, home.owner, found.id))
+            except MissingProgram as error:
+                say(style(f"Not ready. {error} {error.next}", "yellow"))
+                say(f"To try again: worker connections check {args.connection}")
+                return NEEDS_YOU
             if not seen.approved:
                 say(f"It needs a new yes: worker connections approve {args.connection}")
                 return NEEDS_YOU

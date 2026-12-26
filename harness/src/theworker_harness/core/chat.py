@@ -491,7 +491,7 @@ def _request(
         access=access,
         model=chat["model"],
         session_id=_session(home.db.read(), chat["id"]) if ability.resume else None,
-        system=_SYSTEM + prompts.bot_words(home.db.read(), chat["bot_id"]),
+        system=_SYSTEM + prompts.bot_words(home, chat["bot_id"], owner),
         tool_env=tool_env,
     )
 

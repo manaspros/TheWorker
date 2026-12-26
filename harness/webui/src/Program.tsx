@@ -5,7 +5,7 @@ import { useState, type SyntheticEvent } from "react";
 import { get, post, type Connection, type ProgramView } from "./api";
 import { useLoad, useSend } from "./hooks";
 import { when } from "./time";
-import { Problem, sentence } from "./words";
+import { NotReady, Problem, sentence } from "./words";
 
 export function Program({ connection, version, onChanged }: { connection: Connection; version: number; onChanged: () => void }) {
   const path = `/api/connections/${connection.id}`;
@@ -22,7 +22,7 @@ export function Program({ connection, version, onChanged }: { connection: Connec
   const fetch = () => {
     void fetching.send(() => post<ProgramView>(`${path}/prepare`)).then((ok) => {
       // It failed: what is on this computer may be another thing now.
-      if (ok === null) loaded.reload();
+      if (ok === null) reload();
     });
   };
   // What the person read. A yes is sent for that one only.
@@ -31,6 +31,9 @@ export function Program({ connection, version, onChanged }: { connection: Connec
   const [editing, setEditing] = useState(false);
   if (view && seen === null) setSeen(view.digest);
   if (!view) return loaded.error ? <Problem text={loaded.error} /> : <p className="muted">Loading the command…</p>;
+  const { state } = connection;
+  // What runs it is missing or gone: the server's notes say which.
+  const lacks = view.notes.some((note) => note.startsWith("Warning: This service needs"));
   const moved = seen !== null && seen !== view.digest;
   const lookAgain = () => {
     setSeen(view.digest);
@@ -127,7 +130,7 @@ export function Program({ connection, version, onChanged }: { connection: Connec
       )}
       {view.notes.map((note) => (
         <p key={note} className={note.startsWith("Warning: ") ? "warning" : "muted"}>
-          {note}
+          <Linked text={note} />
         </p>
       ))}
       {moved ? (
@@ -172,10 +175,13 @@ export function Program({ connection, version, onChanged }: { connection: Connec
       <p role="status">{fetching.busy ? "Fetching the package. This can take some minutes." : ""}</p>
       {!fetching.busy && (
         <>
-          <Problem text={fetching.error && sentence(fetching.error)} />
+          {/* The same sentence is not said twice. */}
+          <Problem text={fetching.error && !(state.why && fetching.error.startsWith(state.why)) ? sentence(fetching.error) : null} />
+          {/* Without the line about a later fetch, the server says why it is not ready. */}
+          {!(view.approved && view.fetched === false && !lacks && !fetching.error) && <NotReady state={state} />}
           {view.approved && view.fetched === false && !moved && (
             <>
-              {!fetching.error && <p>The package is not on this computer yet. If you leave it, it is fetched at the first start.</p>}
+              {!lacks && !fetching.error && <p>The package is not on this computer yet. If you leave it, it is fetched at the first start.</p>}
               <button type="button" className="secondary" disabled={busy} onClick={fetch}>
                 {fetching.error ? "Try again" : "Fetch it now"}
               </button>
@@ -204,6 +210,21 @@ export function Program({ connection, version, onChanged }: { connection: Connec
         <Change view={view} path={path} onSaved={(made) => { setSeen(made.digest); setAnyVersion(false); setEditing(false); }} onClose={() => { setEditing(false); }} onChanged={reload} />
       )}
     </section>
+  );
+}
+
+/** The two addresses that a missing program is got from become links. Nothing else does. */
+const PLACES = /(https:\/\/nodejs\.org|https:\/\/docs\.astral\.sh\/uv)(?![\w/-])/;
+
+function Linked({ text }: { text: string }) {
+  return text.split(PLACES).map((part, i) =>
+    i % 2 ? (
+      <a key={i} href={part} target="_blank" rel="noreferrer">
+        {part}
+      </a>
+    ) : (
+      part
+    ),
   );
 }
 

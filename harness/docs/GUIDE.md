@@ -525,7 +525,9 @@ worker connections tests helper/files         # the tests so far
 Some services are a program on your computer. It can do everything you can do, so add it only if you trust who
 made it. A package is fetched only after your yes: `command` shows its version and the checksum from the
 registry, and `approve` then fetches it and what it needs. All its files are checked at each start, and a
-changed command needs a new yes. If nothing fixes what a
+changed command needs a new yes. An npm package needs Node.js on your computer and a Python package needs uv:
+`command` says so before your yes, and `worker connections` shows the service as "Not ready" until it can be
+started. After you have installed it, `check` is enough. If nothing fixes what a
 command runs, such as with `uv run` or a program that the harness does not know, `approve` needs
 `--any-version` too. `command` lists the files that are checked at each start; what your own scripts load is
 not checked. Every yes to a program or a skill is told to all admins of the bot. A server has no programs. `--keep` copies a value

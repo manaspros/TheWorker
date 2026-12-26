@@ -198,6 +198,13 @@ def _signed(connection: Connection) -> str:
     return f"yes ({clean(connection.account)})" if connection.account else "yes"
 
 
+def _why_not(connection: Connection) -> None:
+    now_is = connection.state
+    if now_is.code == "not_ready":
+        said = f"{connection.name} is not ready. {now_is.why} {now_is.next or ''}"
+        say(style(clean(said.rstrip()), "yellow"))
+
+
 def _where(connection: Connection) -> str:
     if connection.kind == "program":
         return "a program on this computer" + ("" if connection.approved else ", not approved")
@@ -262,7 +269,8 @@ def show(args: argparse.Namespace) -> int:
         for member in bots.members(home, home.owner, bot.id):
             say(f"member        {clean(member.name)} ({member.role})")
         for c in connections.list_(home, home.owner, bot.id):
-            say(f"connection    {c.name}: {_whose(c)}, signed in: {_signed(c)}")
+            say(f"connection    {c.name}: {_whose(c)}, signed in: {_signed(c)}, {c.state.word}")
+            _why_not(c)
         return OK
 
     return guarded(work)
@@ -380,9 +388,12 @@ def connections(args: argparse.Namespace) -> int:
             say("No connections yet. Add one: worker connections add BOT linear")
         else:
             rows = [
-                [clean(f"{b.name}/{c.name}"), _whose(c), _signed(c), _where(c)] for b, c in found
+                [clean(f"{b.name}/{c.name}"), c.state.word, _whose(c), _signed(c), _where(c)]
+                for b, c in found
             ]
-            table(rows, ["CONNECTION", "ACCOUNT USED", "SIGNED IN", "ADDRESS"])
+            table(rows, ["CONNECTION", "STATE", "ACCOUNT USED", "SIGNED IN", "ADDRESS"])
+            for _, c in found:
+                _why_not(c)
         return OK
 
     return guarded(work)
@@ -467,7 +478,9 @@ def connection(args: argparse.Namespace) -> int:
 
         home = open_home(args)
         found = find_connection(home, args.connection)
-        say(style(found.name, "bold") + ("" if found.enabled else " (off)"))
+        say(style(found.name, "bold"))
+        say(f"state          {found.state.word}")
+        _why_not(found)
         say(f"address        {_where(found)}")
         say(f"account used   {_whose(found)}")
         say(f"signed in      {_signed(found)}")

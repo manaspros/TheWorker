@@ -43,7 +43,7 @@ from ..store.db import new_id, now, parse_time, stamp
 from ..store.events import emit
 from ..types import ToolContext, ToolError
 from . import bots, connections, keep, late, names, rows, signin, site, vault
-from .model import UNSAID, CallRecord, CallStatus, Card, NotFound, Refused, Stopped
+from .model import FOR_AN_ADMIN, UNSAID, CallRecord, CallStatus, Card, NotFound, Refused, Stopped
 from .rows import RESULT, RUN, Link
 from .shown import shown_text as shown_text
 from .vault import Vault
@@ -846,6 +846,14 @@ def _fail(
         _refused(home, held, call, stand, refused)
         return
     if used is None or not used.call_left or isinstance(error, OAuthUnavailableError):
+        stopped = wire.stopped(error)
+        if stopped is not None and stopped.reason != "stopped":  # it was never started
+            why = f"{held.name}: Not ready. {stopped}"
+            if not call["test"]:  # who tries it gets the next step beside this
+                admin = rows.role(home.db.read(), held.bot_id, call["actor"]) == "admin"
+                why += f" {stopped.next if admin else FOR_AN_ADMIN}"
+            _end(home, call, "error", why, f"This call was not made. {why}")
+            return
         why = f"{site.host_of(held.url)}: {wire.plainly(error)}"
         _end(home, call, "error", why, f"This call was not made. {why}.")
         return

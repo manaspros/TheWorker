@@ -11,6 +11,7 @@ Role = Literal["admin", "member"]
 Mode = Literal["shared", "per_person"]
 AuthKind = Literal["oauth", "key", "none"]
 Policy = Literal["allow", "ask", "off"]
+StateCode = Literal["on", "off", "look", "not_ready"]
 CallStatus = Literal[
     "asked",
     "needs_sign_in",
@@ -46,14 +47,44 @@ class Refused(ConnectError):
     """The request makes sense, but not now, not by this person, or not with these values."""
 
 
+NEXT: Mapping[str, str] = {  # what to do, by the reason why a service cannot be used
+    "private": "On a server, only public addresses can be used.",
+    "unreachable": "Look for a typing error in the address, and check your network.",
+    "no_answer": "Try again later. If it stays so, ask those who run the service.",
+    "no_service": "Most of these addresses end in /mcp. Trying it changes nothing.",
+    "server": "Add a service with an address instead.",
+    "not_approved": "Look at the command, and say yes to it if it is right.",
+    "changed": "Look at the command again. Say yes only if you know why the file changed.",
+    "missing_program": "Install it, then try again.",
+    "not_prepared": "Prepare it again. If it stays so, look for another version of the package.",
+    "missing_value": "Fill it in, then try again.",
+    "not_found": "Look at the command again: the program was moved or removed.",
+    "stopped": "Read what it wrote. Often a value is missing or wrong.",
+    "service_error": "Read what it says, and change what you filled in.",
+    "unknown": "This tool says that it only reads, so you can try it again.",
+}
+
+
+FOR_AN_ADMIN = "An admin of the bot has to look at it."  # the next step, for a member
+
+
 class Stopped(Refused):
     """A service could not be used, with one word for code. `output` is the end of what a program
     wrote: it may hold anything, so it is cleaned before anybody sees it."""
 
-    def __init__(self, reason: str, text: str, output: str = "") -> None:
+    def __init__(self, reason: str, text: str, output: str = "", *, next_: str = "") -> None:
         super().__init__(text)
         self.reason = reason
         self.output = output
+        self.next = next_ or NEXT.get(reason)
+
+
+class MissingProgram(Refused):
+    """npm, uv or a Python is not on this computer. `next` says what to do."""
+
+    def __init__(self, text: str, next_: str = "") -> None:
+        super().__init__(text)
+        self.next = next_ or NEXT["missing_program"]
 
 
 class NeedsApp(Refused):
@@ -109,6 +140,28 @@ class Found:
 
 
 @dataclass(frozen=True)
+class State:
+    """How a connection stands, in the same words wherever it is shown."""
+
+    code: StateCode
+    word: str
+    why: str | None = None  # only if it is not ready
+    next: str | None = None
+
+    @classmethod
+    def of(cls, code: StateCode, why: str | None = None, next_: str | None = None) -> State:
+        return cls(code, _STATE_WORDS[code], why, next_)
+
+
+_STATE_WORDS: Mapping[StateCode, str] = {
+    "on": "On",
+    "off": "Off",
+    "look": "Look at it",  # a program that waits for a yes
+    "not_ready": "Not ready",  # it has the yes, and still could not be started now
+}
+
+
+@dataclass(frozen=True)
 class Connection:
     id: str
     bot_id: str
@@ -128,6 +181,7 @@ class Connection:
     kind: Literal["remote", "program"] = "remote"
     approved: bool = True  # a program: the command as it is now has a person's yes
     key_in: str = "bearer"  # where a key goes: bearer, header:<Name> or address
+    state: State = field(default_factory=lambda: State.of("on"))
 
 
 @dataclass(frozen=True)

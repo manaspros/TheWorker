@@ -25,7 +25,7 @@ from ..engines.process import _SPAWN_FLAGS, _Tree
 from ..home import Home
 from . import commands, keep
 from .commands import Start
-from .model import Refused, Stopped
+from .model import MissingProgram, Refused, Stopped
 from .rows import Link
 
 LINE_LIMIT = 4_000_000
@@ -158,6 +158,8 @@ async def _opened(home: Home, held: Link) -> AsyncIterator[tuple[ClientSession, 
     if await asyncio.to_thread(commands.unfetched, home, held):  # the first start after the yes
         try:
             await commands.fetch(home, held.id)
+        except MissingProgram as error:
+            raise Stopped("missing_program", str(error), next_=error.next) from error
         except Refused as error:
             raise Stopped(commands.NOT_FETCHED, str(error)) from error
     start = await asyncio.to_thread(commands.to_run, home, held)

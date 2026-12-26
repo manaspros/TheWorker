@@ -26,8 +26,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
+from ..autostart import paths
 from ..engines.process import ChildProcess, clean_env, resolve_program
-from .model import Refused
+from .model import MissingProgram, Refused
 from .shown import brief, some
 
 Kind = Literal["npm", "pypi", "image", "other"]
@@ -250,6 +251,42 @@ def why_loose(package: Package) -> str | None:
     return f"{package.name!r} is fetched again at each start, so no version can be fixed."
 
 
+# --- What has to be on this computer --------------------------------------------------------------
+
+_NOT_HERE = {
+    "npm": "This service needs npm, which is not on this computer: it comes with Node.js from"
+    " https://nodejs.org.",
+    "uv": "This service needs uv, which is not on this computer: get it from"
+    " https://docs.astral.sh/uv.",
+}
+
+
+def program(name: str) -> list[str]:
+    """How `name` is started here, also if it was installed after this app was started."""
+    try:
+        return resolve_program(name, clean_env())
+    except FileNotFoundError:
+        paths.refresh()
+        return resolve_program(name, clean_env())
+
+
+def need_installer(kind: str, python: str = "") -> None:
+    """Looks for what fetches and runs such a package, as the start does, and starts nothing."""
+    if python and not Path(python).is_file():
+        found = re.search(r"cpython-(3\.\d+)", python)
+        which = f"Python {found[1]}" if found else "the Python that it was chosen for"
+        raise MissingProgram(
+            f"This service needs {which}, which is no longer where it was.",
+            "Look at the command again: then another Python is chosen, or you read which to get.",
+        )
+    needs = "npm" if kind == "npm" else "uv"
+    try:
+        for name in ("npm", "node") if kind == "npm" else ("uv",):
+            program(name)
+    except FileNotFoundError as error:
+        raise MissingProgram(_NOT_HERE[needs]) from error
+
+
 # --- Installing -----------------------------------------------------------------------------------
 
 
@@ -260,6 +297,7 @@ async def install(
     nothing is left of it."""
     from . import wheels
 
+    need_installer(package.kind, python)
     root.mkdir(parents=True, exist_ok=True)
     folder = root / f"{package.kind}-{uuid.uuid4().hex[:12]}"
     folder.mkdir()
@@ -290,6 +328,18 @@ def digest_of_all(folder: Path) -> str:
     with ThreadPoolExecutor(8) as pool:
         lines = sorted(pool.map(one, found))
     return hashlib.sha256("".join(lines).encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def can_start(made: Made) -> bool:
+    """Whether the program outside of it that runs it is still where it was."""
+    if not os.path.isfile(made.argv[0]):
+        return False
+    try:
+        about = (Path(made.folder) / "env" / "pyvenv.cfg").read_text("utf-8")
+    except OSError:
+        return True  # no environment of Python
+    home = re.search(r"(?m)^home\s*=\s*(.+?)\s*$", about)
+    return home is None or os.path.isdir(home[1])
 
 
 def intact(made: Made) -> bool:
@@ -329,8 +379,9 @@ def _approved(integrity: object, hashes: Sequence[str]) -> bool:
 async def run(argv: Sequence[str], folder: Path, what: str, env: Mapping[str, str]) -> None:
     try:
         started = await ChildProcess.start(argv, cwd=folder, env=env, timeout_s=INSTALL_S)
-    except FileNotFoundError as error:
-        raise Refused(f"{argv[0]} is not on this computer. Install it, then try again.") from error
+    except FileNotFoundError as error:  # it went away since `need_installer`
+        gone = f"This service needs {argv[0]}, which is not on this computer."
+        raise MissingProgram(_NOT_HERE.get(argv[0], gone)) from error
     async with started as child:
         async for _ in child.lines():
             pass
@@ -540,7 +591,7 @@ def _read_npm(folder: Path, package: Package, locked: Mapping[str, Mapping[str, 
     }
     return Made(
         str(folder),
-        (*resolve_program("node", clean_env()), str(script)),
+        (*program("node"), str(script)),
         {path: digest_of(path) for path in files},
         tuple(sorted(parts)),
     )

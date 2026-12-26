@@ -393,7 +393,8 @@ def _not_here(wanted: str, wheels: list[Wheel], here: list[Python]) -> Refused:
         known = ", ".join(dict.fromkeys(".".join(map(str, p.version)) for p in here))
         return Refused(
             f"{wanted} does not run here. It needs Python {brief(needs, 60)}, and this app found"
-            f" {known}. Install that Python with `uv python install`, or take another version."
+            f" {known}. Get that Python with `uv python install`, which is part of uv"
+            " (https://docs.astral.sh/uv), or take another version."
         )
     return Refused(f"{wanted} does not run here. It has no ready-built package for this computer.")
 

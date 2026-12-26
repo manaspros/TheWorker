@@ -12,11 +12,14 @@ import pytest
 from test_connect import Person, Run, browser, cli, ok, person, service
 
 from tests.connect.standin import Standin
+from tests.connect.test_missing import Computer
+from tests.connect.test_packages import Registry
+from tests.connect.test_packages import registry as registry_of_npm
 from theworker_harness.connect import registry
 from theworker_harness.connect.model import Refused
 from theworker_harness.home import Home
 
-__all__ = ["browser", "cli", "person", "service"]  # fixtures
+__all__ = ["browser", "cli", "person", "registry_of_npm", "service"]  # fixtures
 
 KEY = "zq81Xk2pLm9vTr4wYs7uBn3cHd6f"  # invented
 PROGRAM = Path(__file__).parents[1] / "connect" / "program.py"
@@ -95,6 +98,43 @@ def test_HU03_without_a_terminal_nobody_approves_a_program(
     ok(cli, "connections", "approve", "files")
     out = ok(cli, "connections", "command", "files", "--", sys.executable, "other.py")
     assert "another command than the approved one" in out
+
+
+def test_HU03_without_npm_the_service_is_not_ready_until_it_is_installed(
+    cli: Run,
+    person: Person,
+    registry_of_npm: Registry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    need = "This service needs npm, which is not on this computer"
+    copied = tmp_path / "copied.txt"
+    copied.write_text("npx -y tiny-notes@1.4.2", "utf-8")
+    ok(cli, "bots", "add", "helper")
+    computer = Computer(tmp_path / "no programs", monkeypatch)
+    code, out = cli("connections", "bring", "helper", str(copied))
+    assert code == 3, out
+    assert out.count(need) == 1  # before the yes
+    assert "https://nodejs.org" in out
+    person.replies = ["y"]
+    code, out = cli("connections", "approve", "tiny-notes")
+    assert code == 3, out
+    assert "Not ready." in out
+    assert "worker connections check tiny-notes" in out
+    for seen in (
+        ok(cli, "connections"),
+        ok(cli, "connections", "show", "tiny-notes"),
+        ok(cli, "bots", "show", "helper"),
+    ):
+        assert "Not ready" in seen
+        assert need in seen
+        assert "Install it, then try again." in seen
+        assert "On" not in seen.split()
+    computer.install()
+    ok(cli, "connections", "check", "tiny-notes")
+    seen = ok(cli, "connections")
+    assert "On" in seen.split()
+    assert "Not ready" not in seen
 
 
 def test_HU03_a_value_is_typed_hidden(cli: Run, person: Person, settings: Path) -> None:

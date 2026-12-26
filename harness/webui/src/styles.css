@@ -1316,6 +1316,10 @@ dd {
   color: var(--ink);
   font-weight: 550;
 }
+.not-ready {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
 .program .warning {
   color: var(--ink);
   font-weight: 600;

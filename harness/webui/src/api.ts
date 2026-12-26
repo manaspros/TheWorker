@@ -265,6 +265,8 @@ export interface Connection {
   approved: boolean;
   /** Where a key goes: bearer, header:<Name> or address. */
   key_in: string;
+  /** How it stands, in the server's words. "not_ready": it has the yes and cannot be started now. */
+  state: { code: "on" | "off" | "look" | "not_ready"; word: string; why: string | null; next: string | null };
 }
 export interface Preset {
   name: string;
