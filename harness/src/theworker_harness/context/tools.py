@@ -16,12 +16,17 @@ from . import scout
 from .blobs import Blobs, short
 from .findings import READING, Findings, render
 from .look import int_arg, schema, text_arg
+from .messages import tokens
 
 if TYPE_CHECKING:
     from ..native.models import ChatModel
 
 _PAGE_CHARS = 12_000
 _NOTE_CHARS = 4_000
+# In the prompt of a new run (`told_notes`).
+NOTES_TOKENS = 800
+_TOLD_CHARS = 600  # of one note
+_MOST_NOTES = 500
 
 
 def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
@@ -102,7 +107,8 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
         ToolSpec(
             "note",
             "Store a decision or fact that must outlast this conversation, for example why you"
-            " chose something. Later runs of this task see it.",
+            " chose something. Later runs of this task are told the newest notes; of a long one"
+            " only the beginning, so put the decision first. In a chat, recall lists the notes.",
             schema(["text"], text={"type": "string"}),
             "control",
             note,
@@ -111,8 +117,30 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
 
 
 def notes(home: Home, owner: str, scope: str, limit: int = 20) -> list[str]:
-    """The notes of a task or chat, oldest first, for a new run's prompt."""
+    """The notes of a task or chat, oldest first."""
     return [blob.text for blob in Blobs(home.db).made_by(owner, scope, "note", limit)]
+
+
+def told_notes(home: Home, owner: str, scope: str, limit: int, *, recall: bool) -> str:
+    """The notes of a task for its next run, newest first, inside `limit` tokens. A long one is cut,
+    and the ones that do not fit are counted. `recall` is whether the engine has that tool."""
+    kept = Blobs(home.db).made_by(owner, scope, "note", _MOST_NOTES)[::-1]
+    left = "{} older did not fit." + (
+        " recall without an id lists the newest 20." if recall else ""
+    )
+    room = limit - tokens(left) - 2  # two for the count and the line around it
+    parts: list[str] = []
+    for blob in kept:
+        text = f"{blob.created_at[:10]}: {blob.text[:_TOLD_CHARS]}"
+        if len(blob.text) > _TOLD_CHARS:
+            text += f" (cut; recall with id {short(blob.id)} has the rest)" if recall else " (cut)"
+        if (size := tokens(text) + 1) > room:
+            break
+        parts.append(text)
+        room -= size
+    if len(parts) < len(kept):
+        parts.append(left.format(len(kept) - len(parts)))
+    return "\n".join(parts)
 
 
 def with_searches(tx: sqlite3.Connection, run_id: str, finished: Finished) -> Finished:

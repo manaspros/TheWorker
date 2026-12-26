@@ -20,6 +20,7 @@ from ..connect import broker, connections
 from ..connect.model import NotFound
 from ..context import findings
 from ..context.messages import tokens
+from ..context.tools import NOTES_TOKENS, told_notes
 from ..home import Home
 from ..skills import for_bots
 from ..types import (
@@ -91,6 +92,10 @@ def build(
         parts.append(data("Messages from the harness", notices))
     if children := _subtasks(conn, task.id):
         parts.append(data("Subtasks", children))
+    label = "Notes of earlier runs of this task, newest first"
+    room = NOTES_TOKENS - tokens(data(label, ""))
+    if noted := told_notes(home, task.owner, task.id, room, recall=tools):
+        parts.append(data(label, noted))
     if found := findings.Findings(home.db).current(task.owner, task.workspace):
         label = "Already found out about this folder"
         room = findings.TOLD_TOKENS - tokens(data(label, ""))

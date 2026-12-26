@@ -1,8 +1,8 @@
 """Answers kept outside the conversation. Their quotes are compared with the files at each reading.
 
 They belong to a project: a folder, and the worktrees that the harness made from it for subtasks.
-Each reader compares them with the files in its own folder, so what a subtask found in a file that it
-changed reaches the others only when they have the same file.
+Each reader compares them with the files in its own folder, so what a subtask found in a file that
+it changed reaches the others only when they have the same file.
 """
 
 from __future__ import annotations

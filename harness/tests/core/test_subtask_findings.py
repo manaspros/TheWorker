@@ -1,4 +1,4 @@
-"""What a subtask finds out in its own worktree belongs to the project, as far as the files agree."""
+"""What a subtask finds out in its worktree belongs to the project, as far as the files agree."""
 
 from __future__ import annotations
 

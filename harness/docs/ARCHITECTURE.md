@@ -49,7 +49,7 @@ functions in.
 1. `tick` claims a due wake: in one transaction the wake becomes `fired`, the task becomes `running`
    with a lease and `fence + 1`, and a run row is written.
 2. The prompt is built from the goal, the contract in words, the last proof's failures, answers from the
-   person, current findings and the names of active skills. Not from the old transcript.
+   person, the task's newest notes, current findings and the names of active skills. Not from the old transcript.
 3. The engine runs. The lease is renewed while it does. Events are stored as they arrive.
 4. `prove` runs the checks. Rewards are written with the proof.
 5. One transaction, guarded by the fence, stores the run result **and** the next state: `done`, or a
