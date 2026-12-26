@@ -6,8 +6,9 @@ whoever opened it would keep the tree alive. A second job around it does nothing
 by which a process can tell that it is in one (`in_a_run`). On POSIX the child leads a new process
 group. A POSIX descendant that starts its own session escapes the group.
 
-Every two seconds the memory of the whole tree is added up. Over the limit (memory.py) the tree is
-ended like one that took too long. What is taken and given back between two looks goes unnoticed.
+Every two seconds the memory of the whole tree is added up. Over the limit (memory.py) it is
+counted again, with what forks share taken once, and then the tree is ended like one that took too
+long. What is taken and given back between two looks goes unnoticed.
 """
 
 from __future__ import annotations
@@ -262,8 +263,8 @@ if sys.platform == "win32":
                 if process:
                     _kernel.CloseHandle(process)
 
-        def memory(self) -> int:
-            """Bytes that the whole tree has for itself now."""
+        def memory(self, once: bool = False) -> int:
+            """Bytes that the whole tree has for itself now. Private bytes are never shared."""
             found = _Pids()
             if not self._job or not (
                 self._ask(_PROCESS_IDS, found) or ctypes.get_last_error() == _MORE_DATA
@@ -304,8 +305,8 @@ else:
         def __init__(self, pid: int) -> None:
             self._group: int | None = pid
 
-        def memory(self) -> int:
-            return memory.of_group(self._group) if self._group is not None else 0
+        def memory(self, once: bool = False) -> int:
+            return memory.of_group(self._group, once=once) if self._group is not None else 0
 
         def peak(self) -> int:
             return 0  # only what was seen
@@ -410,14 +411,18 @@ class ChildProcess:
         if used:
             self.peak_mb = max(self.peak_mb or 0, used // 2**20)
 
-    async def _look(self) -> None:
+    async def _used(self, once: bool = False) -> int:
         if sys.platform == "win32":
-            used = self._tree.memory()  # well under a millisecond
-        else:
-            try:
-                used = await asyncio.to_thread(self._tree.memory)
-            except (OSError, subprocess.SubprocessError):
-                return
+            return self._tree.memory(once)  # well under a millisecond
+        return await asyncio.to_thread(self._tree.memory, once)
+
+    async def _look(self) -> None:
+        try:
+            used = await self._used()
+            if used // 2**20 > self.limit_mb:
+                used = await self._used(once=True)
+        except (OSError, subprocess.SubprocessError):
+            return
         self._note_memory(used)
         if used // 2**20 > self.limit_mb and not self.timed_out:
             self.over_memory = True

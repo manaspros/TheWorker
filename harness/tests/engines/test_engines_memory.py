@@ -176,6 +176,42 @@ def test_a_process_group_from_proc(tmp_path: Path) -> None:
     assert memory.from_proc(tmp_path, 99) == 0
 
 
+def test_HF11_memory_that_forks_share_counts_once(tmp_path: Path) -> None:
+    """Forks that do nothing. `status` shows all that they share for each of them."""
+
+    def one(pid: int, status: int, rollup: str | None) -> None:
+        folder = tmp_path / str(pid)
+        folder.mkdir()
+        (folder / "stat").write_text(f"{pid} (node) S 1 10 10 0 -1 4194304", "utf-8")
+        (folder / "status").write_text(f"RssAnon:\t {status} kB\nVmSwap:\t 40 kB\n", "utf-8")
+        if rollup is not None:
+            (folder / "smaps_rollup").write_text(rollup, "utf-8")
+
+    said = (
+        "5583-7ffd ---p 00000000 00:00 0 [rollup]\nPss: 900 kB\nPss_Anon: 100 kB\nSwapPss: 10 kB\n"
+    )
+    for pid in (10, 11, 12):
+        one(pid, 300, said)
+    assert memory.from_proc(tmp_path, 10) == 3 * 340 * 1024
+    assert memory.from_proc(tmp_path, 10, once=True) == 3 * 110 * 1024
+    one(13, 700, None)  # an old kernel, or we may not read it: then all of it counts
+    one(14, 500, "Pss: 900 kB\n")
+    assert memory.from_proc(tmp_path, 10, once=True) == (3 * 110 + 740 + 540) * 1024
+
+
+@pytest.mark.parametrize(("really", "ended"), [(100, False), (300, True)])
+async def test_HF11_over_the_limit_it_is_counted_again_before_anything_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, really: int, ended: bool
+) -> None:
+    async with await start("import time; time.sleep(1)", tmp_path) as child:
+        sizes = {False: 2760 * MB, True: really * MB}
+        monkeypatch.setattr(child._tree, "memory", lambda once=False: sizes[once])
+        monkeypatch.setattr(child._tree, "peak", lambda: 0)
+        assert (await child.wait() != 0) is ended
+        assert child.over_memory is ended
+        assert child.peak_mb == really
+
+
 def test_a_process_group_from_ps() -> None:
     said = "  PGID    RSS\n   10   500\n   10  1500\n   12  9000\n garbage\n"
     assert memory.from_ps(said, 10) == 2000 * 1024
@@ -195,4 +231,25 @@ def test_a_real_process_group() -> None:
     finally:
         with contextlib.suppress(ProcessLookupError):
             child.kill()
+        child.wait()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only Linux can tell")
+def test_HF11_real_forks_that_do_nothing_count_once() -> None:
+    code = (
+        "import os, time\nheld = bytearray(b'x') * (100 << 20)\n"
+        "for _ in range(5):\n    if not os.fork():\n        time.sleep(30)\n        os._exit(0)\n"
+        "print(1, flush=True); time.sleep(30)"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", code], stdout=subprocess.PIPE, start_new_session=True
+    )
+    try:
+        assert child.stdout is not None
+        child.stdout.readline()
+        assert memory.of_group(child.pid) > 600 * MB
+        assert 100 * MB < memory.of_group(child.pid, once=True) < 160 * MB
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, 9)  # type: ignore[attr-defined,unused-ignore]
         child.wait()
