@@ -14,7 +14,10 @@ import tomllib
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from ..connect.person import is_a_run
 from ..home import Home
+from . import clock
+from .errors import Refused
 
 Kind = Literal["claude", "codex", "native", "command"]
 # Why a run got its model: as always, as the cheaper one that tries first, as the usual one that a
@@ -23,6 +26,7 @@ Pick = Literal["usual", "first", "drawn", "after"]
 _KINDS: tuple[Kind, ...] = ("claude", "codex", "native")
 _ADDRESS = {"claude": "ANTHROPIC_BASE_URL", "codex": "OPENAI_BASE_URL"}
 _NATIVE = {"anthropic": "https://api.anthropic.com", "openai": "https://api.openai.com/v1"}
+_NAME = re.compile(r"[\w.:/@\[\]-]{1,100}")
 _DATED = re.compile(r"-\d{8}")
 
 # Of a run `r`. The harness stopped it or died, or the provider refused before any answer, so the
@@ -70,6 +74,27 @@ class Picked:
     pick: Pick = "usual"
     choice_id: str | None = None
     failed_run: str | None = None  # of another model, if this run comes right after it
+
+
+@dataclass(frozen=True)
+class Price:
+    """US dollars per million tokens, which is the same number as micro-dollars per token."""
+
+    input: float
+    cached: float
+    output: float
+
+    def cost(self, tokens: tuple[float, float, float]) -> float:
+        """`tokens`: input, the part of it that came from the cache, and output."""
+        whole, cached, output = tokens
+        return (whole - cached) * self.input + cached * self.cached + output * self.output
+
+
+def need_person(home: Home, owner: str) -> None:
+    if owner != home.owner:
+        raise Refused("Models are chosen on your own computer, not on a server.")
+    if is_a_run():
+        raise Refused("A process of a run or a job cannot do this. Only a person chooses models.")
 
 
 def kind(engine: str) -> Kind:
@@ -123,6 +148,56 @@ def tells_cost(home: Home, model: Known) -> bool:
     if model.kind == "native":
         return bool(_table(config(home), "models", model.name or "", "price"))
     return model.kind == "claude"
+
+
+def price(home: Home, model: Known) -> Price | None:
+    """What the config or the person says it costs."""
+    if model.kind == "native":
+        spec = _table(config(home), "models", model.name or "", "price")
+        found = [spec.get(part) for part in ("input", "cached", "output")]
+    else:
+        row = home.db.read().execute(
+            "SELECT input, cached, output FROM model_list WHERE engine = ? AND model = ?",
+            (model.engine, model.name),
+        )
+        found = list(row.fetchone() or ())
+    numbers = [float(part) for part in found if isinstance(part, int | float)]
+    return Price(*numbers) if len(numbers) == 3 else None
+
+
+def listed(home: Home) -> list[Known]:
+    """The models that could be tried: those of the config, and those that the person added."""
+    inside = [known(home, "native", name) for name in _table(config(home), "models")]
+    rows = home.db.read().execute("SELECT engine, model FROM model_list ORDER BY engine, model")
+    return [*inside, *(known(home, r["engine"], r["model"]) for r in rows)]
+
+
+def add(home: Home, engine: str, name: str, price: Price | None) -> None:
+    """Only so that it can be suggested. Nothing starts because of this."""
+    need_person(home, home.owner)
+    if kind(engine) == "native":
+        raise Refused(f"The models of the built-in engine are in {home.config_file}. Add it there.")
+    if kind(engine) != "claude":
+        raise Refused(
+            f"{engine} does not say what a run costs, so its models are never suggested. You can"
+            " still let one try first, with a limit in tokens or tries."
+        )
+    if not _NAME.fullmatch(name):
+        raise Refused("Give the model's name as the engine knows it, for example claude/haiku.")
+    parts = (price.input, price.cached, price.output) if price else (None, None, None)
+    with home.db.tx() as tx:
+        tx.execute(
+            "INSERT OR REPLACE INTO model_list(engine, model, input, cached, output, added_at)"
+            " VALUES (?,?,?,?,?,?)",
+            (engine, name, *parts, clock.stamp()),
+        )
+
+
+def forget(home: Home, engine: str, name: str) -> bool:
+    need_person(home, home.owner)
+    with home.db.tx() as tx:
+        gone = tx.execute("DELETE FROM model_list WHERE engine = ? AND model = ?", (engine, name))
+    return gone.rowcount == 1
 
 
 def may_run_commands(home: Home) -> bool:

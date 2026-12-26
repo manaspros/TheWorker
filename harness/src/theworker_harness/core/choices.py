@@ -28,7 +28,6 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
-from ..connect.person import is_a_run
 from ..home import Home
 from ..store.db import canonical, new_id, parse_time
 from ..store.events import emit
@@ -82,6 +81,10 @@ class Choice:
     decided_at: datetime | None
     ended_at: datetime | None
 
+    @property
+    def short(self) -> str:
+        return self.id.removeprefix("choice_")
+
 
 def _from_row(r: sqlite3.Row) -> Choice:
     terms = Terms(
@@ -112,6 +115,15 @@ def all_(conn: sqlite3.Connection, owner: str) -> list[Choice]:
     return [_from_row(r) for r in rows]
 
 
+def find(conn: sqlite3.Connection, owner: str, text: str) -> Choice:
+    """By its id or the beginning of it, as `worker models` shows it."""
+    wanted = text.removeprefix("choice_")
+    found = [c for c in all_(conn, owner) if wanted and c.short.startswith(wanted)]
+    if len(found) != 1:
+        raise NotFound("model choice")
+    return found[0]
+
+
 def get(conn: sqlite3.Connection, owner: str, choice_id: str) -> Choice:
     row = conn.execute(
         "SELECT * FROM model_choices WHERE id = ? AND owner = ?", (choice_id, owner)
@@ -121,7 +133,7 @@ def get(conn: sqlite3.Connection, owner: str, choice_id: str) -> Choice:
     return _from_row(row)
 
 
-def _open(
+def open_(
     conn: sqlite3.Connection, owner: str, task_class: str, folder: Path, status: Status
 ) -> Choice | None:
     for found in all_(conn, owner):
@@ -166,10 +178,7 @@ def terms(
     first, usual = models.known(home, engine, name), _usual(home, task_class, usable)
     if first.kind == "native" and first.id is None:
         raise Refused(f"There is no model {name!r} in {home.config_file}.")
-    if first == usual or (
-        (first.engine, first.address) == (usual.engine, usual.address)
-        and (first.id or first.name) == (usual.id or usual.name)
-    ):
+    if _one_and_the_same(home.db.read(), first, usual):
         raise Refused(f"{first.label} is what does this work now.")
     for model in (first, usual):
         if why := _not_held(home, model):
@@ -190,6 +199,14 @@ def terms(
             " in tokens or tries."
         )
     return Terms(task_class, folder, first, usual, limit)
+
+
+def _one_and_the_same(conn: sqlite3.Connection, a: Known, b: Known) -> bool:
+    """Whether two names lead to one model."""
+    if (a.engine, a.address) != (b.engine, b.address):
+        return False
+    said = [said_before(conn, model) or model.name for model in (a, b)]
+    return said[0] == said[1] or (None not in said and models.same(said[0], said[1]))
 
 
 def _usual(home: Home, task_class: str, usable: Sequence[str]) -> Known:
@@ -239,31 +256,74 @@ def in_words(found: Terms) -> list[str]:
 
 def amount(limit: Limit) -> str:
     if limit.unit == "money":
-        return f"${limit.value / 1e6:.2f}" if limit.value >= 10_000 else f"${limit.value / 1e6:.4f}"
+        return _dollars(limit.value)
     return f"{limit.value:,} {limit.unit if limit.value != 1 else limit.unit[:-1]}"
+
+
+def how_it_goes(choice: Choice, now: Account) -> list[str]:
+    """The account of a trial, in words. They are counts of this trial and no promise."""
+    first, usual, limit = choice.terms.first.label, choice.terms.usual.label, now.limit
+    tally = now.tally
+    said = [f"{first} was proven at {tally.proven} of {now.tried} first tries."]
+    if limit.unit == "money":
+        if now.lost > 0:
+            text = f"Lost so far: {_dollars(now.lost)} of the {amount(limit)} that you allowed."
+        else:
+            text = f"Not spent on {usual} so far: about {_dollars(-now.lost)}."
+        if tally.usual is None:
+            text += (
+                f" Until {usual} has {cheaper.PRICED} first tries of known cost, all that failed"
+                " tries cost counts as lost."
+            )
+        said.append(text)
+    else:
+        lost = amount(Limit(limit.unit, round(now.lost)))
+        said.append(f"Used in failed tries: {lost} of the {amount(limit)} that you allowed.")
+    if now.assumed:
+        said.append(
+            f"{now.assumed} of its runs did not say what they used. Each counts as a whole task."
+        )
+    if now.rescues:
+        cost = "unknown" if now.rescue_cost is None else _dollars(now.rescue_cost)
+        said.append(f"{usual} went on after {now.rescues} of them. Cost of one: {cost}.")
+    if limit.unit != "money":
+        said.append("Whether it saves money cannot be said, because not every cost is known.")
+    elif now.verdict is None:
+        said.append(
+            f"Whether it saves: not enough yet. That takes {cheaper.ENOUGH} first tries of {first}"
+            f" ({now.tried} so far) and {cheaper.PRICED} of {usual} that were drawn"
+            f" ({now.drawn} so far)."
+        )
+    elif now.verdict.saves:
+        said.append(
+            f"It saves: these {now.verdict.tasks} tasks cost {now.verdict.share:.0%} less than the"
+            f" drawn ones, with the work of {usual} after a failure."
+        )
+    else:
+        said.append(
+            f"After {now.verdict.tasks} tasks no saving of {cheaper.MARGIN:.0%} or more is shown."
+        )
+    return said
+
+
+def _dollars(micro: float) -> str:
+    return f"${micro / 1e6:.2f}" if micro >= 10_000 or micro < 1 else f"${micro / 1e6:.4f}"
 
 
 # --- The person decides ---------------------------------------------------------------------------
 
 
-def _need_person(owner: str, home: Home) -> None:
-    if owner != home.owner:
-        raise Refused("Models are chosen on your own computer, not on a server.")
-    if is_a_run():
-        raise Refused("A process of a run or a job cannot do this. Only a person chooses models.")
-
-
 def begin(home: Home, owner: str, seen: Terms, usable: Sequence[str]) -> str:
     """The person's yes to exactly `seen`."""
-    _need_person(owner, home)
+    models.need_person(home, owner)
     _check_same(home, owner, seen, usable)
     with home.db.tx() as tx:
-        if running := _open(tx, owner, seen.task_class, seen.folder, "yes"):
+        if running := open_(tx, owner, seen.task_class, seen.folder, "yes"):
             raise Refused(
                 f"{running.terms.first.label} already tries first there. Stop that before you"
                 " begin another."
             )
-        if waits := _open(tx, owner, seen.task_class, seen.folder, "suggested"):
+        if waits := open_(tx, owner, seen.task_class, seen.folder, "suggested"):
             tx.execute("DELETE FROM model_choices WHERE id = ?", (waits.id,))
         return add(tx, home, owner, seen, "yes", "You chose it.")
 
@@ -293,8 +353,8 @@ def add(
             str(made.folder),
             canonical(asdict(made.first)),
             canonical(asdict(made.usual)),
-            _said_before(tx, made.first),
-            _said_before(tx, made.usual),
+            said_before(tx, made.first),
+            said_before(tx, made.usual),
             made.limit.unit,
             made.limit.value,
             cheaper.DRAWN_EVERY,
@@ -307,7 +367,7 @@ def add(
     return choice_id
 
 
-def _said_before(conn: sqlite3.Connection, model: Known) -> str | None:
+def said_before(conn: sqlite3.Connection, model: Known) -> str | None:
     """Its version, if it ever answered here or the config names it."""
     found = models.version(conn, model)
     return found if model.id or found != model.name else None
@@ -315,7 +375,7 @@ def _said_before(conn: sqlite3.Connection, model: Known) -> str | None:
 
 def decide(home: Home, owner: str, choice_id: str, yes: bool, usable: Sequence[str]) -> None:
     """Yes or no to a suggestion. A no holds for these versions of the two models."""
-    _need_person(owner, home)
+    models.need_person(home, owner)
     found = get(home.db.read(), owner, choice_id)
     if found.status != "suggested":
         raise Refused("This is decided already.")
@@ -333,7 +393,7 @@ def decide(home: Home, owner: str, choice_id: str, yes: bool, usable: Sequence[s
 
 def stop(home: Home, owner: str, choice_id: str) -> None:
     """Back to the usual model. What was counted stays."""
-    _need_person(owner, home)
+    models.need_person(home, owner)
     with home.db.tx() as tx:
         found = get(tx, owner, choice_id)
         if found.status != "yes":
@@ -383,7 +443,7 @@ def pick(
     if ran:
         return None  # it began without this choice, or the draw gave it to the usual model
     folder = folder_of(tx, home, str(task.workspace), task.parent_id)
-    found = _open(tx, task.owner, task.task_class, folder, "yes")
+    found = open_(tx, task.owner, task.task_class, folder, "yes")
     if found is None or barred(task) or not models.readable(home):
         return None
     if changed := _changed(tx, home, found, usable):
@@ -447,7 +507,7 @@ def _changed(
     if models.known(home, was.usual.engine) != was.usual:
         return f"{was.usual.engine} would use another model now. {ask}"
     for model, version in ((was.first, choice.first_version), (was.usual, choice.usual_version)):
-        now = _said_before(tx, model)
+        now = said_before(tx, model)
         if version is not None and now is not None and now != version:
             return f"{model.label} is another version now: {now}, and before {version}. {ask}"
     if any(_not_held(home, model) for model in (was.first, was.usual)):
@@ -480,8 +540,8 @@ def after_run(tx: sqlite3.Connection, home: Home, picked: Picked) -> None:
         "UPDATE model_choices SET first_version = coalesce(first_version, ?),"
         " usual_version = coalesce(usual_version, ?) WHERE id = ?",
         (
-            _said_before(tx, choice.terms.first),
-            _said_before(tx, choice.terms.usual),
+            said_before(tx, choice.terms.first),
+            said_before(tx, choice.terms.usual),
             choice.id,
         ),
     )
@@ -519,19 +579,24 @@ class Account:
         return None
 
 
+def usual_tries(
+    conn: sqlite3.Connection, home: Home, owner: str, task_class: str, folder: Path, usual: Known
+) -> list[Try]:
+    """The first tries at such tasks by the usual model as it is now."""
+    version = said_before(conn, usual)
+    return [
+        t
+        for t in tries(conn, home, owner, task_class)
+        if place(t.folder) == place(folder) and t.counts and _is(t, usual, version)
+    ]
+
+
 def usual_cost(
     conn: sqlite3.Connection, home: Home, owner: str, task_class: str, folder: Path, usual: Known
 ) -> float | None:
     """What its first tries at such tasks cost on average, once there are enough of known cost."""
-    version = _said_before(conn, usual)
-    costs = [
-        t.cost
-        for t in tries(conn, home, owner, task_class)
-        if place(t.folder) == place(folder)
-        and t.counts
-        and t.cost is not None
-        and _is(t, usual, version)
-    ]
+    found = usual_tries(conn, home, owner, task_class, folder, usual)
+    costs = [t.cost for t in found if t.cost is not None]
     return sum(costs) / len(costs) if len(costs) >= cheaper.PRICED else None
 
 

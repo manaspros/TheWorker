@@ -91,6 +91,7 @@ from . import (
     reward,
     schedules,
     steering,
+    suggestions,
     tasks,
     trials,
     unanswered,
@@ -193,6 +194,7 @@ async def _work(
             if asked != looked or loop.time() - probed >= _PROBE_S:
                 looked, probed = asked, loop.time()
                 abilities = await _probe(engines)
+                suggestions.look_if_due(home, [n for n, a in abilities.items() if a.available])
             if state == "paused":
                 pass  # what runs goes on, and nothing is begun
             elif stop is None:

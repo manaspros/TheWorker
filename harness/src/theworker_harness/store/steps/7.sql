@@ -43,3 +43,16 @@ CREATE TABLE run_models (
   CHECK ((pick = 'usual') = (choice_id IS NULL))
 ) STRICT;
 CREATE INDEX runs_of_task ON runs(task_id);  -- to find the first try of a task
+
+-- Models that the person knows of, for the engines whose config names only one. They can be
+-- suggested, and none of them starts by itself. Prices: US dollars per million tokens, as typed.
+CREATE TABLE model_list (
+  engine TEXT NOT NULL,
+  model TEXT NOT NULL,
+  input REAL CHECK (input >= 0),
+  cached REAL CHECK (cached >= 0),
+  output REAL CHECK (output >= 0),
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (engine, model),
+  CHECK ((input IS NULL) = (cached IS NULL) AND (input IS NULL) = (output IS NULL))
+) STRICT;
