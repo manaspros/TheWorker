@@ -102,13 +102,13 @@ def test_newer_stale_findings_do_not_hide_good_ones(
         keep(home, workspace, "busy", question=f"What does busy say, {n}?")
     (workspace / "busy.txt").write_text("changed\n", "utf-8")
     reads: list[str] = []
-    real = files.read_text
+    real = files._read
 
-    def counted(folder: Path, given: str) -> files.TextFile:
+    def counted(folder: Path, given: str) -> tuple[str, bytes]:
         reads.append(given)
         return real(folder, given)
 
-    monkeypatch.setattr("theworker_harness.context.verify.read_text", counted)
+    monkeypatch.setattr(files, "_read", counted)
     now = Findings(home.db).current(home.owner, workspace)
     assert {f.id for f in now} == {f.id for f in good}
     assert reads.count("busy.txt") == 1, "one file is read once, however many findings name it"

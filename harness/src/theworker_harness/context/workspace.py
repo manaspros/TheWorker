@@ -78,15 +78,32 @@ def locate(workspace: Path, given: str) -> tuple[Path, str]:
 
 
 def read_text(workspace: Path, given: str) -> TextFile:
+    relative, raw = _read(workspace, given)
+    found = _decode(relative, raw)
+    if found is None:
+        raise ToolError(f"{relative!r} is not a text file.")
+    return found
+
+
+def text_hashes(workspace: Path, given: str) -> frozenset[str]:
+    """The hashes of a file as it is, and with the line ends of either kind. Git may write the same
+    file with others in a worktree than in the folder it was made from."""
+    try:
+        _, raw = _read(workspace, given)
+    except (ToolError, OSError):
+        return frozenset()
+    unix = raw.replace(b"\r\n", b"\n")
+    every = (raw, unix, unix.replace(b"\n", b"\r\n"))
+    return frozenset(hashlib.sha256(text).hexdigest() for text in every)
+
+
+def _read(workspace: Path, given: str) -> tuple[str, bytes]:
     real, relative = locate(workspace, given)
     if not real.is_file():
         raise ToolError(f"There is no file {relative!r}.")
     if real.stat().st_size > MAX_FILE_BYTES:
         raise ToolError(f"{relative!r} is larger than {MAX_FILE_BYTES:,} bytes.")
-    found = _decode(relative, real.read_bytes())
-    if found is None:
-        raise ToolError(f"{relative!r} is not a text file.")
-    return found
+    return relative, real.read_bytes()
 
 
 def _decode(relative: str, raw: bytes) -> TextFile | None:

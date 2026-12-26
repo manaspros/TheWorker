@@ -140,6 +140,7 @@ def start_repo(folder: Path, files: dict[str, str]) -> Path:
         atexit.register(shutil.rmtree, made, ignore_errors=True)
         git_in(made, "init", "-q", "-b", "main")
         for name, text in files.items():
+            (made / name).parent.mkdir(exist_ok=True)
             (made / name).write_text(text, "utf-8")
         git_in(made, "add", "-A")
         git_in(made, "commit", "-q", "-m", "start")

@@ -8,9 +8,10 @@ from typing import Literal
 
 from ..types import Evidence, ToolError
 from . import clean
-from .workspace import TextFile, read_text
+from .workspace import TextFile, read_text, text_hashes
 
 State = Literal["ok", "stale", "wrong", "missing"]
+Seen = dict[str, frozenset[str]]  # the hashes of each file, none for one that cannot be read
 
 MAX_QUOTE_LINES = 20
 MAX_QUOTE_CHARS = 2_000
@@ -21,23 +22,20 @@ class QuoteError(ToolError):
     """The quote is not in the file."""
 
 
-def check(evidence: Evidence, workspace: Path, seen: dict[str, str | None] | None = None) -> State:
-    """Whether the evidence still holds in the file as it is now. `seen` keeps the hash of each file
-    for the next call, so that a file that has changed is read once and not for each finding."""
-    if seen is not None and evidence.path in seen:
-        known = seen[evidence.path]
-        if known != evidence.file_sha256:
-            return "missing" if known is None else "stale"
+def check(evidence: Evidence, workspace: Path, seen: Seen | None = None) -> State:
+    """Whether the evidence still holds in the file as it is now. `seen` keeps the hashes of each
+    file for the next call, so that a file that has changed is not read for each finding again."""
+    seen = {} if seen is None else seen
+    if evidence.path not in seen:
+        seen[evidence.path] = text_hashes(workspace, evidence.path)
+    if not seen[evidence.path]:
+        return "missing"
+    if evidence.file_sha256 not in seen[evidence.path]:
+        return "stale"
     try:
         file = read_text(workspace, evidence.path)
     except ToolError:
-        file = None
-    if seen is not None:
-        seen[evidence.path] = None if file is None else file.sha256
-    if file is None:
         return "missing"
-    if file.sha256 != evidence.file_sha256:
-        return "stale"
     lines = "\n".join(file.lines[evidence.start - 1 : evidence.end])
     return "ok" if clean.stands(evidence.quote, lines) else "wrong"
 

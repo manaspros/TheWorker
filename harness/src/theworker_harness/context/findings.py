@@ -1,4 +1,9 @@
-"""Answers kept outside the conversation, each checked against its files whenever it is read."""
+"""Answers kept outside the conversation. Their quotes are compared with the files at each reading.
+
+They belong to a project: a folder, and the worktrees that the harness made from it for subtasks.
+Each reader compares them with the files in its own folder, so what a subtask found in a file that it
+changed reaches the others only when they have the same file.
+"""
 
 from __future__ import annotations
 
@@ -87,7 +92,7 @@ class Findings:
                 (
                     finding.id,
                     ctx.owner,
-                    _key(ctx.workspace),
+                    self._project(ctx.owner, ctx.workspace),
                     ctx.scope,
                     question,
                     answer,
@@ -136,7 +141,7 @@ class Findings:
             self._db.read()
             .execute(
                 "SELECT * FROM findings WHERE id = ? AND owner = ? AND workspace = ?",
-                (finding_id, owner, _key(workspace)),
+                (finding_id, owner, self._project(owner, workspace)),
             )
             .fetchone()
         )
@@ -170,13 +175,33 @@ class Findings:
                 found[asked] = finding
         return list(found.values())
 
+    def _project(self, owner: str, workspace: Path) -> str:
+        """The folder that a subtask's worktree was made from, or the folder itself."""
+        folder = workspace.resolve()
+        trees = (self._db.path.parent / "worktrees").resolve()
+        while folder.is_relative_to(trees) and folder != trees:
+            row = (
+                self._db.read()
+                .execute(
+                    "SELECT t.workspace AS own, p.workspace AS parent FROM tasks t"
+                    " JOIN tasks p ON p.id = t.parent_id AND p.owner = t.owner"
+                    " WHERE t.id = ? AND t.owner = ?",
+                    (folder.relative_to(trees).parts[0], owner),
+                )
+                .fetchone()
+            )
+            if row is None or Path(row["own"]).resolve() != folder:
+                break
+            folder = Path(row["parent"]).resolve()
+        return str(folder)
+
     def _newest(self, owner: str, workspace: Path, limit: int) -> list[sqlite3.Row]:
         return (
             self._db.read()
             .execute(
                 "SELECT * FROM findings WHERE owner = ? AND workspace = ?"
                 " ORDER BY created_at DESC LIMIT ?",
-                (owner, _key(workspace), limit),
+                (owner, self._project(owner, workspace), limit),
             )
             .fetchall()
         )
@@ -203,7 +228,7 @@ class _Files:
 
     def __init__(self, workspace: Path) -> None:
         self._workspace = workspace
-        self._seen: dict[str, str | None] = {}
+        self._seen: verify.Seen = {}
         self._state = ""
 
     def changed(self, finding: Finding) -> bool:
@@ -303,10 +328,6 @@ def _parse(row: sqlite3.Row) -> Finding:
 def _read(row: sqlite3.Row, files: _Files) -> Finding:
     finding = _parse(row)
     return finding.model_copy(update={"stale": files.changed(finding)})
-
-
-def _key(workspace: Path) -> str:
-    return str(workspace.resolve())
 
 
 def _words(question: str) -> str:
