@@ -46,6 +46,7 @@ const UNDER: Record<string, string> = {
   "/bot": "/bots",
   "/calendar": "/schedules",
   "/engines": "/settings",
+  "/models": "/settings",
   "/skills": "/settings",
   "/signins": "/settings",
   "/people": "/settings",

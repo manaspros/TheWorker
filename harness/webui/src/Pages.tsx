@@ -6,7 +6,7 @@ import { useAction } from "./ProofPanel";
 import { when } from "./time";
 import { Point } from "./Line";
 
-function State<T>({ loaded, what }: { loaded: Loaded<T>; what: string }) {
+export function State<T>({ loaded, what }: { loaded: Loaded<T>; what: string }) {
   if (loaded.error)
     return (
       <div role="alert">
@@ -97,7 +97,7 @@ export function EnginesPage({ version }: { version: number }) {
       <h1>Engines</h1>
       <p>
         Engines are the AI programs that do the work. With “Choose for me”, TheWorker uses the usual one until the results
-        below show that another does better on that kind of task.
+        below show that another does better on that kind of work. Only the first try at a task is counted.
       </p>
       <State loaded={loaded} what="engines" />
       {loaded.data?.length === 0 && (
@@ -121,7 +121,8 @@ export function EnginesPage({ version }: { version: number }) {
                 <table>
                   <thead>
                     <tr>
-                      <th scope="col">Kind of task</th>
+                      <th scope="col">Kind of work</th>
+                      <th scope="col">Model</th>
                       <th scope="col">Passed</th>
                       <th scope="col">Failed</th>
                       <th scope="col">Tokens</th>
@@ -131,8 +132,9 @@ export function EnginesPage({ version }: { version: number }) {
                   </thead>
                   <tbody>
                     {e.counts.map((c) => (
-                      <tr key={c.task_class}>
+                      <tr key={`${c.task_class} ${c.model ?? ""}`}>
                         <th scope="row">{c.task_class}</th>
+                        <td>{c.model ?? "Its own default"}</td>
                         <td>{c.passed}</td>
                         <td>{c.failed}</td>
                         <td>{count(c.tokens)}</td>
@@ -264,6 +266,7 @@ export function SettingsPage({
   large,
   onLarge,
   serverAdmin,
+  hosted,
   onSignOut,
 }: {
   theme: string;
@@ -271,6 +274,7 @@ export function SettingsPage({
   large: boolean;
   onLarge: (large: boolean) => void;
   serverAdmin: boolean;
+  hosted: boolean;
   onSignOut: () => void;
 }) {
   const open = (path: string, name: string) => (
@@ -308,6 +312,11 @@ export function SettingsPage({
           <Setting name="Engines" about="The AI programs that do the tasks, and how often each one succeeded.">
             {open("/engines", "Engines")}
           </Setting>
+          {!hosted && (
+            <Setting name="Models" about="What each model did here and what it cost, and trying a cheaper one first.">
+              {open("/models", "Models")}
+            </Setting>
+          )}
           <Setting name="Skills" about="Written guides an agent may follow. You read and approve each one.">
             {open("/skills", "Skills")}
           </Setting>

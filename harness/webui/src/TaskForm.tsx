@@ -132,6 +132,7 @@ export function TaskForm({
   const [folder, setFolder] = useState(askFolder ?? "");
   const [access, setAccess] = useState(hosted ? "read_only" : "workspace_write");
   const [attempts, setAttempts] = useState("12");
+  const [work, setWork] = useState("");
   const [protect, setProtect] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -173,6 +174,7 @@ export function TaskForm({
       access,
       tz: zone(),
       max_attempts: Number(attempts),
+      ...(!job && work.trim() ? { task_class: work.trim() } : {}),
       ...(start === "later" ? { start_at: new Date(at).toISOString() } : {}),
       ...(rule ? { rule } : {}),
     }).catch((e: unknown) => {
@@ -360,6 +362,18 @@ export function TaskForm({
           Ask me after this many attempts
           <input type="number" min={1} max={1000} value={attempts} onChange={(e) => { setAttempts(e.target.value); }} required />
         </label>
+        {!job && (
+          <label>
+            Kind of work (optional)
+            <input
+              value={work}
+              maxLength={40}
+              onChange={(e) => { setWork(e.target.value); }}
+              placeholder="code"
+              title="Models are counted apart for each kind."
+            />
+          </label>
+        )}
       </div>}
 
       {!hosted && <RunsAsYou />}

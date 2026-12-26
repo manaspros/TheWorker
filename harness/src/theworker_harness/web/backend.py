@@ -38,9 +38,13 @@ from ..connect.presets import PRESETS
 from ..core import (
     approvals,
     chat,
+    choices,
     clock,
     contracts,
+    drops,
     jobs,
+    model_counts,
+    replays,
     schedules,
     stream,
     tasks,
@@ -829,3 +833,61 @@ async def revoke_ended(home: Home) -> None:
 
 def call_record(home: Home, person: str, bot_id: str, before: str | None) -> list[CallRecord]:
     return broker.record(home, person, bot_id, before=before)
+
+
+# --- Models ---------------------------------------------------------------------------------------
+
+
+def models_page(home: Home, owner: str) -> dict[str, Any]:
+    """Everything that Settings, Models shows. Nothing is stored by looking."""
+    conn = home.db.read()
+    made = choices.all_(conn, owner)
+    shown = [c for c in made if c.status in ("suggested", "yes")]
+    ended = next((c for c in made if c.status == "stopped"), None)
+    if ended is not None and ended.ended_at and clock.now() - ended.ended_at < _LATELY:
+        shown.append(ended)
+    seen = drops.look(home, owner)
+    could, later = replays.numbers(home, owner)
+    return {
+        "lines": [_model_line(x) for x in model_counts.lines(home, owner)],
+        "enough": model_counts.ENOUGH,
+        "choices": [_choice(conn, home, c) for c in shown],
+        "drops": [drops.in_words(d) for d in seen if d.dropped],
+        "cannot_tell": list(dict.fromkeys(d.label for d in seen if d.dropped is None)),
+        "could_be_replayed": asdict(could),
+        "later": [asdict(x) for x in later],
+    }
+
+
+_LATELY = timedelta(days=30)
+
+
+def _model_line(line: model_counts.Line) -> dict[str, Any]:
+    more = {"label": line.label, "enough": line.enough, "per_proven": line.per_proven}
+    return asdict(line) | more | {"folder": str(line.folder)}
+
+
+def _choice(conn: sqlite3.Connection, home: Home, choice: choices.Choice) -> dict[str, Any]:
+    found = choice.terms
+    running = choice.status == "yes"
+    return {
+        "id": choice.id,
+        "status": choice.status,
+        "first": found.first.label,
+        "usual": found.usual.label,
+        "task_class": found.task_class,
+        "folder": str(found.folder),
+        "why": choice.why,
+        "covers": choices.in_words(found),
+        "account": choices.how_it_goes(choice, choices.account(conn, home, choice))
+        if running
+        else [],
+    }
+
+
+def decide_model(home: Home, owner: str, choice_id: str, yes: bool, usable: Sequence[str]) -> None:
+    choices.decide(home, owner, choice_id, yes, usable)
+
+
+def stop_model(home: Home, owner: str, choice_id: str) -> None:
+    choices.stop(home, owner, choice_id)

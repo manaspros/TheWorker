@@ -41,6 +41,7 @@ from . import (
     backend,
     connect_routes,
     machine_routes,
+    model_routes,
     people_routes,
     schedule_routes,
     views,
@@ -416,6 +417,7 @@ def create_app(
     codemode_routes.add_routes(app)
     if not hosted:
         machine_routes.add_routes(app)
+        model_routes.add_routes(app)
     _page_routes(app, static_dir)
     app.add_middleware(Guard, hosts={*LOOPBACK, *allowed_hosts}, hosted=hosted)
     return app

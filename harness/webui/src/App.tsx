@@ -8,6 +8,7 @@ import { ChatView, TaskView } from "./Conversation";
 import { Drawer } from "./Drawer";
 import { go, useLoad, useMedia, useMinute, useRoute } from "./hooks";
 import { Login } from "./Login";
+import { ModelsPage } from "./Models";
 import { CalendarPage, EnginesPage, SettingsPage, SkillsPage } from "./Pages";
 import { SchedulesPage } from "./Schedules";
 import { looseCards, Sidebar } from "./Sidebar";
@@ -161,7 +162,7 @@ function useStream(since: number | null) {
         const event = JSON.parse(message.data) as StoredEvent;
         last = event.seq;
         setLive((all) => [...all.slice(-2000), event]);
-        const told = event.data.about === "program" || event.data.about === "skill";
+        const told = ["program", "skill", "model"].includes(String(event.data.about));
         const said = event.type === "notice" && told ? event.data.text : null;
         if (typeof said === "string") setPrograms((all) => [...all, { seq: event.seq, at: event.at, text: said }]);
         if (event.type !== "text" && !reload)
@@ -325,6 +326,8 @@ function Shell({
           <EnginesPage version={stream.version} />
         ) : section === "skills" ? (
           <SkillsPage version={stream.version} />
+        ) : section === "models" && !me.hosted ? (
+          <ModelsPage version={stream.version} />
         ) : section === "bots" ? (
           <BotsPage version={stream.version} />
         ) : section === "bot" && id ? (
@@ -338,6 +341,7 @@ function Shell({
             large={large}
             onLarge={onLarge}
             serverAdmin={me.server_admin === true}
+            hosted={me.hosted}
             onSignOut={onSignOut}
           />
         ) : section === "signins" ? (

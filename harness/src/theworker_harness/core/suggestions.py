@@ -209,6 +209,6 @@ def _suggest(home: Home, owner: str, made: Terms, share: float) -> None:
         choices.add(tx, home, owner, made, "suggested", why)
         text = (
             f"{first} could try first at work of the kind {made.task_class!r} in {made.folder}."
-            f" {why} You decide: `worker models`, or Settings, Models."
+            f" {why} You decide, in Settings under Models or with `worker models`."
         )
         notices.tell(tx, owner, "model", text)

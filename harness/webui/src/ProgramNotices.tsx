@@ -1,4 +1,4 @@
-/* Each yes to a program or a skill is told, also one that was given while the page was closed, so that a yes that
+/* What happened to a trial of a model is told, and each yes to a program or a skill, also one that was given while the page was closed, so that a yes that
    nobody remembers does not stay unseen. What was seen is remembered in this browser. */
 
 import { useState } from "react";

@@ -283,6 +283,9 @@ LOCAL_ONLY = {
     ("POST", "/api/awake"),
     ("POST", "/api/engines/look"),
     ("POST", "/api/folder"),
+    ("GET", "/api/models"),
+    ("POST", "/api/models/{choice_id}"),
+    ("POST", "/api/models/{choice_id}/stop"),
 }
 # Says nothing but whether this server knows a key that only this user can read.
 OPEN_LOCALLY = {"/api/proof"}

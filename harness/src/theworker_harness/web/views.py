@@ -11,6 +11,7 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
+from ..core import model_counts as counting
 from ..home import LOCAL_OWNER, Home
 from ..store.db import now, parse_time, stamp
 from . import backend
@@ -545,6 +546,33 @@ def wake_rows(home: Home, owner: str) -> list[Row]:
         (owner,),
     )
     return [dict(r) for r in rows.fetchall()]
+
+
+def model_counts(home: Home, owner: str) -> list[Row]:
+    """First tries by kind of work, engine and model, over all folders."""
+    found: dict[tuple[str, str, str], Row] = {}
+    for one in counting.tries(home.db.read(), home, owner):
+        if not one.counts:
+            continue
+        key = (one.task_class, one.engine, one.model or "")
+        row = found.setdefault(
+            key,
+            {
+                "task_class": one.task_class,
+                "engine": one.engine,
+                "model": one.model,
+                "passed": 0,
+                "failed": 0,
+                "known_cost_microusd": 0,
+                "unknown_cost_runs": 0,
+                "tokens": 0,
+            },
+        )
+        row["passed" if one.passed else "failed"] += 1
+        row["known_cost_microusd"] += one.cost or 0
+        row["unknown_cost_runs"] += one.cost is None
+        row["tokens"] += one.tokens[0] + one.tokens[2]
+    return [found[key] for key in sorted(found)]
 
 
 def proof_counts(home: Home, owner: str) -> list[Row]:

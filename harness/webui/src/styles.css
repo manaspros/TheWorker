@@ -2076,3 +2076,35 @@ section[aria-label="Skills"] > section {
 input[type="file"] {
   padding-block: var(--g2);
 }
+
+/* Models. Only what asks for a yes has the yellow edge. */
+.trial {
+  border-left: 2px solid var(--line);
+  padding-left: var(--g3);
+}
+.trial[data-status="suggested"] {
+  border-left-color: var(--mark);
+}
+.trial h3 {
+  font-size: var(--t-s);
+  margin: var(--g3) 0 0;
+}
+.trial ul {
+  list-style: none;
+  padding: 0;
+  margin: var(--g1) 0 var(--g3);
+}
+.trial .mono,
+.models .kind .mono {
+  overflow-wrap: anywhere;
+}
+.models {
+  width: 100%;
+}
+.models small {
+  display: block;
+  font-weight: 400;
+}
+.models .kind th {
+  padding-top: var(--g3);
+}
