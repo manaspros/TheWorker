@@ -19,6 +19,7 @@ from theworker_harness.types import (
     Capabilities,
     CommandCheck,
     Contract,
+    Engine,
     EngineEvent,
     FileCheck,
     Finished,
@@ -169,7 +170,7 @@ def start_repo(folder: Path, files: dict[str, str]) -> Path:
     return folder
 
 
-async def claim_run(home: Home, engine: Fake, worker: str) -> tick.Claim | None:
+async def claim_run(home: Home, engine: Engine, worker: str) -> tick.Claim | None:
     """The next claim that starts an engine, after the checks if they run first."""
     able = {engine.name: engine.probe()}
     claim = tick.claim_next(home, able, worker, set())

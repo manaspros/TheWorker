@@ -741,16 +741,17 @@ def _tell(tx: sqlite3.Connection, held: Link, by: str, command: Command) -> None
 class Told:
     seq: int  # of its event
     at: datetime
-    about: str  # program or skill
+    about: str  # program, skill or model
     text: str
 
 
 def told(home: Home, who: str, limit: int = 20) -> list[Told]:
-    """The last programs and skills that this person was told about, newest first: also a yes that
-    was given while no page was open."""
+    """The last programs, skills and models that this person was told about, newest first: also
+    what came while no page was open."""
     found = home.db.read().execute(
         "SELECT seq, at, data FROM events WHERE owner = ? AND type = 'notice'"
-        " AND json_extract(data, '$.about') IN ('program', 'skill') ORDER BY seq DESC LIMIT ?",
+        " AND json_extract(data, '$.about') IN ('program', 'skill', 'model')"
+        " ORDER BY seq DESC LIMIT ?",
         (who, limit),
     )
     out = []

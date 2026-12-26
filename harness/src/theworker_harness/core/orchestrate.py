@@ -24,6 +24,7 @@ import asyncio
 import os
 import sqlite3
 import subprocess
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from hashlib import sha256
@@ -244,9 +245,11 @@ def _repo(folder: Path) -> git.Repo:
 
 
 def _own(root: Path, repo: git.Repo) -> None:
-    """The engine could have pointed its folder at another repository."""
+    """The engine could have pointed its folder at another repository, or put a link to another
+    folder in its place. Without its `.git`, git would work in a repository around it."""
     found = git.find(root)
-    if found != git.Repo(root.resolve(), repo.common):
+    real = root.parent.resolve() / root.name
+    if root.resolve() != real or found != git.Repo(real, repo.common):
         raise git.Unsafe(f"The work folder {root} is damaged. Save what you need and delete it.")
 
 
@@ -264,8 +267,14 @@ def _up_to_date(root: Path, folder: Path, title: str) -> str | Blocked:
         _own(root, repo)
         base = git.must(repo.top, "rev-parse", "HEAD")
         git.refuse_nested(root, base)
-    except git.Unsafe as unsafe:
+        out = [link for link in _lead_out(root) if _would_be_added(root, link)]
+    except (git.Unsafe, OSError) as unsafe:
         return Blocked(str(unsafe))
+    if out:
+        return Blocked(
+            f"{out[0]} is a link to another folder, whose files would get into a commit. Remove the"
+            " link, or let git ignore it. Then wake the task."
+        )
     unfinished = _conflicts(root)
     if unfinished:
         return Blocked(f"A merge in {root} is not finished: {_names(unfinished)}. Finish it there.")
@@ -282,6 +291,86 @@ def _up_to_date(root: Path, folder: Path, title: str) -> str | Blocked:
             "wake the task, or answer to let the engine do it."
         )
     return git.must(root, "rev-parse", "HEAD")
+
+
+async def put_aside(home: Home, task: Task, run_id: str) -> bool:
+    """Give the next model the folder as the parent has it. The work of `run_id`, which another
+    model did and which failed its checks, is kept under a ref. Only in a worktree of our own: in a
+    person's folder nothing is ever reset. False when the work is still in the folder."""
+    root = tasks.worktree_root(home, task)
+    if root is None:
+        return False
+    return await asyncio.to_thread(_put_aside, home, root, _parent_folder(home, task), run_id)
+
+
+def _only_ours(home: Home, root: Path, repo: git.Repo) -> None:
+    """Before anything is thrown away: this is the worktree that we made for this task, at its place
+    and on its branch, and nothing in it leads out."""
+    if root != home.path / "worktrees" / root.name or root.name in ("", ".", ".."):
+        raise git.Unsafe(f"{root} is not a work folder of TheWorker.")
+    if root.resolve() != home.path.resolve() / "worktrees" / root.name:
+        raise git.Unsafe(f"{root} leads to another place.")
+    _own(root, repo)
+    if git.must(root, "rev-parse", "--symbolic-full-name", "HEAD") != (
+        f"refs/heads/worker/{root.name}"
+    ):
+        raise git.Unsafe(f"{root} is not on its own branch.")
+    if out := _lead_out(root):
+        raise git.Unsafe(f"{out[0]} leads to another place.")
+
+
+def _lead_out(root: Path) -> list[Path]:
+    """Links inside to folders outside. On Windows git takes a junction for a folder: `add` would
+    commit the files behind it, and `reset` and `worktree remove` would delete them. Elsewhere git
+    sees only the link."""
+    if sys.platform != "win32":
+        return []
+
+    def unreadable(error: OSError) -> None:
+        raise error
+
+    inside, out = root.resolve(), []
+    for at, names, _ in os.walk(root, onerror=unreadable):  # it does not go through links
+        for name in names:
+            found = Path(at, name)
+            linked = found.is_junction() or found.is_symlink()
+            if linked and not found.resolve().is_relative_to(inside):
+                out.append(found)
+    return out
+
+
+def _would_be_added(root: Path, link: Path) -> bool:
+    """`add` leaves out what git ignores, unless something there is in the index already."""
+    name = link.relative_to(root).as_posix()
+    ignored = git.run(root, "check-ignore", "-q", "--", name)[0] == 0
+    return not ignored or git.run(root, "ls-files", "--", f":(top,literal){name}")[1] != ""
+
+
+def _put_aside(home: Home, root: Path, folder: Path, run_id: str) -> bool:
+    ref = f"refs/worker/failed/{run_id}"
+    try:
+        repo = _repo(folder)
+        _only_ours(home, root, repo)
+        base = git.must(repo.top, "rev-parse", "HEAD")
+        kept = git.run(root, "rev-parse", "--verify", "--quiet", ref)
+        if kept[0] != 0:
+            git.refuse_nested(root, base)
+            if _conflicts(root):
+                return False
+            git.must(root, "add", "-A")
+            if git.run(root, "diff", *_PLAIN, "--cached", "--quiet")[0] != 0:
+                git.must(root, "commit", *_QUIET, "-m", "Work of another model that failed")
+            git.must(root, "update-ref", ref, "HEAD")
+        # From here on it can be repeated. After a crash the folder may hold work of the next model:
+        # then its branch has left the kept commit, or nothing was kept.
+        head = git.must(root, "rev-parse", "HEAD")
+        theirs = git.must(root, "rev-parse", ref)
+        if head == theirs and git.run(root, "merge-base", "--is-ancestor", head, base)[0] != 0:
+            git.must(root, "reset", "--hard", "--quiet", base)
+            git.must(root, "clean", "-fdq")
+    except (git.Unsafe, RuntimeError, OSError, subprocess.SubprocessError):
+        return False  # it goes on with what is there
+    return True
 
 
 def _conflicts(root: Path) -> str:
@@ -371,8 +460,11 @@ def _remove(root: Path, folder: Path, branch: str) -> str | None:
         repo = _repo(folder)
         _own(root, repo)
         git.refuse_nested(root)
-    except git.Unsafe as unsafe:
+        out = _lead_out(root)
+    except (git.Unsafe, OSError) as unsafe:
         return str(unsafe)
+    if out:
+        return f"{out[0]} leads to another folder, whose files would be deleted too."
     status = git.must(root, "status", "--porcelain", "--ignored", _SHALLOW)
     left = [
         name

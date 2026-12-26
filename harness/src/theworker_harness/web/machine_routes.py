@@ -34,9 +34,9 @@ def a_folder(given: Path) -> Path:
 
 
 def engine_rows(state: State, owner: str) -> list[dict[str, Any]]:
-    counts = [c for c in views.proof_counts(state.home, owner) if c["arm_kind"] == "engine"]
+    counts = views.model_counts(state.home, owner)
     return [
-        asdict(found) | {"counts": [c for c in counts if c["arm"] == found.name]}
+        asdict(found) | {"counts": [c for c in counts if c["engine"] == found.name]}
         for found in state.capabilities()
     ]
 

@@ -37,6 +37,12 @@ def work_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--engine", default="auto", help="see `worker engines` (default: auto)")
     parser.add_argument("--model")
+    parser.add_argument(
+        "--class",
+        dest="task_class",
+        metavar="NAME",
+        help="the kind of work, such as code: results are counted by it (default: general)",
+    )
     parser.add_argument("--bot", help="give it to a bot, with that bot's connections")
     parser.add_argument(
         "--http-check",
@@ -397,6 +403,7 @@ def do(args: argparse.Namespace) -> int:
             workspace,
             engine=args.engine,
             model=args.model,
+            task_class="general" if args.task_class is None else args.task_class,
             bot_id=bot.id if bot else None,
             access="workspace_write" if args.write else "read_only",
             contract=contract,
@@ -414,6 +421,8 @@ def do(args: argparse.Namespace) -> int:
         task = tasks.get(home, home.owner, task_id)
         word = "Schedule" if rule else "Task"
         say(f"{word} {style(render.short(task_id), 'bold')} in {workspace}")
+        if args.task_class is not None:
+            say(f"  kind of work: {task.task_class}")
         for words in render.checks_in_words(task.contract):
             say(f"  done when: {words}")
         say_rights(home, engines, engine, task.access, task.contract)
@@ -450,6 +459,7 @@ def _do_job(args: argparse.Namespace, home: Home, engines: dict[str, Any], works
     for flag, given in (
         ("--model", args.model),
         ("--bot", args.bot),
+        ("--class", args.task_class),
         ("--engine", args.engine != "auto" and not agent),
         ("--write", args.write and not agent),
         ("--unless-checks-pass", getattr(args, "unless_checks_pass", False)),
@@ -740,6 +750,7 @@ def show(args: argparse.Namespace) -> int:
         say(f"folder    {task.workspace}")
         say(f"engine    {task.engine}{f' ({task.model})' if task.model else ''}")
         say(f"access    {task.access.replace('_', ' ')}")
+        say(f"kind      {task.task_class}")
         say(f"attempts  {task.attempts} of {task.limits.max_attempts}")
         if task.goal != task.title:
             say(f"goal      {clean(task.goal)}")

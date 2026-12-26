@@ -383,15 +383,52 @@ export interface Me {
   server_admin?: boolean;
   default_workspace?: string | null;
 }
-export interface ArmCount {
+/** First tries only: whoever comes second gets what was too hard for the first. */
+export interface ModelCount {
   task_class: string;
-  arm_kind: string;
-  arm: string;
+  engine: string;
+  model: string | null;
   passed: number;
   failed: number;
   known_cost_microusd: number;
   unknown_cost_runs: number;
   tokens: number;
+}
+export interface ModelLine {
+  task_class: string;
+  folder: string;
+  label: string;
+  said: boolean;
+  proven: number;
+  tried: number;
+  named: number;
+  after_proven: number;
+  after_tried: number;
+  spent_on_failed: number;
+  unknown: number;
+  enough: boolean;
+  /** In micro-dollars; null is unknown, or nothing was proven. */
+  per_proven: number | null;
+}
+export interface ModelChoice {
+  id: string;
+  status: "suggested" | "yes" | "stopped";
+  first: string;
+  usual: string;
+  task_class: string;
+  folder: string;
+  why: string;
+  covers: string[];
+  account: string[];
+}
+export interface ModelsShown {
+  lines: ModelLine[];
+  enough: number;
+  choices: ModelChoice[];
+  drops: string[];
+  cannot_tell: string[];
+  could_be_replayed: { ended: number; possible: number; left_out: Record<string, number> };
+  later: { what: string; now: number; wanted: number }[];
 }
 export interface EngineRow {
   name: string;
@@ -401,7 +438,7 @@ export interface EngineRow {
   resume: boolean;
   tools: boolean;
   local_only: boolean;
-  counts: ArmCount[];
+  counts: ModelCount[];
 }
 export interface Skill {
   digest: string;
