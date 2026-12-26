@@ -13,6 +13,8 @@ output = "text"                  # or "jsonl", with text_key
 
 [engines.gemini]
 preset = "gemini"
+
+`[limits]` holds `memory_gb`: how much memory a program and all that it starts may use (memory.py).
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from typing import Any
 from ..home import Home
 from ..toolbox import Controls, task_tools
 from ..types import Engine, EngineEvent, RunRequest
+from . import memory
 from .claude import ClaudeEngine
 from .codex import CodexEngine
 from .command import PRESETS, CommandEngine, CommandSpec, preset
@@ -48,7 +51,8 @@ def load(
 
     `controls` gives the built-in loop the control tools; the others get them over `worker mcp`.
     """
-    configured = _read(home)
+    memory.set_limit(_memory_mb(home))
+    configured = _tables(home)
     engines: dict[str, Engine] = {}
     for name in dict.fromkeys(("native", *_AGENTS, *configured)):
         options = dict(configured.get(name, {}))
@@ -67,18 +71,36 @@ def load(
     return engines
 
 
-def _read(home: Home) -> dict[str, dict[str, Any]]:
-    try:
-        text = home.config_file.read_text("utf-8-sig")
-    except FileNotFoundError:
-        return {}
-    try:
-        table = tomllib.loads(text).get("engines", {})
-    except tomllib.TOMLDecodeError as error:
-        raise ConfigError(f"{home.config_file} is not valid TOML: {error}") from error
+def _tables(home: Home) -> dict[str, dict[str, Any]]:
+    table = _read(home).get("engines", {})
     if not isinstance(table, dict) or not all(isinstance(v, dict) for v in table.values()):
         raise ConfigError(f"{home.config_file}: [engines] holds one table per engine")
     return table
+
+
+def _memory_mb(home: Home) -> int | None:
+    table = _read(home).get("limits", {})
+    wrong = ConfigError(
+        f"{home.config_file}: [limits] holds memory_gb, a number from {memory.LEAST_MB / 1024:g} up"
+    )
+    if not isinstance(table, dict) or set(table) - {"memory_gb"}:
+        raise wrong
+    if (given := table.get("memory_gb")) is None:
+        return None
+    if isinstance(given, bool) or not isinstance(given, int | float):
+        raise wrong
+    if not memory.LEAST_MB <= given * 1024 < 2**40:
+        raise wrong
+    return int(given * 1024)
+
+
+def _read(home: Home) -> dict[str, Any]:
+    try:
+        return tomllib.loads(home.config_file.read_text("utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"{home.config_file} is not valid TOML: {error}") from error
 
 
 def _build(home: Home, name: str, options: dict[str, Any], controls: Controls | None) -> Engine:

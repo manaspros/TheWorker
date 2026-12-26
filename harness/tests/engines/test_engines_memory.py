@@ -1,0 +1,182 @@
+"""The limit on the memory of a program and all that it starts."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from engine_support import collect, finish_of, pid_alive
+from test_engines_adapters import Fake
+
+from theworker_harness.engines import memory, process, registry
+from theworker_harness.engines.process import ChildProcess, clean_env
+from theworker_harness.home import Home
+from theworker_harness.types import Usage
+
+pytest_plugins = ("test_engines_adapters",)
+
+MB = 1024 * 1024
+# Its child takes the memory and keeps it. The program itself stays small and would end well.
+HOG = (
+    "import pathlib, subprocess, sys, time\n"
+    "take = 'import time; held = bytearray(b\"x\") * ({mb} << 20); time.sleep(60)'\n"
+    "child = subprocess.Popen([sys.executable, '-c', take])\n"
+    "pathlib.Path('pid').write_text(str(child.pid))\n"
+    "print('ready', flush=True)\n"
+    "time.sleep({wait})\n"
+)
+
+
+@pytest.fixture(autouse=True)
+def limit(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setattr(process, "_LOOK_S", 0.1)
+    memory.set_limit(200)
+    yield
+    memory.set_limit(None)
+
+
+async def start(code: str, folder: Path) -> ChildProcess:
+    argv = [sys.executable, "-c", code]
+    return await ChildProcess.start(argv, cwd=folder, env=clean_env(), timeout_s=40)
+
+
+async def test_HF11_a_child_of_a_child_over_the_limit_ends_the_tree(tmp_path: Path) -> None:
+    async with await start(HOG.format(mb=400, wait=30), tmp_path) as child:
+        assert [line.text async for line in child.lines()] == ["ready"]
+        assert await child.wait() != 0
+        assert child.over_memory
+        assert not child.timed_out
+        assert child.peak_mb is not None
+        assert child.peak_mb > 200
+    pid = int((tmp_path / "pid").read_text())
+    for _ in range(100):
+        if not pid_alive(pid):
+            return
+        await asyncio.sleep(0.02)
+    pytest.fail("the child of the child still runs")
+
+
+async def test_a_program_under_the_limit_is_left_alone(tmp_path: Path) -> None:
+    async with await start(HOG.format(mb=60, wait=1), tmp_path) as child:
+        assert await child.wait() == 0
+        assert not child.over_memory
+        assert child.peak_mb is not None
+        assert 60 < child.peak_mb < 200
+
+
+async def test_HF11_what_the_engine_had_said_is_kept_and_it_is_no_good_run(fake: Fake) -> None:
+    """The stream holds a good result with its usage. The program then goes over the limit."""
+    fake.replay("claude_tools")
+    async with asyncio.timeout(30):
+        events = await collect(fake.engine("claude", "hog").run(fake.request()))
+    finished = finish_of(events)
+    assert finished.status == "error"
+    assert finished.over_memory
+    assert finished.error == "It used more memory than the limit of 200 MB and was stopped."
+    assert finished.text == "BLUEBIRD-7"
+    assert finished.usage == Usage(6 + 7344 + 14020, 14020, 364)
+    assert finished.cost_microusd is not None
+    assert (finished.peak_mb or 0) > 200
+    assert len(events) > 5
+    assert await fake.gone()
+
+
+async def test_the_peak_of_a_good_run_is_kept_too(fake: Fake) -> None:
+    fake.replay("claude_tools")
+    finished = finish_of(await collect(fake.engine("claude", "slow").run(fake.request())))
+    assert (finished.status, finished.over_memory) == ("ok", False)
+    assert finished.peak_mb is not None
+
+
+async def test_what_a_process_has_started_can_be_listed(tmp_path: Path) -> None:
+    async with await start(HOG.format(mb=60, wait=30), tmp_path) as child:
+        async for _ in child.lines():
+            break
+        for _ in range(100):
+            found = [mb for name, mb in memory.trees(os.getpid()) if name.startswith("python")]
+            if max(found, default=0) > 60:  # with the child of the child
+                return
+            await asyncio.sleep(0.05)
+        pytest.fail(f"not found: {found}")
+
+
+# --- the setting ----------------------------------------------------------------------------------
+
+
+def test_the_first_value_is_the_smaller_of_8_gb_and_half(monkeypatch: pytest.MonkeyPatch) -> None:
+    memory.set_limit(None)
+    for total, wanted in [(64, 8192), (16, 8192), (12, 6144), (4, 2048)]:
+        monkeypatch.setattr(memory, "total_mb", lambda total=total: total * 1024)
+        assert memory.limit_mb() == wanted
+    monkeypatch.setattr(memory, "total_mb", lambda: None)  # it cannot be found out
+    assert memory.limit_mb() == 8192
+
+
+def test_the_person_sets_it_in_the_config(home: Home) -> None:
+    home.config_file.write_text("[limits]\nmemory_gb = 1.5\n", "utf-8")
+    registry.load(home)
+    assert memory.limit_mb() == 1536
+    home.config_file.write_text("", "utf-8")
+    registry.load(home)
+    assert memory.limit_mb() == memory.default_mb()
+    for wrong in ('memory_gb = "much"', "memory_gb = 0.1", "memory_gb = true", "memory = 4"):
+        home.config_file.write_text(f"[limits]\n{wrong}\n", "utf-8")
+        with pytest.raises(registry.ConfigError, match="limits"):
+            registry.load(home)
+
+
+# --- the readers, each as far as this computer allows ---------------------------------------------
+
+
+def test_the_size_of_a_known_process() -> None:
+    before = memory.of_process(os.getpid()) // MB
+    held = bytearray(b"x") * (80 * MB)
+    after = memory.of_process(os.getpid()) // MB
+    assert 70 <= after - before <= 120
+    del held
+
+
+def test_a_process_group_from_proc(tmp_path: Path) -> None:
+    """The folder is made here, so that this is tried on every system."""
+
+    def one(pid: int, group: int, status: str, name: str = "node") -> None:
+        folder = tmp_path / str(pid)
+        folder.mkdir()
+        (folder / "stat").write_text(f"{pid} ({name}) S 1 {group} {group} 0 -1 4194304", "utf-8")
+        (folder / "status").write_text(status, "utf-8")
+
+    one(10, 10, "Name:\tnode\nVmRSS:\t 900 kB\nRssAnon:\t  500 kB\nVmSwap:\t 20 kB\n")
+    one(11, 10, "Name:\tx\nVmRSS:\t  300 kB\n", name="a) S 1 99 (b")
+    one(12, 12, "Name:\tother\nRssAnon:\t  7000 kB\n")
+    (tmp_path / "13").mkdir()  # it ended while we looked
+    (tmp_path / "self").mkdir()
+    assert memory.from_proc(tmp_path, 10) == (520 + 300) * 1024
+    assert memory.from_proc(tmp_path, 99) == 0
+
+
+def test_a_process_group_from_ps() -> None:
+    said = "  PGID    RSS\n   10   500\n   10  1500\n   12  9000\n garbage\n"
+    assert memory.from_ps(said, 10) == 2000 * 1024
+    assert memory.from_ps("", 10) == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a process group is not a Windows thing")
+def test_a_real_process_group() -> None:
+    code = "import time; held = bytearray(b'x') * (80 << 20); print(1, flush=True); time.sleep(30)"
+    child = subprocess.Popen(
+        [sys.executable, "-c", code], stdout=subprocess.PIPE, start_new_session=True
+    )
+    try:
+        assert child.stdout is not None
+        child.stdout.readline()
+        assert 80 * MB < memory.of_group(child.pid) < 200 * MB
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            child.kill()
+        child.wait()

@@ -115,6 +115,8 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 
 ### Findings and memory
 - **HF10** A false answer with a true quote never appears as checked: not in a prompt, by `recall`, at the command line or on the page.
+- **HF11** A child of a child passes the memory limit: the whole tree is gone, files, events and usage are
+  kept, a fresh run is started, and there is no endless loop.
 
 ### Engines
 - **HE01** Claude Code completes a task end to end (live).

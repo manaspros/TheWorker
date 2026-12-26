@@ -11,6 +11,7 @@ from typing import Any
 
 from ..home import Home
 from ..types import EngineEvent, Finished, Note, Usage
+from . import memory
 from .process import LINE_LIMIT, ChildProcess
 from .redact import Redactor, TextGate
 
@@ -140,6 +141,16 @@ async def run_process(
         finished = failure(outcome, f"could not read the engine's result: {error}")
     if translator.stop_reason:
         finished = replace(finished, status="error", error=translator.stop_reason)
+    finished = replace(finished, peak_mb=process.peak_mb)
+    if process.over_memory:  # whatever it had said before: its work may not be whole
+        finished = replace(
+            finished,
+            status="error",
+            error=memory.over(process.limit_mb),
+            stopped=None,
+            retry_at=None,
+            over_memory=True,
+        )
     for cleaned in gate.push(finished):
         yield cleaned
 

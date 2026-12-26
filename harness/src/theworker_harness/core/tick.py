@@ -125,6 +125,12 @@ _CHECKS_FIRST = (
 )
 _LOOK_KINDS = ("retry", "proposed", "check_back")  # wakes before which the checks run first
 _LOOKED = "checks_first"
+_MEMORY = "run.memory"  # the run was ended because it used too much
+_TOO_BIG = (
+    "Two runs in a row used more memory than the limit and were stopped. Make the task smaller. Or"
+    " set a higher memory_gb under [limits] in config.toml and start TheWorker again. Then run"
+    " `worker wake {}`."
+)
 _AFTER_A_CRASH = timedelta(minutes=5)
 _log = logging.getLogger(__name__)
 
@@ -1307,7 +1313,7 @@ def _store_run(tx: sqlite3.Connection, claim: Claim, finished: Finished) -> None
     summary = "\n".join(part for part in (why, finished.text.strip()) if part)
     tx.execute(
         "UPDATE runs SET status = ?, exit_code = ?, summary = ?, usage = ?, cost_microusd = ?,"
-        " ended_at = ? WHERE id = ?",
+        " ended_at = ?, peak_mb = ? WHERE id = ?",
         (
             finished.status,
             finished.exit_code,
@@ -1315,11 +1321,26 @@ def _store_run(tx: sqlite3.Connection, claim: Claim, finished: Finished) -> None
             canonical(asdict(finished.usage)),
             finished.cost_microusd,
             clock.stamp(),
+            finished.peak_mb,
             claim.run_id,
         ),
     )
+    if finished.over_memory:
+        data = {"in_a_row": _over_memory(tx, claim) + 1, "peak_mb": finished.peak_mb}
+        emit(tx, claim.task.owner, _MEMORY, data, task_id=claim.task.id, run_id=claim.run_id)
     if ask := prompts.ending(finished.text):
         emit(tx, claim.task.owner, ask[0], ask[1], task_id=claim.task.id, run_id=claim.run_id)
+
+
+def _over_memory(tx: sqlite3.Connection, claim: Claim, *, this: bool = False) -> int:
+    """How many runs in a row ended for their memory, up to the one before or up to this one."""
+    row = tx.execute(
+        "SELECT (SELECT json_extract(e.data, '$.in_a_row') FROM events e WHERE e.run_id = r.id"
+        " AND e.task_id = r.task_id AND e.type = ?) FROM runs r"
+        " WHERE r.task_id = ? AND (? OR r.id <> ?) ORDER BY r.rowid DESC LIMIT 1",
+        (_MEMORY, claim.task.id, this, claim.run_id),
+    ).fetchone()
+    return int(row[0] or 0) if row else 0
 
 
 def _note_provider(tx: sqlite3.Connection, claim: Claim, finished: Finished) -> None:
@@ -1405,6 +1426,12 @@ def _next(
             life.wake(tx, task, claim.reason)
         else:
             pauses.wait(tx, task, pause, claim.reason)
+        return
+    if finished is not None and finished.over_memory:
+        if _over_memory(tx, claim, this=True) > 1:
+            life.wait_on(tx, task, On("person", _TOO_BIG.format(_name(task))))
+        else:
+            life.wake(tx, task, f"The engine did not finish: {finished.error}", "retry")
         return
     planned = _plan(tx, claim, task, clock.now())
     reason = planned.reason

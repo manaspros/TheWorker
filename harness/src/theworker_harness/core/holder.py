@@ -15,7 +15,10 @@ import re
 import sys
 import uuid
 
+from ..engines import memory
+
 _NAME = re.compile(r"(?P<computer>[0-9a-f]{12})-(?P<pid>\d+)-(?P<started>\d+)-[0-9a-f]{8}")
+SERVER = "server"  # the setting with the name of the last process that started to serve
 _log = logging.getLogger(__name__)
 
 
@@ -29,6 +32,17 @@ def new_name() -> str:
         return f"{_computer()}-{os.getpid()}-{start}-{ours.partition('-')[2]}"
     except OSError:
         return ours
+
+
+def pid_of(name: str) -> int | None:
+    """The process that has this name and still runs, as far as can be told."""
+    if (found := _NAME.fullmatch(name)) is None:
+        pid = int(name.partition("-")[0]) if name.partition("-")[0].isdigit() else 0
+        running = pid and any(p.pid == pid for p in memory.processes())
+        return pid if running else None
+    if found["computer"] != _computer() or _start_of(int(found["pid"])) != int(found["started"]):
+        return None
+    return int(found["pid"])
 
 
 def is_dead(name: str) -> bool:
@@ -58,25 +72,7 @@ if sys.platform == "win32":
 
     _QUERY_LIMITED, _SYNCHRONIZE = 0x1000, 0x00100000
     _NO_SUCH_PROCESS = 87  # ERROR_INVALID_PARAMETER
-    _NO_MORE = 18
     _ENDED, _RUNS = 0, 0x102  # what WaitForSingleObject says
-    _ALL_PROCESSES = 0x2
-    _INVALID = ctypes.c_void_p(-1).value
-
-    class _Entry(ctypes.Structure):
-        # PROCESSENTRY32W
-        _fields_ = (
-            ("size", wintypes.DWORD),
-            ("usage", wintypes.DWORD),
-            ("pid", wintypes.DWORD),
-            ("heap", ctypes.c_void_p),
-            ("module", wintypes.DWORD),
-            ("threads", wintypes.DWORD),
-            ("parent", wintypes.DWORD),
-            ("priority", wintypes.LONG),
-            ("flags", wintypes.DWORD),
-            ("file", wintypes.WCHAR * 260),
-        )
 
     _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     _kernel.OpenProcess.restype = wintypes.HANDLE
@@ -85,10 +81,6 @@ if sys.platform == "win32":
     _kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
     _kernel.GetProcessTimes.argtypes = (wintypes.HANDLE, *[ctypes.POINTER(wintypes.FILETIME)] * 4)
     _kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    _kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    _kernel.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
-    _kernel.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_Entry))
-    _kernel.Process32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_Entry))
 
     def _failed() -> OSError:
         return ctypes.WinError(ctypes.get_last_error())
@@ -116,23 +108,7 @@ if sys.platform == "win32":
 
     def _children(pid: int) -> list[int]:
         """Processes that run now and were started by one with this id."""
-        snapshot = _kernel.CreateToolhelp32Snapshot(_ALL_PROCESSES, 0)
-        if snapshot in (None, _INVALID):
-            raise _failed()
-        try:
-            entry = _Entry()
-            entry.size = ctypes.sizeof(entry)
-            found = []
-            more = _kernel.Process32FirstW(snapshot, ctypes.byref(entry))
-            while more:
-                if entry.parent == pid and entry.pid != pid:
-                    found.append(int(entry.pid))
-                more = _kernel.Process32NextW(snapshot, ctypes.byref(entry))
-            if ctypes.get_last_error() != _NO_MORE:
-                raise _failed()
-            return found
-        finally:
-            _kernel.CloseHandle(snapshot)
+        return [p.pid for p in memory.processes() if p.parent == pid and p.pid != pid]
 
     def _computer() -> str:
         """The data folder can be on a drive that another computer uses too."""

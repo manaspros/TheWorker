@@ -67,6 +67,15 @@ elif behaviour == "hang":
     grandchild()
     say("".join(lines[:2]))
     time.sleep(60)
+elif behaviour == "hog":
+    say("".join(lines))
+    take = "import time; held = bytearray(b'x') * (400 << 20); time.sleep(60)"
+    child = subprocess.Popen([sys.executable, "-c", take])
+    (folder / "grandchild.pid").write_text(str(child.pid), "utf-8")
+    time.sleep(60)
+elif behaviour == "slow":
+    say("".join(lines))
+    time.sleep(0.6)
 elif behaviour == "silent":
     pass
 elif behaviour == "fail":

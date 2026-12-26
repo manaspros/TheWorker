@@ -26,6 +26,11 @@ _HEAD = """# Settings for `worker`. Lines that start with # do nothing.
 # Any command can be an engine. It runs with your own rights.
 # [engines.mytool]
 # argv = ["mytool", "--headless"]
+
+# A run that uses more memory than this, with all that it starts, is stopped. The first value is
+# half of this computer's memory, and never more than 8.
+# [limits]
+# memory_gb = 8
 """
 
 _NATIVE = {

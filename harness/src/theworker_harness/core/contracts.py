@@ -43,6 +43,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from ..context import clean
+from ..engines import memory
 from ..engines.process import ChildProcess, clean_env
 from ..home import Home
 from ..store.db import canonical, new_id, stamp
@@ -570,6 +571,8 @@ async def run_program(
             if child.timed_out:
                 shown = shlex.join(argv)
                 raise TimeoutError(f"{shown} did not finish in {timeout_s:g} s. {tail}")
+            if child.over_memory:
+                raise OSError(f"{shlex.join(argv)}: {memory.over(child.limit_mb)} {tail}")
     return code, tail, printed.hexdigest()
 
 

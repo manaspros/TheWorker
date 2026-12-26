@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import subprocess
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -439,6 +440,7 @@ def _checks(home: Home) -> Iterator[Finding]:
     yield from _engine_checks(home)
     yield from _timer(home)
     yield from _use_and_pauses(home)
+    yield from _memory(home)
     yield _skill_log(home)
     if shutil.which("git"):
         yield Finding("git", "ok", "found")
@@ -462,6 +464,33 @@ def _use_and_pauses(home: Home) -> Iterator[Finding]:
             f"{paused.text} It said: {one_line(paused.detail, 200)}",
             f"Next try {render.clock(paused.probe_at)}. Now: `worker retry {paused.name}`.",
         )
+
+
+def _memory(home: Home) -> Iterator[Finding]:
+    """The limit, and what is used now by each process of ours that works on something."""
+    from ..core import holder
+    from ..engines import memory
+
+    limit = memory.in_words(memory.limit_mb())
+    yield Finding("memory limit", "ok", f"{limit} for one run with all that it starts")
+    rows = home.db.read().execute(
+        "SELECT DISTINCT lease_owner AS name FROM tasks WHERE status = 'running'"
+    )
+    names = {r["name"] for r in rows} | {home.setting(holder.SERVER) or ""}
+    try:
+        for pid in sorted({pid for name in names if (pid := holder.pid_of(name))}):
+            yield Finding("memory", "ok", _sizes(pid))
+    except (OSError, subprocess.SubprocessError) as error:
+        yield Finding("memory", "warn", f"what is used now cannot be read: {error}")
+
+
+def _sizes(pid: int) -> str:
+    from ..engines import memory
+
+    parts = [f"TheWorker {memory.in_words(memory.of_process(pid) // 2**20)} (process {pid})"]
+    for name, mb in sorted(memory.trees(pid), key=lambda t: -t[1]):
+        parts.append(f"{clean(name)} with all it started {memory.in_words(mb)}")
+    return "; ".join(parts)
 
 
 def _folder(home: Home) -> Finding:

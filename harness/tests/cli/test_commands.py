@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,7 +14,7 @@ from cli_support import Run, only_task, writes
 
 from theworker_harness.cli.output import CliError
 from theworker_harness.cli.tasks import match, split_command
-from theworker_harness.core import tasks
+from theworker_harness.core import holder, tasks
 from theworker_harness.home import Home
 
 pytest_plugins = ("cli_fixtures",)
@@ -161,6 +164,22 @@ def test_engines_and_doctor(cli: Run) -> None:
     assert code == 0, out
     assert found["engines"]["result"] == "ok"
     assert found["time zone"]["detail"] == "Asia/Kolkata"
+    assert found["memory limit"]["detail"].endswith(" GB for one run with all that it starts")
+    assert "memory" not in found  # nothing of ours runs
+
+
+def test_doctor_shows_the_size_of_the_server_and_of_what_it_runs(cli: Run, home: Home) -> None:
+    config = home.config_file.read_text("utf-8")
+    home.config_file.write_text(f"{config}\n[limits]\nmemory_gb = 3\n", "utf-8")
+    home.set_setting(holder.SERVER, holder.new_name())  # as `worker up` does
+    child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    try:
+        found = {f["check"]: f["detail"] for f in json.loads(cli("doctor", "--json")[1])}
+    finally:
+        child.communicate(b"\n")
+    assert found["memory limit"].startswith("3 GB")
+    assert re.match(rf"TheWorker \S+ [MG]B \(process {os.getpid()}\); ", found["memory"])
+    assert re.search(r"python\S* with all it started \d+ MB", found["memory"])
 
 
 def test_skills_from_adding_to_placing(cli: Run, tmp_path: Path, workspace: Path) -> None:

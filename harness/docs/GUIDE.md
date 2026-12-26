@@ -559,6 +559,21 @@ worker limits 3f9a --max-attempts 20     # also --max-tokens, --max-usd
 worker limits 3f9a --max-usd none        # remove a money or token limit
 ```
 
+A run is also stopped when its engine and all that it started use too much memory together: 8 GB, or half of
+this computer's memory if that is less. TheWorker looks every two seconds. The files, the log and the use
+are kept, and a fresh run follows at once. If that one is stopped for the same reason, the task asks you.
+The same limit holds for commands that check a task and for jobs, which then fail. To change it, write
+this in `config.toml` and start `worker up` again:
+
+```toml
+[limits]
+memory_gb = 12
+```
+
+This is no wall: a program that takes a lot of memory within two seconds can pass the limit before it is
+stopped. On macOS and Linux a program that starts its own session is not counted. `worker doctor` shows
+the limit and what TheWorker and its running engines use now.
+
 A cap for a day covers all work on this computer together, and pauses it until the next day.
 
 ```powershell

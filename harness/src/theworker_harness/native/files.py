@@ -14,6 +14,7 @@ from typing import Any
 from ..context import clean
 from ..context.look import int_arg, look_tools, schema, text_arg
 from ..context.workspace import MAX_FILE_BYTES, locate, read_text
+from ..engines import memory
 from ..engines.process import ChildProcess, clean_env
 from ..types import Access, ToolContext, ToolError, ToolSpec
 
@@ -181,6 +182,8 @@ async def _run(cwd: Path, argv: Sequence[str], seconds: int, stop: threading.Eve
             watcher.cancel()
         out = "\n".join(kept)[-_OUTPUT_CHARS:]
         ended = f"stopped after {seconds} seconds" if child.timed_out else f"exit code {code}"
+        if child.over_memory:
+            ended = memory.over(child.limit_mb)
         text = f"{ended}\n{out}"
         return f"{text}\n[errors]\n{child.stderr_tail}" if child.stderr_tail else text
 

@@ -200,6 +200,8 @@ class Finished:
     # Why the provider would not answer, and until when if it said so. Pauses the engine for all.
     stopped: Literal["down", "limited", "money", "key"] | None = None
     retry_at: datetime | None = None
+    over_memory: bool = False  # ended because the engine and what it started used too much
+    peak_mb: int | None = None  # the most memory seen, if the engine is a program and was looked at
 
 
 EngineEvent = Started | TextDelta | ToolStarted | ToolFinished | Note | Finished

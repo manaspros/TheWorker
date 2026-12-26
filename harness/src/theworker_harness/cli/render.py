@@ -307,6 +307,8 @@ def event_line(type_: str, data: Mapping[str, Any]) -> str | None:
         return f"attempt {data.get('attempt')} with {data.get('engine')}"
     if type_ == "run.lost":
         return "the previous attempt's process stopped; trying again"
+    if type_ == "run.memory":
+        return "the attempt was stopped because it used too much memory"
     if type_ == "reminder":
         return f"still waiting: {one_line(str(data.get('text', '')), 160)}"
     if type_ == "person_confirmed":

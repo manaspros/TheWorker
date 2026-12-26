@@ -165,8 +165,11 @@ def _serve_on(
             beat(home)
 
     if ticks:
+        from ..core import holder
+
         _begin(home)
         beat(home)
+        home.set_setting(holder.SERVER, holder.new_name())
         threading.Thread(target=heartbeat, daemon=True).start()
     public = getattr(args, "public_url", None)
     allowed = list(getattr(args, "allow_host", []))

@@ -31,7 +31,7 @@ Synchronous unless marked. `Db` comes from `store/db.py`.
 | `context/` | context | `ledger.py` (`Session`: append-only ledger, view), `rewind.py` (makes room at the limit), `scout.py` (`async find(...) -> Finding`), `verify.py` (`check(evidence, workspace)`), `findings.py` (store, reuse, stale), `blobs.py`, `search.py` (ripgrep if present, else Python; FTS5), `tools.py` (`context_tools(home) -> list[ToolSpec]`) |
 | `native/` | context | `engine.py` (`NativeEngine`), `models.py` (`ChatModel` protocol, `OpenAICompatible`, `Anthropic`, `Scripted`), `files.py` (read, list, write, edit, run-command tools) |
 | `toolbox.py` | engines | `toolbox(home) -> list[ToolSpec]`: joins context, skill and control tools (`propose_next`, `ask_person`, `request_done`, `add_subtask`) |
-| `engines/` | engines | `registry.py` (`load(home) -> dict[str, Engine]`), `claude.py`, `codex.py`, `command.py`, `process.py` (process tree, Job Object on Windows, clean environment) |
+| `engines/` | engines | `registry.py` (`load(home) -> dict[str, Engine]`), `claude.py`, `codex.py`, `command.py`, `process.py` (process tree, Job Object on Windows, clean environment), `memory.py` (what a tree uses, and its limit) |
 | `mcp_server.py` | engines | `worker mcp`: stdio MCP server over `toolbox`, scoped by a run token in the environment |
 | `skills/` | skills | `package.py` (read, digest, scan), `registry.py` (add, approve, status, rollback, revoke, search, evidence), `sign.py`, `index.py` (publish and fetch: folder, git), `place.py` (Claude Code and Codex folders), `tools.py` (`skill_tools(home)`) |
 | `cli/` | cli | argparse; one file per command group; `main() -> int` |

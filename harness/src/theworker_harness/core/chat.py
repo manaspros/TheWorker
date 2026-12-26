@@ -516,7 +516,7 @@ def _end(
         summary = why or finished.text
         tx.execute(
             "UPDATE runs SET status = ?, exit_code = ?, summary = ?, usage = ?, cost_microusd = ?,"
-            " engine_session = ?, ended_at = ? WHERE id = ?",
+            " engine_session = ?, ended_at = ?, peak_mb = ? WHERE id = ?",
             (
                 finished.status,
                 finished.exit_code,
@@ -525,6 +525,7 @@ def _end(
                 finished.cost_microusd,
                 session,
                 clock.stamp(),
+                finished.peak_mb,
                 run_id,
             ),
         )

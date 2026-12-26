@@ -22,7 +22,7 @@ from typing import Any
 import rfc8785
 
 OLDEST = 5  # what schema.sql makes, and the oldest data that can be brought along
-SCHEMA_VERSION = 6  # the newest file in steps/
+SCHEMA_VERSION = 7  # the newest file in steps/
 BUSY_MS = 15_000
 
 

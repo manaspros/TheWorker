@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..autostart import paths
+from ..engines import memory
 from ..engines.process import ChildProcess, clean_env, resolve_program
 from .model import MissingProgram, Refused
 from .shown import brief, some
@@ -386,6 +387,8 @@ async def run(argv: Sequence[str], folder: Path, what: str, env: Mapping[str, st
         async for _ in child.lines():
             pass
         code = await child.wait()
+        if child.over_memory:
+            raise Refused(f"{what} could not be installed. {memory.over(child.limit_mb)}")
         if code == 0:
             return
         if _MARK in child.stderr_tail:

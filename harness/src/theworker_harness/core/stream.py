@@ -38,6 +38,7 @@ _PLAIN = (_UNTOLD, "It was stopped.", "error", "timeout", "cancelled")
 _OURS = re.compile(
     r"The engine stopped without an answer\."
     r"|It took too long and was stopped\."
+    r"|It used more memory than the limit of [\d.]+ [MG]B and was stopped\."
     r"|stopped after \d+ tool calls \(turn limit\)"
     r"|That conversation is not on this machine\. Start a new one\."
     r"|That conversation belongs to someone else\."
