@@ -26,6 +26,9 @@ Synchronous unless marked. `Db` comes from `store/db.py`.
 | `core/schedule.py` | core | `next_time(...)`, `clamp(...)`, `next_occurrence(rule, tz, after)`, `propose(home, task_id, at, reason)` |
 | `core/approvals.py` | core | `ask`, `decide` (person only), `consume(conn, task_id, action, payload)` |
 | `core/reward.py` | core | `record(conn, proof, ...)`, `counts(db, task_class, arm_kind)`, `choose(home, task_class, candidates) -> Choice` |
+| `core/models.py`, `core/model_counts.py` | core | which model an engine would use and which one answered; counts by kind of work, folder and model, first tries only |
+| `core/cheaper.py`, `core/choices.py`, `core/suggestions.py` | core | the rule for a cheaper model first (numbers only), the person's choice with its draw and account, the suggestion |
+| `core/drops.py`, `core/replays.py` | core | a model that is proven less often than before; which ended tasks could be done again |
 | `core/orchestrate.py` | core | subtasks, git worktrees, merge after proof |
 | `core/chat.py` | core | `create_chat`, `async send(home, engines, owner, chat_id, text)` yields `EngineEvent`, stores messages and events; `to_task(...)` |
 | `context/` | context | `ledger.py` (`Session`: append-only ledger, view), `rewind.py` (makes room at the limit), `scout.py` (`async find(...) -> Finding`), `verify.py` (`check(evidence, workspace)`), `findings.py` (store, reuse, stale), `blobs.py`, `search.py` (ripgrep if present, else Python; FTS5), `tools.py` (`context_tools(home) -> list[ToolSpec]`) |

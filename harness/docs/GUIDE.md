@@ -377,6 +377,31 @@ Claude Code and Codex handle their own conversations. They get `find` from the h
 ranks lines by their words. The built-in engine searches by itself, unless `[engines.native]` has
 `search = "find"`.
 
+### What each model did, and trying a cheaper one first
+
+```powershell
+worker do "fix the date bug" --check "python -m pytest -q" --write --class code   # the kind of work
+worker models                                                # also in Settings, under Models
+worker models first claude/haiku --class code --max-usd 1    # shows what it covers, then asks
+worker models stop 3f9a21                                    # back to the usual model
+worker models add claude/haiku --price 1 0.1 5               # may be suggested; dollars per million tokens
+```
+
+Models are counted by kind of work and folder, from the first try at each task, because the second one gets what
+was too hard for the first. Under 20 first tries nothing is concluded.
+
+With `first`, or with your yes to a suggestion, the cheaper model tries first and the usual one goes on when the
+checks fail. One task in five still starts with the usual model, so that both can be compared. It takes part only
+in tasks that name no engine or model and that commands or files alone decide, never in work of a bot or with
+full access. It ends by itself when it has lost what you allowed, or when a model, an address or a version is
+another than you said yes to. At most one run goes over the limit.
+
+- A suggestion compares prices. It does not know whether the model can do the work.
+- In your own folder nothing is reset after a failed try: the usual model goes on with what is there.
+- Codex does not say what a run costs, so its models are never suggested, and a trial of one needs
+  `--max-tokens` or `--max-tries`.
+- The rule was tested with simulated tasks, not with real models.
+
 ## Skills
 
 A skill is a folder with a `SKILL.md`. It is used only after you approve its exact bytes, and a
