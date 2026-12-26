@@ -234,9 +234,13 @@ def test_one_is_found_by_id_name_or_start(there: Sessions, workspace: Path) -> N
     sub.person("Look.")
     sub.meta(there.claude, "find the printer")
     for wanted in (CLAUDE_ID, CLAUDE_ID[:8], "port mover"):
-        assert there.find(wanted, None, workspace).agent is None
+        found = there.look(wanted, None, workspace)
+        assert found is not None
+        assert found.agent is None
         for agent in (AGENT_ID, AGENT_ID[:6], "find the printer"):
-            assert there.find(wanted, agent, workspace).agent == AGENT_ID
+            one = there.look(wanted, agent, workspace)
+            assert one is not None
+            assert one.agent == AGENT_ID
     for wrong in ("nobody", "", "111", "../x"):
         assert there.look(wrong, None, workspace) is None
     # Elsewhere, only the whole id will do.

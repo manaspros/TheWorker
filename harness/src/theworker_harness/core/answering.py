@@ -17,6 +17,7 @@ from dataclasses import replace
 
 from ..context.messages import tokens
 from ..context.record import MAX_TOKENS
+from ..engines import registry
 from ..home import Home
 from ..types import Engine, Finished, Reader
 from . import asking, asks, caps, reading
@@ -157,6 +158,24 @@ def _end(home: Home, ask_id: str, answer: Answer, finished: Finished | None) -> 
         if finished is not None:
             asks.spent(tx, ask_id, finished.usage, finished.cost_microusd)
         asks.end(tx, ask_id, answer.way, answer.status, answer.stored())
+
+
+def usable(home: Home) -> Engines:
+    """For a process that holds no engines: those with a reader that are set up."""
+
+    def there() -> dict[str, Engine]:
+        found = registry.load(home)
+        return {
+            name: engine
+            for name, engine in found.items()
+            if hasattr(engine, "readers") and engine.probe().available
+        }
+
+    return there
+
+
+def purse_of(asker: Asker, other: Other) -> Pays:
+    return outside if asker.outside or other.task is None else the_person
 
 
 # --- Who pays -------------------------------------------------------------------------------------

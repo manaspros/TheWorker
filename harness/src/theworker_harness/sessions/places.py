@@ -75,6 +75,9 @@ class Sessions:
                 found += [session, *self._agents(session)]
         return sorted(found, key=lambda s: s.at, reverse=True)
 
+    def agents_of(self, id_: str) -> list[Session]:
+        return [a for s in self._named(id_) if s.id == id_ for a in self._agents(s)]
+
     def look(self, wanted: str, agent: str | None, folder: Path) -> Session | None:
         """By its whole id, wherever it is; or in this place, by its name or the start of its id."""
         wanted = wanted.strip()
@@ -85,12 +88,6 @@ class Sessions:
         if found is None or agent is None:
             return found
         return _one(self._agents(found), agent.strip(), lambda s: s.agent or "")
-
-    def find(self, wanted: str, agent: str | None, folder: Path) -> Session:
-        found = self.look(wanted, agent, folder)
-        if found is None:
-            raise LookupError(wanted)
-        return found
 
     def read(self, session: Session) -> Talk:
         """Raises CannotRead. What one agent of a session got from a service, the others may have
@@ -116,6 +113,8 @@ class Sessions:
                 yield session
 
     def _named(self, id_: str) -> Iterator[Session]:
+        if not _ID.fullmatch(id_):  # it goes into a pattern of file names
+            return
         live = self._live()
         for path in (
             *self.claude.glob(f"projects/*/{id_}.jsonl"),

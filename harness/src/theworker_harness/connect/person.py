@@ -29,6 +29,16 @@ def at_a_terminal() -> bool:
     return _terminal() and not any(os.environ.get(name) for name in _OF_AN_AGENT)
 
 
+def agent_of() -> str:
+    """Whose agent started this program, if its variables say so: the provider that reads what the
+    program prints."""
+    if os.environ.get("CLAUDECODE"):
+        return "anthropic"
+    if any(name.startswith("CODEX_") and name != "CODEX_HOME" for name in os.environ):
+        return "openai"
+    return "another program"
+
+
 def _terminal() -> bool:
     return all(s is not None and s.isatty() for s in (sys.stdin, sys.stdout))
 
