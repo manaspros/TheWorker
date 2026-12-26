@@ -1,0 +1,146 @@
+"""The rule alone, on simulated tasks. It says something about our rule, not about a real model."""
+
+from __future__ import annotations
+
+import random
+
+import pytest
+
+from theworker_harness.core import cheaper
+from theworker_harness.core.cheaper import Tally
+
+YEARS = 2_000
+SPREAD = 0.6  # of the size of a task, so that costs vary
+USUAL = 0.82  # how often one try of the usual model is proven
+
+
+def size(rng: random.Random) -> float:
+    return 1000 * rng.lognormvariate(-(SPREAD**2) / 2, SPREAD)
+
+
+def whole(rng: random.Random, one: float) -> float:
+    """What the usual model costs until it is proven."""
+    cost = one
+    while rng.random() > USUAL:
+        cost += one
+    return cost
+
+
+def year(rng: random.Random, price: float, passes: float) -> tuple[bool, bool]:
+    """100 tasks: whether the trial was stopped, and whether it cost less than staying."""
+    usual = [size(rng) for _ in range(cheaper.PRICED)]
+    limit = cheaper.TASKS_AT_RISK * sum(usual) / len(usual)
+    tries = proven = 0
+    spent = on_failed = 0.0
+    paid = stayed = 0.0
+    stopped = False
+    for _ in range(100):
+        one = size(rng)
+        stayed += whole(rng, one)
+        if stopped or rng.random() < 1 / cheaper.DRAWN_EVERY:
+            paid += whole(rng, one)
+            if not stopped:
+                usual.append(one)
+            continue
+        cost = price * one * rng.lognormvariate(-0.02, 0.2)
+        tries += 1
+        spent += cost
+        paid += cost
+        if rng.random() < passes:
+            proven += 1
+        else:
+            on_failed += cost
+            paid += whole(rng, one)
+        tally = Tally(tries, proven, spent, on_failed, len(usual), sum(usual))
+        stopped = cheaper.lost(tally) >= limit
+    return stopped, paid < stayed
+
+
+def years(price: float, passes: float) -> tuple[float, float]:
+    found = [year(random.Random(f"{price} {passes} {n}"), price, passes) for n in range(YEARS)]
+    return sum(s for s, _ in found) / YEARS, sum(c for _, c in found) / YEARS
+
+
+def test_HF02_a_bad_model_is_stopped() -> None:
+    stopped, _ = years(1 / 2, 0.3)
+    assert stopped >= 0.95
+
+
+def test_HF02_a_good_model_is_left_alone_and_costs_less() -> None:
+    stopped, cheaper_ = years(1 / 3, 0.7)
+    assert stopped <= 0.01
+    assert cheaper_ >= 0.95
+
+
+def test_HF04_until_the_usual_cost_is_known_every_failed_try_is_a_loss() -> None:
+    assert cheaper.lost(Tally(4, 3, 40, 10, cheaper.PRICED - 1, 1_000_000)) == 10
+    assert cheaper.lost(Tally(4, 3, 40, 10, 5, 500)) == 40 - 3 * 100
+
+
+def cases(
+    rng: random.Random, price: float, passes: float, drawn: int
+) -> tuple[list[float], list[float]]:
+    tried = []
+    for _ in range(cheaper.ENOUGH):
+        one = size(rng)
+        tried.append(price * one + (0 if rng.random() < passes else whole(rng, one)))
+    return tried, [whole(rng, size(rng)) for _ in range(drawn)]
+
+
+def spoken(price: float, passes: float) -> float:
+    found = 0
+    for n in range(300):
+        tried, usual = cases(random.Random(f"{price} {passes} {n}"), price, passes, 5)
+        verdict = cheaper.verdict(tried, usual)
+        found += verdict is not None and verdict.saves
+    return found / 300
+
+
+def test_the_verdict_is_seldom_wrong_and_finds_a_good_cheap_model() -> None:
+    assert spoken(0.5, 0.41) <= 0.03  # it costs as much as staying
+    assert spoken(1 / 3, 0.47) <= 0.05  # it saves just the 20% that are asked for
+    assert spoken(0.1, 0.9) >= 0.6
+
+
+def test_below_20_first_tries_or_5_drawn_ones_there_is_no_verdict() -> None:
+    assert cheaper.verdict([1.0] * 19, [100.0] * 5) is None
+    assert cheaper.verdict([1.0] * 20, [100.0] * 4) is None
+    found = cheaper.verdict([1.0] * 20, [100.0] * 5)
+    assert found is not None
+    assert found.saves
+    assert found.share == pytest.approx(0.99)
+
+
+def test_a_later_look_asks_for_more() -> None:
+    assert [cheaper.level(n) for n in (20, 39, 40, 60)] == [0.025, 0.025, 0.0125, 0.00625]
+
+
+# --- A drop ---------------------------------------------------------------------------------------
+
+
+def looks(rng: random.Random, rates: list[float]) -> list[bool]:
+    """Ten first tries a week, looked at each week. True where a drop is told."""
+    done = [rng.random() < rate for rate in rates for _ in range(10)]
+    told = []
+    for week in range(1, len(rates) + 1):
+        now, before = done[max(0, (week - 4) * 10) : week * 10], done[: max(0, (week - 4) * 10)]
+        told.append(cheaper.dropped(before[-cheaper.BEFORE :], now) is True)
+    return told
+
+
+def test_HF05_a_fall_from_90_to_45_is_noticed_within_4_weeks() -> None:
+    noticed = 0
+    for seed in range(100):
+        told = looks(random.Random(seed), [0.9] * 8 + [0.45] * 4)
+        noticed += any(told[8:])
+    assert noticed >= 90
+
+
+def test_HF05_with_no_fall_it_is_quiet() -> None:
+    assert sum(any(looks(random.Random(seed), [0.9] * 52)) for seed in range(100)) <= 3
+
+
+def test_HF05_below_10_first_tries_it_cannot_tell() -> None:
+    assert cheaper.dropped([True] * 40, [False] * 9) is None
+    assert cheaper.dropped([True] * 9, [False] * 40) is None
+    assert cheaper.dropped([True] * 40, [False] * 10) is True
