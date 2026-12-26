@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import bots, chat, demo, init, schedule, serve, signin, skills, system, tasks
+from . import bots, chat, demo, init, models, schedule, serve, signin, skills, system, tasks
 from .output import ERROR, USAGE, CliError, complain, setup
 from .parse import Parser
 
@@ -31,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--home", type=Path, help="data folder (default: WORKER_HOME or the usual)")
     parser.add_argument("--version", action="store_true", help="print the version")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND", parser_class=Parser)
-    for group in (init, tasks, schedule, chat, serve, system, skills, bots, signin, demo):
+    for group in (init, tasks, schedule, models, chat, serve, system, skills, bots, signin, demo):
         group.register(commands)
     return parser
 
