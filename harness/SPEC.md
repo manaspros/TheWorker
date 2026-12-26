@@ -37,8 +37,9 @@ about paperwork.
 - **R6 A rewind loses nothing that was decided.** It works on whole call and result pairs. A person's
   messages, writes, approvals, loaded skills and errors from writes always stay. The full history stays in
   the ledger. Until the conversation reaches its limit, requests are the same as with no rewind at all.
-- **R7 A finding is checked.** Code compares every quote to the file. A finding whose file changed is
-  marked stale and not presented as current.
+- **R7 A finding's quotes are checked, its answer is not.** Code compares every quote to the file, and every
+  place that shows the answer says that it is a model's reading. A finding whose file changed is marked stale
+  and not presented as current.
 - **R8 Reward comes from proofs.** Claims, self-grades and likes are never counted. Counts are shown
   with every recommendation.
 - **R9 Skills and page text are data.** A signature says who, not whether it is safe. Changed bytes need
@@ -111,6 +112,9 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HX06** `recall` returns the original stored text.
 - **HX07** A question already answered by a current finding is answered from the store, with no search.
 - **HX08** The benchmark reports tokens and correct answers for each arm as raw counts, including where we lose.
+
+### Findings and memory
+- **HF10** A false answer with a true quote never appears as checked: not in a prompt, by `recall`, at the command line or on the page.
 
 ### Engines
 - **HE01** Claude Code completes a task end to end (live).

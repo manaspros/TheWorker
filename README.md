@@ -118,7 +118,7 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 
 | | |
 |---|---|
-| **Findings** | `find` brings back the lines that matter. Code compares each quote with the file, and a finding goes stale when its file changes |
+| **Findings** | `find` brings back the lines that matter. Code compares each quote with the file. The answer stays a model's reading and is shown as that. A finding goes stale when its file changes |
 | **Rewind** | At three quarters of the model's window, and at 200,000 tokens at most, old large results go. The full text stays on disk, and the model can ask for it |
 | **Nothing sent twice** | A question that a current finding answers needs no new search |
 

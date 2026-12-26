@@ -412,7 +412,7 @@ def test_HW05_the_whole_flow_works_by_keyboard(
 
 
 class _SearchingEngine(FakeEngine):
-    """Stores a checked finding and reports the cut, the way the built-in loop does."""
+    """Stores a finding and reports the cut, the way the built-in loop does."""
 
     def __init__(self, home: Home) -> None:
         super().__init__("searcher", reply="The summary table is the open item.")
@@ -461,6 +461,8 @@ def test_HW01_a_cut_shows_what_was_kept_and_skills_can_be_managed(
         marker.click()
         expect(page.get_by_text("open: summary table")).to_be_visible()
         expect(page.get_by_text("notes.md line 1")).to_be_visible()
+        # HF10: the quote is code's word, the answer is not.
+        expect(page.get_by_text("reading of them, which nobody checked")).to_be_visible()
         _check(page, "15-cut-marker")
 
         _go_to(page, page.locator("aside"), "Skills")

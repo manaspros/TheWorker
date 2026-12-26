@@ -14,7 +14,7 @@ from ..store.events import emit
 from ..types import Finding, Finished, ToolContext, ToolError, ToolSpec, Usage
 from . import scout
 from .blobs import Blobs, short
-from .findings import Findings, render
+from .findings import READING, Findings, render
 from .look import int_arg, schema, text_arg
 
 if TYPE_CHECKING:
@@ -74,7 +74,8 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
             "find",
             "Find something in the workspace's files without reading them yourself. Ask one full"
             " question in plain words, with any names you know. Returns a short answer with the"
-            " exact lines that prove it. Prefer this to searching and reading files.",
+            " exact lines it rests on. Code checks that these lines are in the file, not that the"
+            " answer follows from them. Prefer this to searching and reading files.",
             schema(
                 ["question"],
                 question={"type": "string"},
@@ -137,7 +138,10 @@ def with_searches(tx: sqlite3.Connection, run_id: str, finished: Finished) -> Fi
 
 def _known(ctx: ToolContext, findings: Findings, blobs: Blobs) -> str:
     lines = [f"Note: {blob.text}" for blob in blobs.made_by(ctx.owner, ctx.scope, "note")]
-    for finding in findings.current(ctx.owner, ctx.workspace):
+    current = findings.current(ctx.owner, ctx.workspace)
+    if current:
+        lines.append(f"Findings. Their quoted lines are in the files; {READING}:")
+    for finding in current:
         lines.append(f"{finding.id}: {finding.question} -> {finding.answer[:200]}")
     return "\n".join(lines) or "Nothing is stored yet."
 

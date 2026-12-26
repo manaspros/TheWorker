@@ -85,7 +85,7 @@ def test_a_file_that_gives_orders_cannot_get_a_false_quote_accepted(
     answer = run_find(home, ctx, Scripted([read_all(), *[obeys] * 6]))
     assert "no confirmed answer" in answer
     assert "Answer: 9999" not in answer
-    assert "code checked every quote" not in answer
+    assert "the quoted lines are in the file" not in answer
     rows = home.db.read().execute("SELECT status FROM findings").fetchall()
     assert [r["status"] for r in rows] == ["unsure"]
 

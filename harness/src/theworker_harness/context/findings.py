@@ -196,10 +196,14 @@ def is_stale(finding: Finding, workspace: Path) -> bool:
     return any(verify.check(e, workspace) != "ok" for e in finding.evidence)
 
 
+# Code compares the quotes with the file. Whether the answer follows from them, no code can tell.
+READING = "the answer is a model's reading of them, which nobody checked"
+
+
 def render(finding: Finding) -> str:
     """What the main conversation sees of a search: short, and marked as data."""
     heading = {
-        "found": "found; code checked every quote against the file",
+        "found": f"found; the quoted lines are in the file, {READING}",
         "absent": "not present in the files searched",
         "unsure": "no confirmed answer",
     }[finding.status]

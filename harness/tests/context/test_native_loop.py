@@ -170,7 +170,7 @@ async def test_extra_tools_join_the_context_tools_and_find_keeps_its_scout(
     results = [e for e in events if isinstance(e, ToolFinished)]
     # The scout ran on the run's own model: its report is the second scripted step.
     assert "41 seconds" in results[0].output
-    assert "code checked every quote" in results[0].output
+    assert "nobody checked" in results[0].output
     assert results[1].output == "pong"
 
 

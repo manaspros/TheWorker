@@ -102,6 +102,11 @@ function Findings({ kept }: { kept: Kept }) {
             <strong>{f.question}</strong>
           </p>
           <p>{f.answer}</p>
+          {f.status === "found" && (
+            <p className="muted">
+              The quoted lines were in the file. The answer is a model&apos;s reading of them, which nobody checked.
+            </p>
+          )}
           {f.status === "absent" && <p className="muted">Not present in the files searched.</p>}
           {f.quotes.map((q, at) => (
             <blockquote key={at}>
