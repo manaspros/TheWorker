@@ -1,80 +1,185 @@
-# TheWorker
+<picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/hero-dark.svg"><img alt="TheWorker. Give a job to an agent and get it back proven." src="./docs/readme/hero-light.svg" width="100%"></picture>
 
-TheWorker gives a job to an agent and keeps going until a check you chose has passed. It runs on your
-computer, from the `worker` command or a web chat, with Claude Code, Codex, a model of your own or any
-command as the engine.
+<p align="center">
+  <a href="#install"><b>Install</b></a> &nbsp;·&nbsp;
+  <a href="harness/docs/GUIDE.md">Guide</a> &nbsp;·&nbsp;
+  <a href="harness/SPEC.md">Specification</a> &nbsp;·&nbsp;
+  <a href="harness/docs/ARCHITECTURE.md">Architecture</a> &nbsp;·&nbsp;
+  <a href="harness/docs/evidence/verify.md">Test evidence</a> &nbsp;·&nbsp;
+  <a href="docs/case-studies/paperwork-app.md">Case study</a>
+</p>
 
-## Install and run a first task
+TheWorker is an agent harness for your own computer. You use it from the `worker` command, a web chat or a desktop
+app. It gives work to Claude Code, Codex, a model of your own or any command, and one set of checks judges them all.
 
-You need [uv](https://docs.astral.sh/uv/) and a copy of this repository. The package is not
-published, so you install it from the checkout.
+<picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/loop-dark.svg"><img alt="How a task runs: you give a goal and checks, an engine works, your checks decide." src="./docs/readme/loop-light.svg" width="100%"></picture>
+
+### Install
+
+You need [uv](https://docs.astral.sh/uv/) and a copy of this repository. The package is not published.
 
 ```powershell
 uv tool install ./harness   # from the repository folder
 worker init                 # writes config.toml, adds starter skills
 worker demo                 # a scripted story: no key, no network
 worker engines              # what can do real work here
+```
+
+Then, in your project folder, with Claude Code or Codex installed and signed in:
+
+```powershell
 worker do "make the tests pass" --check "python -m pytest -q" --protect "tests/*" --write
+worker up                   # the web chat, and everything that is due
 ```
 
-The last line runs in your project folder. It needs an engine: Claude Code or Codex, installed and
-signed in, or one you [set up yourself](harness/docs/GUIDE.md#engines-and-models). If `worker` is not
-found, run `uv tool update-shell` and open a new terminal.
+If `worker` is not found, run `uv tool update-shell` and open a new terminal.
 
-## What makes it different
+### What it does
 
-- Nothing is done without proof. A task is done when its checks pass. An agent saying "done" only
-  makes the checks run.
-- Nothing unfinished is without a next time. Every waiting task has a stored time when it is looked
-  at again, or when you are reminded. Something has to be running for that to happen: `worker up`,
-  or `worker autostart on`.
-- One place for Claude Code, Codex, your own model and any command. The same checks judge all of
-  them.
-- Skills with a record on your machine. You approve the exact bytes of a skill, and the counts of
-  tasks that passed or failed with it are kept here.
-- A web chat. Talk something through, then make it a task.
-- Bots that a team can share. Give a bot services (MCP) and skills on its page, by name or by pasting
-  what you were given. A new program is downloaded only after you approve its exact version. A
-  sign-in is shared by the team, or each person uses their own.
-- Schedules for plain commands. A job that is the same every time runs without a model.
-- A [desktop app](harness/desktop/README.md), as a trial for Windows that you build yourself. Work goes
-  on when its window is closed.
+<p align="center">
+<a href="harness/docs/GUIDE.md#choose-what-proves-it"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-proof-dark.svg"><img alt="Proof. Done means that your checks passed. An agent that says it is done only makes the checks run: a command, a file, a web address, a signed receipt or your own word. A check that breaks counts as failed. Tests and check scripts can be locked." src="./docs/readme/card-proof-light.svg" width="49%"></picture></a>
+<a href="harness/docs/ALWAYS-ON.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-always-on-dark.svg"><img alt="Always on. It wakes when there is work. Code watches files, addresses and commands without a model. When a provider is down it pauses, and it goes on by itself later. Each day can have a cap. Needless runs on a simulated day: 106 → 7." src="./docs/readme/card-always-on-light.svg" width="49%"></picture></a>
+</p>
+<p align="center">
+<a href="harness/docs/SCHEDULER.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-schedules-dark.svg"><img alt="Schedules. The same command needs no model. A job runs a plain command at its times, proves it with the exit code and tells you when it fails. An agent can propose a schedule. Only you can start one. A job uses 0 tokens." src="./docs/readme/card-schedules-light.svg" width="49%"></picture></a>
+<a href="harness/bench/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-rewind-dark.svg"><img alt="Rewind. Long conversations make their own room. Near the limit, old search results leave the conversation and the lines that were used stay. What was said, decided or changed is kept word for word. Right answers of 58: 44, a summary 31." src="./docs/readme/card-rewind-light.svg" width="49%"></picture></a>
+</p>
+<p align="center">
+<a href="harness/docs/GUIDE.md#skills"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-skills-dark.svg"><img alt="Skills. A skill earns its record on your computer. You approve the exact bytes, and one changed byte asks again. Tasks that passed or failed with a skill are counted, and one that keeps failing is suspended. Share them through a folder, signed." src="./docs/readme/card-skills-light.svg" width="49%"></picture></a>
+<a href="harness/docs/CONNECTIONS.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-bots-dark.svg"><img alt="Bots for a team. The right account, or none. Give a bot services over MCP and skills on one page. A sign-in is shared by the team, or each person uses their own from a pop-up. A write can wait for a yes. Paste what you were given, and it is read." src="./docs/readme/card-bots-light.svg" width="49%"></picture></a>
+</p>
+<p align="center">
+<a href="harness/docs/CODE-MODE.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-code-mode-dark.svg"><img alt="Code mode. One small program, many calls. The model writes a short program that calls the bot&#x27;s tools in a closed sandbox, so long results never enter the conversation. Off until an admin turns it on. Input tokens, estimated: 27,206 → 3,711." src="./docs/readme/card-code-mode-light.svg" width="49%"></picture></a>
+<a href="harness/desktop/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-desktop-dark.svg"><img alt="Desktop app, a trial. Work goes on with the window closed. An Electron app for Windows that brings its own Python, finds Claude Code and Codex, and starts with a first task. It sits beside the clock, where you can stop everything. You build it yourself for now." src="./docs/readme/card-desktop-light.svg" width="49%"></picture></a>
+</p>
 
-```mermaid
-flowchart LR
-  you[You] -->|goal and checks| task[Task]
-  task --> engine["Engine: Claude Code, Codex,<br/>your model or a command"]
-  engine --> checks{Your checks}
-  checks -->|pass| done[Proven done]
-  checks -->|fail| wake[Next time stored]
-  wake --> engine
-  checks -->|needs you| ask[Asks you, with a reminder]
-  ask --> engine
-```
+<sub>The measured numbers: needless runs are from a [simulated day](harness/bench/DAY.md) with a scripted model. The answers
+of Rewind are from [round 4 of the benchmark](harness/bench/README.md) with a real model and a limit set very low; keeping
+everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CODE-MODE.md#from-the-benchmark-hm08) for filtering
+400 rows with 59 tools. One short call with 4 tools costs more with code mode than without.</sub>
 
-## Limits
+### How it looks
 
-- An engine that may run commands has your own rights. It could do anything you can, including
-  approving its own request. This covers command engines, and Claude Code or Codex when they may
-  run commands.
-- Codex and command engines report no cost, so a money limit cannot work for them. A task with one
-  stops and waits, and you have to cancel it and create it again without the limit.
-- A sleeping or switched-off computer does nothing. Work that fell due runs once when it is next on.
-- A check proves what it checks and no more. Files that can steer a check, such as `conftest.py`,
-  cannot be listed completely, so protect what matters with `--protect`.
-- Tested on Windows only. Support for macOS and Linux is written but has not been run there.
-- Hosting it for other people is bound by Claude's and OpenAI's own terms
-  ([summary](docs/research/harness-engines.md#terms-subscription-logins-versus-api-keys), not legal
-  advice).
-- How it searches files and what stays in the conversation is measured in
-  [harness/bench/README.md](harness/bench/README.md).
+<table>
+<tr>
+<td width="50%" valign="top"><a href="harness/docs/screens/65-new-dense-dark-1280.png"><img src="harness/docs/screens/65-new-dense-dark-1280.png" alt="The web page asks what should get done, with one task that needs a person and one that waits"></a><br><sub>The web page. One task needs you, one waits for its next time.</sub></td>
+<td width="50%" valign="top"><a href="harness/desktop/report/pictures/5-result.png"><img src="harness/desktop/report/pictures/5-result.png" alt="The desktop app shows a checked result and offers to repeat it each day"></a><br><sub>The desktop app after its first task, from a test with invented files.</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><a href="harness/docs/screens/108-package-before-the-yes-desktop-dark.png"><img src="harness/docs/screens/108-package-before-the-yes-desktop-dark.png" alt="A bot page shows the exact command, version and checksum of a service before it is approved"></a><br><sub>A new service for a bot. Nothing is downloaded before your yes.</sub></td>
+<td width="50%" valign="top"><a href="harness/desktop/report/pictures/1-first.png"><img src="harness/desktop/report/pictures/1-first.png" alt="The first screen of the desktop app, with a first task ready to start"></a><br><sub>The first screen of the desktop app. Enter starts the task.</sub></td>
+</tr>
+</table>
 
-## Read more
+### Everything in it
 
-- [Guide](harness/docs/GUIDE.md): tasks, checks, engines, skills, the web page, hosting and
-  troubleshooting.
-- [Specification](harness/SPEC.md) and [architecture](harness/docs/ARCHITECTURE.md).
-- [Case study: the paperwork app](docs/case-studies/paperwork-app.md). It files claims with a
-  simulated office, and the harness stays on one until the office's signed receipt arrives.
+#### Tasks and proof
 
-The product is in [harness/](harness/). The rest of the repository is the paperwork app.
+| | |
+|---|---|
+| **Checks you choose** | A command, a file with a text in it, a web address, a receipt signed with a key, or your own word |
+| **Locked files** | `--protect "tests/*"` stops the task if the agent changes them. Known files that can steer a check, such as `conftest.py`, ask for your yes |
+| **No old results** | A file from an earlier run does not prove the next one. A check that had passed before the work is shown as "Done, but not checked" |
+| **Questions** | An agent can ask you, and the task goes on when you answer |
+| **Limits** | 12 attempts, 3 runs without progress and 30 minutes for each run, unless you change them. Tokens and money too, where the engine reports them |
+| **Many agents** | Subtasks run in order or at the same time, each in a git worktree of its own. Work is merged only after its proof passed |
+
+#### Going on by itself
+
+| | |
+|---|---|
+| **A stored next time** | A task that is not finished always has one. The database refuses anything else |
+| **Crashes** | If a run is cut off, the next look finds the task and goes on. Work that fell due while the computer was off runs once |
+| **Watches** | Code looks at files, an address or a command, and an engine starts only when something changed |
+| **Outages** | A provider that is down uses up no attempts. One task at a time tries whether it is back |
+| **One switch for all** | `worker pause`, `stop`, `resume` and `status`, caps for a day, and `awake` against falling asleep |
+| **Autostart** | The operating system goes on with the work after you sign in |
+
+#### Schedules
+
+| | |
+|---|---|
+| **Jobs** | A plain command at its times. It gets none of your keys except those you name, and waits for you if its script changed |
+| **Agent schedules** | The same for work that needs a model. Each time is a task with its own proof |
+| **From agent to job** | `worker schedule suggest` finds agent schedules that do the same each time, and prints the job that replaces them |
+| **Proposals** | An agent can propose a schedule with its `schedule` tool. Nothing runs before your yes |
+| **History and calendar** | Every time that was due, why it was skipped, and what it used. A private link shows it all in your calendar app |
+
+#### Engines
+
+| | |
+|---|---|
+| **Claude Code and Codex** | Found when they are installed and signed in, with the tools of the harness inside |
+| **Your own model** | Any server that speaks Chat Completions, Anthropic's API, or one on your own computer |
+| **Any command** | A program that takes a prompt can be an engine |
+| **Choosing by results** | `auto` changes its choice only when your own proofs show that another engine does better on the same kind of task, after at least 10 tasks each. `worker why` shows the counts |
+
+#### Search and long conversations
+
+| | |
+|---|---|
+| **Findings** | `find` brings back the lines that matter. Code compares each quote with the file, and a finding goes stale when its file changes |
+| **Rewind** | At three quarters of the model's window, and at 200,000 tokens at most, old large results go. The full text stays on disk, and the model can ask for it |
+| **Nothing sent twice** | A question that a current finding answers needs no new search |
+
+#### Skills
+
+| | |
+|---|---|
+| **Exact approval** | You approve the bytes that you read. Scripts in a skill stay off unless you allow them |
+| **A record** | Tasks that passed and failed with it are counted here. It becomes `supported` after three, and is suspended when it keeps failing |
+| **A registry** | Publish, search and install through a folder or a git index, with signatures. Roll back or revoke a version |
+| **In other tools** | `worker skills place` puts a skill where Claude Code or Codex reads it |
+
+#### Bots, services and sign-ins
+
+| | |
+|---|---|
+| **One box to add a service** | Type a name or paste what you were given: JSON, a command or an address. It can also bring in what Claude Code, Codex, Cursor and others have |
+| **Shared or per person** | The team's sign-in is the default. Each service can ask for the person's own account instead, and a pop-up signs them in |
+| **Each call has an owner** | An agent can't choose the account. A tool is on, off or "ask first", and a yes is for exactly what was shown |
+| **Programs as services** | You see the exact command, version and checksum before anything is downloaded. Its files are checked at each start |
+| **A test that is kept** | Try a service before the bot uses it. A failed test says why and what to do next |
+| **Bots as files** | Save a bot and open it elsewhere, without keys or sign-ins |
+| **Code mode** | A short program calls the bot's tools in a sandbox without files, network or imports |
+
+#### Where you use it
+
+| | |
+|---|---|
+| **Terminal** | `worker` opens a chat in the folder. `/task` turns the talk into a task |
+| **Web page** | Chats, tasks with their proof, approvals, schedules, bots and settings. Dark and light, also on a phone |
+| **Desktop app** | A trial for Windows. It brings its own Python and keeps its own data |
+| **Hosted, for other people** | Logins, separate data for each person and an invite code. It never runs commands, Claude Code or Codex on the server |
+
+### What was tested
+
+<a href="harness/docs/evidence/verify.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/evidence-dark.svg"><img alt="108 acceptance tests: 103 passed, 1 failed, 4 were not run." src="./docs/readme/evidence-light.svg" width="100%"></picture></a>
+
+The full run on 26 December 2026 had 2,727 tests on Windows and no unexpected failure. The one point that fails is a known
+one: on the simulated day, 7 of 60 runs were needless. Five reviews of the code are in
+[harness/docs/evidence](harness/docs/evidence). The case study is a [paperwork app](docs/case-studies/paperwork-app.md) that files
+claims with a simulated office. There the harness stays on a claim until the office's signed receipt arrives.
+
+### Limits
+
+- An engine that may run commands has your own rights. It could do anything you can, including approving its own request.
+  This covers command engines, and Claude Code or Codex when they may run commands.
+- Codex and command engines report no cost, so a money limit cannot work for them. A task with one stops and waits.
+- A sleeping or switched-off computer does nothing.
+- A check proves what it checks and no more. The list of files that can steer one cannot be complete, so protect what matters.
+- It has run on Windows only. Support for macOS and Linux is written and was not tried there.
+- The ready-made settings for Linear, Notion, GitHub, Slack and Google were not tried with real accounts.
+- Claude's and OpenAI's own terms apply when you host it for others
+  ([summary](docs/research/harness-engines.md#terms-subscription-logins-versus-api-keys), not legal advice).
+
+### Find your way
+
+| | |
+|---|---|
+| [`harness/`](harness/) | The product: the `worker` command, the web page and the desktop app |
+| [Guide](harness/docs/GUIDE.md) | Tasks, checks, engines, skills, hosting and troubleshooting |
+| [Always on](harness/docs/ALWAYS-ON.md), [scheduler](harness/docs/SCHEDULER.md), [connections](harness/docs/CONNECTIONS.md), [bot setup](harness/docs/BOT-SETUP.md), [code mode](harness/docs/CODE-MODE.md), [desktop](harness/docs/DESKTOP.md) | The rules behind each part |
+| [`harness/bench/`](harness/bench/README.md) | Four benchmark rounds with their plans, and the simulated day |
+| [`docs/research/`](docs/research/) | What was read before building |
+| The rest | The paperwork app of the case study |

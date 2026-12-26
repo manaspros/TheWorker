@@ -220,5 +220,3 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 
 Others already run several agents from one place, prune context, schedule agents and sign skills. We do
 not say "first" or "only". `docs/research/harness-landscape.md` lists who does what.
-
-Planned and not built: `docs/FUTURE.md`.
