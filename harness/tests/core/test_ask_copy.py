@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,15 @@ from theworker_harness.core.reading import Purse
 from theworker_harness.home import Home
 from theworker_harness.native.engine import NativeEngine
 from theworker_harness.native.models import Price, Scripted
-from theworker_harness.types import CommandCheck, Contract, Engine, Reader, ToolSpec
+from theworker_harness.types import (
+    CommandCheck,
+    Contract,
+    Copied,
+    Engine,
+    Finished,
+    Reader,
+    ToolSpec,
+)
 
 pytest_plugins = ("core_fixtures",)
 
@@ -352,6 +361,40 @@ async def test_two_misses_in_a_row_stop_copies_and_the_person_is_told(
         assert not asks.copy_was(tx, "native", "1", kept=False)
         assert asks.copy_was(tx, "native", "1", kept=False)
         assert not asks.copies_stopped(tx, "native", "2")
+
+
+@dataclass
+class Loose:
+    """A copy in which a tool ran, in spite of everything."""
+
+    engine: str = "native"
+    model: str = "big"
+    kept: int = 1_000
+    kept_s: float = 300
+
+    def cost(self, tokens: int) -> tuple[int, int]:
+        return 10, 100
+
+    def most_tokens(self, tokens: int) -> int:
+        return 5_000
+
+    async def ask(self, prompt: str, *, timeout_s: float, max_microusd: int) -> Copied:
+        return Copied(Finished("ok", KNOWS), 1_000, ("Write",))
+
+
+async def test_a_tool_that_ran_in_a_copy_is_an_alarm(on: Home, workspace: Path) -> None:
+    on.set_setting("ask.shown.native", "1")
+    engine: Any = Native(on)
+    task_id = await worked(on, workspace, engine)
+    engine.copy_of = lambda _past: Loose()
+    said = await person_asks(on, task_id, engine)
+    assert "port 4001" not in said
+    assert "A tool ran in it" in said
+    assert last(on).status == "failed"
+    (notice,) = recent(on, "local", about="ask")
+    assert "could use a tool: Write" in notice.text
+    assert on.setting("ask.shown.native") is None
+    assert "are stopped for this version" in await person_asks(on, task_id, engine)
 
 
 # --- From inside a run, and what it costs ---------------------------------------------------------

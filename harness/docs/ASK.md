@@ -120,7 +120,7 @@ worker ask 3f9a "which port has the scanner?" --exact    # a copy at once
 - **It is not the agent.** What it says is a claim, headed as one. Code looks for its quotes in the record. An answer
   without a quote is shown too, because the copy may know it from a tool, and then code cannot find it.
 - **Only while the provider still keeps the conversation,** which is five minutes after the agent's last request, less
-  one minute. Then reading it again costs a small part of its price. Otherwise there is no copy.
+  one minute. For Claude Code it can be an hour, if its session file says so. Then reading it again costs a small part of its price. Otherwise there is no copy.
 - **Its likely cost must be at most $0.06.** What it costs at the most, if the provider kept nothing, can be more than
   ten times that. This much is held back from every limit, and if it does not fit there is no copy. Without a limit
   in money, nothing but the rule below stops a dear one. Without a known price there is no copy under a money limit,
@@ -130,7 +130,14 @@ worker ask 3f9a "which port has the scanner?" --exact    # a copy at once
 - One copy in a run, and it counts as one of the three questions.
 - No copy of an agent that may run commands or has full access, that has a bot's accounts or used one, whose model,
   tools or engine version changed, or that belongs to somebody else.
-- Only agents of the built-in engine are copied. There are no copies of Codex agents, of command engines, of your own
+- **Claude Code agents: built, and not available yet.** The copy would be a fork of the session that keeps no file,
+  with a hook that refuses every tool call, no permission for any tool, and a server of ours that only says no. That
+  the real program keeps to this has not been shown. The trial is written and has not been run, because it costs a
+  little (`bench/PROTOCOL-5.md`). It has to pass for the installed version, and again after an update. Until then the
+  answer says that Claude Code has not been tried for this. A session with a goal of Claude Code is never copied.
+- If a tool ran in a copy in spite of all this, its answer is thrown away, copies of that version stop, and you are
+  told where to look.
+- There are no copies of Codex agents, of command engines, of your own
   sessions, or on a hosted server.
 
 ## Not built

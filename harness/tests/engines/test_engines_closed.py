@@ -15,11 +15,14 @@ from engine_support import collect, finish_of, pid_alive
 from test_engines_adapters import Fake
 
 import theworker_harness
+from theworker_harness.engines.claude_copy import ClaudeCopy, Last
 from theworker_harness.engines.codex import CodexEngine
 from theworker_harness.engines.process import clean_env, output_of
 from theworker_harness.types import Access, Note
 
 pytest_plugins = ("test_engines_adapters",)
+
+FAKE_CLI = str(Path(__file__).with_name("fake_cli.py"))
 
 # As `codex features list` of 0.180.0 writes them, without most of its lines.
 FEATURES = """\
@@ -203,8 +206,23 @@ async def _read(fake: Fake, name: str) -> None:
     await reader.read("x", "y", timeout_s=30, max_microusd=1)
 
 
+async def _copy(fake: Fake, name: str) -> None:
+    fake.replay(f"{name}_tools")
+    last = Last("claude-opus-5-6", 1_000, 300, 0)
+    command = (sys.executable, FAKE_CLI, "replay", str(fake.folder))
+    access = ("--restricted", "--permission-mode", "dontAsk", "--tools", "Read")
+    copy = ClaudeCopy(
+        command, clean_env(), "s", "run_1", fake.workspace, last, access, (), ("x",), fake.folder
+    )
+    await copy.ask("y", timeout_s=30, max_microusd=1)
+
+
 STARTS = {
-    "claude": {"engines/claude.py:_argv": _run, "engines/claude_reader.py:_argv": _read},
+    "claude": {
+        "engines/claude.py:_argv": _run,
+        "engines/claude_reader.py:_argv": _read,
+        "engines/claude_copy.py:_argv": _copy,
+    },
     "codex": {"engines/codex.py:_argv": _run},
 }
 
@@ -218,7 +236,10 @@ async def test_every_start_of_an_engine_is_closed_to_the_persons_other_sessions(
     for place, start in STARTS["claude"].items():
         await start(fake, "claude")
         args = fake.seen["args"]
-        assert fake.seen.get("settings") == {"crossSessionInbound": "refuse"}, place
+        settings = fake.seen["settings"]
+        # Only a copy is offered tools that none may run. The one hook is ours.
+        assert (settings.pop("hooks", None) is not None) == (start is _copy), place
+        assert settings == {"crossSessionInbound": "refuse"}, place
         assert args[args.index("--setting-sources") + 1] == "", place
         assert "--strict-mcp-config" in args, place
     for place, start in STARTS["codex"].items():

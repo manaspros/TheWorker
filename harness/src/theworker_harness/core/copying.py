@@ -97,7 +97,13 @@ def choose(
     if not version or version != run["engine_version"]:
         return "Its engine has another version now."
     past = Past(
-        run["id"], run["engine_session"], task.owner, task.workspace, task.access, run["asked"]
+        run_id=run["id"],
+        session_id=run["engine_session"],
+        owner=task.owner,
+        cwd=task.workspace,
+        access=task.access,
+        version=version,
+        asked=run["asked"],
     )
     copy: Copy | str = make(past)
     if isinstance(copy, str):
@@ -182,7 +188,7 @@ def note(tx: sqlite3.Connection, chosen: Chosen, copied: Copied) -> None:
     """What this copy says about those to come."""
     engine, owner, task_id = chosen.copy.engine, chosen.task.owner, chosen.task.id
     if copied.ran:
-        asks.stop_copies(tx, engine, chosen.version)
+        asks.copy_ran_a_tool(tx, engine, chosen.version)
         text = (
             f"A copy of an agent of {engine} could use a tool: {', '.join(copied.ran)[:200]}. That"
             " must not happen. Look at what changed in the folder of this task. No more copies are"

@@ -12,6 +12,7 @@ import os
 import secrets
 import sys
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from .toolbox import Controls, control_tools, toolbox, without_ask, without_chan
 from .types import Access, ToolContext, ToolError, ToolSpec
 
 TOKEN_VAR = "WORKER_RUN_TOKEN"  # noqa: S105 - a variable name
+COPY_VAR = "WORKER_COPY_OF"  # a run whose agent is copied. Its tools are named, and none works
 _PREFIX = "mcp.token."
 _ALWAYS_LOAD = "anthropic/alwaysLoad"  # https://code.claude.com/docs/en/mcp#per-tool-alwaysload
 _INSTRUCTIONS = (
@@ -146,6 +148,29 @@ def build_server(
     )
 
 
+def for_copy(home: Home, controls: Controls | None, run_id: str) -> list[ToolSpec]:
+    """The tools that this run of a task was given, by name. Every call is refused."""
+    query = (
+        "SELECT r.id, r.task_id, t.owner, t.workspace, t.access FROM runs r"
+        " JOIN tasks t ON t.id = r.task_id WHERE r.id = ?"
+    )
+    row = home.db.read().execute(query, (run_id,)).fetchone()
+    if row is None:
+        raise ToolError("there is no such run")
+    context = ToolContext(
+        run_id=row["id"],
+        owner=row["owner"],
+        workspace=Path(row["workspace"]),
+        access=row["access"],
+        task_id=row["task_id"],
+    )
+
+    def no(_context: ToolContext, _given: Mapping[str, Any]) -> str:
+        raise ToolError("no tool works in a copy")
+
+    return [replace(tool, handler=no) for tool in offered(home, controls, context)]
+
+
 def offered(home: Home, controls: Controls | None, context: ToolContext) -> list[ToolSpec]:
     """The harness's own tools that this run has a use for."""
     tools = toolbox(home, controls)
@@ -162,17 +187,22 @@ def serve(
     home: Home, controls: Controls | None = None, environ: Mapping[str, str] | None = None
 ) -> int:
     """Run until the client closes stdin. The return value is the command's exit code."""
-    token = (os.environ if environ is None else environ).get(TOKEN_VAR, "")
+    given = os.environ if environ is None else environ
+    # A copy gets no token, so that `context_for` refuses its calls too.
+    token, copy_of = given.get(TOKEN_VAR, ""), given.get(COPY_VAR)
+    connected: list[ToolSpec] = []
     try:
-        context = context_for(home, token)
+        if copy_of:
+            token, tools = "", for_copy(home, controls, copy_of)
+        else:
+            context = context_for(home, token)
+            tools, connected = offered(home, controls, context), for_run(home, context.run_id)
     except ToolError as error:
         print(
             f"worker mcp: {error}. It is started by the harness for one run, not by hand.",
             file=sys.stderr,
         )
         return 1
-    tools = offered(home, controls, context)
-    connected = for_run(home, context.run_id)
     # The two tools of code mode are needed from the start; direct ones can be looked up.
     on_demand = frozenset(spec.name for spec in connected) - frozenset(CODE_TOOLS)
     server = build_server(home, token, tools + connected, on_demand=on_demand)

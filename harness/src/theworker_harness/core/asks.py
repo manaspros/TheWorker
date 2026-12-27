@@ -32,6 +32,7 @@ _SERVED = "ask.run."
 _OUTSIDE = "ask.outside_microusd"
 _COPIES = "ask.copies"
 _COPY = "ask.copy."
+_SHOWN = "ask.shown."  # the version with which it was shown that no tool of a copy runs
 _MISSES = 2  # in a row, and no more copies are made
 # A copy may use more than a reader. How much stands in its row from the start.
 _MOST = f"coalesce(json_extract(a.answer, '$.most'), {MOST})"
@@ -238,6 +239,12 @@ def stop_copies(
         "INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)",
         (_COPY + engine, canonical({"version": version, "misses": misses})),
     )
+
+
+def copy_ran_a_tool(tx: sqlite3.Connection, engine: str, version: str) -> None:
+    """What was shown about this version is not true."""
+    stop_copies(tx, engine, version)
+    tx.execute("DELETE FROM settings WHERE key = ?", (_SHOWN + engine,))
 
 
 def _misses(conn: sqlite3.Connection, engine: str, version: str) -> int:

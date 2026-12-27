@@ -291,6 +291,7 @@ class Past:
     owner: str
     cwd: Path
     access: Access
+    version: str  # of the engine, then and now
     asked: str | None = None  # the model that the run was told to use
 
 
