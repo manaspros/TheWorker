@@ -125,12 +125,23 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 | **Rewind** | At three quarters of the model's window, and at 200,000 tokens at most, old large results go. The full text stays on disk, and the model can ask for it |
 | **Nothing sent twice** | A question that a current finding answers needs no new search |
 
+#### Memory
+
+| | |
+|---|---|
+| **Search** | `worker recall` and the Search page find what you and your agents said, with who said it and when. It needs no model. A million texts answered in 92 ms or less for 95 of 100 questions |
+| **It looks for words** | In a simulated year it found the present value for 208 of 210 questions that used the same name, and for 77 of 210 that used another one |
+| **Notes** | `worker remember` keeps a dated note for the folder. A new note does not replace an old one: both are shown, the newer first |
+| **Forget** | `worker forget` removes a task, chat, project, connection, person or note, shows first what goes, and says "Not finished yet" until all of it is gone. What was spent still counts for your limits |
+| **Who finds what** | You find all of yours. An agent finds only what belongs to its folder, and nothing that was written after a connected service was used |
+
 #### Agents asking each other
 
 | | |
 |---|---|
 | **Without disturbing** | `ask` answers a question about another agent while that one works on. It is never sent the question |
 | **Cheap first** | Its state and stored findings need no model. Only then a small model reads what the other one said and did, and code looks up each quote |
+| **A copy, if you want it** | Off at first. For a question that the record does not answer, a copy of the built-in agent answers and every tool is refused to it. You set what copies may cost in a day. Copies of Claude Code stay locked until a small paid trial has passed for your version |
 | **Your own sessions too** | `worker ask --session` does it for Claude Code and Codex sessions of the same project, also for their subagents. It only reads their files. Spending there is 0 until you set a limit |
 | **Who may ask** | Only your own agents in the same piece of work. If the other one used a connected service, they learn its state and nothing more |
 | **Closed to other sessions** | A Claude Code run started here refuses messages from your other sessions |
@@ -183,6 +194,8 @@ claims with a simulated office. There the harness stays on a claim until the off
   ask about it. A server that ignores the longest allowed answer can pass a money limit by one question.
 - On Windows, a program that places a folder link in a work folder at the exact moment when git writes there, such as in a
   merge, could make a file of the same name elsewhere change or go. When TheWorker itself deletes, it follows no link.
+- Forgetting goes by what belongs to a task, chat or person. If an agent repeated something in its own words elsewhere, that stays.
+- Memory, asking and the cheaper model first were tested with scripted models and simulated tasks, not in daily use with real ones.
 - A sleeping or switched-off computer does nothing.
 - A check proves what it checks and no more. The list of files that can steer one cannot be complete, so protect what matters.
 - It has run on Windows only. Support for macOS and Linux is written and was not tried there.
@@ -196,7 +209,7 @@ claims with a simulated office. There the harness stays on a claim until the off
 |---|---|
 | [`harness/`](harness/) | The product: the `worker` command, the web page and the desktop app |
 | [Guide](harness/docs/GUIDE.md) | Tasks, checks, engines, skills, hosting and troubleshooting |
-| [Always on](harness/docs/ALWAYS-ON.md), [scheduler](harness/docs/SCHEDULER.md), [connections](harness/docs/CONNECTIONS.md), [bot setup](harness/docs/BOT-SETUP.md), [code mode](harness/docs/CODE-MODE.md), [asking](harness/docs/ASK.md), [desktop](harness/docs/DESKTOP.md) | The rules behind each part |
+| [Always on](harness/docs/ALWAYS-ON.md), [scheduler](harness/docs/SCHEDULER.md), [connections](harness/docs/CONNECTIONS.md), [bot setup](harness/docs/BOT-SETUP.md), [code mode](harness/docs/CODE-MODE.md), [asking](harness/docs/ASK.md), [memory](harness/docs/MEMORY.md), [desktop](harness/docs/DESKTOP.md) | The rules behind each part |
 | [`harness/bench/`](harness/bench/README.md) | Four benchmark rounds with their plans, and the simulated day |
 | [`docs/research/`](docs/research/) | What was read before building |
 | The rest | The paperwork app of the case study |
