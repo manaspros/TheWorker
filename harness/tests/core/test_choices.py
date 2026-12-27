@@ -474,19 +474,30 @@ def test_HF04_before_the_first_try_the_account_claims_nothing(home: Home, worksp
     assert "-0" not in " ".join(said)
 
 
-@pytest.mark.usefixtures("undrawn")
-async def test_HF04_a_proven_try_earns_what_the_usual_model_costs(
-    home: Home, workspace: Path, clock: Clock
+async def test_HF04_a_proven_try_earns_what_the_drawn_tasks_cost(
+    home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(choices, "drawn", lambda task_id, every: True)
     cast = opus_and_haiku(does=lambda n: n % 2 == 0)
-    for number in range(1, 6):
+    choice = yes(home, workspace)
+    for number in range(1, cheaper.PRICED + 1):
         await each(home, cast, clock, give(home, workspace, number))
-    seen = choices.terms(home, "local", "claude", "haiku", "code", workspace, CLAUDE)
-    assert seen.limit == Limit("money", cheaper.TASKS_AT_RISK * 100_000)
-    choice = choices.begin(home, "local", seen, CLAUDE)
+    monkeypatch.setattr(choices, "drawn", lambda task_id, every: False)
     for number in (6, 7):
         await each(home, cast, clock, give(home, workspace, number))
     assert account(home, choice).lost == 2 * 10_000 - 100_000
+
+
+async def test_HF04_without_a_limit_it_may_lose_what_a_few_tasks_cost(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    cast = opus_and_haiku()
+    for number in range(1, cheaper.PRICED_BEFORE + 1):
+        with pytest.raises(Refused, match="Say how much"):
+            choices.terms(home, "local", "claude", "haiku", "code", workspace, CLAUDE)
+        await each(home, cast, clock, give(home, workspace, number))
+    seen = choices.terms(home, "local", "claude", "haiku", "code", workspace, CLAUDE)
+    assert seen.limit == Limit("money", cheaper.TASKS_AT_RISK * 100_000)
 
 
 @pytest.mark.usefixtures("undrawn")
@@ -525,20 +536,31 @@ async def test_HF04_only_tasks_that_could_take_part_say_what_the_usual_model_cos
     assert account(home, choice).lost <= 500_000 + 90_000  # by at most one run
 
 
-async def test_HF04_drawn_tasks_say_better_than_older_ones_what_the_usual_model_costs(
-    home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.usefixtures("undrawn")
+async def test_HF04_larger_tasks_from_before_do_not_hide_a_loss(
+    home: Home, workspace: Path, clock: Clock
 ) -> None:
-    monkeypatch.setattr(choices, "drawn", lambda task_id, every: False)
-    cast = opus_and_haiku(cost=90_000)
-    cast.parts["opus"].cost = 1_000_000  # the work was larger then
-    for number in range(1, 8):
+    """Nobody named their model, but the work was ten times as large then."""
+    cast = opus_and_haiku(does=lambda n: n % 2 == 0, cost=90_000)
+    cast.parts["opus"].cost = 1_000_000
+    for number in range(1, 9):
         await each(home, cast, clock, give(home, workspace, number))
-    choice = yes(home, workspace)
+    choice = yes(home, workspace, Limit("money", 500_000))
     cast.parts["opus"].cost = 100_000
-    monkeypatch.setattr(choices, "drawn", lambda task_id, every: True)
-    for number in range(8, 8 + cheaper.DRAWN_ALONE):
-        await each(home, cast, clock, give(home, workspace, number))
-    assert account(home, choice).tally.usual == 100_000
+    begun = 0
+    while now(home, choice).status == "yes" and begun < 40:
+        begun += 1
+        await each(home, cast, clock, give(home, workspace, 10 + begun))
+    (paid,) = (
+        home.db.read()
+        .execute(
+            "SELECT sum(r.cost_microusd) FROM runs r JOIN run_models m ON m.run_id = r.id"
+            " WHERE m.choice_id = ?",
+            (choice,),
+        )
+        .fetchone()
+    )
+    assert paid - begun * 100_000 <= 500_000 + 90_000  # by at most one run
 
 
 async def test_HF02_the_usual_model_gets_every_second_task_until_its_cost_is_known(

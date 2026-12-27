@@ -28,10 +28,10 @@ def whole(rng: random.Random, one: float) -> float:
 
 def year(rng: random.Random, price: float, passes: float, known: int) -> tuple[bool, bool]:
     """100 tasks: whether the trial was stopped, and whether it cost less than staying. `known`: the
-    costs of the usual model that were known before."""
-    usual = [size(rng) for _ in range(known)]
-    enough = known >= cheaper.PRICED
-    limit = cheaper.TASKS_AT_RISK * (sum(usual) / len(usual) if enough else 1000)
+    costs of the usual model that were known before. They only say how much it may lose."""
+    before = [size(rng) for _ in range(known)]
+    enough = known >= cheaper.PRICED_BEFORE
+    limit = cheaper.TASKS_AT_RISK * (sum(before) / len(before) if enough else 1000)
     drawn: list[float] = []
     tries = proven = 0
     spent = on_failed = 0.0
@@ -40,11 +40,10 @@ def year(rng: random.Random, price: float, passes: float, known: int) -> tuple[b
     for _ in range(100):
         one = size(rng)
         stayed += whole(rng, one)
-        every = cheaper.DRAWN_EVERY if len(usual) >= cheaper.PRICED else cheaper.DRAWN_AT_FIRST
+        every = cheaper.DRAWN_EVERY if len(drawn) >= cheaper.PRICED else cheaper.DRAWN_AT_FIRST
         if stopped or rng.random() < 1 / every:
             paid += whole(rng, one)
             if not stopped:
-                usual.append(one)
                 drawn.append(one)
             continue
         cost = price * one * rng.lognormvariate(-0.02, 0.2)
@@ -56,8 +55,7 @@ def year(rng: random.Random, price: float, passes: float, known: int) -> tuple[b
         else:
             on_failed += cost
             paid += whole(rng, one)
-        costs = drawn if len(drawn) >= cheaper.DRAWN_ALONE else usual
-        tally = Tally(tries, proven, spent, on_failed, len(costs), sum(costs))
+        tally = Tally(tries, proven, spent, on_failed, len(drawn), sum(drawn))
         stopped = cheaper.lost(tally) >= limit
     return stopped, paid < stayed
 
@@ -69,7 +67,7 @@ def years(price: float, passes: float, known: int) -> tuple[float, float]:
     return sum(s for s, _ in found) / YEARS, sum(c for _, c in found) / YEARS
 
 
-KNOWN = pytest.mark.parametrize("known", [0, 3, cheaper.PRICED, 20])
+KNOWN = pytest.mark.parametrize("known", [0, 5, cheaper.PRICED_BEFORE, 20])
 
 
 @KNOWN

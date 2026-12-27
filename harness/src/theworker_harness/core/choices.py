@@ -260,8 +260,8 @@ def in_words(found: Terms) -> list[str]:
 
 
 _AT_FIRST = (
-    f" Until the cost of {cheaper.PRICED} of its tasks is known, it is every second task: only then"
-    " can be said what is lost."
+    f" At the start it is every second task, until the cost of {cheaper.PRICED} of them is known:"
+    " only then can be said what is lost."
 )
 
 
@@ -294,8 +294,8 @@ def how_it_goes(choice: Choice, now: Account) -> list[str]:
             text = f"Nothing lost so far, of the {amount(limit)} that you allowed."
         if tally.usual is None and _waits_for_costs(choice.terms):
             text += (
-                f" Until {usual} has {cheaper.PRICED} first tries of known cost, it gets every"
-                " second task, and all that failed tries cost counts as lost."
+                f" Until the cost of {cheaper.PRICED} tasks that {usual} began in this trial is"
+                " known, it gets every second task, and all that failed tries cost counts as lost."
             )
         elif tally.usual is None:
             text += (
@@ -680,10 +680,11 @@ def _comparable(
 def usual_cost(
     conn: sqlite3.Connection, home: Home, owner: str, task_class: str, folder: Path, usual: Known
 ) -> float | None:
-    """What its first tries at such tasks cost on average, once there are enough of known cost."""
+    """What its first tries at such tasks cost on average, once there are enough of known cost. It
+    only proposes a limit: what a trial has lost is counted from its own tasks."""
     found = usual_tries(conn, home, owner, task_class, folder, usual)
     costs = [t.cost for t in found if t.cost is not None]
-    return sum(costs) / len(costs) if len(costs) >= cheaper.PRICED else None
+    return sum(costs) / len(costs) if len(costs) >= cheaper.PRICED_BEFORE else None
 
 
 def account(conn: sqlite3.Connection, home: Home, choice: Choice) -> Account:
@@ -693,14 +694,14 @@ def account(conn: sqlite3.Connection, home: Home, choice: Choice) -> Account:
         for t in tries(conn, home, choice.owner, found.task_class)
         if place(t.folder) == place(found.folder)
     ]
-    priced = [
-        (t, used)
-        for t in _comparable(conn, here, found.usual, choice.usual_version)
+    # Only the draw says what the tasks of this trial cost. Older ones may have been larger, and
+    # each proven try would then seem to save too much.
+    drawn = [t for t in here if t.choice_id == choice.id and t.pick == "drawn"]
+    usual = [
+        used
+        for t in _comparable(conn, drawn, found.usual, choice.usual_version)
         if (used := _used(t, limit.unit)) is not None
     ]
-    # The draw says best what the tasks of this trial cost. Older ones may have been larger.
-    drawn = [used for t, used in priced if t.choice_id == choice.id and t.pick == "drawn"]
-    usual = drawn if len(drawn) >= cheaper.DRAWN_ALONE else [used for _, used in priced]
     usual_mean = sum(usual) / len(usual) if len(usual) >= cheaper.PRICED else 0
     mine = [t for t in here if t.choice_id == choice.id and t.pick == "first"]
     ended = [t for t in mine if not t.running]
@@ -731,7 +732,7 @@ def account(conn: sqlite3.Connection, home: Home, choice: Choice) -> Account:
         running=len(mine) - len(ended),
         assumed=len(silent),
         unknown=sum(not t.cut_off for t in silent),
-        drawn=len({t.task_id for t in here if t.choice_id == choice.id and t.pick == "drawn"}),
+        drawn=len({t.task_id for t in drawn}),
         rescues=len(rescued),
         rescue_cost=_average(rescued),
         verdict=verdict,
