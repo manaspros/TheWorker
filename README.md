@@ -38,7 +38,7 @@ If `worker` is not found, run `uv tool update-shell` and open a new terminal.
 
 <p align="center">
 <a href="harness/docs/GUIDE.md#choose-what-proves-it"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-proof-dark.svg"><img alt="Proof. Done means that your checks passed. An agent that says it is done only makes the checks run: a command, a file, a web address, a signed receipt or your own word. A check that breaks counts as failed. Tests and check scripts can be locked." src="./docs/readme/card-proof-light.svg" width="49%"></picture></a>
-<a href="harness/docs/ALWAYS-ON.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-always-on-dark.svg"><img alt="Always on. It wakes when there is work. Code watches files, addresses and commands without a model. When a provider is down it pauses, and it goes on by itself later. Each day can have a cap. Needless runs on a simulated day: 106 → 7." src="./docs/readme/card-always-on-light.svg" width="49%"></picture></a>
+<a href="harness/docs/ALWAYS-ON.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-always-on-dark.svg"><img alt="Always on. It wakes when there is work. Code watches files, addresses and commands without a model. When a provider is down it pauses, and it goes on by itself later. Each day can have a cap. Needless runs on a simulated day: 106 → 10." src="./docs/readme/card-always-on-light.svg" width="49%"></picture></a>
 </p>
 <p align="center">
 <a href="harness/docs/SCHEDULER.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-schedules-dark.svg"><img alt="Schedules. The same command needs no model. A job runs a plain command at its times, proves it with the exit code and tells you when it fails. An agent can propose a schedule. Only you can start one. A job uses 0 tokens." src="./docs/readme/card-schedules-light.svg" width="49%"></picture></a>
@@ -49,7 +49,7 @@ If `worker` is not found, run `uv tool update-shell` and open a new terminal.
 <a href="harness/docs/CONNECTIONS.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-bots-dark.svg"><img alt="Bots for a team. The right account, or none. Give a bot services over MCP and skills on one page. A sign-in is shared by the team, or each person uses their own from a pop-up. A write can wait for a yes. Paste what you were given, and it is read." src="./docs/readme/card-bots-light.svg" width="49%"></picture></a>
 </p>
 <p align="center">
-<a href="harness/docs/CODE-MODE.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-code-mode-dark.svg"><img alt="Code mode. One small program, many calls. The model writes a short program that calls the bot&#x27;s tools in a closed sandbox, so long results never enter the conversation. Off until an admin turns it on. Input tokens, estimated: 27,206 → 3,711." src="./docs/readme/card-code-mode-light.svg" width="49%"></picture></a>
+<a href="harness/docs/CODE-MODE.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-code-mode-dark.svg"><img alt="Code mode. One small program, many calls. The model writes a short program that calls the bot&#x27;s tools in a closed sandbox, so long results never enter the conversation. Off until an admin turns it on. Input tokens, estimated: 27,389 → 3,894." src="./docs/readme/card-code-mode-light.svg" width="49%"></picture></a>
 <a href="harness/desktop/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/card-desktop-dark.svg"><img alt="Desktop app, a trial. Work goes on with the window closed. An Electron app for Windows that brings its own Python, finds Claude Code and Codex, and starts with a first task. It sits beside the clock, where you can stop everything. You build it yourself for now." src="./docs/readme/card-desktop-light.svg" width="49%"></picture></a>
 </p>
 
@@ -181,7 +181,7 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 <a href="harness/docs/evidence/verify.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/evidence-dark.svg"><img alt="126 acceptance tests: 121 passed, 1 failed, 4 were not run." src="./docs/readme/evidence-light.svg" width="100%"></picture></a>
 
 The full run on 27 December 2026 had 3,649 tests on Windows and no unexpected failure. The one point that fails is a known
-one: on the simulated day, 7 of 60 runs were needless. Five reviews of the code are in
+one: on the simulated day, 10 of 63 runs were needless. Five reviews of the code are in
 [harness/docs/evidence](harness/docs/evidence). The case study is a [paperwork app](docs/case-studies/paperwork-app.md) that files
 claims with a simulated office. There the harness stays on a claim until the office's signed receipt arrives.
 

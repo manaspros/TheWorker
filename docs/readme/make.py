@@ -2,12 +2,14 @@
 
     uv run --no-project --with fonttools --with brotli --with pillow python docs/readme/make.py
 
-The numbers come from harness/docs/evidence/verify.md, harness/bench/DAY.md, harness/bench/README.md
-and harness/docs/CODE-MODE.md. Change them here when they change there.
+The numbers of the simulated day and of code mode are read from harness/bench/results. The others
+come from harness/docs/evidence/verify.md and harness/bench/README.md: change them here when they
+change there. A test in tests/bench_day compares the README and the pictures with the stored results.
 """
 
 import base64
 import io
+import json
 import re
 from html import escape
 from pathlib import Path
@@ -183,13 +185,28 @@ def loop(theme):
     return p
 
 
+def stored():
+    """The measured numbers, from the stored results, so that the pictures cannot go stale."""
+    results = HERE.parent.parent / "harness" / "bench" / "results"
+    calm = [json.loads((results / f"day-{n}.json").read_text("utf-8"))["days"]["calm"]["work"]
+            for n in ("today", "watched")]
+    needless = [sum(w["needless"] for w in work.values()) for work in calm]
+    rows = json.loads((results / "codemode.json").read_text("utf-8"))["rows"]
+    tokens = {r["arm"]: r["input"] for r in rows if (r["task"], r["tools"]) == ("filter 400 rows", 59)}
+    return (needless[0], needless[1], sum(w["runs"] for w in calm[1].values()),
+            tokens["direct"], tokens["code"])
+
+
+NEEDLESS_BEFORE, NEEDLESS, RUNS, DIRECT, CODE = stored()
+
+
 CARDS = {
     "proof": ("Proof", "Done means that your checks passed",
               "An agent that says it is done only makes the checks run: a command, a file, a web address, a signed receipt or your own word. A check that breaks counts as failed.",
               "Tests and check scripts can be locked"),
     "always-on": ("Always on", "It wakes when there is work",
                   "Code watches files, addresses and commands without a model. When a provider is down it pauses, and it goes on by itself later. Each day can have a cap.",
-                  "Needless runs on a simulated day: 106 → 7"),
+                  f"Needless runs on a simulated day: {NEEDLESS_BEFORE} → {NEEDLESS}"),
     "schedules": ("Schedules", "The same command needs no model",
                   "A job runs a plain command at its times, proves it with the exit code and tells you when it fails. An agent can propose a schedule. Only you can start one.",
                   "A job uses 0 tokens"),
@@ -204,7 +221,7 @@ CARDS = {
              "Paste what you were given, and it is read"),
     "code-mode": ("Code mode", "One small program, many calls",
                   "The model writes a short program that calls the bot's tools in a closed sandbox, so long results never enter the conversation. Off until an admin turns it on.",
-                  "Input tokens, estimated: 27,206 → 3,711"),
+                  f"Input tokens, estimated: {DIRECT:,} → {CODE:,}"),
     "desktop": ("Desktop app, a trial", "Work goes on with the window closed",
                 "An Electron app for Windows that brings its own Python, finds Claude Code and Codex, and starts with a first task. It sits beside the clock, where you can stop everything.",
                 "You build it yourself for now"),
@@ -239,7 +256,7 @@ def evidence(theme):
         else:
             p.box(x + 0.75, y + 0.75, 10.5, 10.5, 3, "none", p.c["soft"])
     p.box(324, 127, 11, 11, 3, p.c["bad"])
-    p.text(343, 137, "1 failed: 11.7% needless runs on a simulated day, the goal is 5%", 13.5, "soft")
+    p.text(343, 137, f"1 failed: {NEEDLESS / RUNS:.1%} needless runs on a simulated day, the goal is 5%", 13.5, "soft")
     p.box(324.75, 151.75, 9.5, 9.5, 3, "none", p.c["soft"])
     p.text(343, 161, "4 not run: three live tests with Claude Code and Codex, one benchmark test", 13.5, "soft")
     return p

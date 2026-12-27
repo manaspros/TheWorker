@@ -58,16 +58,16 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 
 | Count | today, calm | today, rough | watched, calm | watched, rough |
 | --- | ---: | ---: | ---: | ---: |
-| Model calls | 365 | 211 | 174 | 172 |
+| Model calls | 365 | 211 | 174 | 174 |
 | Requests that the provider refused | 0 | 117 | 0 | 78 |
-| Input tokens, native | 597,772 | 348,619 | 331,443 | 332,310 |
-| of these: system text and tool list | 513,486 | 294,286 | 269,880 | 271,465 |
-| of these: in needless runs | 342,833 | 163,390 | 37,484 | 41,249 |
-| Output tokens, native | 7,111 | 4,054 | 4,713 | 4,555 |
-| Input tokens, Claude Code (estimate) | about 2,880,000 | about 1,670,000 | about 1,380,000 | about 1,370,000 |
-| Input tokens, Codex (estimate) | about 4,260,000 | about 2,470,000 | about 2,040,000 | about 2,020,000 |
-| Runs | 158 | 116 | 63 | 80 |
-| Needless runs: nothing to do | 106 | 51 | 10 | 11 |
+| Input tokens, native | 597,772 | 348,619 | 331,443 | 336,077 |
+| of these: system text and tool list | 513,486 | 294,286 | 269,880 | 274,867 |
+| of these: in needless runs | 342,833 | 163,390 | 37,484 | 45,016 |
+| Output tokens, native | 7,111 | 4,054 | 4,713 | 4,584 |
+| Input tokens, Claude Code (estimate) | about 2,880,000 | about 1,670,000 | about 1,380,000 | about 1,380,000 |
+| Input tokens, Codex (estimate) | about 4,260,000 | about 2,470,000 | about 2,040,000 | about 2,040,000 |
+| Runs | 158 | 116 | 63 | 81 |
+| Needless runs: nothing to do | 106 | 51 | 10 | 12 |
 | Runs without any answer from the provider | 0 | 29 | 0 | 20 |
 | Events that mattered | 20 | 20 | 20 | 20 |
 | of these missed by midnight | 1 | 12 | 0 | 1 |
@@ -78,16 +78,16 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 | Chat messages | 20 | 20 | 20 | 20 |
 | of these never answered | 0 | 6 | 0 | 0 |
 | of these answered later, by itself | 0 | 0 | 0 | 6 |
-| Until the reply starts, longest | 0.2 min | 1.1 min | 0.2 min | 168.5 min |
+| Until the reply starts, longest | 0.2 min | 1.1 min | 0.2 min | 168.6 min |
 | Times something waited for the person | 2 | 2 | 2 | 2 |
 | Tasks lost: open, with no next time | 0 | 0 | 0 | 0 |
 | One-off tasks done, of 10 | 10 | 9 | 10 | 10 |
 | Planned looks skipped | 0 | 62 | 0 | 2 |
 | Standing jobs stuck at midnight | 0 | 3 | 0 | 0 |
 | Engine probes | 308 | 307 | 308 | 312 |
-| Database growth, KB | 972 | 648 | 484 | 520 |
-| Session files, KB | 499 | 326 | 221 | 246 |
-| Event rows | 2,177 | 1,480 | 940 | 1,059 |
+| Database growth, KB | 972 | 648 | 480 | 528 |
+| Session files, KB | 499 | 326 | 221 | 249 |
+| Event rows | 2,177 | 1,480 | 948 | 1,079 |
 
 Runs / needless / without an answer / input tokens, by kind of work:
 
@@ -95,7 +95,7 @@ Runs / needless / without an answer / input tokens, by kind of work:
 | --- | ---: | ---: | ---: | ---: |
 | mailbox | 49 / 40 / 0 / 182,880 | 28 / 20 / 4 / 86,845 | 9 / 0 / 0 / 68,564 | 11 / 0 / 2 / 68,844 |
 | price page | 24 / 19 / 0 / 98,985 | 15 / 9 / 4 / 44,669 | 6 / 1 / 0 / 38,169 | 6 / 1 / 0 / 38,169 |
-| service status | 48 / 45 / 0 / 154,637 | 26 / 21 / 4 / 70,226 | 13 / 9 / 0 / 55,593 | 15 / 10 / 2 / 53,767 |
+| service status | 48 / 45 / 0 / 154,637 | 26 / 21 / 4 / 70,226 | 13 / 9 / 0 / 55,593 | 16 / 11 / 2 / 57,534 |
 | daily report | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 9,712 | 1 / 0 / 0 / 9,712 |
 | chat | 20 / 0 / 0 / 32,589 | 20 / 0 / 6 / 19,377 | 20 / 0 / 0 / 35,007 | 25 / 0 / 9 / 28,439 |
 | fix 1 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 12,608 | 1 / 0 / 0 / 12,608 |
@@ -118,7 +118,7 @@ Missed:
 
 The four numbers in the second table are runs / needless runs / runs without an answer / input tokens.
 "fix 3" is the one that gets it wrong twice, "fix 4" the one with the question, and "fix 8" the one that
-is cut off. `today` is commit `9bf5cb0`, `watched` is commit `0ddb215`.
+is cut off. `today` is commit `9bf5cb0`, `watched` is commit `b24e752`.
 
 ## What `today` showed
 
@@ -143,7 +143,7 @@ is cut off. `today` is commit `9bf5cb0`, `watched` is commit `0ddb215`.
 
 - **Longest time from an event to the action, rough: 43.2 to 105.7 minutes.** That is `m-4`, which waited for
   the end of the outage. `today` missed it and did not count it.
-- **Longest time until a reply, rough: 1.1 to 168.5 minutes.** That is the first message of the outage, which
+- **Longest time until a reply, rough: 1.1 to 168.6 minutes.** That is the first message of the outage, which
   `today` never answered. For the late answers the time is until they were complete.
 - **A task from the person still waits for the provider:** 152.5 minutes at the longest (155.9 before).
 - "fix 5" made 6 tries without an answer (3 before), because one task or chat at a time tries again every 15

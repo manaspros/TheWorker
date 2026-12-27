@@ -154,6 +154,53 @@ def test_an_outage_is_no_model_call_and_an_unseen_event_is_missed(
     assert pause.why == "down"  # said by the built-in engine itself
 
 
+def test_the_stored_day_was_run_on_this_code() -> None:
+    """Else the published numbers belong to older code. Run `python -m bench.day --name watched`
+    again, then `python docs/readme/make.py`, and renew bench/DAY.md and the README."""
+    (watched,) = [s for s in load() if s["name"] == "watched"]
+    assert watched.get("decides") == day.decided()
+
+
+def test_the_numbers_in_the_readme_are_the_stored_ones() -> None:
+    harness = Path(day.__file__).parent.parent
+    top = harness.parent
+    today, watched = (
+        next(s for s in load() if s["name"] == name)["days"]["calm"]
+        for name in ("today", "watched")
+    )
+    needless = [sum(w["needless"] for w in d["work"].values()) for d in (today, watched)]
+    runs = sum(w["runs"] for w in watched["work"].values())
+    rows = json.loads((harness / "bench" / "results" / "codemode.json").read_text("utf-8"))["rows"]
+    tokens = [
+        next(
+            r["input"]
+            for r in rows
+            if (r["task"], r["tools"], r["arm"]) == ("filter 400 rows", 59, arm)
+        )
+        for arm in ("direct", "code")
+    ]
+    said = [
+        f"Needless runs on a simulated day: {needless[0]} → {needless[1]}",
+        f"Input tokens, estimated: {tokens[0]:,} → {tokens[1]:,}",
+    ]
+    readme = (top / "README.md").read_text("utf-8")
+    failed = f"{needless[1] / runs:.1%} needless runs on a simulated day"
+    assert f"{needless[1]} of {runs} runs were needless" in " ".join(readme.split())
+    for text in said:
+        assert text in readme
+    for theme in ("light", "dark"):
+        for name, text in zip(
+            ("always-on", "code-mode", "evidence"), [*said, failed], strict=False
+        ):
+            picture = (
+                top
+                / "docs"
+                / "readme"
+                / (f"evidence-{theme}.svg" if name == "evidence" else f"card-{name}-{theme}.svg")
+            )
+            assert text.split(": ")[-1] in picture.read_text("utf-8")
+
+
 def test_the_published_numbers_are_the_stored_ones() -> None:
     stored = load()
     assert "today" in [s["name"] for s in stored]

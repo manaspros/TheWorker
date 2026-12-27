@@ -10,8 +10,9 @@ from typing import Any
 import pytest
 from core_support import Clock, Fake, check_rules, make, python, writes
 
-from theworker_harness.core import jobs, notices, renewed, replaced, schedules, tasks, tick
+from theworker_harness.core import jobs, notices, replaced, schedules, tasks, tick
 from theworker_harness.home import Home
+from theworker_harness.store import events
 from theworker_harness.types import Contract, FileCheck, RunRequest
 
 pytest_plugins = ("core_fixtures",)
@@ -123,13 +124,13 @@ async def test_HP14_agent_runs_that_noted_no_state_of_their_files_cannot_be_comp
     home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """As the runs from before this was noted. A file edited since must not count as a match."""
-    really = renewed.emit
+    really = events.emit
 
     def as_before(tx: Any, owner: str, kind: str, data: dict[str, Any], **ids: Any) -> None:
         really(tx, owner, kind, {k: v for k, v in data.items() if k != "seen"}, **ids)
 
     with monkeypatch.context() as old:
-        old.setattr(renewed, "emit", as_before)
+        old.setattr("theworker_harness.core.renewed.emit", as_before)
         agent = await agent_schedule(home, workspace, clock)
     (workspace / "done.txt").write_text("edited by the person", "utf-8")
     script = "open('done.txt', 'w').write('edited by the person')"

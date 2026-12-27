@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -660,6 +661,7 @@ def main() -> None:
         about = {
             "name": args.name,
             "code": args.code or _commit(),
+            "decides": decided(),
             "seed": SEED,
             "python": platform.python_version(),
             "system": platform.system(),
@@ -672,6 +674,31 @@ def main() -> None:
     elif not args.report:
         parser.error("give --name to run the day, or --report")
     print(report(load()))
+
+
+# The files that decide when a run starts and what follows it, and the day itself.
+_DECIDES = (
+    "tick",
+    "watches",
+    "schedules",
+    "schedule",
+    "life",
+    "renewed",
+    "contracts",
+    "pauses",
+    "caps",
+)
+
+
+def decided() -> str:
+    """A mark of these files. A stored day with another mark was run on other code."""
+    harness = Path(__file__).parent.parent
+    core = harness / "src" / "theworker_harness" / "core"
+    files = [core / f"{name}.py" for name in _DECIDES]
+    mark = hashlib.sha256()
+    for path in [*files, harness / "bench" / "day.py", harness / "bench" / "day_world.py"]:
+        mark.update(path.read_bytes().replace(b"\r\n", b"\n"))
+    return mark.hexdigest()[:16]
 
 
 def _commit() -> str:
