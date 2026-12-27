@@ -218,6 +218,19 @@ def test_a_process_group_from_ps() -> None:
     assert memory.from_ps("", 10) == 0
 
 
+def test_processes_from_ps_without_ended_ones_and_without_itself() -> None:
+    said = (
+        "    1     0 Ss   /sbin/launchd\n  447     1 S+   python3\n  511   447 Z+   sleep\n"
+        "  512   447 R    /bin/ps\n  513     1 R    ps\n  600   447 S    My App\n garbage\n"
+    )
+    assert memory.listed(said, 447) == [
+        memory.One(1, 0, "launchd"),
+        memory.One(447, 1, "python3"),
+        memory.One(513, 1, "ps"),
+        memory.One(600, 447, "My App"),
+    ]
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="a process group is not a Windows thing")
 def test_a_real_process_group() -> None:
     code = "import time; held = bytearray(b'x') * (80 << 20); print(1, flush=True); time.sleep(30)"

@@ -84,7 +84,9 @@ calls and outputs of 1 MB, and every fourth run breaks. It notes the private mem
 | Freed memory given back every half minute | 83.9 MB | 96.4 MB | 14.9% |
 | Freed memory given back after each run | 83.6 MB | 89.3 MB | 6.8% |
 
-The goal is at most 10%. No program was left over, and there were no more open handles than at the start.
+The goal is at most 10%. No program was left over, and there were no more open handles than at the start. For
+these rows only the programs were counted whose parent still ran. Now the others are counted too, except on
+macOS, and a shorter run found none.
 
 The first cause was the database: each of about 26 helping threads kept up to 2 MB of it. Now it is 256 KB. The
 second was Windows, which keeps freed memory in reserve. The number of Python's objects stayed the same.

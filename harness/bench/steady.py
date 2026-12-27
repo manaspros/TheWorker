@@ -7,8 +7,9 @@ and a third the built-in loop with a scripted model that writes and reads a file
 breaks: half way, or with an error at the end.
 
 After each run the private memory of this process is noted. What counts is the median of runs 950
-to 1,000 against that of runs 50 to 100. At the end no program that we started may be left, and the
-number of open handles must be back to what it was after the first runs.
+to 1,000 against that of runs 50 to 100. At the end no program may be left that we or one of
+them started, also when its own parent has ended, and the number of open handles must be back to
+what it was after the first runs.
 
 `uv run python -m bench.steady` takes several minutes. `--trace` says which lines hold more memory
 at the end than at run 100; it makes the run slow, and its sizes do not count.
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ctypes
 import json
 import os
 import platform
@@ -28,12 +30,13 @@ import tempfile
 import tracemalloc
 from collections.abc import AsyncGenerator, Sequence
 from dataclasses import asdict, dataclass, field
+from functools import cache
 from pathlib import Path
 from statistics import median
 
 from theworker_harness.context.messages import Message, ToolCall
 from theworker_harness.core import tasks, tick
-from theworker_harness.engines import memory
+from theworker_harness.engines import memory, process
 from theworker_harness.engines.claude import ClaudeEngine
 from theworker_harness.engines.command import CommandEngine, CommandSpec
 from theworker_harness.home import Home
@@ -130,8 +133,6 @@ class Found:
 
 def handles() -> int:
     if sys.platform == "win32":
-        import ctypes
-
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.GetCurrentProcess.restype = ctypes.c_void_p
         kernel.GetProcessHandleCount.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
@@ -140,6 +141,55 @@ def handles() -> int:
             raise ctypes.WinError(ctypes.get_last_error())
         return count.value
     return len(os.listdir("/dev/fd"))
+
+
+if sys.platform == "win32":
+
+    @cache
+    def _family() -> int:
+        """A job around this process. What it starts from now on is in it, whoever has ended."""
+        kernel = process._kernel
+        job = kernel.CreateJobObjectW(None, None)
+        if not job or not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return int(job)
+
+    def started() -> set[int]:
+        """The programs that this process and those below it have started and that still run."""
+        found = process._Pids()
+        if not process._kernel.QueryInformationJobObject(
+            _family(), process._PROCESS_IDS, ctypes.byref(found), ctypes.sizeof(found), None
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return set(found.pids[: found.listed]) - {os.getpid()}
+
+else:
+
+    @cache
+    def _family() -> None:
+        """Linux gives us the programs whose parent has ended. macOS cannot, so there they are
+        missed."""
+        if sys.platform.startswith("linux"):
+            adopt = 36  # PR_SET_CHILD_SUBREAPER
+            if ctypes.CDLL(None, use_errno=True).prctl(adopt, 1, 0, 0, 0):
+                raise OSError(ctypes.get_errno(), "prctl")
+
+    def started() -> set[int]:
+        """The programs that this process and those below it have started and that still run."""
+        _family()
+        ours, every = {os.getpid()}, memory.processes()
+        while more := {p.pid for p in every if p.parent in ours} - ours:
+            ours |= more
+        return ours - {os.getpid()}
+
+
+async def _left(before: set[int]) -> int:
+    """How many still run. A program that was just ended may take a moment."""
+    for _ in range(50):
+        if not started() - before:
+            break
+        await asyncio.sleep(0.1)
+    return len(started() - before)
 
 
 def _engines(home: Home, folder: Path) -> dict[str, Engine]:
@@ -183,6 +233,7 @@ def _no_waiting_for_the_disk(home: Home) -> None:
 
 
 async def measure(folder: Path, runs: int, *, trace: bool = False, quiet: bool = False) -> Found:
+    before = started()
     home = Home.open(folder / "home")
     _no_waiting_for_the_disk(home)
     engines = _engines(home, folder)
@@ -244,7 +295,7 @@ async def measure(folder: Path, runs: int, *, trace: bool = False, quiet: bool =
         late_mb=round(late, 1),
         growth=round(late / early - 1, 4),
         handles=(first_handles, handles()),
-        children_left=len(memory.trees(os.getpid())),
+        children_left=await _left(before),
         ended=ended,
         every_50=[round(median(sizes[at : at + 50]), 1) for at in range(0, len(sizes), 50)],
         system=f"{platform.system()} {platform.release()}, Python {platform.python_version()}",

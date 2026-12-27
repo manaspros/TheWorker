@@ -139,6 +139,14 @@ def from_ps(said: str, group: int) -> int:
     )
 
 
+def listed(said: str, us: int) -> list[One]:
+    """Without the `ps` that said it, and without those that have ended and wait for their parent
+    to ask how."""
+    rows = [r for r in (line.split(None, 3) for line in said.splitlines()) if len(r) == 4]
+    every = [One(int(r[0]), int(r[1]), Path(r[3]).name) for r in rows if not r[2].startswith("Z")]
+    return [one for one in every if (one.name, one.parent) != ("ps", us)]
+
+
 # --- Each system ----------------------------------------------------------------------------------
 
 if sys.platform == "win32":
@@ -283,5 +291,4 @@ else:
             return 0
 
     def processes() -> list[One]:
-        found = (r.split(None, 2) for r in _ps("-A", "-o", "pid=,ppid=,comm=").splitlines())
-        return [One(int(r[0]), int(r[1]), Path(r[2]).name) for r in found if len(r) == 3]
+        return listed(_ps("-A", "-o", "pid=,ppid=,stat=,comm="), os.getpid())
