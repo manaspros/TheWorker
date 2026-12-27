@@ -88,7 +88,7 @@ your settings, or your yes for the pair. A command engine is no reader either. W
   than its price can pass a limit by that one question.
 - If there is a money limit and the reader's cost could not be known, it is not started.
 - A run may ask three questions that start a model. Two are answered at once on this computer, for at most two
-  minutes each. A question ends with the run that asked it, and then a guess is charged for it.
+  minutes each. A question ends with the run that asked it, and then the most that one may cost is charged for it.
 - Each question is kept with who asked, how it was answered, the step, its age and its cost.
 
 ## Not built
