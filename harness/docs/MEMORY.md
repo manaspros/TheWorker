@@ -25,6 +25,8 @@ first, the newest at the top. Keys and passwords are hidden.
   another one ([numbers](../bench/RESULTS-MEMORY.md)).
 - **It shows what was said, and not what is true.** If something changed and nobody said so, the old text is what it finds.
   Nobody checked what an agent said.
+- Questions about agents (`worker ask`) and their answers are not searched. They repeat what is in the record already, and
+  who may read an answer depends on who asked.
 - What an agent wrote after it used a connected service is left out, because it may repeat what the service showed.
 - With a million texts it found 199 of 200 planted lines and answered in 92 ms or less for 95 of 100 questions, on one
   busy Windows computer. The index of an old store is built little by little; until then it says how many texts are missing.
@@ -76,16 +78,25 @@ names the place.
 What stays, and is listed each time:
 
 - Files in your own folders, and branches and commits in your repository.
-- Session files of Claude Code and Codex, which are theirs.
+- Session files of Claude Code and Codex, which are theirs, and what a program that was cut off left in the computer's folder
+  for temporary files.
 - What was sent to a provider or a service. Only they can delete it.
 - Backups, synced copies, and what the disk itself keeps of old files.
 - `worker.db.version-N`, a copy of everything from before an update. You are asked about these apart.
 
-It refuses, and changes nothing, while something of it is running, while another open task waits for it, for a single subtask,
+It refuses, and changes nothing, while something of it is running, while a question about it is being answered, while an agent
+that read it through a question or a service is at work, while another open task waits for it, for a single subtask,
 and when a folder of ours holds a link to somewhere else. A file in use is deleted as soon as it is free. Deleting never
 follows a link.
 
 - "Project" is exactly that folder. Work about folders inside it is counted and stays.
 - After `forget connection`, what agents wrote in the tasks that used it stays. Forget those tasks too if it must go.
-- Runs that are gone no longer count in the sums of cost and in the limits for a day.
+- **Forgetting gives no money back.** What the forgotten runs and questions used is kept as bare amounts: tokens, cost,
+  the engine, the day, and whose limit pays. No text and no id of what was forgotten. So the caps of a day, the limit for
+  questions from outside, the daily limit of a person on a shared server, and the limit on what a trial of a cheaper
+  model may lose hold as before. A schedule and a task take their own limits with them. If the project of a trial is forgotten,
+  the trial goes too, and a new one needs your yes. Whether a trial saves money is then judged by the tasks that are left.
+- A question about another task goes too when its answer quotes what you forget. The task that asked stays, but the
+  built-in engine then starts it without its earlier conversation. An answer that repeats something in other words is not
+  noticed, and what an agent wrote after it had asked stays.
 - "Not found" means not found by these searches, and no more.
