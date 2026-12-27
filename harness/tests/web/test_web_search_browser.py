@@ -8,7 +8,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, Locator, Page, expect
 
 from theworker_harness.context.names import Names
-from theworker_harness.core import chat, notes
+from theworker_harness.core import chat, names, notes
 from theworker_harness.home import LOCAL_OWNER, Home
 from theworker_harness.store.db import now
 from theworker_harness.types import ToolContext
@@ -112,8 +112,10 @@ def test_HF20_names_that_mean_the_same_on_the_page(
         ctx = ToolContext("r", LOCAL_OWNER, folder, "read_only", chat_id=talk)
         Names(home.db).propose(ctx, "invoices", "billing")
         expect(pairs).to_contain_text("an agent proposes")
-        told = page.get_by_role("status").filter(has_text="two names mean the same")
-        expect(told).to_contain_text("See the Search page.")
+        told = page.get_by_role("status").filter(has_text="An agent proposes")
+        expect(told).to_contain_text("'invoices' is also called 'billing'")
+        expect(told).to_contain_text("See the Search page. Folder: ")
+        expect(told).to_contain_text(str(folder))
         expect(told).not_to_contain_text("worker names")
         expect(found).to_have_count(0)
         page.set_viewport_size({"width": 390, "height": 844})
@@ -125,6 +127,10 @@ def test_HF20_names_that_mean_the_same_on_the_page(
         picture(page, "133-names-desktop-dark")
         pairs.get_by_role("button", name="Take back").click()
         expect(found).to_have_count(0)
+        expect(pairs).to_contain_text("you said no")
+        assert "said no" in Names(home.db).propose(ctx, "billing", "invoices")
+        pairs.get_by_role("button", name="Forget the no").click()
+        expect(pairs.get_by_role("listitem")).to_have_count(0)
 
         # The person stores one.
         pairs.get_by_label("One name").fill("invoices")
@@ -135,5 +141,12 @@ def test_HF20_names_that_mean_the_same_on_the_page(
         pairs.get_by_role("button", name="Store").click()
         expect(pairs.get_by_role("listitem")).to_contain_text("invoices = billing")
         expect(found).to_have_count(2)
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        names.add(home, LOCAL_OWNER, elsewhere, "billing", "invoices")
+        expect(pairs.get_by_role("listitem")).to_have_count(2)
+        here = pairs.get_by_role("listitem").filter(has_text=str(folder))
+        here.get_by_role("button", name="Take back").click()
+        expect(pairs.get_by_role("status")).to_contain_text(f"still mean the same in {elsewhere}")
     # The browser itself notes the refused name.
     assert [p for p in problems if "409" not in p] == []

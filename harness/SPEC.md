@@ -179,13 +179,17 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
   another name says which one; a hit by the name that was asked comes first when both fit equally. When little was found, the answer says
   that another name may help. Names that the asker gives with the question were built and measured, did not pass HF22 and were taken out.
 - **HF20** Two names count as the same only after a person said so, in one folder. An agent can only propose a pair, and is told no more
-  than that. The person sees all pairs and can take each back. A chain of names ends after 3 steps and 6 names, a circle too. Common words
-  are refused as names.
+  than that. The person sees all pairs and can take each back: that ends it in the whole folder, whichever bot it came through, and says
+  where the two names still mean the same. A pair that the person refused is not proposed again there. The notice of a pair shows both
+  names and the folder. A chain of names ends after 3 steps and 6 names, a circle too. Common words are refused as names, and characters
+  that nobody sees or that turn the direction of the text.
 - **HF21** A stored pair tells nobody that something exists outside of what they may read: what a run gets is byte for byte the same with and
   without pairs of another owner, another folder, a bot that others use, or a proposal.
 - **HF22** By the rule in `bench/PROTOCOL-MEMORY-2.md`, fixed before the first run: with another name the search finds the present value at
-  least 25 points more often when 50% of the pairs are stored, and with the same name it is less than 1 point worse. That share is assumed,
-  not measured with real people. A part that does not pass is taken out.
+  least 25 points more often when 50% of the pairs are stored. That share is assumed, not measured with real people. A part that does not
+  pass is taken out. What pairs cost the name that was asked is measured by `bench/PROTOCOL-MEMORY-3.md`, also with false pairs of real
+  services and whole sentences: less than 1 point worse. When texts have the name that was asked, every line that it finds without a pair is still
+  shown with one, and the other name gets the room that is left.
 
 ### Web
 - **HW01** A person can chat, see the answer arrive, turn a chat into a task, approve, and see the next wake.

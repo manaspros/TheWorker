@@ -113,6 +113,83 @@ def test_HF19_a_name_with_many_texts_does_not_crowd_out_the_others(home: Home, t
     assert by == sorted(by, key=bool), "what was asked for stands first"
 
 
+def own_share(found: Found) -> float:
+    """Of the lines, those that the name in the question found."""
+    return sum(h.found_as == "" for h in found.hits) / len(found.hits)
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["port of billing", "Which port does billing listen on?", "Remind me, which port has billing?"],
+)
+def test_HF19_a_name_that_is_known_loses_no_line_to_another_name(
+    home: Home, talk: str, question: str
+) -> None:
+    """Whatever else is asked. A wrong pair may cost no answer."""
+    for n in range(90):
+        message(home, talk, f"The port of payments was looked at {n} times, all is well there", 20)
+        message(home, talk, f"The port of billing was looked at {n} times, all is well there", 5)
+    alone = [h.text for h in find(home, question).hits]
+    assert len(alone) > 20
+    same(home, talk, "billing", "payments")
+    both = find(home, question)
+    assert set(alone) <= {h.text for h in both.hits}
+    assert 1 <= [h.found_as for h in both.hits].count("payments") <= 10
+    assert tokens(render(both)) <= 2_000
+
+
+@pytest.mark.parametrize("question", ["port of invoices", "Which port do the invoices listen on?"])
+def test_HF19_a_name_that_stands_nowhere_leaves_most_of_the_room_to_the_other(
+    home: Home, talk: str, question: str
+) -> None:
+    for n in range(90):
+        message(home, talk, f"The port of billing was looked at {n} times, all is well there", 5)
+        message(home, talk, f"The port of walrus{n} was looked at, and all is well there", 20)
+    same(home, talk, "invoices", "billing")
+    assert 0.1 <= own_share(find(home, question)) <= 0.3
+
+
+def test_HF19_a_known_name_keeps_its_room_when_the_other_fits_better(home: Home, talk: str) -> None:
+    """The answer often does not repeat the word of the question: "billing listens on 4117"."""
+    for n in range(90):
+        message(home, talk, f"The colour of payments was looked at {n} times, all is well", 20)
+        message(home, talk, f"billing was looked at {n} times, all is well there, all is well", 5)
+    alone = [h.text for h in find(home, "colour of billing").hits]
+    same(home, talk, "billing", "payments")
+    assert set(alone) <= {h.text for h in find(home, "colour of billing").hits}
+
+
+def test_HF19_after_a_rename_the_line_under_the_new_name_is_shown_too(
+    home: Home, talk: str
+) -> None:
+    """Both names are in the texts then. Only a few lines are left for the new one beside many with
+    the old one, and the one about the port comes before newer small talk."""
+    for n in range(90):
+        message(home, talk, f"The port of billing was looked at {n} times, all is well there", 5)
+        message(home, talk, f"accounts was slow {n} times this morning, all is well there now", 20)
+    message(home, talk, "The port of accounts is 6001.", 19)
+    same(home, talk, "billing", "accounts")
+    hits = said(find(home, "Which port does billing listen on?"))
+    assert ("The port of accounts is 6001.", "accounts") in hits
+    assert len([text for text, _ in hits if "slow" in text]) < 8
+
+
+def test_HF19_one_name_that_stands_for_two_in_two_folders_finds_both(
+    home: Home, talk: str, tmp_path: Path
+) -> None:
+    there = tmp_path / "there"
+    there.mkdir()
+    second = chat.create_chat(home, home.owner, there, title="There")
+    message(home, second, "The port of billing is 5000.", 3)
+    same(home, talk, "invoices", "billing")
+    same(home, second, "accounts", "billing")
+    for question in ("invoices accounts", "accounts invoices"):
+        assert sorted(said(find(home, question)), reverse=True) == [
+            ("The port of billing is 5000.", "billing"),
+            ("The port of billing is 4117.", "billing"),
+        ]
+
+
 def test_HF19_when_little_was_found_it_says_that_another_name_may_help(
     home: Home, talk: str
 ) -> None:

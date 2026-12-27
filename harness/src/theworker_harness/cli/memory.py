@@ -124,11 +124,14 @@ def names(args: argparse.Namespace) -> int:
     if not pairs:
         say("No names are stored. If a thing has two: worker names add invoices billing")
     for pair in pairs:
-        waits = pair.status == "proposed"
-        said = "an agent proposes" if waits else "you said"
+        said = {"proposed": "an agent proposes", "yes": "you said", "no": "you said no"}[
+            pair.status
+        ]
         say(clean(f"{pair.name} = {pair.other}  ({said}, {pair.at[:10]}, in {pair.folder})"))
-        if waits:
+        if pair.status == "proposed":
             say(f"  It does not count yet: worker names yes {pair.id}")
+        if pair.status == "no":
+            say("  It does not count, and no agent there can propose it again. To forget the no:")
         say(f"  worker names undo {pair.id}")
     return OK
 
@@ -174,9 +177,17 @@ def undo_names(args: argparse.Namespace) -> int:
     from ..core import names as core
 
     def change(home: Home) -> str:
-        pair = _pair(home, args.id)
-        core.undo(home, home.owner, pair.id)
-        return clean(f"{pair.name!r} and {pair.other!r} are two different names again.")
+        done = core.undo(home, home.owner, _pair(home, args.id).id)
+        both = f"{done.pair.name!r} and {done.pair.other!r}"
+        if done.pair.status == "no":
+            said = [f"Forgotten that you said no to {both}. An agent may propose it again."]
+        else:
+            said = [f"{both} do not mean the same any more in {done.pair.folder}."]
+        for pair in done.still:
+            said.append(f"They still do in {pair.folder}: worker names undo {pair.id}")
+        if done.joined:
+            said.append("Other pairs there still lead from one to the other. See: worker names")
+        return clean("\n".join(said))
 
     return _change_names(args, change)
 

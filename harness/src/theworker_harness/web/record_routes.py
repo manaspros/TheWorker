@@ -70,7 +70,7 @@ def _name_routes(app: FastAPI, folder_of: Callable[[State, str, str | None], Pat
                     "id": pair.id,
                     "name": pair.name,
                     "other": pair.other,
-                    "waits": pair.status == "proposed",
+                    "status": pair.status,
                     "at": pair.at,
                     "folder": None if state.hosted else pair.folder,
                 }
@@ -90,6 +90,8 @@ def _name_routes(app: FastAPI, folder_of: Callable[[State, str, str | None], Pat
         return {"ok": True}
 
     @app.post("/api/names/{pair_id}/undo")
-    def undo(pair_id: str, owner: Owner, state: Ctx) -> dict[str, bool]:
-        names.undo(state.home, owner, pair_id)
-        return {"ok": True}
+    def undo(pair_id: str, owner: Owner, state: Ctx) -> dict[str, Any]:
+        """Also where the two names still mean the same, as only that folder was meant."""
+        done = names.undo(state.home, owner, pair_id)
+        still = [] if state.hosted else sorted({pair.folder for pair in done.still})
+        return {"ok": True, "still": still, "joined": done.joined or bool(done.still)}

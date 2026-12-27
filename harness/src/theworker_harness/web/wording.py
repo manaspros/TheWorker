@@ -172,16 +172,22 @@ def _wait(kind: str | None, text: str | None, theirs: Theirs) -> str | None:
     return who_signs_in(text) if kind == "connection" else for_page(text, theirs)
 
 
-def event(type_: str, data: Row, theirs: Theirs) -> Row:
-    """`theirs` for its task or chat."""
+def in_folder(folder: str) -> str:
+    return f" Folder: {folder}" if folder else ""
+
+
+def event(type_: str, data: Row, theirs: Theirs, *, folders: bool = False) -> Row:
+    """`theirs` for its task or chat. `folders`: whether this page shows paths; a hosted one does
+    not."""
     if type_ == "message":
         return message(data, theirs)
     if type_ == "notice" and data.get("about") in ("program", "skill"):
         return data  # it shows exactly what was approved
     if type_ == "notice":
-        printed = data.get("theirs", "")
-        data = {key: value for key, value in data.items() if key != "theirs"}
-        return data | {"text": for_page(str(data.get("text", "")), lambda: [*theirs(), printed])}
+        printed, folder = data.get("theirs", ""), str(data.get("folder", ""))
+        data = {key: value for key, value in data.items() if key not in ("theirs", "folder")}
+        text = for_page(str(data.get("text", "")), lambda: [*theirs(), printed])
+        return data | {"text": text + in_folder(folder if folders else "")}
     for key in _SAYS.get(type_, ()):
         agents = key == "reason" and data.get("kind") == "proposed"
         if key in data and not agents:

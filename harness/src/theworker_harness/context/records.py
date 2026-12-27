@@ -19,7 +19,7 @@ import re
 import sqlite3
 import time
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -46,9 +46,8 @@ _SOME = 0.25  # of the best match: less than this is no match
 _LOOKED = 300  # of the best that are put in order
 _EVERYWHERE = 0.1  # of the texts: a word in more of them is no name
 _ENOUGH = 500  # texts, to tell that
-_OWN_WELL = 0.8  # of the room, for the words that were asked for when they fit well themselves
-_OWN_UNSURE = 0.3  # when one of them is nowhere: it may be the name
-_OWN_WEAK = 0.2  # when another name fits better
+_OWN = 0.2  # of the room, for the words that were asked for, when no text has the name among them
+_MISSED = 3  # lines that do not fit into what is left, before it stops
 _FEW = 3  # hits. With fewer it says that another name may help
 _WHOLE = 320  # characters. Of a longer text the part around the words is shown
 _ASKED = 200  # characters of the question that a short answer belongs to
@@ -83,6 +82,10 @@ class Found:
     behind: int  # texts whose words are not in the index yet
     cut: bool = False  # the question was longer than QUESTION
     nowhere: tuple[str, ...] = ()  # words of the question that nothing found has
+
+
+type _Key = tuple[bool, str]  # the whole text, apart when a program gave it
+type _Read = tuple[_Key, Hit]
 
 
 class Records:
@@ -184,10 +187,16 @@ class Records:
             return Found([], 0, asked.general, 0, behind, cut)
         others = names.meant(query, Names(self._db).used(owner, reach))
         best = _best(conn, index, owner, asked, others, reach)
-        shown = self._fitting(owner, best, asked.terms, limit - _AROUND)
-        more = len(best.rows) - sum(h.times for h in shown)
         general = asked.general + best.general
-        return Found(shown, max(0, more), general, best.withheld, behind, cut, best.nowhere)
+
+        def found(hits: list[Hit]) -> Found:
+            more = max(0, best.count - sum(h.times for h in hits))
+            return Found(hits, more, general, best.withheld, behind, cut, best.nowhere)
+
+        lines = _Lines(self, owner, best, asked.terms)
+        lines.take(best.rows, limit - _AROUND)
+        lines.beside(best.beside, lambda hits: tokens(render(found(hits))) <= limit)
+        return found(lines.shown())
 
     def is_everywhere(self, owner: str, name: str) -> bool:
         """Whether so many texts of this person have it that it says nothing as a name."""
@@ -201,45 +210,29 @@ class Records:
         count = _count(conn, index, names.phrase(name))
         return bool(count > _COMMON or (size >= _ENOUGH and count > size * _EVERYWHERE))
 
-    def _fitting(self, owner: str, best: _Best, terms: Sequence[Term], room: int) -> list[Hit]:
-        conn, keys = self._db.read(), clean.redactor()
-        hits: dict[tuple[bool, str], Hit] = {}  # by the whole text, apart when a program gave it
-        place: dict[tuple[bool, str], int] = {}
-        used = 0
-        for row in best.rows:
-            text = _read(conn, row)
-            if text is None:
-                continue
-            name = best.by.get(row["seq"], "")
-            text = keys.text(text)
-            at, same = row["at"], (row["said_by"] == PROGRAM, " ".join(text.split()))
-            if old := hits.get(same):
-                at, first = max(old.at, at), min(old.first_at, at)
-                hits[same] = replace(old, times=old.times + 1, at=at, first_at=first)
-                continue
-            hit = Hit(
-                at,
-                row["kind"],
-                passage(text, [*((word, 1) for word in words(name)), *terms]),
-                row["work"],
-                _title(conn, row["work"]),
-                row["ref"],
-                row["project"],
-                first_at=at,
-                by_program=row["said_by"] == PROGRAM,
-                found_as=name,
-            )
-            if hit.kind == "finding":
-                hit = replace(hit, mark=self._mark(owner, hit))
-            used += tokens(line(hit)) + 1
-            if used > room:
-                break
-            hits[same], place[same] = hit, best.place[row["seq"]]
-        while (
-            hits and sum(tokens(line(hit)) + 1 for hit in hits.values()) > room
-        ):  # "5 times since" came later
-            hits.popitem()
-        return [hits[same] for same in sorted(hits, key=lambda same: place[same])]
+    def _hit(self, owner: str, row: sqlite3.Row, terms: Sequence[Term], name: str) -> _Read | None:
+        """What a line shows, and the whole text, to know it again."""
+        conn = self._db.read()
+        text = _read(conn, row)
+        if text is None:
+            return None
+        text = clean.redactor().text(text)
+        by_name = [*((word, 1) for word in words(name)), *terms]
+        hit = Hit(
+            row["at"],
+            row["kind"],
+            passage(text, by_name),
+            row["work"],
+            _title(conn, row["work"]),
+            row["ref"],
+            row["project"],
+            first_at=row["at"],
+            by_program=row["said_by"] == PROGRAM,
+            found_as=name,
+        )
+        if hit.kind == "finding":
+            hit = replace(hit, mark=self._mark(owner, hit))
+        return (hit.by_program, " ".join(text.split())), hit
 
     def _mark(self, owner: str, hit: Hit) -> str:
         """A finding is compared with its files each time that it is shown."""
@@ -249,6 +242,61 @@ class Records:
         if known.status != "found":
             return "nobody has looked again since"
         return f"its quotes are in the files, {READING}"
+
+
+class _Lines:
+    """The hits that fit. The same words again and again are one line."""
+
+    def __init__(self, records: Records, owner: str, best: _Best, terms: Sequence[Term]) -> None:
+        self._records, self._owner, self._terms = records, owner, terms
+        self._best = best
+        self._hits: dict[_Key, Hit] = {}
+        self._place: dict[_Key, int] = {}
+        self._seen: dict[int, _Key] = {}
+
+    def _read(self, row: sqlite3.Row, name: str) -> _Read | None:
+        return self._records._hit(self._owner, row, self._terms, name)
+
+    def take(self, rows: Sequence[sqlite3.Row], room: int) -> None:
+        """As many as fit in this order."""
+        used = 0
+        for row in rows:
+            name = self._best.by.get(row["seq"], "")
+            if (read := self._read(row, name)) is None:
+                continue
+            new = read[0] not in self._hits
+            used += tokens(line(read[1])) + 1 if new else 0
+            if used > room:
+                break
+            self._put(row, read)
+        while self._hits and sum(tokens(line(h)) + 1 for h in self._hits.values()) > room:
+            self._hits.popitem()  # "5 times since" came later
+
+    def beside(self, rows: Sequence[sqlite3.Row], fits: Callable[[list[Hit]], bool]) -> None:
+        """What another name found, as long as nothing of what is there has to go for it."""
+        missed = 0
+        for row in rows:
+            name, before = self._best.beside_by[row["seq"]], dict(self._hits)
+            if (key := self._seen.get(row["seq"])) in self._hits:
+                self._hits[key] = replace(self._hits[key], found_as=name)
+            elif read := self._read(row, name):
+                self._put(row, read)
+            if not fits(self.shown()):
+                self._hits, missed = before, missed + 1
+            if missed == _MISSED:
+                break
+
+    def _put(self, row: sqlite3.Row, read: _Read) -> None:
+        key, hit = read
+        self._seen[row["seq"]] = key
+        if old := self._hits.get(key):
+            at, first = max(old.at, hit.at), min(old.first_at, hit.at)
+            self._hits[key] = replace(old, times=old.times + 1, at=at, first_at=first)
+        else:
+            self._hits[key], self._place[key] = hit, self._best.place[row["seq"]]
+
+    def shown(self) -> list[Hit]:
+        return [self._hits[key] for key in sorted(self._hits, key=self._place.__getitem__)]
 
 
 def by_program(tx: sqlite3.Connection, ref: str) -> None:
@@ -453,8 +501,11 @@ class _List:
 @dataclass(frozen=True)
 class _Best:
     rows: list[sqlite3.Row]  # in the order in which they take the room
-    by: dict[int, str]  # the other name that found a row
+    by: dict[int, str]  # the other name that found one of them
+    beside: list[sqlite3.Row]  # that get only what is left
+    beside_by: dict[int, str]
     place: dict[int, int]  # of a row, in what is shown
+    count: int
     general: list[str]  # other names that are in too many texts
     withheld: int  # left out for their engine
     nowhere: tuple[str, ...]
@@ -532,43 +583,66 @@ def _best(
     weights |= dict.fromkeys(asked.general, math.log(1 + size / _COMMON))
     lists = {"": _reachable(conn, owner, scores, reach)}  # by name. '': what was asked for
     general, read = [], 0
+    of_name: dict[str, list[Other]] = {}  # one name can stand for two in the question
     for other in others:
-        match = names.phrase(other.name)
+        of_name.setdefault(other.name, []).append(other)
+    for name, meant in of_name.items():
+        match = names.phrase(name)
         count = _count(conn, index, match)
         if count > _COMMON or (read and read + count > _READ):
-            general.append(other.name)
+            general.append(name)
             continue
         read += count
-        slot = [w for w in weights if w in other.stands_for]
         named: dict[int, float] = {}
-        for seq in _inside(conn, owner, _matches(conn, index, match), other.projects):
-            missing = sum(weights[w] for w in slot if seq not in has.get(w, ()))
-            if missing:
-                worth = min(math.log(1 + size / count), missing)
-                named[seq] = scores.get(seq, 0.0) + worth
-        lists[other.name] = _reachable(conn, owner, named, reach)
+        matches = _matches(conn, index, match)
+        for other in meant:
+            slot = [w for w in weights if w in other.stands_for]
+            for seq in _inside(conn, owner, matches, other.projects):
+                missing = sum(weights[w] for w in slot if seq not in has.get(w, ()))
+                if missing:
+                    worth = scores.get(seq, 0.0) + min(math.log(1 + size / count), missing)
+                    named[seq] = max(worth, named.get(seq, 0.0))
+        lists[name] = _reachable(conn, owner, named, reach)
     held = [w for w in words(" ".join(weights)) if w not in asked.general]
     own = lists[""].scores.keys()
-    unknown = any(not any(has.get(p, set()) & own for p in (w, *pieces(w))) for w in held)
-    taken, by, place = _in_turn(lists, unknown)
+
+    def known(name: frozenset[str]) -> bool:
+        """Whether a text that the asker may read has this name of the question, all of it."""
+        there = [
+            set[int]().union(*(has.get(p, ()) for p in (w, *pieces(w)))) & own
+            for w in held
+            if w in name
+        ]
+        return not there or bool(set.intersection(*there))
+
+    turns, by, place = _in_turn(lists)
     rows = {row["seq"]: row for one in lists.values() for row in one.rows}
     theirs = {seq for one in lists.values() for seq in one.theirs}
     nowhere = tuple(
         w for w in held if not any(has.get(p, set()) & rows.keys() for p in (w, *pieces(w)))
     )
-    return _Best(taken, by, place, general, len(theirs), nowhere)
+    count, withheld = len(rows), len(theirs)
+    if others and not any(known(other.stands_for) for other in others):
+        return _Best(turns, by, [], {}, place, count, general, withheld, nowhere)
+    # Texts have the name that was asked for. All that it finds by itself stays, so that a wrong
+    # pair costs no answer. Of the others only a few lines fit, those that have the most first.
+    beside = sorted(
+        (row for row in turns if row["seq"] in by),
+        key=lambda row: lists[by[row["seq"]]].scores[row["seq"]],
+        reverse=True,
+    )
+    return _Best(lists[""].rows, {}, beside, by, place, count, general, withheld, nowhere)
 
 
 def _in_turn(
-    lists: Mapping[str, _List], unknown: bool
+    lists: Mapping[str, _List],
 ) -> tuple[list[sqlite3.Row], dict[int, str], dict[int, int]]:
     """In which order the rows take the room, the other name that found each, and its place in what
     is shown.
 
     The names take turns, so that one of them with many texts does not crowd out the right one. The
-    words that were asked for have most of the turns when they fit well by themselves, and few when
-    the best of another name fits better, or when a word of them stands nowhere. What is shown is
-    in the order of how good it is."""
+    words that were asked for have `_OWN` of the turns. What is shown is in the order of how good it
+    is."""
     own = lists[""]
     top = max(one.best for one in lists.values())
     fits = own.best >= _GOOD * top
@@ -591,16 +665,18 @@ def _in_turn(
         name: [row for row in one.rows if by.get(row["seq"], "") == name]
         for name, one in lists.items()
     }
+
+    def waits(row: sqlite3.Row) -> bool:
+        """The weaker matches of another name come after the good ones of every name."""
+        return row["seq"] in by and worth[row["seq"]] < _GOOD * top
+
     waiting = {name: rows[::-1] for name, rows in waiting.items() if rows}
-    share = (_OWN_UNSURE if unknown else _OWN_WELL) if fits else _OWN_WEAK
     names_ = max(1, len(waiting) - ("" in waiting))
-    turns = {name: (1 - share) / names_ if name else share for name in waiting}
+    turns = {name: (1 - _OWN) / names_ if name else _OWN for name in waiting}
     had = dict.fromkeys(waiting, 0)
 
     def turn(name: str) -> tuple[bool, float]:
-        """The weaker matches of another name wait until every name has shown its good ones."""
-        weak = name != "" and worth[waiting[name][-1]["seq"]] < _GOOD * top
-        return weak, (had[name] + 1) / turns[name]
+        return waits(waiting[name][-1]), (had[name] + 1) / turns[name]
 
     taken = []
     while waiting:

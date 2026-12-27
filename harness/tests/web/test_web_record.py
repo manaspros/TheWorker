@@ -5,13 +5,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from theworker_harness.context import records
-from theworker_harness.core import tasks
+from theworker_harness.context.names import Names
+from theworker_harness.core import approvals, notices, tasks
 from theworker_harness.home import Home
+from theworker_harness.types import ToolContext
 
-from .conftest import CHANGE
+from .conftest import CHANGE, PORT
 
 People = Callable[[str], TestClient]
 
@@ -57,14 +60,17 @@ def test_HF20_a_pair_is_stored_shown_used_and_taken_back(
     made = local.post("/api/names", json=two, headers=CHANGE)
     assert made.status_code == 200, made.text
     (pair,) = local.get("/api/names").json()["pairs"]
-    assert (pair["name"], pair["other"], pair["waits"]) == ("invoices", "billing", False)
+    assert (pair["name"], pair["other"], pair["status"]) == ("invoices", "billing", "yes")
     (hit,) = local.get("/api/record", params={"words": "invoices"}).json()["hits"]
     assert hit["found_as"] == "billing"
     refused = local.post("/api/names", json=two | {"other": "the"}, headers=CHANGE)
     assert refused.status_code == 409
     assert "no name" in refused.json()["detail"]
-    assert local.post(f"/api/names/{pair['id']}/undo", headers=CHANGE).status_code == 200
+    done = local.post(f"/api/names/{pair['id']}/undo", headers=CHANGE)
+    assert done.json() == {"ok": True, "still": [], "joined": False}
     assert local.get("/api/record", params={"words": "invoices"}).json()["hits"] == []
+    assert local.get("/api/names").json()["pairs"][0]["status"] == "no"
+    assert local.post(f"/api/names/{pair['id']}/undo", headers=CHANGE).status_code == 200
     assert local.post(f"/api/names/{pair['id']}/undo", headers=CHANGE).status_code == 404
 
 
@@ -77,5 +83,50 @@ def test_HF21_a_person_sees_and_changes_only_their_own_pairs(person: People) -> 
         assert ben.post(f"/api/names/{ident}/{what}", headers=CHANGE).status_code == 404
     (pair,) = asha.get("/api/names").json()["pairs"]
     assert (pair["id"], pair["folder"]) == (ident, None)
+    (told,) = asha.get("/api/programs/notices").json()
+    assert "'invoices' is also called 'billing'" in told["text"]
+    assert "Folder" not in told["text"], "a hosted page shows no path"
+    assert ben.get("/api/programs/notices").json() == []
     other = asha.post("/api/names", json=two | {"folder": "C:/x"}, headers=CHANGE)
     assert other.status_code == 400
+
+
+def test_HF20_who_finds_the_pages_token_has_no_easier_yes_here_than_elsewhere(
+    local_app: FastAPI, home: Home, workspace: Path
+) -> None:
+    """The start token alone answers nothing: it must be traded for a session, like the person's
+    browser does. Who does that is the person for every yes on the page, and also for this one. The
+    harness cannot tell them apart (docs/MEMORY.md). What it does is tell the person of each yes."""
+    task = tasks.create(home, home.owner, "Send it", workspace)
+    approval = approvals.ask(home, task, "send", {"to": "x"})
+    ctx = ToolContext("r", home.owner, workspace, "read_only", task_id=task)
+    Names(home.db).propose(ctx, "invoices", "billing")
+    pair = Names(home.db).all(home.owner)[0].id
+    yes = {
+        f"/api/names/{pair}/yes": {},
+        "/api/names": {"name": "heron", "other": "wader"},
+        f"/api/approvals/{approval}": {"yes": True},
+        "/api/skills/sha256:0/approve": {},
+        "/api/ask-pairs": {"of": "claude", "to": "codex"},
+    }
+    token = "start-token"
+    address = f"http://127.0.0.1:{PORT}"
+    with TestClient(local_app, base_url=address) as agent:
+        for path, body in yes.items():
+            for headers in (
+                CHANGE,
+                CHANGE | {"Authorization": f"Bearer {token}"},
+                CHANGE | {"Cookie": f"worker_{PORT}={token}"},
+            ):
+                answer = agent.post(path, json=body, headers=headers, params={"token": token})
+                assert answer.status_code == 401, (path, headers)
+        assert agent.post("/api/login", json={"token": token}, headers=CHANGE).status_code == 200
+        for path, body in yes.items():
+            assert agent.post(path, json=body).status_code == 403, "without our header"
+            other = CHANGE | {"Sec-Fetch-Site": "cross-site"}
+            assert agent.post(path, json=body, headers=other).status_code == 403
+        before = len(notices.recent(home, home.owner, about="name"))
+        # The limit: from here on it is the person, for this yes as for the others.
+        for path in list(yes)[:3]:
+            assert agent.post(path, json=yes[path], headers=CHANGE).status_code == 200, path
+        assert len(notices.recent(home, home.owner, about="name")) == before + 2
