@@ -419,6 +419,58 @@ async def test_HF04_a_proven_try_earns_what_the_usual_model_costs(
 
 
 @pytest.mark.usefixtures("undrawn")
+@pytest.mark.parametrize("kind", ["named", "of a bot", "judged by a person", "one attempt"])
+async def test_HF04_only_tasks_that_could_take_part_say_what_the_usual_model_costs(
+    home: Home, workspace: Path, clock: Clock, kind: str
+) -> None:
+    """Other tasks may be ten times as large. Then each proven try would seem to save ten times too
+    much, and the limit would never be reached."""
+    cast = opus_and_haiku(does=lambda n: n % 2 == 0, cost=90_000)
+    cast.parts["opus"].cost = 1_000_000
+    for number in range(1, 6):
+        others: dict[str, dict[str, object]] = {
+            "named": {"engine": "claude", "model": "opus"},
+            "of a bot": {"bot_id": bots.create(home, "local", f"Helper {number}")},
+            "judged by a person": {
+                "contract": Contract(checks=[FileCheck(path=f"{number}.txt"), PersonCheck()])
+            },
+            "one attempt": {"limits": Limits(max_attempts=1)},
+        }
+        task_id = give(home, workspace, number, **others[kind])
+        await work(home, cast)
+        if kind == "judged by a person":
+            tasks.confirm_done(home, "local", task_id, True)
+            await work(home, cast)
+        assert tasks.get(home, "local", task_id).status == "done"
+    with pytest.raises(Refused, match="Say how much"):
+        choices.terms(home, "local", "claude", "haiku", "code", workspace, CLAUDE)
+    cast.parts["opus"].cost = 100_000
+    choice = yes(home, workspace, Limit("money", 500_000))
+    for number in range(11, 51):
+        if now(home, choice).status != "yes":
+            break
+        await each(home, cast, clock, give(home, workspace, number))
+    assert now(home, choice).status == "stopped"
+    assert account(home, choice).lost <= 500_000 + 90_000  # by at most one run
+
+
+async def test_HF04_drawn_tasks_say_better_than_older_ones_what_the_usual_model_costs(
+    home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(choices, "drawn", lambda task_id, every: False)
+    cast = opus_and_haiku(cost=90_000)
+    cast.parts["opus"].cost = 1_000_000  # the work was larger then
+    for number in range(1, 8):
+        await each(home, cast, clock, give(home, workspace, number))
+    choice = yes(home, workspace)
+    cast.parts["opus"].cost = 100_000
+    monkeypatch.setattr(choices, "drawn", lambda task_id, every: True)
+    for number in range(8, 13):
+        await each(home, cast, clock, give(home, workspace, number))
+    assert account(home, choice).tally.usual == 100_000
+
+
+@pytest.mark.usefixtures("undrawn")
 async def test_HF04_a_run_whose_process_was_killed_counts(
     home: Home, workspace: Path, clock: Clock
 ) -> None:

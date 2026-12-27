@@ -46,6 +46,7 @@ NOTE = {
     True: "Another model tried first; its work was put aside, and the folder is clean.",
     False: "Another model tried first; its changes are still in the folder.",
 }
+_LATEST = 40  # tries that say what the usual model costs
 _log = logging.getLogger(__name__)
 
 Unit = Literal["money", "tokens", "tries"]
@@ -628,13 +629,28 @@ class Account:
 def usual_tries(
     conn: sqlite3.Connection, home: Home, owner: str, task_class: str, folder: Path, usual: Known
 ) -> list[Try]:
-    """The first tries at such tasks by the usual model as it is now."""
-    version = said_before(conn, usual)
-    return [
-        t
-        for t in tries(conn, home, owner, task_class)
-        if place(t.folder) == place(folder) and t.counts and _is(t, usual, version)
-    ]
+    """Its latest first tries, as it is now, at such tasks that a cheaper model could have begun."""
+    here = [t for t in tries(conn, home, owner, task_class) if place(t.folder) == place(folder)]
+    return _comparable(conn, here, usual, said_before(conn, usual))
+
+
+def _comparable(
+    conn: sqlite3.Connection, found: Sequence[Try], usual: Known, version: str | None
+) -> list[Try]:
+    """What the usual model costs is taken from these. Work that takes no part in this, such as
+    tasks that name their model, may be larger or smaller, and would make up a gain or a loss."""
+    latest: list[Try] = []
+    for t in reversed(found):
+        if len(latest) == _LATEST:
+            break
+        if (
+            t.counts
+            and not (t.named or t.apart)
+            and _is(t, usual, version)
+            and barred(life.load(conn, t.task_id)) is None
+        ):
+            latest.append(t)
+    return latest[::-1]
 
 
 def usual_cost(
@@ -653,13 +669,14 @@ def account(conn: sqlite3.Connection, home: Home, choice: Choice) -> Account:
         for t in tries(conn, home, choice.owner, found.task_class)
         if place(t.folder) == place(found.folder)
     ]
-    usual = [
-        used
-        for t in here
-        if t.counts
-        and _is(t, found.usual, choice.usual_version)
-        and (used := _used(t, limit.unit)) is not None
+    priced = [
+        (t, used)
+        for t in _comparable(conn, here, found.usual, choice.usual_version)
+        if (used := _used(t, limit.unit)) is not None
     ]
+    # The draw says best what the tasks of this trial cost. Older ones may have been larger.
+    drawn = [used for t, used in priced if t.choice_id == choice.id and t.pick == "drawn"]
+    usual = drawn if len(drawn) >= cheaper.PRICED else [used for _, used in priced]
     usual_mean = sum(usual) / len(usual) if len(usual) >= cheaper.PRICED else 0
     mine = [t for t in here if t.choice_id == choice.id and t.pick == "first"]
     ended = [t for t in mine if not t.running]
