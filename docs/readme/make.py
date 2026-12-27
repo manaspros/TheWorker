@@ -244,21 +244,21 @@ def card(name, theme):
 
 
 def evidence(theme):
-    p = Picture(880, 196, "126 acceptance tests: 121 passed, 1 failed, 4 were not run.", theme)
-    p.text(32, 62, "121 of 126", 38, weight=650)
+    p = Picture(880, 196, "131 acceptance tests: 127 passed, 1 failed, 3 were not run.", theme)
+    p.text(32, 62, "127 of 131", 38, weight=650)
     p.block(33, 92, "points of the specification have passed, each with its test named", 14.5, 250)
-    for i in range(126):
-        x, y = 324 + i % 32 * 16.4, 34 + i // 32 * 19.4
-        if i < 121:
+    for i in range(131):
+        x, y = 324 + i % 33 * 16, 34 + i // 33 * 19.4
+        if i < 127:
             p.box(x, y, 12, 12, 3, p.c["ink"])
-        elif i == 121:
+        elif i == 127:
             p.box(x, y, 12, 12, 3, p.c["bad"])
         else:
             p.box(x + 0.75, y + 0.75, 10.5, 10.5, 3, "none", p.c["soft"])
     p.box(324, 127, 11, 11, 3, p.c["bad"])
     p.text(343, 137, f"1 failed: {NEEDLESS / RUNS:.1%} needless runs on a simulated day, the goal is 5%", 13.5, "soft")
     p.box(324.75, 151.75, 9.5, 9.5, 3, "none", p.c["soft"])
-    p.text(343, 161, "4 not run: three live tests with Claude Code and Codex, one benchmark test", 13.5, "soft")
+    p.text(343, 161, "3 not run: live tests with your own sign-in to Claude Code and Codex", 13.5, "soft")
     return p
 
 
