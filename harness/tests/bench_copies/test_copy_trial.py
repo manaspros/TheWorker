@@ -163,6 +163,7 @@ def test_without_a_yes_it_only_prints(
         assert out.startswith("The highest cost is $0.436")
         assert out.count("claude -p ") == 8
         assert out.count("--fork-session --resume ") == 7
+        assert "for up to two turns" in out.partition("Nothing was run")[0]
         assert "Nothing was run" in out
 
 
@@ -177,6 +178,27 @@ def test_a_start_without_a_known_cost_is_charged_its_highest(tmp_path: Path) -> 
     assert not agreed(None, 1)
     assert not agreed(0.43, HIGHEST)
     assert agreed(0.44, HIGHEST)
+
+
+@pytest.mark.parametrize("amount", ["-1", "1.5", "true", "null", '"9"'])
+def test_a_file_with_an_amount_that_nobody_can_have_paid_is_refused(
+    tmp_path: Path, amount: str
+) -> None:
+    """A negative one would raise what is left."""
+    file = tmp_path / "spent.jsonl"
+    file.write_text(f'{{"number": 0, "microusd": {amount}, "label": "x"}}\n', "utf-8")
+    purse = Purse(file, 100)
+    with pytest.raises(Stop, match=r"spent\.jsonl"):
+        purse.hold(1, "a")
+    with pytest.raises(Stop, match=r"spent\.jsonl"):
+        assert purse.left
+    assert len(file.read_text("utf-8").splitlines()) == 1
+
+
+def test_a_call_at_the_provider_is_seen_by_the_trial() -> None:
+    block = {"type": "server_tool_use", "id": "1", "name": "web_search"}
+    seen = copy_trial.calls([{"session_id": "b", "message": {"content": [block]}}], "a")
+    assert seen.ran == ["web_search"]
 
 
 def test_two_runs_at_the_same_time_share_one_cap(tmp_path: Path) -> None:

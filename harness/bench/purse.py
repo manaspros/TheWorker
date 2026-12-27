@@ -26,7 +26,10 @@ class Purse:
     def _paid(self) -> dict[int, int]:
         """By number. A start that never ended costs its highest."""
         lines = self._path.read_text("utf-8").splitlines() if self._path.exists() else []
-        return {entry["number"]: entry["microusd"] for entry in map(json.loads, lines)}
+        paid = {entry["number"]: entry["microusd"] for entry in map(json.loads, lines)}
+        if any(type(amount) is not int or amount < 0 for amount in paid.values()):
+            raise Stop(f"{self._path.name} holds an amount that cannot have been paid. Look at it.")
+        return paid
 
     @property
     def spent(self) -> int:

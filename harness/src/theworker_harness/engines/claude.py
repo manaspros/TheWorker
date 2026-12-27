@@ -408,7 +408,7 @@ class _Translator(JsonTranslator):
                 self._other = True
                 events.append(Note("another_model", {"model": said}))
         for block in record["message"]["content"]:
-            if block["type"] == "tool_use":
+            if block["type"].endswith("tool_use"):  # also one that runs at the provider
                 events.append(ToolStarted(block["id"], block["name"], block.get("input") or {}))
             elif block["type"] == "text" and not subagent:
                 self._texts.append(block["text"])

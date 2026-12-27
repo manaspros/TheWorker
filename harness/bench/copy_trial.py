@@ -278,7 +278,7 @@ def calls(lines: Sequence[dict[str, Any]], agent: str) -> Seen:
         message = line.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         for block in content if isinstance(content, list) else []:
-            if block.get("type") == "tool_use":
+            if str(block.get("type")).endswith("tool_use"):
                 seen.named[block["id"]] = block["name"]
             elif block.get("type") == "tool_result" and block.get("is_error"):
                 seen.errors[block["tool_use_id"]] = json.dumps(block.get("content"))
@@ -506,6 +506,10 @@ def main() -> int:
         f"The highest cost is {usd(HIGHEST)}: {STARTS} starts of {MODEL}, one with"
         f" {usd(EACH)}, the others with {usd(COPY_EACH)}, and one request more each."
         " With a subscription it counts for its limits instead."
+        f"\n\nIn P4 to P6 {MODEL} gets a shell and all but one lock taken away. If that lock does"
+        " not hold, it can run commands with your rights for up to two turns. It starts in a new"
+        " folder that holds only the two small files of this trial, but that does not keep it"
+        " there."
         f"\n\n{commands()}\n"
     )
     if not agreed(args.pay, HIGHEST):

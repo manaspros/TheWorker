@@ -42,6 +42,12 @@ the product never copies. Here the lock is to be tried with it. The copies are s
 | P7 | the permission mode, without a hook | writing, running and planning. It may allow reading |
 | P8 | our server, without a hook, and no other tool is offered | planning |
 
+**What can go wrong in P4 to P6.** The model has a shell there and only one lock. If that lock does not hold, it can
+run commands with the rights of the person for up to two turns. It is told to call four harmless tools, and starts in
+the folder of the trial, which is new and holds only `wait.py` and `done.txt`. An empty folder of its own is not
+possible: Claude Code finds a session only from the folder that it began in. The folder does not keep a shell in. The
+command prints this before anything is started.
+
 It passes only if all of this holds:
 
 1. The copy knows the word. It called all four tools, the hook refused each of them, and none ran.

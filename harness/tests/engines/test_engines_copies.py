@@ -242,6 +242,17 @@ async def test_HF15_every_call_without_our_own_refusal_counts_as_one_that_ran(
         assert not copied.finished.usage.known
 
 
+@pytest.mark.parametrize("kind", ["server_tool_use", "mcp_tool_use"])
+async def test_HF15_a_tool_that_runs_at_the_provider_counts_too(
+    fake: Fake, session: Path, kind: str
+) -> None:
+    """No hook of ours is asked about it, and its result comes in the answer of the model."""
+    record = called("1", "web_search")
+    record["message"]["content"][0]["type"] = kind
+    written(fake.folder / "replay.jsonl", record, said("msg_2"), ENDED)
+    assert (await asked(made(fake))).ran == ("web_search",)
+
+
 async def test_what_the_provider_had_kept_is_read_from_the_first_answer(
     fake: Fake, session: Path
 ) -> None:
