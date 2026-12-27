@@ -284,6 +284,8 @@ def event_line(type_: str, data: Mapping[str, Any]) -> str | None:
             one_line(str(r.get("detail", "")), 80) for r in results if r.get("status") != "pass"
         )
         return f"checks: {passed} of {len(results)} passed" + (f" ({problems})" if problems else "")
+    if type_ == "notice":
+        return f"notice: {one_line(str(data.get('text', '')), 2000)}"  # it must be read in full
     if type_ == "message":
         return f"{data.get('role')}: {one_line(str(data.get('text', '')), 160)}"
     if type_ == "proposal":

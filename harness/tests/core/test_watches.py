@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from core_support import DONE, PERSON, Clock, Fake, check_rules, due, make, python, writes
 
+from theworker_harness.cli import render
 from theworker_harness.core import (
     caps,
     clock,
@@ -628,7 +629,7 @@ async def test_HT08_a_watched_run_that_had_nothing_to_write_holds_up_nothing(
     (why,) = [text for text in history if "cancelled" in text.lower()]
     assert "did not write it" in why
     (told,) = [n.text for n in notices.recent(home, "local", about="schedule")]
-    assert "did not write it" in told
+    assert "wrote no new result" in told
     check_rules(home)
 
 
@@ -729,3 +730,26 @@ async def test_HT08_however_a_first_try_ends_the_event_is_kept(
         await desk.pass_time(20)
     assert _seen(home, desk.id) != before
     check_rules(home)
+
+
+async def test_HT08_every_event_that_is_closed_unchecked_is_told_in_full(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    desk, _ = await _changed(home, workspace, clock)
+    desk.engine.act = lambda request: "Nothing to add."
+    await desk.pass_time(60)
+    (workspace / "status.txt").write_text("three", "utf-8")
+    await desk.pass_time(60)  # the same day
+    told = [n.text for n in notices.recent(home, "local", about="schedule")]
+    assert len(told) == 2
+    for text in told:
+        line = render.event_line("notice", {"about": "schedule", "text": text})
+        assert line == f"notice: {text}"
+        assert "status.txt" in text
+        assert "counts as seen" in text
+
+
+def test_HT08_the_page_pops_up_what_a_schedule_tells() -> None:
+    page = Path(__file__).parents[2] / "webui" / "src" / "App.tsx"
+    (told,) = [x for x in page.read_text("utf-8").splitlines() if "const told = " in x]
+    assert '"schedule"' in told

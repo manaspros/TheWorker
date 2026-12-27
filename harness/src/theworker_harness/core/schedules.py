@@ -1072,9 +1072,14 @@ def nothing_new_to_write(tx: sqlite3.Connection, run: Task, proof: contracts.Pro
     )
     life.close(tx, run, "cancelled", why)
     watches.accept(tx, run.parent_id)
-    text = f"{run.title!r}: {why} `worker show {short(run.id)}`"
-    day = clock.now().date().isoformat()  # once a day is enough to look into it
-    notices.tell_once(tx, run.owner, "schedule", run.parent_id, day, text, run.id)
+    started = tx.execute(
+        "SELECT reason FROM wakes WHERE task_id = ? ORDER BY rowid LIMIT 1", (run.id,)
+    ).fetchone()[0]
+    text = (
+        f"Not checked: {run.title!r}. {started} Its run wrote no new result, so this counts as"
+        f" seen. `worker show {short(run.id)}`"
+    )
+    notices.tell(tx, run.owner, "schedule", text, run.id)  # each event, also on the same day
     return True
 
 
