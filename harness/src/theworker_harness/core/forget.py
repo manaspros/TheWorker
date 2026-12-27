@@ -19,6 +19,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import partial
@@ -39,6 +40,8 @@ _log = logging.getLogger(__name__)
 
 Kind = Literal["task", "chat", "project", "connection", "person", "note"]
 _ID = re.compile(r"[A-Za-z0-9_-]+")
+_IN_USE = 32  # what Windows says of a file that another program has open
+_LOOKS, _MOMENT_S = 10, 0.05
 _WAIT_S = 120  # for another program that deletes
 _TOLD = 12  # names in a list before it is cut
 
@@ -794,6 +797,7 @@ def _rewrite(home: Home, rows: list[sqlite3.Row]) -> str | None:
     ids = [row["id"] for row in rows]
     try:
         if any(row["what"] == "database" for row in rows):
+            records.pack(home.db)
             home.db.rewrite()
             with home.db.tx() as tx:
                 tx.executemany(
@@ -812,11 +816,17 @@ def _rewrite(home: Home, rows: list[sqlite3.Row]) -> str | None:
 
 def _delete_file(home: Home, path: Path, repo: str | None) -> str | None:
     """None when it is gone, else why it is not."""
-    try:
-        deleting.delete(home.path, path)
-    except OSError as error:
-        _log.warning("%s could not be deleted yet: %s", path, error)
-        return f"{path}: {error.strerror or error}"
+    for again in reversed(range(_LOOKS)):
+        try:
+            deleting.delete(home.path, path)
+            break
+        except OSError as error:
+            # Another forget looks for ids in it, or a virus scanner reads it: over in a moment.
+            if again and getattr(error, "winerror", None) == _IN_USE:
+                time.sleep(_MOMENT_S)
+                continue
+            _log.warning("%s could not be deleted yet: %s", path, error)
+            return f"{path}: {error.strerror or error}"
     if repo:
         # Only its entry in git's list. The folder is gone, so git deletes no file.
         with contextlib.suppress(git.Unsafe, OSError, subprocess.SubprocessError):
@@ -964,7 +974,9 @@ def _elsewhere(
 
 def _in_git(home: Home, tx: sqlite3.Connection, kind: Kind, ident: str, found: _Set) -> list[str]:
     """Commits are the person's. We say where they are and leave them."""
-    names, folder = [], None
+    names: list[str] = []
+    aside: set[str] = set()
+    folder, runs = None, found.of("run")
     for task in sorted(found.of("task")):
         row = tx.execute(
             "SELECT p.workspace FROM tasks t JOIN tasks p ON p.id = t.parent_id"
@@ -979,12 +991,25 @@ def _in_git(home: Home, tx: sqlite3.Connection, kind: Kind, ident: str, found: _
             if repo and git.run(repo.top, "rev-parse", "--verify", "--quiet", branch)[0] == 0:
                 names.append(branch)
                 folder = repo.top
-    if not names:
-        return []
-    return [
-        f"Commits in your git repository {folder}, on the branches {_listed(names)}."
-        " `git branch -D` deletes one."
-    ]
+            if repo:
+                put = git.run(repo.top, "for-each-ref", "--format=%(refname)", orchestrate.ASIDE)
+                ours = {
+                    ref for ref in put[1].split() if ref.removeprefix(orchestrate.ASIDE) in runs
+                }
+                aside |= ours
+                folder = repo.top if ours else folder
+    said = []
+    if names:
+        said.append(
+            f"Commits in your git repository {folder}, on the branches {_listed(names)}."
+            " `git branch -D` deletes one."
+        )
+    if aside:
+        said.append(
+            f"Work of a model that failed, as commits in your git repository {folder}:"
+            f" {_listed(sorted(aside))}. `git update-ref -d` deletes one."
+        )
+    return said
 
 
 def _with_engines(

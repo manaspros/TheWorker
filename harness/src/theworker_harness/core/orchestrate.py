@@ -49,6 +49,7 @@ from .life import OPEN, Task
 from .locks import held
 from .workspace import CACHES
 
+ASIDE = "refs/worker/failed/"  # and the run: what a model left whose work was not taken
 MAX_OPEN_SUBTASKS = 20
 MAX_DEPTH = 3
 _KEPT = "worktree_kept"
@@ -378,7 +379,7 @@ def _add_all(root: Path, links: Callable[[], list[Path]]) -> None:
 
 
 def _put_aside(home: Home, root: Path, folder: Path, run_id: str) -> bool:
-    ref = f"refs/worker/failed/{run_id}"
+    ref = ASIDE + run_id
     try:
         repo = _repo(folder)
         _only_ours(home, root, repo)

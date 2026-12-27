@@ -461,7 +461,17 @@ def test_git_loses_the_entry_of_the_folder_and_keeps_the_commits(
     world = World(Planter(home), home.owner, folder)
     kept = tmp_path / "of the person"
     git_in(folder, "worktree", "add", "-q", "-b", "mine", str(kept))
+    (run_id,) = (
+        home.db.read()
+        .execute("SELECT id FROM runs WHERE task_id = ? LIMIT 1", (world.sub,))
+        .fetchone()
+    )
+    aside = f"refs/worker/failed/{run_id}"
+    for ref in (aside, "refs/worker/failed/run_of_another"):
+        git_in(folder, "update-ref", ref, "HEAD")
     said = forget.plan(home, "task", world.top)
+    assert any(aside in s and "git update-ref -d" in s for s in said.stays)
+    assert "run_of_another" not in str(said.stays)
     assert any(f"worker/{world.sub}" in s and "git branch -D" in s for s in said.stays)
     forget.forget(home, "task", world.top)
     listed = git_in(folder, "worktree", "list")

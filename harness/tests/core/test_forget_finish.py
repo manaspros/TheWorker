@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import random
 import sqlite3
+import string
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +15,9 @@ from pathlib import Path
 import pytest
 from forget_support import in_the_file
 
-from theworker_harness.core import deleting, forget, tasks, tick
+from theworker_harness.context.place import Reach
+from theworker_harness.context.records import Records
+from theworker_harness.core import chat, deleting, forget, life, tasks, tick
 from theworker_harness.core.errors import Refused
 from theworker_harness.home import Home
 from theworker_harness.store import db
@@ -194,3 +199,62 @@ def test_HF12_the_same_task_forgotten_twice_at_once_goes_once(home: Home, worksp
         said = sorted(f.result(60) for f in [pool.submit(one), pool.submit(one)])
     assert said == ["forgotten", "gone already"]
     assert not file.exists()
+
+
+def test_HF12_no_beginning_of_a_forgotten_word_stays_in_the_index(
+    home: Home, workspace: Path
+) -> None:
+    """The index keeps beginnings of words to find its pages, and deleting a word leaves them."""
+    rng = random.Random(4)
+
+    def text() -> str:
+        return " ".join("".join(rng.choices(string.ascii_lowercase, k=9)) for _ in range(300))
+
+    keep, drop = (chat.create_chat(home, "local", workspace, title=t) for t in ("one", "two"))
+    kept, gone = [text() for _ in range(60)], [text() for _ in range(20)]
+    for n, words in enumerate(kept + gone):
+        with home.db.tx() as tx:
+            life.say(tx, "local", "person", words, chat_id=keep if n < 60 else drop)
+        if n % 7 == 0:
+            Records(home.db).catch_up("local")
+    Records(home.db).catch_up("local")
+
+    def only_of_the_forgotten() -> list[str]:
+        conn = home.db.read()
+        ((index,),) = conn.execute(
+            "SELECT name FROM sqlite_master WHERE name LIKE 'words!_%!_idx' ESCAPE '!'"
+        )
+        terms = [bytes(t)[1:].decode() for (t,) in conn.execute(f"SELECT term FROM {index}")]
+        old, new = " ".join(gone).split(), " ".join(kept).split()
+        return [
+            t
+            for t in terms
+            if len(t) > 2
+            and any(w.startswith(t) for w in old)
+            and not any(w.startswith(t) for w in new)
+        ]
+
+    assert only_of_the_forgotten()
+    assert forget.forget(home, "chat", drop).unfinished == []
+    assert only_of_the_forgotten() == []
+    word = kept[0].split()[0]
+    assert len(Records(home.db).search("local", word, Reach()).hits) == 1
+
+
+def test_HF12_one_owner_whose_texts_cannot_be_read_does_not_stop_the_others(
+    home: Home, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with home.db.tx() as tx:
+        tx.execute("INSERT INTO people(id, name, created_at) VALUES ('p_z','Z','x')")
+    tasks.create(home, "local", "Feed the heron", workspace)
+    tasks.create(home, "p_z", "Feed the stork", workspace)
+    really = Records.catch_up
+
+    def broken(self: Records, owner: str, seconds: float = 5.0) -> int:
+        if owner == "local":
+            raise ValueError("a broken row")
+        return really(self, owner, seconds)
+
+    monkeypatch.setattr(Records, "catch_up", broken)
+    asyncio.run(tick._index(home))
+    assert Records(home.db).owners_behind() == ["local"]
