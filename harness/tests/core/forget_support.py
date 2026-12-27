@@ -413,6 +413,11 @@ class World:
             wrote = {"owner": self.owner, "folder": str(self.folder), **own}
             p.row("notes", ("note", *both), id=self.note, **wrote)
             p.row("notes", both, id=ident("note", "other", self.owner, self.name), **wrote)
+            for by, goes in (
+                (None, both), (self.top, (*task, "connection")), (self.chat, (*chat, "connection"))
+            ):  # fmt: skip
+                kept = {"id": ident("same", by, self.owner, self.name), "work": by, "status": "yes"}
+                p.row("same_names", goes, **kept, **wrote | {"created_at": AT.format(4)})
             told = json.dumps({"about": "note", "text": f"To take it back: {self.note}"})
             p.row("events", (), owner=self.owner, type="notice", data=told, at="x")
             title = tx.execute("SELECT title FROM tasks WHERE id = ?", (self.top,)).fetchone()[0]

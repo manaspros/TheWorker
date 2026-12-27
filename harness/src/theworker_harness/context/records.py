@@ -27,7 +27,7 @@ from ..store.db import Db
 from . import clean, names
 from .findings import READING, Findings
 from .messages import tokens
-from .names import MOST_GIVEN, Other
+from .names import MOST_GIVEN, Names, Other
 from .place import Reach, project_of
 from .search import TOKENS, pieces, word_parts, words
 
@@ -44,6 +44,8 @@ _READ = 30_000  # places in the index that are read for one search, and as many 
 _GOOD = 0.6  # of the best match: these come first, the newest at the top
 _SOME = 0.25  # of the best match: less than this is no match
 _LOOKED = 300  # of the best that are put in order
+_EVERYWHERE = 0.1  # of the texts: a word in more of them is no name
+_ENOUGH = 500  # texts, to tell that
 _FEW = 3  # hits. With fewer it says that another name may help
 _WHOLE = 320  # characters. Of a longer text the part around the words is shown
 _ASKED = 200  # characters of the question that a short answer belongs to
@@ -177,7 +179,9 @@ class Records:
         conn = self._db.read()
         index = _index_of(conn, owner)
         asked = _asked(conn, index, query) if index else _Asked([], [], [])
-        also, left = names.given(query, others)
+        told, left = names.given(query, others)
+        stored = names.meant(query, Names(self._db).used(owner, reach))
+        also = [*(o for o in stored if o.name not in {t.name for t in told}), *told]
         if index is None or not (asked.terms or asked.absent):
             return Found([], 0, asked.general, 0, behind, cut)
         best = _best(conn, index, owner, asked, also, reach)
@@ -185,6 +189,18 @@ class Records:
         more = len(best.rows) - sum(h.times for h in shown)
         general = asked.general + best.general
         return Found(shown, max(0, more), general, best.withheld, behind, cut, best.nowhere, left)
+
+    def is_everywhere(self, owner: str, name: str) -> bool:
+        """Whether so many texts of this person have it that it says nothing as a name."""
+        self.catch_up(owner)
+        conn = self._db.read()
+        index = _index_of(conn, owner)
+        if index is None:
+            return False
+        query = "SELECT count(*) FROM records WHERE owner = ?"
+        size = conn.execute(query, (owner,)).fetchone()[0]
+        count = _count(conn, index, names.phrase(name))
+        return bool(count > _COMMON or (size >= _ENOUGH and count > size * _EVERYWHERE))
 
     def _fitting(self, owner: str, best: _Best, terms: Sequence[Term], room: int) -> list[Hit]:
         conn, keys = self._db.read(), clean.redactor()
@@ -468,6 +484,20 @@ def _matches(conn: sqlite3.Connection, index: str, match: str) -> set[int]:
     return {seq for (seq,) in conn.execute(query, (match,))}
 
 
+def _inside(
+    conn: sqlite3.Connection, owner: str, found: set[int], projects: frozenset[str] | None
+) -> set[int]:
+    """A stored name counts for the texts of its own folder."""
+    if projects is None:
+        return found
+    query = (
+        "SELECT seq FROM records WHERE seq IN (SELECT value FROM json_each(?)) AND owner = ?"
+        " AND project IN (SELECT value FROM json_each(?))"
+    )
+    rows = conn.execute(query, (json.dumps(list(found)), owner, json.dumps(sorted(projects))))
+    return {seq for (seq,) in rows}
+
+
 def _best(
     conn: sqlite3.Connection,
     index: str,
@@ -503,7 +533,7 @@ def _best(
             continue
         read += count
         slot = [w for w in weights if other.stands_for is None or w in other.stands_for]
-        for seq in _matches(conn, index, match):
+        for seq in _inside(conn, owner, _matches(conn, index, match), other.projects):
             missing = sum(weights[w] for w in slot if seq not in has.get(w, ()))
             score = scores.get(seq, 0.0) + min(math.log(1 + size / count), missing)
             if missing and score > named.get(seq, 0.0):

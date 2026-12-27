@@ -65,7 +65,7 @@ def test_HF12_every_table_has_a_rule_and_every_text_column_was_planted(
         if not r[0].startswith("words_")
     }
     assert tables == set(forget.TABLES)
-    # What the data steps 5 to 10 made, by hand, so that a walk that is wrong loses none.
+    # What the data steps 5 to 11 made, by hand, so that a walk that is wrong loses none.
     assert tables >= {
         "people",
         "tasks",
@@ -111,6 +111,7 @@ def test_HF12_every_table_has_a_rule_and_every_text_column_was_planted(
         "forgotten_use",
         "forgotten_tries",
         "notes",
+        "same_names",
         "used_service",
         "forget_todo",
     }
