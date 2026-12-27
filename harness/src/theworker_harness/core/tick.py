@@ -951,7 +951,8 @@ def _purse(tx: sqlite3.Connection, task: Task) -> Purse:
     if (left := _tokens_left(tx, task)) is not None and left <= 1:
         return Purse("The token limit is used up.")
     later = asks.CROWDED if crowded else None
-    return Purse(later=later, known_cost=known_cost, most=most)
+    purse = Purse(later=later, known_cost=known_cost, most=most)
+    return purse.within(caps.money(tx, task))
 
 
 # --- Working --------------------------------------------------------------------------------------

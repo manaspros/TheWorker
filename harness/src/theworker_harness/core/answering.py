@@ -211,7 +211,8 @@ def purse_of(asker: Asker, other: Other) -> Pays:
 def the_person(tx: sqlite3.Connection) -> Purse:
     """A question of the person about a task counts for the day, like a message to a chat."""
     held = caps.held(tx, by_person=True)
-    return Purse(held, asks.CROWDED if caps.crowded(tx, None) else None)
+    purse = Purse(held, asks.CROWDED if caps.crowded(tx, None) else None)
+    return purse.within(caps.money(tx, None))
 
 
 def outside(tx: sqlite3.Connection) -> Purse:
@@ -225,4 +226,5 @@ def outside(tx: sqlite3.Connection) -> Purse:
     crowded = left - asks.reserved(tx, "a.outside = 1")[1] < most
     crowded = crowded or caps.crowded(tx, None, by_person=False)
     held = caps.held(tx, by_person=False)
-    return Purse(held, asks.CROWDED if crowded else None, known_cost=True, most=most)
+    purse = Purse(held, asks.CROWDED if crowded else None, known_cost=True, most=most)
+    return purse.within(caps.money(tx, None, by_person=False))

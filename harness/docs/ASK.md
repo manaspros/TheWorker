@@ -92,7 +92,7 @@ your settings, or your yes for the pair. A command engine is no reader either. W
 - Claude Code gets an answer of 4,000 tokens at the most, because its smallest model always thinks. It can ask again
   by itself for the rest of an answer that was cut off, so it is started only if two requests fit. Its price is that
   of Claude Haiku 5.5 in December 2026. If you pass it variables that lead to another provider, its price is not known.
-- If there is a money limit and the reader's cost could not be known, it is not started.
+- If there is a limit in money, also one for the day, and the reader has no known price, it is not started.
 - A run may ask three questions that start a model. Two are answered at once on this computer, for at most two
   minutes each. A question ends with the run that asked it, and then the most that one may cost is charged for it.
 - Each question is kept with who asked, how it was answered, the step, its age and its cost.

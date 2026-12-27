@@ -153,6 +153,30 @@ def crowded(tx: sqlite3.Connection, task: Task | None, *, by_person: bool = True
     return _of_all(tx, by_person=by_person, reserve=True) is not None
 
 
+def money(
+    tx: sqlite3.Connection, task: Task | None, *, by_person: bool = True
+) -> tuple[int, bool] | None:
+    """What the caps in money leave for one question, and whether those at work may need so much of
+    it that one more has to wait. None: there is no such cap."""
+    found = []
+    if task is not None:
+        by_person = _by_person(tx, task)
+        if (schedule := _schedule_above(tx, task)) and (cap := schedule.limits.day_microusd):
+            day_ = _day(clock.now(), zone(life.zone_of(tx, schedule.id)))
+            used = _use(tx, *day_, schedule.id)
+            held_ = asks.reserved(tx, "1" + _ASKED_IN_TREE, (schedule.id,))[1]
+            found.append((cap - used.microusd - used.assumed_microusd, held_))
+    caps = _read(tx)
+    if caps.microusd is not None:
+        part = caps.microusd * (100 if by_person else 100 - caps.reserve_percent) // 100
+        used = _use(tx, *_day(clock.now(), None))
+        found.append((part - used.microusd - used.assumed_microusd, asks.reserved(tx)[1]))
+    if not found:
+        return None
+    crowded = any(left - held_ < min(asks.MOST, left) for left, held_ in found)
+    return max(0, min(left for left, _ in found)), crowded
+
+
 def _of_schedule(
     tx: sqlite3.Connection, schedule: Task, *, reserve: bool = False
 ) -> tuple[str, datetime, datetime] | None:

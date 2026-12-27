@@ -53,6 +53,14 @@ class Purse:
     known_cost: bool = False  # there is a money limit, so what it cost has to be known
     most: int = MOST
 
+    def within(self, cap: tuple[int, bool] | None) -> Purse:
+        """The same under a cap in money: what it leaves, and whether others may need that."""
+        if cap is None:
+            return self
+        left, crowded = cap
+        later = self.later or (asks.CROWDED if crowded else None)
+        return replace(self, later=later, known_cost=True, most=min(self.most, left))
+
 
 @dataclass(frozen=True)
 class Answer:
