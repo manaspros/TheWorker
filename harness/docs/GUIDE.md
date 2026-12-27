@@ -399,6 +399,8 @@ It ends by itself when it has lost what you allowed, or when a model, an address
 said yes to. At most one run goes over the limit. What was lost is an estimate: nobody knows what the usual model
 would have cost for the same task, so its average at such tasks is used.
 
+- Your yes covers how the engine gets to the model: its address, a cloud such as Bedrock or Vertex, another
+  `command`, and the variables in `pass_env`. It does not see what Claude Code's or Codex's own settings files say.
 - A suggestion compares prices. It does not know whether the model can do the work.
 - In your own folder nothing is reset after a failed try: the usual model goes on with what is there.
 - Codex does not say what a run costs, so its models are never suggested, and a trial of one needs

@@ -323,6 +323,75 @@ async def test_HF03_any_change_in_the_config_asks_again(
     assert says in notices.recent(home, "local")[0].text
 
 
+SECRET = "sk-not-for-the-page"
+
+
+@pytest.mark.parametrize(
+    ("options", "variables", "says"),
+    [
+        (
+            'pass_env = ["CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_BEDROCK_BASE_URL"]',
+            {
+                "CLAUDE_CODE_USE_BEDROCK": "1",
+                "ANTHROPIC_BEDROCK_BASE_URL": f"https://me:{SECRET}@b.example/x?key={SECRET}",
+            },
+            ["Amazon Bedrock", "https://b.example/x"],
+        ),
+        (
+            'pass_env = ["CLAUDE_CODE_USE_VERTEX", "ANTHROPIC_VERTEX_PROJECT_ID"]',
+            {"CLAUDE_CODE_USE_VERTEX": "1", "ANTHROPIC_VERTEX_PROJECT_ID": "p-1"},
+            ["Google Vertex AI", "ANTHROPIC_VERTEX_PROJECT_ID=p-1"],
+        ),
+        (  # a pattern lets it through as well
+            'pass_env = ["ANTHROPIC_*"]',
+            {"ANTHROPIC_BASE_URL": "https://a.example"},
+            ["https://a.example"],
+        ),
+        (
+            'pass_env = ["ANTHROPIC_API_KEY"]',
+            {"ANTHROPIC_API_KEY": SECRET},
+            ["ANTHROPIC_API_KEY"],
+        ),
+        ('command = ["other-wrapper", "--x"]', {}, ["`other-wrapper --x`", "decides where"]),
+        ("", {"CLAUDE_CONFIG_DIR": "/another/sign-in"}, ["CLAUDE_CONFIG_DIR=/another/sign-in"]),
+    ],
+)
+@pytest.mark.usefixtures("undrawn")
+async def test_HF03_another_way_to_the_model_asks_again(
+    home: Home,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    options: str,
+    variables: dict[str, str],
+    says: list[str],
+) -> None:
+    for name in ("CLAUDE_CONFIG_DIR", *variables):
+        monkeypatch.delenv(name, raising=False)
+    choice = yes(home, workspace)
+    assert (
+        "answers through your Claude Code sign-in." in choices.in_words(now(home, choice).terms)[1]
+    )
+    home.config_file.write_text(f"{CONFIG}{options}\n", "utf-8")
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    cast = opus_and_haiku()
+    give(home, workspace, 1)
+    await work(home, cast)
+    assert cast.asked == ["opus"]
+    assert "The model or the address behind claude/haiku changed" in now(home, choice).why
+    # The next yes names it, and shows no secret.
+    seen = choices.terms(
+        home, "local", "claude", "haiku", "code", workspace, CLAUDE, Limit("tries", 1)
+    )
+    said = choices.in_words(seen)[1]
+    assert all(part in said for part in says)
+    assert SECRET not in f"{said} {seen}"
+    choices.begin(home, "local", seen, CLAUDE)
+    give(home, workspace, 2)
+    await work(home, cast)
+    assert cast.asked == ["opus", "haiku"]
+
+
 @pytest.mark.usefixtures("undrawn")
 async def test_HF03_a_new_version_under_the_same_name_asks_again(
     home: Home, workspace: Path, clock: Clock
