@@ -16,6 +16,7 @@ from theworker_harness.core import (
     cheaper,
     choices,
     model_counts,
+    models,
     notices,
     pauses,
     tasks,
@@ -392,6 +393,67 @@ async def test_HF03_another_way_to_the_model_asks_again(
     give(home, workspace, 2)
     await work(home, cast)
     assert cast.asked == ["opus", "haiku"]
+
+
+def with_secret(host: str) -> str:
+    return f"https://me:{SECRET}@{host}/x"
+
+
+@pytest.mark.parametrize(
+    ("name", "was", "is_", "says"),
+    [
+        ("HTTPS_PROXY", with_secret("a.example"), with_secret("b.example"), "https://b.example/x"),
+        ("HTTPS_PROXY", f"me:{SECRET}@a.example:80", f"me:{SECRET}@b.example:80", "b.example:80"),
+        ("https_proxy", "http://a.example", "http://b.example", "http://b.example"),
+        ("ALL_PROXY", "socks5://a.example", "socks5://b.example", "socks5://b.example"),
+        ("NO_PROXY", "a.example", "b.example", "b.example"),
+        ("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "https://a.example", "https://b.example", "b.example"),
+        ("VERTEX_REGION_CLAUDE_HAIKU_5_5", "us-east5", "europe-west1", "europe-west1"),
+        ("GOOGLE_CLOUD_PROJECT", "p-1", "p-2", "GOOGLE_CLOUD_PROJECT=p-2"),
+        # Only the hidden part is another: that is noticed as well, and still not shown.
+        (
+            "ALL_PROXY",
+            with_secret("a.example"),
+            "https://me:other@a.example/x",
+            "https://a.example/x",
+        ),
+        ("X_CUSTOM_HEADERS", f"to: a {SECRET}", f"to: b {SECRET}", "X_CUSTOM_HEADERS"),
+    ],
+)
+def test_HF03_every_variable_that_decides_where_the_words_go_is_seen(
+    home: Home,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    was: str,
+    is_: str,
+    says: str,
+) -> None:
+    proxy = name.lower().endswith("_proxy")  # always passed on, so no config names it
+    for engine in ("claude", "codex", *(["native"] if proxy else [])):
+        passed = "" if proxy else f'pass_env = ["{name}"]\n'
+        home.config_file.write_text(f'[engines.{engine}]\nmodel = "m"\n{passed}', "utf-8")
+        for other in (name, "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "NO_PROXY"):
+            monkeypatch.delenv(other, raising=False)
+        before = models.known(home, engine)
+        found = []
+        for value in (was, is_):
+            monkeypatch.setenv(name, value)
+            found.append(models.known(home, engine))
+            assert found[-1] == models.known(home, engine)
+        assert len({before, *found}) == 3
+        assert says in models.where(found[1])
+        assert SECRET not in f"{found} {models.where(found[0])}"
+
+
+def test_HF03_keys_that_a_cloud_renews_by_itself_do_not_ask_again(
+    home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home.config_file.write_text(f'{CONFIG}pass_env = ["AWS_*"]\n', "utf-8")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "one")
+    before = models.known(home, "claude")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "two")
+    assert models.known(home, "claude") == before
+    assert "AWS_SESSION_TOKEN" in models.where(before)
 
 
 @pytest.mark.usefixtures("undrawn")

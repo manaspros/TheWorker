@@ -402,7 +402,9 @@ these are known, all that failed tries cost counts as lost. Whether it saves is 
 that start.
 
 - Your yes covers how the engine gets to the model: its address, a cloud such as Bedrock or Vertex, another
-  `command`, and the variables in `pass_env`. It does not see what Claude Code's or Codex's own settings files say.
+  `command`, a proxy, and the variables in `pass_env`. Of a value that may be a key only a short hash is kept. If
+  the value changes, you are asked again, except for the keys that AWS renews by itself. The yes does not see what
+  Claude Code's or Codex's own settings files say.
 - A suggestion compares prices. It does not know whether the model can do the work.
 - In your own folder nothing is reset after a failed try: the usual model goes on with what is there.
 - Codex does not say what a run costs, so its models are never suggested, and a trial of one needs
