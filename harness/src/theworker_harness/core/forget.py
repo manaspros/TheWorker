@@ -97,6 +97,7 @@ TABLES: dict[str, Table] = {
     "notes": Table("id IN {note} OR owner IN {person}"),
     "records": Table(stays="triggers delete a record with its text"),
     "records_gone": Table(stays="the index is told in the same transaction: `records.take_out`"),
+    "used_service": Table("work IN {task} OR work IN {chat}"),
     "forgetting": Table(stays="it is empty after each forget"),
     "forgotten_use": Table(stays="bare amounts, so that the limits still count them: `used_up`"),
     "engine_pauses": Table(stays="about a provider. No words of a person or of work"),
@@ -601,7 +602,15 @@ def _delete(tx: sqlite3.Connection, found: _Set, kind: Kind) -> None:
 
 def _after_a_service(tx: sqlite3.Connection, found: _Set) -> None:
     """What a service answered is also in the log of the runs that used it, and in the record that
-    the built-in engine continues from."""
+    the built-in engine continues from. And what an agent wrote since may repeat it: the calls that
+    say so go, so a bare mark stays with the task or chat."""
+    for call in found.of("call"):
+        tx.execute(
+            "INSERT INTO used_service SELECT coalesce(task_id, chat_id), created_at FROM calls"
+            " WHERE id = ? AND coalesce(task_id, chat_id) IS NOT NULL"
+            " ON CONFLICT(work) DO UPDATE SET at = min(at, excluded.at)",
+            (call,),
+        )
     for connection in found.of("connection"):
         uses = tx.execute(
             "SELECT task_id, chat_id, min(created_at) AS at FROM calls WHERE connection_id = ?"

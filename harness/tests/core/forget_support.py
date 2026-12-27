@@ -19,7 +19,9 @@ from typing import Any
 
 from core_support import git_in, start_repo
 
+from theworker_harness.core.life import contract_dump
 from theworker_harness.home import Home
+from theworker_harness.types import Contract, PersonCheck
 
 AT = "2027-01-0{}T09:00:00.000000Z"
 WORD = re.compile(r"José Zqxk((?:-[a-z]+)+)")
@@ -41,6 +43,11 @@ JSON = {
 
 def word(*goes: str) -> str:
     return "José Zqxk-" + "-".join(goes)
+
+
+def contract_of(*goes: str) -> str:
+    """One that can be read again."""
+    return contract_dump(Contract(checks=[PersonCheck(question=f"Is {word(*goes)} there?")]))
 
 
 def ident(prefix: str, *of: object) -> str:
@@ -154,6 +161,8 @@ class World:
                     id=t,
                     owner=self.owner,
                     parent_id=parent,
+                    contract=contract_of(*words),
+                    limits="{}",
                     contract_hash="h",
                     bot_id=self.bot,
                     status="running",
@@ -254,6 +263,7 @@ class World:
                 **own,
             )
             p.filled["model_choices"] |= {"first", "usual"}
+            p.filled["tasks"] |= {"contract", "limits"}  # there is no text in limits
             p.row("run_models", task, run_id=self.run, pick="first", choice_id=self.choice)
             p.row(
                 "chats",

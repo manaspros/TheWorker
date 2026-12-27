@@ -294,9 +294,11 @@ def _repeats_a_service(conn: sqlite3.Connection, row: sqlite3.Row, *, always: bo
         return False
     query = (
         "SELECT 1 FROM calls WHERE (task_id = ? OR chat_id = ?) AND created_at <= ?"
-        " AND status IN ('sent','ok','error','unknown') LIMIT 1"
+        " AND status IN ('sent','ok','error','unknown')"
+        " UNION ALL SELECT 1 FROM used_service WHERE work = ? AND at <= ? LIMIT 1"
     )
-    return conn.execute(query, (row["work"], row["work"], row["at"])).fetchone() is not None
+    work, at = row["work"], row["at"]
+    return conn.execute(query, (work, work, at, work, at)).fetchone() is not None
 
 
 def _folder(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:

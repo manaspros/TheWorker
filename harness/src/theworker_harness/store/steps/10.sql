@@ -164,6 +164,14 @@ END;
 CREATE TRIGGER record_kept_deleted AFTER DELETE ON notes
 BEGIN DELETE FROM records WHERE ref = OLD.id; END;
 
+-- Tasks and chats that used a service whose connection was forgotten, with its calls. What an agent
+-- wrote there since then may repeat what the service showed, so it is still kept from others. It
+-- does not say which service.
+CREATE TABLE used_service (
+  work TEXT PRIMARY KEY,                    -- the task or chat
+  at TEXT NOT NULL                          -- the first time
+) STRICT;
+
 -- What forgotten work used, so that forgetting gives back no money and no tokens (core/used_up.py).
 -- Bare amounts: no text, and no id of what was forgotten.
 CREATE TABLE forgotten_use (
