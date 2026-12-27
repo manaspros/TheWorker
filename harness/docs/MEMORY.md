@@ -80,7 +80,8 @@ bytes are gone from the file, and a search looks through the database, the index
 names the place.
 
 It goes by ids. Another task with the same title or the same words stays as it is, and a text elsewhere that only repeats
-the words is named and not deleted. A log that has a second name somewhere else is not written.
+the words is named and not deleted. A log that has a second name somewhere else is not written. A line of TheWorker's own
+logs that holds the title and no id stays and is named, also after a crash; for that only a hash of the line is noted.
 
 It says "It is forgotten" only when all of it is done. If a file is in use or another program reads the database, it says
 "Not finished yet". What is left is stored and goes on by itself, also after a crash.
@@ -90,7 +91,7 @@ What stays, and is listed each time:
 - Files in your own folders, and branches and commits in your repository, also what a failed model left there under
   `refs/worker/failed/`.
 - Session files of Claude Code and Codex, which are theirs, and what a program that was cut off left in the computer's folder
-  for temporary files.
+  for temporary files. `worker ask` does not list a session whose work was forgotten; a hash of its id is kept for that.
 - What was sent to a provider or a service. Only they can delete it.
 - Backups, synced copies, and what the disk itself keeps of old files.
 - `worker.db.version-N`, a copy of everything from before an update. You are asked about these apart.
@@ -98,8 +99,10 @@ What stays, and is listed each time:
 It refuses, and changes nothing, while something of it is running, while a question about it is being answered, while an agent
 that read it through a question or a service is at work, while another open task waits for it, for a single subtask,
 and when a folder of ours is a link or holds one to somewhere else. Deleting never follows a link,
-and no git command deletes for us. If a program makes a deleted work folder again at once, that is left and said, and the
-next clean-up takes it the same way. A folder locked with `git worktree lock` is not forgotten. The admin of a
+and no git command deletes for us. If a program makes a deleted work folder again, that is left and said, and stays: no
+later clean-up deletes it. An entry in `.git/worktrees` goes only when it is provably ours: it has the name of our folder
+and is still the one that was looked at. Another entry that names our folder is left and said. When nobody waits for the
+answer, such things are told as a notice. A folder locked with `git worktree lock` is not forgotten. The admin of a
 hosted server cannot be forgotten before another one is named with `worker web --hosted --admin NAME`.
 
 - "Project" is exactly that folder. Work about folders inside it is counted and stays.

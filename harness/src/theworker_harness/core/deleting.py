@@ -36,6 +36,10 @@ class NotOurs(OSError):
     """It could not be proven that this is ours, so it was left."""
 
 
+class Replaced(NotOurs):
+    """Another stands where the one stood that we had looked at."""
+
+
 def delete(home: Path, path: Path) -> None:
     """All of it, with what a crash left of an earlier try. Raises `NotOurs`, or another `OSError`
     when something is in use. A folder in use is left whole."""
@@ -49,9 +53,38 @@ def delete(home: Path, path: Path) -> None:
                 _rename(folder, name, gone)
             else:
                 _delete_file(folder, name)
-        for rest in _begun(folder, name):
-            with suppress(FileNotFoundError):  # another process does the same
-                _delete_tree(folder, rest)
+        _delete_begun(folder, name)
+
+
+def delete_begun(home: Path, path: Path) -> None:
+    """Only what an earlier try had begun to delete. What stands at `path` now is not looked at."""
+    place, name = _known(home, path)
+    with _held(home, place) as folder:
+        if folder is not None:
+            _delete_begun(folder, name)
+
+
+def _delete_begun(folder: Any, name: str) -> None:
+    for rest in _begun(folder, name):
+        with suppress(FileNotFoundError):  # another process does the same
+            _delete_tree(folder, rest)
+
+
+def mark(path: Path) -> list[int] | None:
+    """Which folder stands there, so that another one at the same place is told apart. It keeps
+    this through a rename."""
+    try:
+        found = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    return [found.st_dev, found.st_ino]
+
+
+def entry_mark(common: Path, name: str) -> list[int]:
+    """The same for an entry of git. A new one of the same name has a new `gitdir` file."""
+    entry = common / _LIST_OF_GIT / name
+    folder, file = os.lstat(entry), os.lstat(entry / "gitdir")
+    return [folder.st_ino, file.st_ino, file.st_mtime_ns]
 
 
 def delete_inside(home: Path, root: Path, name: str) -> None:
@@ -115,9 +148,10 @@ def entries(common: Path, tree: Path) -> list[str]:
     return found
 
 
-def delete_entry(common: Path, name: str, tree: Path) -> None:
+def delete_entry(common: Path, name: str, tree: Path, was: list[int] | None = None) -> None:
     """One of `entries`, and nothing else in the repository. It is looked at once more while it is
-    held. The file that says whose it is goes last, so that it is found again after a crash."""
+    held, also whether it is still the one with the mark `was`. The file that says whose it is goes
+    last, so that it is found again after a crash."""
     if name in ("", ".", "..") or Path(name).name != name:
         raise NotOurs(f"{name} is no entry of git.")
     with _held(common, _LIST_OF_GIT) as folder:
@@ -126,6 +160,8 @@ def delete_entry(common: Path, name: str, tree: Path) -> None:
         with _emptied(folder, name) as entry:
             if not _is_of(common / _LIST_OF_GIT / name, _bytes(entry, "gitdir"), tree):
                 raise NotOurs(f"{name} is the entry of another work folder, so it was left.")
+            if was is not None and entry_mark(common, name) != was:
+                raise Replaced(f"{name} was made anew, so it was left.")
             if _exists(entry, "locked"):
                 raise NotOurs(f"{tree} is locked with `git worktree lock`.")
             first: OSError | None = None

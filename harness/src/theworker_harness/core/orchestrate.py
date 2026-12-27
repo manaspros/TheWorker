@@ -37,6 +37,7 @@ import stat
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from hashlib import sha256
@@ -235,7 +236,7 @@ def _prepare(home: Home, root: Path, folder: Path, branch: str) -> Blocked | Non
                 # The branch may be left from a folder that is gone. Its commits are kept. Not with
                 # `prune`, which also takes the person's own, on a drive that is not connected.
                 if not os.path.lexists(root):
-                    strike(Listed(repo, deleting.entries(repo.common, root)), root)
+                    strike(_entries(repo, root, standing=False), root)
                 code, _, again = git.run(repo.top, *add, str(root), branch)
                 error = f"{error} {again}"
         if code != 0:
@@ -580,17 +581,18 @@ def _remove(root: Path, folder: Path, branch: str) -> str | None:
         if why := protected(root):
             return why
         home = root.parent.parent
-        names = deleting.entries(repo.common, root)
+        those = _entries(repo, root, standing=True)
         deleting.delete(home, root)
     except OSError as error:
         return f"Something in it is in use or protected: {error}"
     try:
         with held(lock_of(home, repo)):
-            strike(Listed(repo, names), root)
+            strike(those, root)
     except OSError as error:
         return f"Its files are deleted, but git still lists it: {error}"
     git.run(repo.top, "branch", "-d", branch)  # refuses while it has commits nobody merged
-    return made_again(root)
+    left = [why for why in (made_again(root), *not_ours(those, root)) if why]
+    return " ".join(left) or None
 
 
 @dataclass(frozen=True)
@@ -598,10 +600,11 @@ class Listed:
     """What git keeps about one of our work folders: names in `worktrees` of the repository."""
 
     repo: git.Repo
-    names: list[str]
+    ours: dict[str, list[int]]  # proven to be ours, each with the mark it had when we looked
+    others: list[str]  # they name our folder, and nothing proves that they are ours
 
 
-def listed(folder: Path, root: Path) -> Listed | None:
+def listed(folder: Path, root: Path, *, standing: bool) -> Listed | None:
     """Looked up before the files go. None when no git can be run there: then the entry stays, and
     git calls it prunable. Raises `NotOurs` when the person has locked it."""
     try:
@@ -609,14 +612,47 @@ def listed(folder: Path, root: Path) -> Listed | None:
     except (git.Unsafe, RuntimeError, OSError, subprocess.SubprocessError) as error:
         _log.warning("git's entry of %s stays: %s", root, error)
         return None
-    return Listed(repo, deleting.entries(repo.common, root)) if repo else None
+    return _entries(repo, root, standing=standing) if repo else None
+
+
+def _entries(repo: git.Repo, root: Path, *, standing: bool) -> Listed:
+    """Git names an entry after the folder it was made for, and our folders have names that nothing
+    else has. So another name is never ours, whatever it says it belongs to. `standing`: our folder
+    is still there. Without it, the entry must also be on the branch that we made for the folder."""
+    ours: dict[str, list[int]] = {}
+    others = []
+    for name in deleting.entries(repo.common, root):
+        try:
+            if name == root.name and (standing or _on_our_branch(repo, name)):
+                ours[name] = deleting.entry_mark(repo.common, name)
+            else:
+                others.append(name)
+        except FileNotFoundError:
+            pass  # it went meanwhile
+    return Listed(repo, ours, others)
+
+
+def _on_our_branch(repo: git.Repo, name: str) -> bool:
+    head = (repo.common / "worktrees" / name / "HEAD").read_bytes()
+    return head.strip() == f"ref: refs/heads/worker/{name}".encode()
 
 
 def strike(those: Listed, root: Path) -> None:
     """Take the work folder out of git's list. We do it, because `git worktree remove` and `prune`
-    delete through a link that somebody puts there meanwhile."""
-    for name in those.names:
-        deleting.patiently(partial(deleting.delete_entry, those.repo.common, name, root))
+    delete through a link that somebody puts there meanwhile. An entry that was made anew since we
+    looked is somebody else's, and stays."""
+    for name, was in those.ours.items():
+        entry = partial(deleting.delete_entry, those.repo.common, name, root, was)
+        with suppress(deleting.Replaced):
+            deleting.patiently(entry)
+
+
+def not_ours(those: Listed, root: Path) -> list[str]:
+    return [
+        f"git also lists {root} as {those.repo.common / 'worktrees' / name}. It could not be proven"
+        " that this is ours, so it was left. Look into it before you run `git worktree prune`."
+        for name in those.others
+    ]
 
 
 def made_again(root: Path) -> str | None:

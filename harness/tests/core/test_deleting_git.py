@@ -96,10 +96,11 @@ def test_HF12_a_work_folder_made_again_while_it_is_forgotten_loses_nothing_outsi
         done = forget.forget(home, "task", top)
     assert (tree / "d" / "deep" / "work.txt").exists()
     assert names(repo) == []
-    if done.unfinished:  # else it was made after we had looked
-        assert "made it again" in str(done.unfinished)
-        assert forget.finish(home) == []  # later the link goes, and not what is behind it
-        assert not tree.exists()
+    assert done.unfinished == []
+    if done.left:  # else it was made after we had looked
+        assert "made it again" in str(done.left)
+        assert forget.finish(home) == []  # and it stays left
+        assert tree.exists()
 
 
 @pytest.mark.parametrize("turn", range(3))
@@ -149,8 +150,7 @@ def test_HF12_what_stands_there_again_is_left_and_said(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     makes_it_at_the_worst_moment(monkeypatch, tree, precious)
-    (why,) = forget.forget(home, "task", top).unfinished
-    assert "made it again" in why
+    assert any("made it again" in why for why in forget.forget(home, "task", top).left)
     assert (tree / "d" / "deep" / "work.txt").exists()
     assert names(repo) == []
 
@@ -229,3 +229,108 @@ def test_no_git_command_that_deletes_a_folder_is_in_the_code() -> None:
     )
     for name in ("core/orchestrate.py", "core/forget.py", "core/git.py", "core/deleting.py"):
         assert calls.findall((root / name).read_text("utf-8")) == [], name
+
+
+def made_anew(tree: Path) -> None:
+    """Another program's folder at the old place."""
+    tree.mkdir()
+    (tree / "new.txt").write_text("new work", "utf-8")
+
+
+def stays_new(tree: Path) -> bool:
+    return (tree / "new.txt").read_text("utf-8") == "new work"
+
+
+def test_HF12_what_was_left_is_not_deleted_by_the_next_finish(
+    home: Home, top: str, tree: Path, precious: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    makes_it_at_the_worst_moment(monkeypatch, tree, precious)
+    done = forget.forget(home, "task", top)
+    assert any("made it again" in why for why in done.left)
+    assert done.unfinished == []
+    (tree / "new.txt").write_text("new work", "utf-8")
+    assert forget.finish(home) == []
+    assert stays_new(tree)
+
+
+def test_HF12_after_a_crash_a_folder_that_somebody_else_made_stays(
+    home: Home, repo: Path, top: str, tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as cut:
+        cut.setattr(forget, "finish", lambda *a: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            forget.forget(home, "task", top)
+    tree.rename(tree.with_name("moved away"))
+    made_anew(tree)
+    forget.finish(home)
+    assert stays_new(tree)
+    assert forget.finish(home) == []
+    assert stays_new(tree)
+
+
+def test_HF12_a_folder_made_again_while_git_could_not_be_told_stays(
+    home: Home, repo: Path, top: str, tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def busy(*_: object) -> None:
+        raise OSError("in use")
+
+    with monkeypatch.context() as cut:
+        cut.setattr(orchestrate, "strike", busy)
+        assert forget.forget(home, "task", top).unfinished
+    made_anew(tree)
+    forget.finish(home)
+    assert stays_new(tree)
+    assert forget.finish(home) == []
+    assert stays_new(tree)
+
+
+def test_HF12_a_work_folder_that_somebody_adds_there_keeps_its_entry(
+    home: Home, repo: Path, top: str, tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    really = deleting.delete
+
+    def delete(home: Path, path: Path) -> None:
+        really(home, path)
+        if path == tree:
+            git_in(repo, "worktree", "add", "-q", "-f", "-b", "mine", str(tree))
+
+    monkeypatch.setattr(deleting, "delete", delete)
+    done = forget.forget(home, "task", top)
+    assert done.unfinished == []
+    assert forget.finish(home) == []
+    assert git_in(tree, "rev-parse", "--abbrev-ref", "HEAD").strip() == "mine"
+    assert (tree / "a.txt").is_file()
+
+
+def forged(repo: Path, tree: Path, tmp_path: Path) -> Path:
+    """A work folder of the person, whose entry was changed to name ours. Returns that entry."""
+    theirs = tmp_path / "theirs"
+    git_in(repo, "worktree", "add", "-q", "-b", "mine", str(theirs))
+    (theirs / "staged.txt").write_text("not committed", "utf-8")
+    git_in(theirs, "add", "staged.txt")
+    entry = repo / ".git" / "worktrees" / "theirs"
+    (entry / "gitdir").write_text(f"{(tree / '.git').as_posix()}\n", "utf-8")
+    return entry
+
+
+def test_HF12_an_entry_of_another_work_folder_that_names_ours_stays_and_is_said(
+    home: Home, repo: Path, top: str, tree: Path, tmp_path: Path
+) -> None:
+    entry = forged(repo, tree, tmp_path)
+    index = (entry / "index").read_bytes()
+    done = forget.forget(home, "task", top)
+    assert done.unfinished == []
+    assert (entry / "index").read_bytes() == index
+    assert names(repo) == ["theirs"]
+    assert any("theirs" in where and "left" in where for where in done.left)
+
+
+def test_after_a_merge_an_entry_that_is_not_ours_stays_too(
+    repo: Path, tree: Path, tmp_path: Path
+) -> None:
+    entry = forged(repo, tree, tmp_path)
+    kept = orchestrate._remove(tree, repo, f"worker/{tree.name}")
+    assert entry.is_dir()
+    assert names(repo) == ["theirs"]
+    assert kept is not None
+    assert "theirs" in kept

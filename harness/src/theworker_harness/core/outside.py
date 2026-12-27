@@ -7,6 +7,7 @@ those that worked only in its own folder or repository, and about the agents it 
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from ..home import Home
@@ -14,6 +15,7 @@ from ..sessions.form import CannotRead
 from ..sessions.places import Session, Sessions, Talk
 from .asking import Asker, Other, ago, crossing, its_work, named, one_line, where_it_is
 from .errors import NotFound, Refused
+from .forget import session_hash
 
 _LISTED = 12
 _NAMES = {"claude": "Claude Code", "codex": "Codex"}
@@ -23,7 +25,7 @@ _SERVICES = "It used an account at another service, and what it saw there stays 
 def listing(home: Home, asker: Asker, sessions: Sessions) -> str:
     """Those that one may ask about, newest first. No model."""
     ours = _ours(home)
-    near = [s for s in sessions.near(_folder(asker)) if s.id not in ours]
+    near = [s for s in sessions.near(_folder(asker)) if not ours(s.id)]
     if asker.session is not None:  # its own agents, wherever it works
         there = {s.key for s in near}
         near += [s for s in sessions.agents_of(asker.session) if s.key not in there]
@@ -53,7 +55,7 @@ def open_session(
     session = sessions.look(wanted, agent, _folder(asker))
     if session is None and agent is None and asker.session is not None:
         session = sessions.look(asker.session, wanted, _folder(asker))  # one that it started
-    if session is None or session.id in _ours(home):
+    if session is None or _ours(home)(session.id):
         raise NotFound("session here")
     try:
         talk = sessions.read(session)
@@ -138,9 +140,11 @@ def _folder(asker: Asker) -> Path:
     return asker.folder or Path.cwd()
 
 
-def _ours(home: Home) -> set[str]:
-    """Sessions of our own runs. One asks about their task, where our rules hold."""
-    rows = home.db.read().execute(
-        "SELECT DISTINCT engine_session FROM runs WHERE engine_session IS NOT NULL"
-    )
-    return {r["engine_session"] for r in rows}
+def _ours(home: Home) -> Callable[[str], bool]:
+    """Sessions of our own runs: one asks about their task, where our rules hold. And those whose
+    work was forgotten, which nobody is shown."""
+    conn = home.db.read()
+    rows = conn.execute("SELECT DISTINCT engine_session FROM runs WHERE engine_session IS NOT NULL")
+    running = {r["engine_session"] for r in rows}
+    forgotten = {r["hash"] for r in conn.execute("SELECT hash FROM unlisted_sessions")}
+    return lambda id_: id_ in running or session_hash(id_) in forgotten

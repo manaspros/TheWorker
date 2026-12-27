@@ -30,7 +30,17 @@ from ..connect.model import ConnectError
 from ..context import records
 from ..context.ledger import session_path
 from ..home import LOCAL_OWNER, Home
-from . import choices, clock, deleting, forget_settings, git, leftover, orchestrate, used_up
+from . import (
+    choices,
+    clock,
+    deleting,
+    forget_settings,
+    git,
+    leftover,
+    notices,
+    orchestrate,
+    used_up,
+)
 from .errors import NotFound, Refused
 from .life import OPEN
 from .locks import held
@@ -41,6 +51,7 @@ Kind = Literal["task", "chat", "project", "connection", "person", "note"]
 _ID = re.compile(r"[A-Za-z0-9_-]+")
 _WAIT_S = 120  # for another program that deletes
 _TOLD = 12  # names in a list before it is cut
+_TITLE = 8  # characters. A shorter title stands in too many lines of a log to be worth saying
 
 
 @dataclass(frozen=True)
@@ -108,6 +119,9 @@ TABLES: dict[str, Table] = {
     "forget_todo": Table(stays="a row goes when what it says is done: `finish`"),
     "forgetting": Table(stays="it is empty after each forget"),
     "forgotten_use": Table(stays="bare amounts, so that the limits still count them: `used_up`"),
+    "unlisted_sessions": Table(
+        stays="a hash of the id of a session whose work was forgotten, so that `ask` leaves it out"
+    ),
     "engine_pauses": Table(stays="about a provider. No words of a person or of work"),
     "model_list": Table(stays="prices of models"),
     "skills": Table(stays="a person approved it for every bot. `worker skills` removes one"),
@@ -145,6 +159,14 @@ class Plan:
 class Done:
     left: list[str]  # where the final search still found something
     unfinished: list[str]  # what could not be done yet, and why. It goes on by itself
+
+
+class Unfinished(list[str]):
+    """What could not be done yet. `left` is what was left for good, for a person to look at."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.left: list[str] = []
 
 
 @dataclass
@@ -214,13 +236,25 @@ def forget(home: Home, kind: Kind, ident: str) -> Done:
             _check(home, tx, found)
             words = leftover.phrases(_texts(tx, found))
             files = _files(home, tx, found)
+            lines = _lines_with_words(home, tx, found, words)
             _keep_amounts(home, tx, found)
             _write(tx, found)
+            _unlist_sessions(tx, found)
             _delete(home, tx, found)
-            _note_todo(tx, files, found.names())
+            _note_todo(tx, files, found.names(), lines)
             tx.execute("DELETE FROM forgetting")
     unfinished = finish(home)
-    return Done(leftover.look(home, found.names(), words), unfinished)
+    left = list(getattr(unfinished, "left", []))
+    return Done(left + leftover.look(home, found.names(), words), list(unfinished))
+
+
+def sweep(home: Home) -> None:
+    """`finish` with nobody waiting for the answer: what is left for good is told as a notice."""
+    left = getattr(finish(home), "left", [])
+    if left:
+        with home.db.tx() as tx:
+            for one in left:
+                notices.tell(tx, home.owner, "forget", one)
 
 
 @contextlib.contextmanager
@@ -521,7 +555,7 @@ def _check(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
     for file in _files(home, tx, found):
         if "repo" in file:
             try:
-                orchestrate.listed(Path(file["repo"]), Path(file["path"]))
+                orchestrate.listed(Path(file["repo"]), Path(file["path"]), standing=True)
             except OSError as error:
                 raise Refused(f"{error} Nothing was forgotten.") from error
 
@@ -735,14 +769,32 @@ def _texts(tx: sqlite3.Connection, found: _Set) -> list[str]:
 # --- Files ----------------------------------------------------------------------------------------
 
 
-def _files(home: Home, tx: sqlite3.Connection, found: _Set) -> list[dict[str, str]]:
-    """What is ours under the home folder and belongs to it. Relative to nothing: full paths."""
+def _sessions(tx: sqlite3.Connection, found: _Set) -> set[str]:
+    """Those of the forgotten runs and chats, and of work that had read some of it."""
     sessions = set(found.of("session"))
     for column, work in found.heard:
         query = f"SELECT engine_session FROM runs WHERE {column} = ?"  # noqa: S608
         sessions |= {r[0] for r in tx.execute(query, (work,)) if r[0]}
-    files: list[dict[str, str]] = []
-    for session in sorted(sessions):
+    return sessions
+
+
+def _unlist_sessions(tx: sqlite3.Connection, found: _Set) -> None:
+    """A session of Claude Code or Codex stays, as it is theirs. `ask` left it out as one of our
+    own runs, and goes on doing so. Only a hash of its id is kept."""
+    tx.executemany(
+        "INSERT OR IGNORE INTO unlisted_sessions(hash) VALUES (?)",
+        [(session_hash(one),) for one in sorted(_sessions(tx, found))],
+    )
+
+
+def session_hash(session: str) -> str:
+    return hashlib.sha256(session.encode()).hexdigest()
+
+
+def _files(home: Home, tx: sqlite3.Connection, found: _Set) -> list[dict[str, Any]]:
+    """What is ours under the home folder and belongs to it. Relative to nothing: full paths."""
+    files: list[dict[str, Any]] = []
+    for session in sorted(_sessions(tx, found)):
         with contextlib.suppress(ValueError):  # of another engine, which keeps its own
             files.append({"path": str(session_path(home.path / "sessions", session))})
     for task in sorted(found.of("task")):
@@ -752,7 +804,8 @@ def _files(home: Home, tx: sqlite3.Connection, found: _Set) -> list[dict[str, st
             (task,),
         ).fetchone()
         if row is not None:
-            files.append({"path": str(root), "repo": row["workspace"]})
+            note = {"was": deleting.mark(root)}
+            files.append({"path": str(root), "repo": row["workspace"], "note": note})
     for connection in sorted(found.of("connection")):
         files.append({"path": str(rows.own_folder(home, connection))})
     for person in sorted(found.of("person")):
@@ -760,7 +813,7 @@ def _files(home: Home, tx: sqlite3.Connection, found: _Set) -> list[dict[str, st
     return files
 
 
-def _of_files(files: list[dict[str, str]]) -> list[str]:
+def _of_files(files: list[dict[str, Any]]) -> list[str]:
     trees = sum("repo" in f for f in files)
     others = len(files) - trees
     said = []
@@ -771,18 +824,51 @@ def _of_files(files: list[dict[str, str]]) -> list[str]:
     return said
 
 
-def _note_todo(tx: sqlite3.Connection, files: list[dict[str, str]], ids: set[str]) -> None:
+def _note_todo(
+    tx: sqlite3.Connection, files: list[dict[str, Any]], ids: set[str], lines: list[str]
+) -> None:
+    """In `ids`: of a work folder which one it was, of the logs what to look for."""
     add = "INSERT INTO forget_todo(what, path, repo, ids) VALUES (?,?,?,?)"
-    tx.executemany(add, [("file", f["path"], f.get("repo"), None) for f in files])
-    tx.execute(add, ("log", None, None, json.dumps(sorted(ids))))
+    tx.executemany(
+        add,
+        [
+            ("file", f["path"], f.get("repo"), json.dumps(f["note"]) if "note" in f else None)
+            for f in files
+        ],
+    )
+    tx.execute(add, ("log", None, None, json.dumps({"ids": sorted(ids), "lines": lines})))
     tx.execute(add, ("database", None, None, None))
+
+
+def _lines_with_words(
+    home: Home, tx: sqlite3.Connection, found: _Set, words: list[str]
+) -> list[str]:
+    """The lines of our logs that hold its title or its words and no id. They may as well be about
+    something else, so they stay, and `finish` says so. Only a hash of each line is noted, so the
+    words are not kept for this."""
+    titles = [
+        r[0]
+        for kind, table in (("task", "tasks"), ("chat", "chats"))
+        for one in sorted(found.of(kind))
+        for r in tx.execute(f"SELECT title FROM {table} WHERE id = ?", (one,))  # noqa: S608
+    ]
+    by_id = leftover.Needles(found.names(), [])
+    by_words = leftover.Needles(set(), words + [t for t in titles if len(t) >= _TITLE])
+    hashes = set()
+    for log in home.path.glob("*.log"):
+        with contextlib.suppress(OSError):
+            for line in log.read_bytes().splitlines():
+                if by_words.in_bytes(line) and not by_id.in_bytes(line):
+                    hashes.add(hashlib.sha256(line).hexdigest())
+    return sorted(hashes)
 
 
 def finish(home: Home) -> list[str]:
     """Do what forgets have left to do, also those of others and from before a crash. Returns what
-    could not be done yet. One program at a time, as each of them writes the same files."""
+    could not be done yet, as `Unfinished`, which also has what was left for good. One program at
+    a time, as each of them writes the same files."""
     if not _todo(home):
-        return []
+        return Unfinished()
     try:
         with held(home.path / "locks" / "forget", _WAIT_S):
             return _finish(home)
@@ -798,15 +884,15 @@ def _todo(home: Home) -> list[sqlite3.Row]:
     return home.db.read().execute("SELECT * FROM forget_todo ORDER BY id").fetchall()
 
 
-def _finish(home: Home) -> list[str]:
-    unfinished = []
+def _finish(home: Home) -> Unfinished:
+    unfinished = Unfinished()
     rows = _todo(home)
     for row in rows:
         why = None
         if row["what"] == "file":
-            why = _delete_file(home, Path(row["path"]), row["repo"])
+            why = _delete_file(home, Path(row["path"]), row["repo"], row, unfinished.left)
         elif row["what"] == "log":
-            why = _clean_logs(home, leftover.Needles(set(json.loads(row["ids"])), []))
+            why = _clean_logs(home, json.loads(row["ids"]), unfinished.left)
         else:
             continue
         if why is None:
@@ -846,36 +932,67 @@ def _rewrite(home: Home, rows: list[sqlite3.Row]) -> str | None:
     )
 
 
-def _delete_file(home: Home, path: Path, repo: str | None) -> str | None:
-    """None when it is gone, else why it is not."""
+def _delete_file(
+    home: Home,
+    path: Path,
+    repo: str | None,
+    row: sqlite3.Row | None = None,
+    left: list[str] | None = None,
+) -> str | None:
+    """None when there is nothing more to do, else why not. A work folder that somebody else has
+    put at the place of ours is left for good, and said in `left`."""
+    left = [] if left is None else left
     try:
-        listed = orchestrate.listed(Path(repo), path) if repo else None
-        deleting.patiently(partial(deleting.delete, home.path, path))
+        if repo is None:
+            deleting.patiently(partial(deleting.delete, home.path, path))
+            return orchestrate.made_again(path)
+        note = json.loads((row["ids"] if row else None) or "{}")
+        ours = not note.get("gone") and ("was" not in note or deleting.mark(path) == note["was"])
+        standing = ours and os.path.lexists(path)
+        listed = orchestrate.listed(Path(repo), path, standing=standing)
+        delete = deleting.delete if ours else deleting.delete_begun
+        deleting.patiently(partial(delete, home.path, path))
+        if row:
+            with home.db.tx() as tx:  # from here on, whatever stands there is not ours
+                gone = json.dumps({"gone": True})
+                tx.execute("UPDATE forget_todo SET ids = ? WHERE id = ?", (gone, row["id"]))
         if listed:
             with held(orchestrate.lock_of(home.path, listed.repo), _WAIT_S):
                 orchestrate.strike(listed, path)
     except OSError as error:
         _log.warning("%s could not be deleted yet: %s", path, error)
         return f"{path}: {error.strerror or error}"
-    return orchestrate.made_again(path)
+    if why := orchestrate.made_again(path):
+        left.append(why)
+    if listed:
+        left.extend(orchestrate.not_ours(listed, path))
+    return None
 
 
 def _is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
-def _clean_logs(home: Home, needles: leftover.Needles) -> str | None:
+def _clean_logs(home: Home, note: dict[str, list[str]], left: list[str]) -> str | None:
     """Take out the lines with an id of it. A program that writes at this moment may lose a line. A
     log with another name in another place is somebody's file too, and is not written."""
+    needles = leftover.Needles(set(note["ids"]), [])
+    said = set(note["lines"])
     others = []
     for log in home.path.glob("*.log"):
         try:
             shared = _is_link(log) or log.stat().st_nlink > 1
             with log.open("rb" if shared else "r+b") as file:
                 before = file.read()
-                kept = b"".join(
-                    x for x in before.splitlines(keepends=True) if not needles.in_bytes(x)
-                )
+                lines = before.splitlines(keepends=True)
+                kept = b"".join(x for x in lines if not needles.in_bytes(x))
+                if stay := sum(
+                    hashlib.sha256(x.rstrip(b"\r\n")).hexdigest() in said for x in lines
+                ):
+                    left.append(
+                        f"{log.name}: {stay} of its lines hold words of it and no id. They may be"
+                        " about something else, so they stay."
+                    )
                 if kept == before:
                     continue
                 if shared or os.fstat(file.fileno()).st_nlink > 1:
