@@ -251,6 +251,7 @@ def _state(home: Home, task: Task, record: Record, full: bool) -> str:
         "SELECT engine, model FROM runs WHERE task_id = ? ORDER BY rowid DESC LIMIT 1", (task.id,)
     ).fetchone()
     by = f", by {run['engine']}" + (f" ({run['model']})" if run["model"] else "") if run else ""
+    by = one_line(by, 120)
     lines = [
         f"{task.id} {named(task.title, 100) if full else UNTITLED}: {_status(task)}{by}.",
         *where_it_is(record, full),
@@ -377,6 +378,7 @@ def told(other: Other, ask: Ask) -> str:
         of, to = (f'"{name}"' if " " in name else name for name in pair)
         why += f" They can, with: worker ask-rules --allow {of} {to}"
     full = other.withheld is None
+    why = one_line(why, 600)  # it can hold what a program printed
     return _short(
         f"Your question was not answered: {why} This is its state instead.\n{other.stands(full)}"
     )
@@ -397,7 +399,8 @@ def _read(other: Other, ask: Ask) -> str:
     if answer["quotes"]:
         lines.append("Found in the record by TheWorker:")
         lines += [
-            f"  step {q['step']}, {_KINDS[q['kind']]}: {json.dumps(q['text'], ensure_ascii=False)}"
+            f"  step {q['step']}, {_KINDS[q['kind']]}:"
+            f" {json.dumps(one_line(q['text'], MAX_CHARS), ensure_ascii=False)}"
             for q in answer["quotes"]
         ]
     if answer["dropped"]:
