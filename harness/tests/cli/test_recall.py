@@ -46,6 +46,14 @@ def test_recall_shows_who_said_it_and_when(
     assert "Nothing in the record matches" in cli("recall", "walrus")[1]
 
 
+def test_HF19_recall_takes_other_names(cli: Run, home: Home, workspace: Path) -> None:
+    tasks.create(home, home.owner, "Feed the heron", workspace)
+    assert "--also" in cli("recall", "bird")[1]
+    code, out = cli("recall", "bird", "--also", "wader", "--also", "heron")
+    assert code == 0
+    assert "found as heron: Feed the heron" in out
+
+
 @pytest.mark.parametrize("name", _VARIABLES)
 def test_an_agent_does_not_read_everything_with_it(
     cli: Run, monkeypatch: pytest.MonkeyPatch, name: str

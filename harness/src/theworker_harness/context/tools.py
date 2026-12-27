@@ -17,6 +17,7 @@ from .blobs import Blobs, short
 from .findings import READING, RECALLED, Findings, render
 from .look import int_arg, schema, text_arg
 from .messages import tokens
+from .names import MOST_GIVEN
 from .place import reach_of
 from .records import Records
 from .records import render as render_records
@@ -58,7 +59,11 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
         if words:
             if wanted:
                 raise ToolError("Give `id` or `query`, one of the two.")
-            return render_records(records.search(ctx.owner, words, reach_of(home.db, ctx)))
+            others = _names(args, "other_names")
+            reach = reach_of(home.db, ctx)
+            return render_records(records.search(ctx.owner, words, reach, others=others))
+        if args.get("other_names"):
+            raise ToolError("`other_names` go with a `query`.")
         if not wanted:
             return _known(ctx, findings, blobs)
         if wanted.startswith("f_"):
@@ -102,12 +107,19 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
         ToolSpec(
             "recall",
             "Read something stored outside this conversation. `query`: words of what the person"
-            " or an agent said in earlier work on this folder, with dates. `id`: a finding, a note,"
+            " or an agent said in earlier work on this folder, with dates. It finds words and not"
+            " meaning, so give other names for the thing in `other_names`. `id`: a finding, a note,"
             " or the full text of an earlier search. Without either, list the notes and current"
             " findings.",
             schema(
                 [],
                 query={"type": "string"},
+                other_names={
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": MOST_GIVEN,
+                    "description": "What else it may have been called, for example its short name",
+                },
                 id={"type": "string"},
                 start={"type": "integer", "description": "Character to continue from"},
             ),
@@ -124,6 +136,13 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
             note,
         ),
     ]
+
+
+def _names(args: Mapping[str, Any], name: str) -> list[str]:
+    found = args.get(name) or []
+    if not isinstance(found, list) or not all(isinstance(one, str) for one in found):
+        raise ToolError(f"`{name}` is a list of names.")
+    return found
 
 
 def notes(home: Home, owner: str, scope: str, limit: int = 20) -> list[str]:

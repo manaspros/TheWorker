@@ -174,6 +174,19 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HF17** The same call gets a correct answer about a planted fact from Claude, Codex, native, command, and a Claude subagent file (made-up transcripts), and names the way: record, reader or copy.
 - **HF18** A question that a stored record answers starts no model.
 
+### Other names for the same thing
+- **HF19** `recall`, `worker recall` and the Search page take up to 5 other names for the thing and look for all of them in one call, with no
+  model. A hit by another name says which one; a hit by the name that was asked comes first when both fit equally. When little was found,
+  the answer says that another name may help.
+- **HF20** Two names count as the same only after a person said so, in one folder. An agent can only propose a pair, and is told no more
+  than that. The person sees all pairs and can take each back. A chain of names ends after 3 steps and 6 names, a circle too. Common words
+  are refused as names.
+- **HF21** A stored pair tells nobody that something exists outside of what they may read: what a run gets is byte for byte the same with and
+  without pairs of another owner, another folder, a bot that others use, or a proposal.
+- **HF22** By the rule in `bench/PROTOCOL-MEMORY-2.md`, fixed before the first run: with another name the search finds the present value at
+  least 25 points more often when the asker gives the right name in 60% of the questions, and when 50% of the pairs are stored. With the same
+  name it is less than 1 point worse, also when all names are wrong. The shares are assumed, not measured with real models.
+
 ### Web
 - **HW01** A person can chat, see the answer arrive, turn a chat into a task, approve, and see the next wake.
 - **HW02** Hosted: no login, no data. One person cannot read, stream or change another's work.
