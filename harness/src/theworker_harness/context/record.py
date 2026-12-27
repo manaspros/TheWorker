@@ -172,7 +172,7 @@ class Record:
             except FileNotFoundError:
                 found.append(f"{name} (not there any more)")
                 continue
-            except OSError:
+            except (OSError, ValueError):  # ValueError: no file can have this name
                 continue
             if state.st_mtime > touched.at.timestamp() + _SLACK_S:
                 found.append(name)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,12 +13,26 @@ from typing import Any
 from ..context.record import Record
 from ..store.db import parse_time
 
+_VERSION = re.compile(r"[\w.+-]{1,40}")
+_HALF = re.compile(rb"\\u[dD][89a-fA-F]")  # of a character, which alone cannot be written down
+# What a file in an unexpected form can bring about. These files are not ours.
+BROKEN = (
+    ArithmeticError,
+    AttributeError,
+    LookupError,
+    OSError,
+    RecursionError,
+    TypeError,
+    ValueError,
+)
+
 
 class CannotRead(Exception):
     """The text is safe to show."""
 
     def __init__(self, whose: str, version: str | None = None) -> None:
-        which = f" ({version[:40]})" if version else ""
+        known = version is not None and _VERSION.fullmatch(version)  # it comes out of the file
+        which = f" ({version})" if known else ""
         super().__init__(f"I cannot read this version of {whose}'s session files{which}.")
 
 
@@ -39,7 +54,10 @@ def whole_lines(path: Path) -> Iterator[bytes]:
 def parsed(line: bytes) -> dict[str, Any] | None:
     try:
         found = json.loads(line)
-    except ValueError:
+        if _HALF.search(line):
+            whole = json.dumps(found, ensure_ascii=False).encode("utf-8", "replace")
+            found = json.loads(whole)
+    except (ValueError, RecursionError):
         return None
     return found if isinstance(found, dict) else None
 
@@ -47,7 +65,7 @@ def parsed(line: bytes) -> dict[str, Any] | None:
 def when(record: dict[str, Any]) -> datetime | None:
     try:
         return parse_time(record["timestamp"])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
 
 
