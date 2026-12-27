@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from core_support import DONE, PERSON, Clock, Fake, check_rules, due, make, python, writes
 
+from theworker_harness.cli import render
 from theworker_harness.core import (
     caps,
     clock,
@@ -37,6 +38,7 @@ from theworker_harness.types import (
     FilesLook,
     Finished,
     HttpLook,
+    Limits,
     Look,
     RunRequest,
     ToolContext,
@@ -628,7 +630,7 @@ async def test_HT08_a_watched_run_that_had_nothing_to_write_holds_up_nothing(
     (why,) = [text for text in history if "cancelled" in text.lower()]
     assert "did not write it" in why
     (told,) = [n.text for n in notices.recent(home, "local", about="schedule")]
-    assert "did not write it" in told
+    assert "wrote no new result" in told
     check_rules(home)
 
 
@@ -728,4 +730,64 @@ async def test_HT08_however_a_first_try_ends_the_event_is_kept(
         schedules.resume(home, "local", desk.id)  # its next look takes note of the run
         await desk.pass_time(20)
     assert _seen(home, desk.id) != before
+    check_rules(home)
+
+
+async def test_HT08_every_event_that_is_closed_unchecked_is_told_in_full(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    desk, _ = await _changed(home, workspace, clock)
+    desk.engine.act = lambda request: "Nothing to add."
+    await desk.pass_time(60)
+    (workspace / "status.txt").write_text("three", "utf-8")
+    await desk.pass_time(60)  # the same day
+    told = [n.text for n in notices.recent(home, "local", about="schedule")]
+    assert len(told) == 2
+    for text in told:
+        line = render.event_line("notice", {"about": "schedule", "text": text})
+        assert line == f"notice: {text}"
+        assert "status.txt" in text
+        assert "counts as seen" in text
+
+
+def test_HT08_the_page_pops_up_what_a_schedule_tells() -> None:
+    page = Path(__file__).parents[2] / "webui" / "src" / "App.tsx"
+    (told,) = [x for x in page.read_text("utf-8").splitlines() if "const told = " in x]
+    assert '"schedule"' in told
+
+
+def _asks_again(home: Home) -> Any:
+    """An engine that always wants to look again in 30 minutes, and never gets anywhere."""
+
+    def act(request: RunRequest) -> str:
+        return str(waits_for(home, hours=0.5)(request))
+
+    return act
+
+
+def _says_no_more(request: object) -> str:
+    return "I am done."
+
+
+@pytest.mark.parametrize("way", ["asks to go on", "gives up after one try"])
+async def test_HT08_starts_that_get_nowhere_get_rarer(
+    home: Home, workspace: Path, clock: Clock, way: str
+) -> None:
+    status = workspace / "status.txt"
+    status.write_text("one", "utf-8")
+    one_try = way != "asks to go on"
+    checks = Contract(checks=[FileCheck(path="done.txt", contains="report")])
+    limits = Limits(max_attempts=1) if one_try else Limits()
+    desk = Desk(home, workspace, clock)
+    tasks.cancel(home, "local", desk.id)  # its own one, which has other checks
+    desk.id = make(home, workspace, rule=EVERY_TEN, contract=checks, limits=limits)
+    watches.set_watch(home, "local", desk.id, FilesLook(patterns=["status.txt"]))
+    desk.engine = Fake(_says_no_more if one_try else _asks_again(home))
+    first_day = await desk.pass_time(24 * 60)
+    assert 6 <= first_day <= 12
+    assert await desk.pass_time(24 * 60) <= 3
+    told = [n.text for n in notices.recent(home, "local", 100, about="schedule")]
+    assert len([text for text in told if "longer each time" in text]) == 1
+    status.write_text("two", "utf-8")  # a real change starts at once
+    assert await desk.pass_time(20) >= 1
     check_rules(home)

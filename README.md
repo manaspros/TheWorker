@@ -174,7 +174,8 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 |---|---|
 | **Terminal** | `worker` opens a chat in the folder. `/task` turns the talk into a task |
 | **Web page** | Chats, tasks with their proof, approvals, schedules, bots and settings. Dark and light, also on a phone |
-| **Desktop app** | A trial for Windows. It brings its own Python and keeps its own data |
+| **Desktop app** | For Windows. A setup file that you build installs it without admin rights, and it brings its own Python. Updates have to be signed and wait for running work |
+| **Your servers in it** | Beside "This computer" it opens any TheWorker server by its https address, each with a sign-in of its own. The page of a server gets no power over your computer |
 | **Hosted, for other people** | Logins, separate data for each person and an invite code. It never runs commands, Claude Code or Codex on the server |
 
 ### What was tested
@@ -199,6 +200,8 @@ claims with a simulated office. There the harness stays on a claim until the off
 - Memory, asking and the cheaper model first were tested with scripted models and simulated tasks, not in daily use with real ones.
 - A sleeping or switched-off computer does nothing.
 - A check proves what it checks and no more. The list of files that can steer one cannot be complete, so protect what matters.
+- The desktop app is not code-signed, so Windows warns before it is installed. It was tried without Python, Node and git on the
+  path, and not on a clean computer.
 - It has run on Windows only. Support for macOS and Linux is written and was not tried there.
 - The ready-made settings for Linear, Notion, GitHub, Slack and Google were not tried with real accounts.
 - Claude's and OpenAI's own terms apply when you host it for others

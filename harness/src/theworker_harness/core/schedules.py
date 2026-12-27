@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal
 
@@ -45,6 +46,8 @@ _UNREPORTED = (
     f" OR ({_TOKENS} = 0 AND cost_microusd IS NULL))"
 )
 _PAUSED, _RESUMED, _EDITED = "schedule.paused", "schedule.resumed", "schedule.edited"
+_UNMET = "schedule.unmet"  # on a watched schedule, after a run that did not finish
+_USUAL = 6  # such starts for one event come at their usual times, and from then on less often
 _UNWRITTEN = "schedule.unwritten"  # on a run that was told once to write its result again
 _QUIET, _MISSED, _SKIPPED = "schedule.quiet", "schedule.missed", "occurrence_skipped"
 _QUIET_END = "schedule.quiet_end"  # how many looks a quiet stretch had, once it is over
@@ -1072,10 +1075,91 @@ def nothing_new_to_write(tx: sqlite3.Connection, run: Task, proof: contracts.Pro
     )
     life.close(tx, run, "cancelled", why)
     watches.accept(tx, run.parent_id)
-    text = f"{run.title!r}: {why} `worker show {short(run.id)}`"
-    day = clock.now().date().isoformat()  # once a day is enough to look into it
-    notices.tell_once(tx, run.owner, "schedule", run.parent_id, day, text, run.id)
+    started = tx.execute(
+        "SELECT reason FROM wakes WHERE task_id = ? ORDER BY rowid LIMIT 1", (run.id,)
+    ).fetchone()[0]
+    text = (
+        f"Not checked: {run.title!r}. {started} Its run wrote no new result, so this counts as"
+        f" seen. `worker show {short(run.id)}`"
+    )
+    notices.tell(tx, run.owner, "schedule", text, run.id)  # each event, also on the same day
     return True
+
+
+# --- Starts that get nowhere ----------------------------------------------------------------------
+# A watched schedule whose runs end without finishing and without changing anything is started for
+# the same event again and again. After a few such starts each one waits twice as long as the last.
+
+
+def note_unmet(tx: sqlite3.Connection, run: Task) -> None:
+    """After an engine's run that did not pass its checks."""
+    if run.parent_id is None:
+        return
+    row = tx.execute("SELECT taken FROM watches WHERE task_id = ?", (run.parent_id,)).fetchone()
+    if row is None:
+        return
+    event = _event_of(tx, run.parent_id, row["taken"])
+    mark = [event, run.progress_hash]
+    last = _unmet(tx, run.parent_id)
+    n = last["n"] + 1 if last and last["mark"] == mark else 1
+    _note(tx, run.owner, run.parent_id, _UNMET, {"mark": mark, "n": n, "run": run.id})
+    if n == _USUAL:
+        schedule = life.load(tx, run.parent_id)
+        text = (
+            f"{schedule.title!r} was started {n} times for the same thing and nothing changed. It"
+            " now waits longer each time, at most a day. A real change starts it at once."
+            f" `worker show {short(run.id)}`"
+        )
+        notices.tell_once(tx, run.owner, "schedule", schedule.id, event, text, run.id)
+
+
+def held_back(tx: sqlite3.Connection, run: Task, at: datetime) -> datetime:
+    """When the next try of this run starts: `at`, or later if its starts get nowhere."""
+    last = _unmet(tx, run.parent_id) if run.parent_id else None
+    if last is None or last["run"] != run.id or last["n"] < _USUAL:
+        return at
+    later = max(at, clock.now() + _longer(last["n"]))
+    return min(later, run.limits.expires_at or later)
+
+
+def too_soon(tx: sqlite3.Connection, schedule: Task, state: str | None) -> bool:
+    """Whether a look that found `state` starts nothing yet: the same thing as before, which got
+    nowhere often enough."""
+    last = _unmet(tx, schedule.id)
+    if last is None or last["n"] < _USUAL or last["mark"][0] != _event_of(tx, schedule.id, state):
+        return False
+    return clock.now() < parse_time(last["at"]) + _longer(last["n"])
+
+
+def slowed(tx: sqlite3.Connection, schedule: Task, run_id: str) -> bool:
+    """Whether this open run waits longer than usual. Then the schedule goes on looking, so that a
+    real change wakes it at once."""
+    last = _unmet(tx, schedule.id)
+    if last is None or last["run"] != run_id or last["n"] < _USUAL:
+        return False
+    run = life.load(tx, run_id)
+    return run.status == "waiting_wake" and run.wake is not None and run.wake.kind != "event"
+
+
+def _longer(n: int) -> timedelta:
+    return min(timedelta(hours=1) * 2 ** min(n - _USUAL, 5), timedelta(hours=24))
+
+
+def _event_of(tx: sqlite3.Connection, schedule_id: str, state: str | None) -> str:
+    """One event: what the look saw, since the last run of the schedule that was done."""
+    done = tx.execute(
+        "SELECT id FROM tasks WHERE parent_id = ? AND status = 'done' ORDER BY rowid DESC LIMIT 1",
+        (schedule_id,),
+    ).fetchone()
+    return sha256(f"{state}|{done['id'] if done else ''}".encode()).hexdigest()[:16]
+
+
+def _unmet(tx: sqlite3.Connection, schedule_id: str) -> dict[str, Any] | None:
+    row = tx.execute(
+        "SELECT data FROM events WHERE task_id = ? AND type = ? ORDER BY seq DESC LIMIT 1",
+        (schedule_id, _UNMET),
+    ).fetchone()
+    return json.loads(row["data"]) if row else None
 
 
 def clear_way(tx: sqlite3.Connection, schedule: Task) -> str | None:

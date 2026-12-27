@@ -78,7 +78,7 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 | Chat messages | 20 | 20 | 20 | 20 |
 | of these never answered | 0 | 6 | 0 | 0 |
 | of these answered later, by itself | 0 | 0 | 0 | 6 |
-| Until the reply starts, longest | 0.2 min | 1.1 min | 0.2 min | 168.6 min |
+| Until the reply starts, longest | 0.2 min | 1.1 min | 0.2 min | 168.5 min |
 | Times something waited for the person | 2 | 2 | 2 | 2 |
 | Tasks lost: open, with no next time | 0 | 0 | 0 | 0 |
 | One-off tasks done, of 10 | 10 | 9 | 10 | 10 |
@@ -87,7 +87,7 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 | Engine probes | 308 | 307 | 308 | 312 |
 | Database growth, KB | 972 | 648 | 480 | 528 |
 | Session files, KB | 499 | 326 | 221 | 249 |
-| Event rows | 2,177 | 1,480 | 948 | 1,079 |
+| Event rows | 2,177 | 1,480 | 960 | 1,094 |
 
 Runs / needless / without an answer / input tokens, by kind of work:
 
@@ -118,7 +118,7 @@ Missed:
 
 The four numbers in the second table are runs / needless runs / runs without an answer / input tokens.
 "fix 3" is the one that gets it wrong twice, "fix 4" the one with the question, and "fix 8" the one that
-is cut off. `today` is commit `9bf5cb0`, `watched` is commit `b24e752`.
+is cut off. `today` is commit `9bf5cb0`, `watched` is commit `bafe836`.
 
 ## What `today` showed
 
@@ -143,7 +143,7 @@ is cut off. `today` is commit `9bf5cb0`, `watched` is commit `b24e752`.
 
 - **Longest time from an event to the action, rough: 43.2 to 105.7 minutes.** That is `m-4`, which waited for
   the end of the outage. `today` missed it and did not count it.
-- **Longest time until a reply, rough: 1.1 to 168.6 minutes.** That is the first message of the outage, which
+- **Longest time until a reply, rough: 1.1 to 168.5 minutes.** That is the first message of the outage, which
   `today` never answered. For the late answers the time is until they were complete.
 - **A task from the person still waits for the provider:** 152.5 minutes at the longest (155.9 before).
 - "fix 5" made 6 tries without an answer (3 before), because one task or chat at a time tries again every 15
