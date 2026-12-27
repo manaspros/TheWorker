@@ -260,7 +260,9 @@ count for this run. A run counts when it has written the file again, also with t
 deleted. If it did not write it, you read `Not checked: summary.txt is still the one from an earlier run. This
 run did not write it.` and why:
 
-- With a check on a file, the run is not done. The agent hears the reason and tries again.
+- With a check on a file, the run is not done. The agent hears the reason and tries again. In a schedule that looks
+  for changes, a change can need nothing to be written. There the agent hears it once; if it still writes nothing,
+  the run closes as not checked and the schedule goes on looking.
 - With a check by a command, TheWorker can only see which files the command and its scripts name. So it asks you
   whether the result counts, and the schedule goes on.
 - A command that names no such file, such as your tests, is about a state. If it passed before the run too, the

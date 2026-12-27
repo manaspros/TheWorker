@@ -1540,6 +1540,8 @@ def _next(
         else:
             life.wake(tx, task, f"The engine did not finish: {finished.error}", "retry")
         return
+    if not broke and proof is not None and schedules.nothing_new_to_write(tx, task, proof):
+        return
     planned = _plan(tx, claim, task, clock.now())
     reason = planned.reason
     if broke and planned.kind == "retry" and finished is not None:

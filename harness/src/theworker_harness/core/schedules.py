@@ -1043,6 +1043,36 @@ def replace_unjudged(tx: sqlite3.Connection, schedule: Task) -> None:
         watches.accept(tx, schedule.id)
 
 
+def nothing_new_to_write(tx: sqlite3.Connection, run: Task, proof: contracts.Proof) -> bool:
+    """What a watched run that only did not write its result again leads to. A change may need
+    nothing to be written, and then no number of tries writes it. So it is told the reason once,
+    and if it still does not write, it closes unproven and the looking goes on. False when this
+    is not such a run."""
+    left = [r for r in proof.results if r.status != "pass"]
+    if run.parent_id is None or not left:
+        return False
+    if not all(isinstance(r, contracts.LeftOver) and r.status == "fail" for r in left):
+        return False
+    watched = tx.execute("SELECT 1 FROM watches WHERE task_id = ?", (run.parent_id,)).fetchone()
+    if watched is None:
+        return False
+    # This run's proof is stored already, so one more means that it was told before.
+    stored = tx.execute("SELECT results FROM proofs WHERE task_id = ?", (run.id,)).fetchall()
+    tries = sum(any("why" in r for r in json.loads(row["results"])) for row in stored)
+    if tries < 2:
+        life.wake(tx, run, "The checks did not pass yet. Trying again.")
+    else:
+        life.close(
+            tx,
+            run,
+            "cancelled",
+            "Not checked: it was told that the result is still the one from an earlier run, and"
+            " did not write it. There may have been nothing to write. The schedule goes on.",
+        )
+        watches.accept(tx, run.parent_id)
+    return True
+
+
 def clear_way(tx: sqlite3.Connection, schedule: Task) -> str | None:
     """Before a run starts. Returns the run that stands in the way, if one does."""
     if busy := blocking(tx, schedule):

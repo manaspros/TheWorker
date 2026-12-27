@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from core_support import DONE, PERSON, Clock, Fake, check_rules, due, make, python, writes
 
-from theworker_harness.core import clock, life, notices, schedule, tasks, tick, watches
+from theworker_harness.core import clock, life, notices, schedule, schedules, tasks, tick, watches
 from theworker_harness.core.controls import EngineControls
 from theworker_harness.core.errors import NotFound, Refused
 from theworker_harness.home import Home
@@ -585,3 +585,35 @@ async def test_HT08_a_day_after_a_quiet_first_look_at_checks_it_still_starts(
     desk = Desk(home, workspace, clock, ChecksLook())
     assert await desk.pass_time(23 * 60) == 0
     assert await desk.pass_time(2 * 60) == 1
+
+
+async def test_HT08_a_watched_run_that_had_nothing_to_write_holds_up_nothing(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    """Its check names a file that only some runs have to write. The result of an earlier run proves
+    nothing, so the run is tried once more, and then it closes unproven and the looking goes on."""
+    status = workspace / "status.txt"
+    status.write_text("fine", "utf-8")
+
+    def act(request: object) -> str:
+        if status.read_text("utf-8") != "fine":
+            (workspace / "done.txt").write_text(status.read_text("utf-8"), "utf-8")
+        return "looked"
+
+    desk = Desk(home, workspace, clock, FilesLook(patterns=["status.txt"]))
+    desk.engine = Fake(act)
+    (workspace / "done.txt").write_text("from the person", "utf-8")
+    assert await desk.pass_time(20) == 1
+    status.write_text("broken", "utf-8")
+    assert await desk.pass_time(20) == 1
+    status.write_text("fine", "utf-8")  # nothing to write any more
+    assert await desk.pass_time(60) == 2, "told the reason once, then left alone"
+    status.write_text("broken again", "utf-8")
+    assert await desk.pass_time(20) == 1
+    runs = tasks.list_(home, "local", parent_id=desk.id)
+    assert sorted(t.status for t in runs) == ["cancelled", "done", "done", "done"]
+    assert all(t.waiting_kind != "person" for t in runs)
+    history = [e.text for e in schedules.history(home, "local", desk.id)]
+    (why,) = [text for text in history if "cancelled" in text.lower()]
+    assert "did not write it" in why
+    check_rules(home)
