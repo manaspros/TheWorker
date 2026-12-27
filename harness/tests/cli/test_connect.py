@@ -200,9 +200,13 @@ def test_HB06_no_command_takes_a_secret_as_an_argument() -> None:
 
     from theworker_harness.cli.main import build_parser
 
+    bare = set()  # switches, which have no place for a value
+
     def options(parser: argparse.ArgumentParser) -> Iterator[str]:
         for action in parser._actions:
             yield from action.option_strings or [action.dest]
+            if action.nargs == 0:
+                bare.update(action.option_strings)
             if isinstance(action, argparse._SubParsersAction):
                 for sub in action.choices.values():
                     yield from options(sub)
@@ -213,7 +217,9 @@ def test_HB06_no_command_takes_a_secret_as_an_argument() -> None:
     assert not {o for o in found if any(w in o for w in ("secret", "token", "password"))} - {
         "--max-tokens",
         "--day-tokens",
+        "--token-from-stdin",
     }
+    assert "--token-from-stdin" in bare  # says that the token comes as input, and holds none
     assert "--key" not in found
 
 
