@@ -28,7 +28,8 @@ Behaviour:
    engine names the files or the address that changed, as data and not as instructions.
 3. The hash is taken **before** the work starts and becomes the known one only when that occurrence is
    done. So a change during the run, or a run that failed, is found by the next look.
-4. The first look starts the work, with one exception. A task that will become a schedule can note what the
+4. The first look starts the work, with two exceptions. A look at the task's `checks` says by itself whether there
+   is work: if they pass at the first look, nothing starts. And a task that will become a schedule can note what the
    look sees just before each of its runs. If it is done, and the schedule follows it with the same look in the
    same folder, the first look compares with that: an unchanged list starts no engine. After 24 hours without a start it starts once anyway, in case
    the look misses something. The person can change this or switch it off.

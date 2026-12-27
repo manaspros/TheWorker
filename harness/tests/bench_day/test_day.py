@@ -98,9 +98,9 @@ def test_two_runs_of_the_same_hours_count_the_same() -> None:
     for one in counted:
         del one["database"]  # its size depends on random ids
     assert counted[0] == counted[1]
-    # The first look at each. After that code looks, and there was nothing to do.
+    # The first look at each of the two files. After that code looks, and there was nothing to do.
+    # No mail is open at the first look at the checks of the mailbox, so that starts nothing.
     assert {name: row["runs"] for name, row in counted[0]["work"].items()} == {
-        "mailbox": 1,
         "price page": 1,
         "service status": 1,
     }
@@ -117,7 +117,7 @@ def test_the_counts_are_those_the_harness_stored(
     rows = home.db.read().execute("SELECT status, usage FROM runs").fetchall()
     stored = sum(json.loads(r["usage"]).get("input_tokens", 0) for r in rows)
     cut = [r for r in rows if r["status"] == "cancelled"]
-    assert len(cut) == 2  # the first look at the mailbox and the one at the status page
+    assert len(cut) == 1  # the first look at the status page
     answered = lived[0].provider.requests
     in_cut = {r.number for r in lived[0].provider.runs if r.at < 5}
     unknown = sum(r.input for r in answered if r.run in in_cut)
@@ -135,7 +135,7 @@ def test_a_killed_process_loses_its_run_but_not_the_task(
     statuses = [r["status"] for r in home.db.read().execute("SELECT status FROM runs")]
     assert statuses.count("lost") == 1
     assert "cancelled" not in statuses
-    assert found["work"]["mailbox"]["runs"] == 3  # midnight, the killed one, and that one again
+    assert found["work"]["mailbox"]["runs"] == 2  # the killed one, and that one again
     assert found["matter"]["m-6"] is not None
     assert found["tasks"]["lost"] == 0
 

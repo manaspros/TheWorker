@@ -434,7 +434,10 @@ async def look(home: Home, looking: Looking) -> None:
 
 def _after_schedule(tx: sqlite3.Connection, task: Task, watch: Watch, found: _Found | None) -> None:
     now, why = clock.now(), ""
-    if watch.started_at is None:
+    if watch.started_at is None and found and not found.changed and _says_itself(watch.look):
+        # Checks that pass say that there is no work. The day without a start counts from here.
+        _set(tx, task.id, started_at=stamp(now))
+    elif watch.started_at is None:
         why = "This is the first look, so there may be work." if found else ""
     elif found and found.changed:
         why = found.what
@@ -452,6 +455,11 @@ def _after_schedule(tx: sqlite3.Connection, task: Task, watch: Watch, found: _Fo
     state = canonical(found.state) if found and found.state else None
     _set(tx, task.id, taken=state, started_at=stamp(now))
     life.fire_schedule(tx, task, why)
+
+
+def _says_itself(look: Look) -> bool:
+    """Whether one look tells if there is work, without an earlier one to compare with."""
+    return isinstance(look, ChecksLook)
 
 
 def _after_wait(tx: sqlite3.Connection, task: Task, found: _Found | None) -> None:

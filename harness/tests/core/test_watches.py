@@ -566,3 +566,22 @@ def test_a_planned_time_cannot_be_planned_twice(home: Home, workspace: Path, clo
         life.move(tx, task, later, planned=True)
         key = tx.execute("SELECT occurrence_key FROM wakes").fetchone()[0]
     assert key.startswith(f"{task_id}:2027-01-04T10:10")
+
+
+async def test_HT08_a_first_look_at_checks_that_pass_starts_nothing(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    (workspace / "done.txt").write_text("x", "utf-8")
+    desk = Desk(home, workspace, clock, ChecksLook())
+    assert await desk.pass_time(30) == 0
+    (workspace / "done.txt").unlink()
+    assert await desk.pass_time(10) == 1
+
+
+async def test_HT08_a_day_after_a_quiet_first_look_at_checks_it_still_starts(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    (workspace / "done.txt").write_text("x", "utf-8")
+    desk = Desk(home, workspace, clock, ChecksLook())
+    assert await desk.pass_time(23 * 60) == 0
+    assert await desk.pass_time(2 * 60) == 1
