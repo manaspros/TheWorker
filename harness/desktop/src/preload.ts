@@ -16,5 +16,12 @@ const bridge: Bridge = {
   go: (screen) => ipcRenderer.invoke("go", screen),
   set: (name, on) => ipcRenderer.invoke("set", name, on),
   connect: (link) => ipcRenderer.invoke("connect", link),
+  onBar: (focus) => void ipcRenderer.on("bar", () => focus()),
+  place: (id) => ipcRenderer.invoke("place", id),
+  panel: (which) => ipcRenderer.invoke("panel", which),
+  addPlace: (address, name) => ipcRenderer.invoke("addPlace", address, name),
+  renamePlace: (id, name) => ipcRenderer.invoke("renamePlace", id, name),
+  removePlace: (id) => ipcRenderer.invoke("removePlace", id),
+  update: (what) => ipcRenderer.invoke("update", what),
 };
 contextBridge.exposeInMainWorld("app", bridge);

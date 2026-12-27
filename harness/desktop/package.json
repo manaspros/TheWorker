@@ -1,17 +1,19 @@
 {
   "name": "theworker-desktop",
   "productName": "TheWorker",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
-  "description": "Trial: a window and a tray for the harness on this computer",
+  "description": "A window and a tray for the harness on this computer and on your servers",
   "main": "out/src/main.js",
   "scripts": {
     "build": "tsc -p .",
     "runtime": "node scripts/runtime.mjs",
     "start": "npm run build && electron .",
     "test": "npm run build && node --test out/test/unit/*.test.js",
-    "e2e": "npm run build && node --test --test-concurrency=2 out/test/e2e/*.test.js",
-    "package": "npm run build && node scripts/package.mjs"
+    "e2e": "npm run build && node --test --test-concurrency=1 out/test/e2e/*.test.js",
+    "package": "npm run build && node scripts/package.mjs",
+    "installer": "npm run build && node scripts/installer.mjs",
+    "test:installer": "npm run build && node out/test/installer.js"
   },
   "devDependencies": {
     "@electron/fuses": "^2.1.3",

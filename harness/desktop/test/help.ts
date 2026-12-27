@@ -10,7 +10,7 @@ import { readLink } from "../src/rules.js";
 export const ROOT = join(__dirname, "..", "..");
 export const PYTHON = join(ROOT, "var", "runtime-4", "runtime", process.platform === "win32" ? "python.exe" : "bin/python3");
 
-const freePort = () =>
+export const freePort = () =>
   new Promise<number>((resolve) => {
     const probe = createServer().listen(0, "127.0.0.1", () => {
       const { port } = probe.address() as AddressInfo;

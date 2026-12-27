@@ -18,9 +18,9 @@ test("the tray says what is going on", () => {
 });
 
 test("starting at login opens no window, and says what the system kept", () => {
-  let kept = { openAtLogin: false, args: [] as string[] };
+  let kept = { openAtLogin: false, args: [] as string[], name: "" };
   const items = { setLoginItemSettings: (s: typeof kept) => void (kept = s), getLoginItemSettings: () => kept };
-  assert.equal(startAtLogin(items, true), true);
-  assert.deepEqual(kept, { openAtLogin: true, args: ["--hidden"] });
-  assert.equal(startAtLogin(items, false), false);
+  assert.equal(startAtLogin(items, true, "TheWorker"), true);
+  assert.deepEqual(kept, { openAtLogin: true, args: ["--hidden"], name: "TheWorker" });
+  assert.equal(startAtLogin(items, false, "TheWorker"), false);
 });

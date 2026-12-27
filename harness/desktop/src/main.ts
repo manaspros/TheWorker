@@ -5,17 +5,21 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { ask, call, type TaskRow, type Work } from "./client.js";
-import { askFolder, loginItems, openOutside, quiet, readMachine, startSignIn } from "./computer.js";
+import { askFolder, askUpdate, loginItems, openOutside, quiet, readMachine, startSignIn } from "./computer.js";
 import { answerOf, deskFor, EXAMPLES, MOST_TEXT, offerNow, provesNothing, readList, readProof, readyExample, repeat, stageOf, startFirst, type First, type TaskDetail } from "./first.js";
 import { Harness, homesInTerminals } from "./harness.js";
+import { readKind } from "./kind.js";
 import { onlyOne } from "./lock.js";
 import { startAtLogin } from "./login.js";
 import { look, pathForHarness, type Name, type Program } from "./programs.js";
+import { HERE, readPlaces, type Place } from "./places.js";
 import { mayCall } from "./rules.js";
 import { detached } from "./starter.js";
 import { stateOf, type State } from "./state.js";
 import { iconFor } from "./tray-icon.js";
-import { ACTIONS, SCREENS, type Action, type AgentView, type Draft, type ExampleId, type Proof, type Stage, type TaskView, type View } from "./view.js";
+import { Updates } from "./updates.js";
+import { ACTIONS, SCREENS, UPDATE, type Action, type AgentView, type Draft, type ExampleId, type Proof, type Stage, type TaskView, type View } from "./view.js";
+import { Visits } from "./visits.js";
 import { OWN, Window } from "./window.js";
 
 const POLL_MS = 1_000;
@@ -30,10 +34,15 @@ const AGENTS: Record<Name, { label: string; maker: string; page: string; signIn:
 };
 const NAMES = Object.keys(AGENTS) as Name[];
 
-// A trial keeps to its own folder, so that it never touches the data of a real harness.
-app.setPath("userData", process.env.WORKER_APP_DATA || join(app.getPath("appData"), "TheWorker trial 4"));
+// Each kind of build keeps to its own folder, so that a trial never touches the data of a real harness.
+const kind = readKind();
+app.setName(kind.name);
+app.setAppUserModelId(kind.name);
+app.setPath("userData", process.env.WORKER_APP_DATA || join(app.getPath("appData"), kind.data));
 const data = app.getPath("userData");
 mkdirSync(data, { recursive: true });
+/** The setup or the uninstaller asks the app to end, with all that runs. It is started again later. */
+const END = "--end-for-setup";
 const option = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
 /** Times for the measurements, and what went wrong. Never a token or a text of the person. */
@@ -57,8 +66,13 @@ interface Settings {
   over: boolean;
   /** Without it, work ends when the window is closed. */
   keepRunning: boolean;
-  /** The app paused the work only because its window was closed. The next start ends that pause. */
+  /** The app held the work only because its window was closed, or for an update. The next start goes on. */
   closing: boolean;
+  /** The servers that the person added, and where the person is. */
+  places: Place[];
+  at: string;
+  /** An update was started, and this start of the app is to say what came of it. */
+  updating: { from: string; to: string } | null;
 }
 
 const settingsFile = join(data, "settings.json");
@@ -72,8 +86,12 @@ const settings: Settings = {
   over: false,
   keepRunning: true,
   closing: false,
+  places: [],
+  at: HERE,
+  updating: null,
   ...(existsSync(settingsFile) ? (JSON.parse(readFileSync(settingsFile, "utf8")) as Partial<Settings>) : {}),
 };
+settings.places = readPlaces(settings.places);
 function change(part: Partial<Settings>): void {
   Object.assign(settings, part);
   writeFileSync(settingsFile, JSON.stringify(settings, null, 2), { mode: 0o600 });
@@ -89,7 +107,7 @@ function findPython(): string {
 
 const python = findPython();
 const downloads = process.env.WORKER_APP_DOWNLOADS || app.getPath("downloads");
-const desk = (kind: ExampleId) => deskFor(kind, data, python, downloads, process.env.WORKER_APP_STARTS ?? "");
+const desk = (example: ExampleId) => deskFor(example, data, python, downloads, process.env.WORKER_APP_STARTS ?? "");
 const firstDraft = (): Draft => {
   const example = readyExample(downloads);
   return { text: EXAMPLES[example].text, example };
@@ -109,7 +127,7 @@ const harness = new Harness({
   data,
   home: option("home") || process.env.WORKER_APP_HOME || join(data, "harness"),
   otherHomes: homesInTerminals(process.env, process.platform, quiet ? null : homedir()),
-  port: Number(process.env.WORKER_APP_PORT) || 8868,
+  port: Number(process.env.WORKER_APP_PORT) || kind.port,
   starter: detached(python, startFolder, path),
 });
 
@@ -132,6 +150,23 @@ let told: string | null = null; // the agents that the harness knows to be ready
 let restarts: number[] = [];
 let busy: Promise<unknown> = Promise.resolve();
 
+const visits = new Visits(settings, () => change({}), () => draw(), () => window);
+const updates = new Updates(
+  {
+    data,
+    build: { app: "TheWorker", version: kind.version, platform: `${process.platform}-${process.arch}` },
+    key: kind.updateKey,
+    program: process.execPath,
+    quiet,
+    work: { hold: holdWork, goOn: goOnWithWork, running: () => work?.running ?? 0, end: (cut) => inTurn(() => endWork(cut), true) },
+    changed: () => draw(),
+    remember: (updating) => change({ updating }),
+    quit: () => app.quit(),
+    note,
+  },
+  settings.updating,
+);
+if (settings.updating) change({ updating: null });
 const ready = () => NAMES.filter((n) => found?.some((p) => p.name === n && p.signedIn === "yes"));
 function state(): State {
   if (phase === "starting" || phase === "slow") return { kind: "starting", working: 0, needsYou: 0, text: "Getting ready." };
@@ -190,6 +225,8 @@ function taskView(): TaskView | null {
 
 function view(): View {
   return {
+    places: visits.view(),
+    update: updates.view(),
     screen, phase, details, agents: agents(), examples: Object.values(EXAMPLES), problem, stopping,
     folder: settings.folder,
     draft: settings.draft ?? (settings.draft = firstDraft()),
@@ -207,14 +244,32 @@ let drawn = "";
 function draw(): void {
   const now = view();
   window?.show(now);
-  const key = JSON.stringify(now.state);
+  const key = JSON.stringify([now.state, now.places]);
   if (key === drawn) return;
   drawn = key;
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: "worker", submenu: menu() }, { role: "editMenu" }, { role: "viewMenu" }]));
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: "worker", submenu: menu() }, { label: "Places", submenu: places() }, { role: "editMenu" }, { role: "viewMenu" }]));
   if (!tray) return;
   tray.setImage(iconFor(now.state.kind));
   tray.setToolTip(`worker. ${now.state.text}`);
   tray.setContextMenu(Menu.buildFromTemplate(menu()));
+}
+
+/** Every place, also from the sign beside the clock: a page cannot take these away. */
+function places(): MenuItemConstructorOptions[] {
+  const to = (work: () => unknown) => () => void openWindow().then(work);
+  const { list, at } = visits.view();
+  return [
+    ...list.map((p, i): MenuItemConstructorOptions => ({
+      label: p.address && p.address !== p.name ? `${p.name} (${p.address})` : p.name,
+      type: "radio",
+      checked: p.id === at,
+      ...(i < 9 ? { accelerator: `CommandOrControl+${i + 1}` } : {}),
+      click: to(() => visits.go(p.id)),
+    })),
+    { type: "separator" },
+    { label: "Add a server", click: to(() => visits.show("add")) },
+    { label: "Go to the list of places", accelerator: "F6", click: to(() => window?.toBar()) },
+  ];
 }
 
 function menu(): MenuItemConstructorOptions[] {
@@ -226,7 +281,8 @@ function menu(): MenuItemConstructorOptions[] {
   return [
     { label: now.text, enabled: false },
     { type: "separator" },
-    { label: "Open worker", click: settings.begun && settings.over ? show("page") : () => void openWindow() },
+    { label: "Open worker", click: settings.begun && settings.over && visits.at === HERE ? show("page") : () => void openWindow() },
+    { label: "Places", submenu: places() },
     { label: "Settings", accelerator: "CommandOrControl+,", click: show("settings") },
     { type: "separator" },
     ...(on
@@ -242,15 +298,16 @@ function menu(): MenuItemConstructorOptions[] {
 
 // --- The harness --------------------------------------------------------------------------------
 
-/** Start, stop and pause run one after the other. */
-function inTurn(work: () => Promise<void>): Promise<void> {
+/** Start, stop and pause run one after the other. `mine`: who asked wants to know when it fails. */
+function inTurn(work: () => Promise<void>, mine = false): Promise<void> {
   const next = busy.then(work).catch((error: unknown) => {
+    if (mine) throw error;
     phase = "failed";
     details = [error instanceof Error ? error.message : String(error), harness.lastWords()].filter(Boolean).join("\n");
     note(`failed ${details.split("\n")[0]}`);
     if (screen === "page") screen = "starting";
   });
-  busy = next;
+  busy = next.catch(() => undefined);
   return next.then(refresh);
 }
 
@@ -260,7 +317,8 @@ async function startNow(asked: boolean): Promise<void> {
   details = "";
   draw();
   const slow = setTimeout(() => ((phase = "slow"), draw()), SLOW_MS);
-  const now = await harness.start(asked).finally(() => clearTimeout(slow));
+  // What the app itself held goes on. Only the person's own "Stop everything" stays.
+  const now = await harness.start(asked || settings.closing).finally(() => clearTimeout(slow));
   if (now === "stopped") {
     note("stays-stopped");
     return off();
@@ -328,18 +386,53 @@ async function tick(): Promise<void> {
       await inTurn(() => startNow(false));
     } else await inTurn(() => Promise.reject(new Error("It ended four times in ten minutes.")));
   } else if (leaving && work?.running === 0) return leave();
+  await updates.tick();
   await tellAgents();
   await begin();
 }
 
-/** The person chose that work ends with the window. What runs is finished first. */
-async function finish(): Promise<void> {
+/** No new work starts. The next start of the app ends that, so also a crash leaves nothing held. */
+async function holdWork(): Promise<number> {
   const { session } = harness;
-  if (!session || !harness.ours) return;
-  if (work?.state === "on") {
+  if (!session || !harness.ours) return 0;
+  if ((await call<Work>(session, "api/work")).state === "on") {
     change({ closing: true }); // first, so that a crash right after the pause does not leave it paused
     await call(session, "api/work/pause", {});
   }
+  work = await call<Work>(session, "api/work");
+  return work.running;
+}
+
+async function goOnWithWork(): Promise<void> {
+  if (!settings.closing) return;
+  if (!harness.session) return startNow(true);
+  await call(harness.session, "api/work/go-on", {});
+  change({ closing: false });
+  await refresh();
+}
+
+/** `cut`: also what runs. The harness stops it cleanly, and tries it again without counting that. */
+async function endWork(cut: boolean): Promise<void> {
+  if (!harness.ours) return;
+  if (cut && harness.session && work?.state !== "stopped") {
+    if (work?.state === "on") change({ closing: true });
+    if (settings.closing) await harness.stop();
+  }
+  await harness.end();
+  off();
+}
+
+/** For the setup and the uninstaller, when the person said yes there. */
+async function endForSetup(): Promise<void> {
+  note("end-for-setup");
+  await inTurn(() => endWork(true));
+  app.quit();
+}
+
+/** The person chose that work ends with the window. What runs is finished first. */
+async function finish(): Promise<void> {
+  if (!harness.session || !harness.ours) return;
+  await holdWork();
   leaving = !window;
 }
 const leave = () => inTurn(async () => {
@@ -430,6 +523,7 @@ function go(to: (typeof SCREENS)[number]): void {
     screen = "first";
   } else screen = to === "task" && !settings.sent ? "first" : to;
   stopping = false;
+  if (visits.at !== HERE || visits.panel) void visits.go(HERE); // all of these are of this computer
   draw();
   void lookAround();
 }
@@ -547,7 +641,21 @@ const calls: Record<string, (...args: unknown[]) => unknown> = {
     return refresh();
   },
 };
-const setAtLogin = (on: boolean) => change({ startAtLogin: startAtLogin(loginItems, on, app.isPackaged ? [] : [app.getAppPath()]) });
+Object.assign(calls, {
+  place: (id: unknown) => visits.go(id),
+  panel: (which: unknown) => visits.show(which),
+  addPlace: (address: unknown, name: unknown) => visits.add(address, name),
+  renamePlace: (id: unknown, name: unknown) => visits.rename(id, name),
+  removePlace: (id: unknown) => visits.remove(id),
+});
+calls.update = async (what: unknown) => {
+  if (!UPDATE.includes(what as "choose")) return;
+  if (what === "cancel") return updates.cancel();
+  if (what !== "choose") return updates.install(what === "cut");
+  const file = window && (await askUpdate(window.it));
+  if (file && isAbsolute(file)) await updates.choose(file);
+};
+const setAtLogin = (on: boolean) => change({ startAtLogin: startAtLogin(loginItems, on, kind.name, app.isPackaged ? [] : [app.getAppPath()]) });
 
 for (const [channel, work] of Object.entries(calls))
   ipcMain.handle(channel, async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
@@ -560,7 +668,7 @@ for (const [channel, work] of Object.entries(calls))
 
 async function openWindow(): Promise<void> {
   if (window) return window.toFront();
-  window = new Window(note);
+  window = new Window(note, (place, why) => visits.lost(place, why));
   leaving = false;
   window.it.on("closed", () => {
     window = null;
@@ -570,6 +678,7 @@ async function openWindow(): Promise<void> {
   if (screen === "page" || screen === "settings") screen = "starting";
   draw();
   void lookAround();
+  if (visits.at !== HERE) void visits.go(visits.at);
   if (phase === "ready") {
     await connected();
     draw();
@@ -584,6 +693,12 @@ async function main(): Promise<void> {
     tray = new Tray(iconFor("starting"));
     tray.on("click", () => void openWindow());
   } else Object.assign(globalThis, { workerMenu: () => Menu.buildFromTemplate(menu()) }); // a test cannot click on a tray
+  if (process.argv.includes(END)) {
+    // Nobody else had the lock, so only a harness that an earlier app left running is here.
+    await harness.attach();
+    if (harness.session) work = await ask<Work>(harness.session, "api/work");
+    return endForSetup();
+  }
   if (!process.argv.includes("--hidden")) void openWindow();
   draw();
   await inTurn(() => startNow(false));
@@ -595,7 +710,9 @@ async function main(): Promise<void> {
 
 protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
-app.on("second-instance", () => void openWindow());
+app.on("second-instance", (_, words) => void (words.includes(END) ? endForSetup() : openWindow()));
+// Without this Electron would show the first certificate of the person to any server that asks for one.
+app.on("select-client-certificate", (event, _, __, ___, choose) => (event.preventDefault(), choose()));
 app.on("before-quit", () => (quitting = true));
 app.on("window-all-closed", () => undefined); // the work goes on, and so does the sign beside the clock
 void onlyOne(() => app.requestSingleInstanceLock(), join(data, "app.json"), note).then((only) => {
