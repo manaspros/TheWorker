@@ -1,10 +1,12 @@
 """Delete a file or folder of ours, and nothing else, also while another process moves things.
 
-Only what stands directly in one of the folders under the home folder. A folder gets a random name
-first, so that nobody who knows its path meets us there. Then each thing in it is opened without
-going through a link, and it is asked through that very handle where it is. What is not where it
-should be is left. It is deleted through the same handle, so between the look and the delete it
-cannot be another one. Every folder on the way is held open without the right to rename it.
+Only what stands directly in one of the folders under the home folder, and git's own entry of a work
+folder of ours. No git command deletes a folder for us, because on Windows git goes through links. A
+folder of ours gets a random name first, so that nobody who knows its path meets us there. Then each
+thing in it is opened without going through a link, and it is asked through that very handle where
+it is. What is not where it should be is left. It is deleted through the same handle, so between the
+look and the delete it cannot be another one. Every folder on the way is held open without the right
+to rename it.
 
 A link goes, and what it leads to stays. A file with a second name elsewhere loses the name here
 only. Elsewhere than on Windows the same is done with file descriptors (`shutil.rmtree`).
@@ -17,12 +19,16 @@ import secrets
 import shutil
 import stat
 import sys
-from collections.abc import Iterator, Sequence
+import time
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
 PLACES = ("sessions", "worktrees", "programs", "workspaces")
+_LIST_OF_GIT = "worktrees"  # in the common folder of a repository: one entry for each work folder
+_IN_USE = 32  # what Windows says of a file that another program has open
+_LOOKS, _MOMENT_S = 10, 0.05
 _GONE = ".gone-"  # what is being deleted: `.gone-NAME-1a2b3c4d`
 
 
@@ -83,6 +89,70 @@ def finish(home: Path, place: str) -> None:
         for name in _begun(folder, None):
             with suppress(OSError):
                 _delete_tree(folder, name)
+
+
+def patiently(delete_it: Callable[[], None]) -> None:
+    """A virus scanner, or another forget that looks for ids, has a file open for a moment only."""
+    for again in reversed(range(_LOOKS)):
+        try:
+            return delete_it()
+        except OSError as error:
+            if not again or getattr(error, "winerror", None) != _IN_USE:
+                raise
+        time.sleep(_MOMENT_S)
+
+
+def entries(common: Path, tree: Path) -> list[str]:
+    """The names of what git keeps about the work folder `tree` in this repository. `tree` itself
+    may be gone. Raises `NotOurs` when the person has locked it."""
+    folder, found = common / _LIST_OF_GIT, []
+    for entry in sorted(folder.iterdir()) if folder.is_dir() else ():
+        with suppress(FileNotFoundError, NotADirectoryError):
+            if _is_of(entry, (entry / "gitdir").read_bytes(), tree):
+                if os.path.lexists(entry / "locked"):
+                    raise NotOurs(f"{tree} is locked with `git worktree lock`.")
+                found.append(entry.name)
+    return found
+
+
+def delete_entry(common: Path, name: str, tree: Path) -> None:
+    """One of `entries`, and nothing else in the repository. It is looked at once more while it is
+    held. The file that says whose it is goes last, so that it is found again after a crash."""
+    if name in ("", ".", "..") or Path(name).name != name:
+        raise NotOurs(f"{name} is no entry of git.")
+    with _held(common, _LIST_OF_GIT) as folder:
+        if folder is None or not _exists(folder, name):
+            return
+        with _emptied(folder, name) as entry:
+            if not _is_of(common / _LIST_OF_GIT / name, _bytes(entry, "gitdir"), tree):
+                raise NotOurs(f"{name} is the entry of another work folder, so it was left.")
+            if _exists(entry, "locked"):
+                raise NotOurs(f"{tree} is locked with `git worktree lock`.")
+            first: OSError | None = None
+            for inner in _names(entry):
+                if inner != "gitdir":
+                    try:
+                        _delete_tree(entry, inner)
+                    except FileNotFoundError:
+                        pass
+                    except OSError as error:
+                        first = first or error
+            if first is not None:
+                raise first
+            _delete_file(entry, "gitdir")
+
+
+def _is_of(entry: Path, gitdir: bytes, tree: Path) -> bool:
+    """Whether this entry of git names the `.git` of `tree`. Links are followed only above `tree`,
+    which may have been made anew as one."""
+    named = Path(os.path.normpath(entry / os.fsdecode(gitdir).strip()))
+    if named.name != ".git" or named.parent == named:
+        return False
+
+    def place(folder: Path) -> str:
+        return os.path.normcase(os.path.join(os.path.realpath(folder.parent), folder.name))
+
+    return place(named.parent) == place(tree)
 
 
 def is_there(home: Path, path: Path) -> bool:
@@ -208,6 +278,20 @@ if sys.platform == "win32":
                 raise NotOurs(f"{path} is a link to another place, so nothing there was deleted.")
             yield path
 
+    @contextmanager
+    def _emptied(folder: str, name: str) -> Iterator[str]:
+        """Like `_inner`. The folder goes at the end, through the same handle."""
+        with _ours(folder, name, _DELETE | _LIST) as (handle, path):
+            is_folder, link = _kind(handle, path)
+            if link or not is_folder:
+                raise NotOurs(f"{path} is a link to another place, so nothing there was deleted.")
+            yield path
+            _dispose(handle, path)
+
+    def _bytes(folder: str, name: str) -> bytes:
+        with open(f"{folder}\\{name}", "rb") as file:
+            return file.read(65_536)
+
     def _names(folder: str) -> list[str]:
         return os.listdir(folder)
 
@@ -284,6 +368,16 @@ else:
             yield handle
         finally:
             os.close(handle)
+
+    @contextmanager
+    def _emptied(folder: int, name: str) -> Iterator[int]:
+        with _inner(folder, name) as inner:
+            yield inner
+        os.rmdir(name, dir_fd=folder)
+
+    def _bytes(folder: int, name: str) -> bytes:
+        with open(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder), "rb") as file:
+            return file.read(65_536)
 
     def _names(folder: int) -> list[str]:
         return os.listdir(folder)

@@ -19,7 +19,6 @@ import os
 import re
 import sqlite3
 import subprocess
-import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import partial
@@ -40,8 +39,6 @@ _log = logging.getLogger(__name__)
 
 Kind = Literal["task", "chat", "project", "connection", "person", "note"]
 _ID = re.compile(r"[A-Za-z0-9_-]+")
-_IN_USE = 32  # what Windows says of a file that another program has open
-_LOOKS, _MOMENT_S = 10, 0.05
 _WAIT_S = 120  # for another program that deletes
 _TOLD = 12  # names in a list before it is cut
 
@@ -91,7 +88,11 @@ TABLES: dict[str, Table] = {
     "bot_members": Table("bot_id IN {bot} OR person IN {person}"),
     "bot_skills": Table("bot_id IN {bot}"),
     "blobs": Table(stays="a text goes when nothing refers to it any more: `_delete`"),
-    "events": Table(f"{_WORK} OR owner IN {{person}} OR names_one(data)"),
+    "events": Table(
+        # What a person said in another task stays there, also when it names an id of this work.
+        f"{_WORK} OR owner IN {{person}} OR (names_one(data)"
+        " AND NOT (type = 'message' AND json_extract(data, '$.role') = 'person'))"
+    ),
     "messages": Table("task_id IN {task} OR chat_id IN {chat}"),
     "runs": Table("id IN {run}"),
     "tasks": Table("id IN {task}"),
@@ -202,23 +203,44 @@ def plan(home: Home, kind: Kind, ident: str) -> Plan:
 
 def forget(home: Home, kind: Kind, ident: str) -> Done:
     """Only after a person has said yes to the plan. Raises `Refused` when it cannot go now."""
-    with contextlib.suppress(_Undo), home.db.tx() as tx:  # nothing is ended before this is sure
-        _check(home, tx, _collect(home, tx, kind, ident))
-        raise _Undo
-    lone = _end_sign_ins(home, kind, ident)
-    with home.db.tx() as tx:
-        tx.execute("PRAGMA defer_foreign_keys=ON")
-        found = _collect(home, tx, kind, ident, lone)
-        _check(home, tx, found)
-        words = leftover.phrases(_texts(tx, found))
-        files = _files(home, tx, found)
-        _keep_amounts(home, tx, found)
-        _write(tx, found)
-        _delete(home, tx, found)
-        _note_todo(tx, files, found.names())
-        tx.execute("DELETE FROM forgetting")
+    with _in_plain_words():
+        with contextlib.suppress(_Undo), home.db.tx() as tx:  # nothing is ended before this is sure
+            _check(home, tx, _collect(home, tx, kind, ident))
+            raise _Undo
+        lone = _end_sign_ins(home, kind, ident)
+        with home.db.tx() as tx:
+            tx.execute("PRAGMA defer_foreign_keys=ON")
+            found = _collect(home, tx, kind, ident, lone)
+            _check(home, tx, found)
+            words = leftover.phrases(_texts(tx, found))
+            files = _files(home, tx, found)
+            _keep_amounts(home, tx, found)
+            _write(tx, found)
+            _delete(home, tx, found)
+            _note_todo(tx, files, found.names())
+            tx.execute("DELETE FROM forgetting")
     unfinished = finish(home)
     return Done(leftover.look(home, found.names(), words), unfinished)
+
+
+@contextlib.contextmanager
+def _in_plain_words() -> Iterator[None]:
+    try:
+        yield
+    except sqlite3.OperationalError as error:
+        if not _is_busy(error):
+            raise
+        raise Refused(
+            "Another program is using the database, so this was not forgotten. Try again when that"
+            " program has ended or is done."
+        ) from error
+
+
+def _is_busy(error: sqlite3.OperationalError) -> bool:
+    return (getattr(error, "sqlite_errorcode", 0) & 0xFF) in (
+        sqlite3.SQLITE_BUSY,
+        sqlite3.SQLITE_LOCKED,
+    )
 
 
 def delete_copies(home: Home) -> None:
@@ -496,6 +518,12 @@ def _check(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
         root = home.path / "worktrees" / task
         if root.exists() or root.is_symlink() or root.is_junction():
             _check_tree(home, root)
+    for file in _files(home, tx, found):
+        if "repo" in file:
+            try:
+                orchestrate.listed(Path(file["repo"]), Path(file["path"]))
+            except OSError as error:
+                raise Refused(f"{error} Nothing was forgotten.") from error
 
 
 def _check_tree(home: Home, root: Path) -> None:
@@ -760,6 +788,10 @@ def finish(home: Home) -> list[str]:
             return _finish(home)
     except TimeoutError:
         return ["Another program is still deleting."]
+    except sqlite3.OperationalError as error:
+        if not _is_busy(error):
+            raise
+        return ["Another program is using the database."]
 
 
 def _todo(home: Home) -> list[sqlite3.Row]:
@@ -816,23 +848,16 @@ def _rewrite(home: Home, rows: list[sqlite3.Row]) -> str | None:
 
 def _delete_file(home: Home, path: Path, repo: str | None) -> str | None:
     """None when it is gone, else why it is not."""
-    for again in reversed(range(_LOOKS)):
-        try:
-            deleting.delete(home.path, path)
-            break
-        except OSError as error:
-            # Another forget looks for ids in it, or a virus scanner reads it: over in a moment.
-            if again and getattr(error, "winerror", None) == _IN_USE:
-                time.sleep(_MOMENT_S)
-                continue
-            _log.warning("%s could not be deleted yet: %s", path, error)
-            return f"{path}: {error.strerror or error}"
-    if repo:
-        # Only its entry in git's list. The folder is gone, so git deletes no file.
-        with contextlib.suppress(git.Unsafe, OSError, subprocess.SubprocessError):
-            if top := git.find(Path(repo)):
-                git.run(top.top, "worktree", "remove", "--force", str(path))
-    return None
+    try:
+        listed = orchestrate.listed(Path(repo), path) if repo else None
+        deleting.patiently(partial(deleting.delete, home.path, path))
+        if listed:
+            with held(orchestrate.lock_of(home.path, listed.repo), _WAIT_S):
+                orchestrate.strike(listed, path)
+    except OSError as error:
+        _log.warning("%s could not be deleted yet: %s", path, error)
+        return f"{path}: {error.strerror or error}"
+    return orchestrate.made_again(path)
 
 
 def _is_link(path: Path) -> bool:

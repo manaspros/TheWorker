@@ -16,11 +16,12 @@ known, so a command that passes only because of an ignored file is not noticed.
 
 On Windows git goes through a junction and changes or deletes what is behind it. So work is put
 aside and worktrees are removed without a git command that deletes: we do that by our own walk,
-which never enters a link and holds every folder on its way (deleting.py), and git then writes only
-files that are missing. Links to folders outside are looked for right before each step, and after
-`add`. What stays is a moment, on Windows: when a process puts a junction in place of a folder after
-our look at it and while git writes the files of a merge or of a new work folder, git could write
-one of the same name elsewhere, and a merge could change or delete one there.
+which never enters a link and holds every folder on its way (deleting.py), also for the entry that
+git keeps about a worktree, and git then writes only files that are missing. Links to folders
+outside are looked for right before each step, and after `add`. What stays is a moment, on Windows:
+when a process puts a junction in place of a folder after our look at it and while git writes the
+files of a merge or of a new work folder, git could write one of the same name elsewhere, and a
+merge could change or delete one there.
 
 Subtasks in a folder that is not a git repository share it. `tick` runs only one writer per folder
 at a time.
@@ -29,6 +30,7 @@ at a time.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import sqlite3
 import stat
@@ -36,6 +38,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
@@ -53,6 +56,7 @@ ASIDE = "refs/worker/failed/"  # and the run: what a model left whose work was n
 MAX_OPEN_SUBTASKS = 20
 MAX_DEPTH = 3
 _KEPT = "worktree_kept"
+_log = logging.getLogger(__name__)
 _SHALLOW = "--ignore-submodules=dirty"  # do not run git inside submodules
 _PLAIN = ("--no-ext-diff", "--no-textconv", _SHALLOW)
 _QUIET = ("--no-verify", "--no-gpg-sign")
@@ -222,21 +226,23 @@ def _prepare(home: Home, root: Path, folder: Path, branch: str) -> Blocked | Non
             _fill(root)
             return None
         root.parent.mkdir(parents=True, exist_ok=True)
-        with held(_lock(home, repo)):
+        with held(lock_of(home.path, repo)):
             # Without its files at first: some settings count only in the new folder, and must be
             # looked at before git writes files there.
             add = ("worktree", "add", "--no-checkout")
             code, _, error = git.run(repo.top, *add, "-b", branch, str(root), "HEAD")
             if code != 0:
-                # The branch may be left from a folder that is gone. Its commits are kept.
-                git.run(repo.top, "worktree", "prune")
+                # The branch may be left from a folder that is gone. Its commits are kept. Not with
+                # `prune`, which also takes the person's own, on a drive that is not connected.
+                if not os.path.lexists(root):
+                    strike(Listed(repo, deleting.entries(repo.common, root)), root)
                 code, _, again = git.run(repo.top, *add, str(root), branch)
                 error = f"{error} {again}"
         if code != 0:
             return Blocked(f"Git could not make a work folder: {error[:500]}")
         _own(root, repo)
         _fill(root)
-    except git.Unsafe as unsafe:
+    except (git.Unsafe, deleting.NotOurs) as unsafe:
         return Blocked(str(unsafe))
     return None
 
@@ -332,7 +338,7 @@ def _is_link(path: Path) -> bool:
 
 def leads_out(root: Path) -> list[Path]:
     """Links inside to folders outside. On Windows git takes a junction for a folder: `add` would
-    commit the files behind it, and `reset` and `worktree remove` would delete them. Elsewhere git
+    commit the files behind it, and `reset` would write over them. Elsewhere git
     sees only the link."""
     if sys.platform != "win32":
         return []
@@ -488,7 +494,7 @@ async def land(home: Home, task: Task, commit: str) -> Blocked | Moved | None:
                 " wake the task."
             )
         # While one merge writes files, another would take them for uncommitted changes.
-        with held(_lock(home, repo)):
+        with held(lock_of(home.path, repo)):
             return _land(repo.top, commit)
 
     return await asyncio.to_thread(locked)
@@ -573,15 +579,54 @@ def _remove(root: Path, folder: Path, branch: str) -> str | None:
     try:
         if why := protected(root):
             return why
-        deleting.delete(root.parent.parent, root)
-    except OSError as error_:
-        return f"Something in it is in use or protected: {error_}"
-    # The files are gone, so git only forgets the worktree.
-    code, _, error = git.run(repo.top, "worktree", "remove", "--force", str(root))
-    if code != 0:
-        return f"Git did not remove it: {error[:300]}"
+        home = root.parent.parent
+        names = deleting.entries(repo.common, root)
+        deleting.delete(home, root)
+    except OSError as error:
+        return f"Something in it is in use or protected: {error}"
+    try:
+        with held(lock_of(home, repo)):
+            strike(Listed(repo, names), root)
+    except OSError as error:
+        return f"Its files are deleted, but git still lists it: {error}"
     git.run(repo.top, "branch", "-d", branch)  # refuses while it has commits nobody merged
-    return None
+    return made_again(root)
+
+
+@dataclass(frozen=True)
+class Listed:
+    """What git keeps about one of our work folders: names in `worktrees` of the repository."""
+
+    repo: git.Repo
+    names: list[str]
+
+
+def listed(folder: Path, root: Path) -> Listed | None:
+    """Looked up before the files go. None when no git can be run there: then the entry stays, and
+    git calls it prunable. Raises `NotOurs` when the person has locked it."""
+    try:
+        repo = git.find(folder)
+    except (git.Unsafe, RuntimeError, OSError, subprocess.SubprocessError) as error:
+        _log.warning("git's entry of %s stays: %s", root, error)
+        return None
+    return Listed(repo, deleting.entries(repo.common, root)) if repo else None
+
+
+def strike(those: Listed, root: Path) -> None:
+    """Take the work folder out of git's list. We do it, because `git worktree remove` and `prune`
+    delete through a link that somebody puts there meanwhile."""
+    for name in those.names:
+        deleting.patiently(partial(deleting.delete_entry, those.repo.common, name, root))
+
+
+def made_again(root: Path) -> str | None:
+    """After it was deleted: whether somebody has put something there. That is left."""
+    if not os.path.lexists(root):
+        return None
+    return (
+        f"{root} was deleted, but a program made it again at once. What is there now was left. End"
+        " that program, and look into the folder."
+    )
 
 
 # --- Small things ---------------------------------------------------------------------------------
@@ -597,9 +642,9 @@ def _parent_folder(home: Home, task: Task) -> Path:
     return life.load(home.db.read(), task.parent_id).workspace
 
 
-def _lock(home: Home, repo: git.Repo) -> Path:
+def lock_of(home: Path, repo: git.Repo) -> Path:
     name = sha256(os.path.normcase(repo.common).encode()).hexdigest()[:16]
-    return home.path / "locks" / f"{name}.lock"
+    return home / "locks" / f"{name}.lock"
 
 
 def _names(lines: str) -> str:

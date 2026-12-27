@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from theworker_harness.context.place import Reach
 from theworker_harness.context.records import Records
 from theworker_harness.core import asking, asks, forget, forget_settings, life, prompts, tasks
 from theworker_harness.core.asking import Asker
+from theworker_harness.core.errors import Refused
 from theworker_harness.home import Home
 from theworker_harness.skills import place
 
@@ -200,3 +202,31 @@ def test_HF12_the_same_words_without_an_id_stay_and_the_search_says_where(
     assert [r["id"] for r in conn.execute("SELECT id FROM tasks")] == [stays]
     assert conn.execute("SELECT question FROM asks").fetchone()[0] == said
     assert any("the table asks" in where for where in done.left)
+
+
+def test_HF12_what_a_person_said_in_another_task_stays_in_its_log(
+    home: Home, workspace: Path
+) -> None:
+    gone, stays = (tasks.create(home, "local", f"Feed bird {n}", workspace) for n in range(2))
+    tasks.answer(home, "local", stays, f"Do it as in {gone}, and mind the cranes")
+    query = "SELECT type, data FROM events WHERE task_id = ? ORDER BY seq"
+    before = [tuple(r) for r in home.db.read().execute(query, (stays,))]
+    forget.forget(home, "task", gone)
+    assert [tuple(r) for r in home.db.read().execute(query, (stays,))] == before
+
+
+def test_HF12_a_database_in_use_is_said_in_plain_words(
+    home: Home, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = tasks.create(home, "local", "Feed the bird", workspace)
+    home.db.read().execute("PRAGMA busy_timeout=100")
+    other = sqlite3.connect(home.db.path, isolation_level=None)
+    try:
+        other.execute("BEGIN")
+        other.execute("SELECT * FROM tasks").fetchone()
+        with pytest.raises(Refused, match="Another program is using the database"):
+            forget.forget(home, "task", task_id)
+    finally:
+        other.close()
+    assert tasks.get(home, "local", task_id).id == task_id
+    assert forget.forget(home, "task", task_id).unfinished == []

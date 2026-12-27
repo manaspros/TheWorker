@@ -97,7 +97,9 @@ What stays, and is listed each time:
 
 It refuses, and changes nothing, while something of it is running, while a question about it is being answered, while an agent
 that read it through a question or a service is at work, while another open task waits for it, for a single subtask,
-and when a folder of ours is a link or holds one to somewhere else. Deleting never follows a link. The admin of a
+and when a folder of ours is a link or holds one to somewhere else. Deleting never follows a link,
+and no git command deletes for us. If a program makes a deleted work folder again at once, that is left and said, and the
+next clean-up takes it the same way. A folder locked with `git worktree lock` is not forgotten. The admin of a
 hosted server cannot be forgotten before another one is named with `worker web --hosted --admin NAME`.
 
 - "Project" is exactly that folder. Work about folders inside it is counted and stays.
