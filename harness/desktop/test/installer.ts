@@ -95,8 +95,13 @@ async function main(): Promise<void> {
     const [debug, before] = [await freePort(), count("page-visible")];
     spawn(exe, [`--remote-debugging-port=${debug}`], { env, stdio: "ignore", detached: true }).unref();
     const browser = await until("the app", 60, () => chromium.connectOverCDP(`http://127.0.0.1:${debug}`).catch(() => null));
-    const page = (start: string) => until(`a page at ${start}`, 60, () => browser.contexts().flatMap((c) => c.pages()).find((w) => w.url().startsWith(start)));
-    return { browser, own: await page("app://"), page, before };
+    const at = (from: Browser, start: string) => from.contexts().flatMap((c) => c.pages()).find((w) => w.url().startsWith(start));
+    // A page that was made after the connection is not seen through it, so this one makes its own.
+    const page = async (start: string) => {
+      const late = await chromium.connectOverCDP(`http://127.0.0.1:${debug}`);
+      return until(`a page at ${start}`, 30, () => at(late, start));
+    };
+    return { browser, own: await until("its own screen", 30, () => at(browser, "app://")), page, before };
   };
   const quit = async (browser: Browser) => {
     const pid = mainPid();
@@ -123,8 +128,8 @@ async function main(): Promise<void> {
     await first.own.waitForSelector("text=Hand over some work.", { timeout: 60_000 });
     await until("the harness", 90, () => count("harness-ready"));
     await first.own.click("#skip");
-    const page = await first.page("http://127.0.0.1");
     await until("the page to be seen", 30, () => count("page-visible"));
+    const page = await first.page("http://127.0.0.1");
     assert.match(await page.locator("body").innerText(), /New chat/);
     step(`HK01 the page works without Python, Node, uv and git on the PATH, ${((Date.now() - from) / 1000).toFixed(0)} s after the first start`);
     const one = await demo(1, "one");
