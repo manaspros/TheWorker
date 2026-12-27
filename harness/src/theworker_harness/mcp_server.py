@@ -25,7 +25,7 @@ from .codemode.tools import NAMES as CODE_TOOLS
 from .connect.tools import for_run
 from .core.asking import anyone
 from .core.schedules import in_schedule
-from .engines.stream import MCP_NAME
+from .engines.stream import MCP_NAME, REFUSAL
 from .home import Home
 from .native.config import key_names
 from .native.http import ModelError
@@ -166,7 +166,7 @@ def for_copy(home: Home, controls: Controls | None, run_id: str) -> list[ToolSpe
     )
 
     def no(_context: ToolContext, _given: Mapping[str, Any]) -> str:
-        raise ToolError("no tool works in a copy")
+        raise ToolError(REFUSAL)
 
     return [replace(tool, handler=no) for tool in offered(home, controls, context)]
 

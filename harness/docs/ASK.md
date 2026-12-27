@@ -136,7 +136,8 @@ worker ask 3f9a "which port has the scanner?" --exact    # a copy at once
   little (`bench/PROTOCOL-5.md`). It has to pass for the installed version, and again after an update. Until then the
   answer says that Claude Code has not been tried for this. A session with a goal of Claude Code is never copied.
 - If a tool ran in a copy in spite of all this, its answer is thrown away, copies of that version stop, and you are
-  told where to look.
+  told where to look. Every call of a Claude Code copy that did not end with our own refusal counts as one that ran,
+  also one that ended with another error or without a word.
 - There are no copies of Codex agents, of command engines, of your own
   sessions, or on a hosted server.
 

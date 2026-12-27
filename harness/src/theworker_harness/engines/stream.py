@@ -18,6 +18,7 @@ from .redact import Redactor, TextGate
 # How an engine starts our MCP server. The command line owns the entry because it may import core.
 MCP_COMMAND = (sys.executable, "-m", "theworker_harness.cli", "mcp")
 MCP_NAME = "worker"
+REFUSAL = "no tool works in a copy"  # what each call of a copy is answered with
 OUTPUT_LIMIT = 2_000
 _NOTE_LIMIT = 50
 

@@ -181,23 +181,62 @@ async def test_a_tool_that_ran_ends_the_copy_and_is_named(fake: Fake, session: P
     assert copied.finished.cost_microusd is None
 
 
+ENDED: dict[str, Any] = {
+    "type": "result",
+    "subtype": "success",
+    "is_error": False,
+    "result": "4001",
+    "session_id": "s",
+    "total_cost_usd": 0.02,
+    "usage": {"input_tokens": 5, "output_tokens": 5},
+}
+REFUSED = "PreToolUse:Write hook error: [python]: Refused: no tool works in a copy."
+
+
+def called(id_: str, name: str) -> dict[str, Any]:
+    record = said()
+    record["message"]["content"] = [{"type": "tool_use", "id": id_, "name": name, "input": {}}]
+    return record
+
+
+def gave(id_: str, text: str, error: bool = True) -> dict[str, Any]:
+    block = {"type": "tool_result", "tool_use_id": id_, "is_error": error, "content": text}
+    return {"type": "user", "message": {"content": [block]}}
+
+
+@pytest.mark.parametrize(
+    ("after", "ran"),
+    [
+        ([gave("1", REFUSED), gave("2", "no tool works in a copy"), ENDED], ()),
+        ([gave("2", REFUSED), gave("1", "EACCES: permission denied"), ENDED], ("Write",)),
+        ([gave("2", REFUSED), gave("1", REFUSED, error=False), ENDED], ("Write",)),
+        ([gave("1", REFUSED), ENDED], ("mcp__worker__find",)),
+        ([ENDED], ("Write", "mcp__worker__find")),
+        ([gave("2", REFUSED)], ("Write",)),  # it ended without a word
+        ([gave("9", "of a call that nobody saw"), ENDED], ("a tool",)),
+    ],
+)
+async def test_HF15_every_call_without_our_own_refusal_counts_as_one_that_ran(
+    fake: Fake, session: Path, after: list[dict[str, Any]], ran: tuple[str, ...]
+) -> None:
+    """A tool can change something and then end with an error, or never say how it ended."""
+    calls = [called("1", "Write"), called("2", "mcp__worker__find")]
+    written(fake.folder / "replay.jsonl", *calls, *after)
+    copied = await asked(made(fake))
+    assert copied.ran == ran
+    if ran:
+        assert (copied.finished.status, copied.finished.text) == ("error", "")
+        assert not copied.finished.usage.known
+
+
 async def test_what_the_provider_had_kept_is_read_from_the_first_answer(
     fake: Fake, session: Path
 ) -> None:
-    denied = {"type": "tool_result", "tool_use_id": "1", "is_error": True, "content": "Refused"}
     lines: list[dict[str, Any]] = [
         said(tokens=39_000),
-        {"type": "user", "message": {"content": [denied]}},
+        gave("1", REFUSED),
         said("msg_2", tokens=90_000),
-        {
-            "type": "result",
-            "subtype": "success",
-            "is_error": False,
-            "result": "4001",
-            "session_id": "s",
-            "total_cost_usd": 0.02,
-            "usage": {"input_tokens": 5, "output_tokens": 5},
-        },
+        ENDED,
     ]
     written(fake.folder / "replay.jsonl", *lines)
     copied = await asked(made(fake))

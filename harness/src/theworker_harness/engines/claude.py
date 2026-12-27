@@ -58,6 +58,7 @@ from .refusal import Why, by_status, by_words
 from .stream import (
     MCP_COMMAND,
     MCP_NAME,
+    REFUSAL,
     JsonTranslator,
     Outcome,
     Totals,
@@ -80,7 +81,7 @@ _SETTINGS_ENV = {
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
 }
 _SETTINGS = {"crossSessionInbound": "refuse"}
-_REFUSE = "import sys; sys.stderr.write('Refused: no tool works in a copy.'); sys.exit(2)"
+_REFUSE = f"import sys; sys.stderr.write('Refused: {REFUSAL}.'); sys.exit(2)"
 # Asked before every call of any tool, and exit code 2 refuses it. It is started without a shell.
 # If it cannot be started, takes too long or answers anything else, the call is refused as well
 # (https://code.claude.com/docs/en/hooks). `disableAllHooks` would switch it off with the others.

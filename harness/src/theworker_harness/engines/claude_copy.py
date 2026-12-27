@@ -29,7 +29,7 @@ from ..context.messages import most_tokens
 from ..home import Home
 from ..types import Copied, EngineEvent, Finished, ToolFinished, ToolStarted, Usage
 from .claude_reader import AT, NOT_AT, sold_elsewhere
-from .stream import MCP_NAME, run_process
+from .stream import MCP_NAME, REFUSAL, run_process
 
 TURNS = 2
 _ANSWER_TOKENS = 2_000  # with its thinking
@@ -122,6 +122,14 @@ def session_file(config: Path, session_id: str) -> Path | None:
     return found[0] if len(found) == 1 else None
 
 
+def _failed(why: str) -> Finished:
+    return Finished("error", "", Usage(known=False), error=why)
+
+
+def _ran(*names: str, first: int | None) -> Copied:
+    return Copied(_failed("A tool ran in it."), first, names)
+
+
 @dataclass(frozen=True)
 class ClaudeCopy:
     command: tuple[str, ...]
@@ -182,7 +190,7 @@ class ClaudeCopy:
                 return super()._assistant(record)
 
         watch = Watch(resumed=False, previous_cost=None)
-        names: dict[str, str] = {}
+        names: dict[str, str] = {}  # of the calls that nobody has refused yet
         # It looks at its limit between two requests, so it can pass it by one.
         limit = max_microusd - (self._once(most_tokens(prompt)) or 0)
         with tempfile.TemporaryDirectory(prefix="worker-copy-") as folder:
@@ -202,13 +210,17 @@ class ClaudeCopy:
                 async for event in those:
                     if isinstance(event, ToolStarted):
                         names[event.id] = event.name
-                    if isinstance(event, ToolFinished) and event.ok:
-                        why = Finished("error", "", Usage(known=False), error="A tool ran in it.")
-                        return Copied(why, watch.first, (names.get(event.id, "a tool"),))
+                    if isinstance(event, ToolFinished):
+                        name = names.pop(event.id, "a tool")
+                        # One that ends with an error of its own can have changed something before.
+                        if event.ok or REFUSAL not in event.output:
+                            return _ran(name, first=watch.first)
                     if isinstance(event, Finished):
+                        if names:
+                            return _ran(*names.values(), first=watch.first)
                         said = replace(event, text=event.text.replace(NOT_AT, AT))
                         return Copied(said, watch.first)
-        return Copied(Finished("error", "", Usage(known=False), error="It gave no answer."), None)
+        return Copied(_failed("It gave no answer."), None)
 
     def _argv(self, closed: Sequence[str], folder: Path, max_microusd: int) -> list[str]:
         program, *args = self.server
