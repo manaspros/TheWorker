@@ -167,9 +167,9 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 
 ### What was tested
 
-<a href="harness/docs/evidence/verify.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/evidence-dark.svg"><img alt="108 acceptance tests: 103 passed, 1 failed, 4 were not run." src="./docs/readme/evidence-light.svg" width="100%"></picture></a>
+<a href="harness/docs/evidence/verify.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/evidence-dark.svg"><img alt="121 acceptance tests: 116 passed, 1 failed, 4 were not run." src="./docs/readme/evidence-light.svg" width="100%"></picture></a>
 
-The full run on 26 December 2026 had 2,727 tests on Windows and no unexpected failure. The one point that fails is a known
+The full run on 27 December 2026 had 3,365 tests on Windows and no unexpected failure. The one point that fails is a known
 one: on the simulated day, 7 of 60 runs were needless. Five reviews of the code are in
 [harness/docs/evidence](harness/docs/evidence). The case study is a [paperwork app](docs/case-studies/paperwork-app.md) that files
 claims with a simulated office. There the harness stays on a claim until the office's signed receipt arrives.
