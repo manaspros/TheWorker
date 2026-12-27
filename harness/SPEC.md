@@ -205,6 +205,7 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HP11** A job that fails tells once for each reason, or starts one agent task if the person chose that, under the schedule's limits; that task cannot change the job.
 - **HP12** `suggest` finds an agent schedule whose last five proven runs did the same, names the exact job, calls no model, and suggests nothing for runs that differ.
 - **HP13** Every kind of schedule is in the calendar feed with its times and last result.
+- **HP14** The first three runs of a job that replaced an agent schedule are compared by code with the files that the agent's proven runs left and exit code 0; the history and one notice say match, differ (which files) or cannot be compared, and the job is not stopped or changed.
 
 ### Bots and connections (against a stand-in sign-in server and MCP server)
 - **HB01** Shared: an admin signs in once; two members' calls use that one sign-in, and the record names each actor.

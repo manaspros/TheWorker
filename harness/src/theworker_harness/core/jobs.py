@@ -361,6 +361,8 @@ def blocked(tx: sqlite3.Connection, task: Task) -> bool:
 
 async def run(home: Home, claim: Claim) -> None:
     """Run the commands once, and store the output, the proof and what follows."""
+    from . import replaced
+
     task = claim.task
     job = of(home.db.read(), task)
     assert job is not None  # noqa: S101
@@ -369,6 +371,7 @@ async def run(home: Home, claim: Claim) -> None:
     printed = hashlib.sha256()
     code: int | None = None
     output = ""
+    compare = await asyncio.to_thread(replaced.before, home, task)
     try:
         if missing := [name for name in job.env if name not in named]:
             raise ValueError(f"Not set where the job runs: {', '.join(missing)}.")
@@ -399,7 +402,11 @@ async def run(home: Home, claim: Claim) -> None:
         why = contracts._short(contracts._why(error))
         output = f"{output}\n{why}".strip()
         results.append(CheckResult(kind="command", status="error", detail=why))
-    _finish(home, claim, job, results, code, output, printed.hexdigest())
+    found = None
+    if compare is not None:
+        passed = all(r.status == "pass" for r in results)
+        found = await asyncio.to_thread(replaced.after, home, task, compare, code, passed)
+    _finish(home, claim, job, results, code, output, printed.hexdigest(), found)
 
 
 def _finish(
@@ -410,7 +417,9 @@ def _finish(
     code: int | None,
     output: str,
     printed: str,
+    compared: dict[str, Any] | None,
 ) -> None:
+    from . import replaced
     from .tick import fenced
 
     with home.db.tx() as tx:
@@ -430,6 +439,8 @@ def _finish(
             ),
         )
         contracts.store(tx, task.owner, proof)
+        if compared is not None:
+            replaced.store(tx, task, claim.run_id, compared)
         sid = task.parent_id or task.id
         before = tx.execute(
             "SELECT json_extract(data, '$.ok') AS ok, json_extract(data, '$.printed') AS printed"

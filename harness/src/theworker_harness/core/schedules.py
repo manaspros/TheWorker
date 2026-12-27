@@ -276,7 +276,9 @@ def _runs(conn: sqlite3.Connection, task_id: str) -> list[Entry]:
         f" EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.type = '{NOT_JUDGED}')"
         "   AS replaced,"
         " (SELECT json_extract(data, '$.reason') FROM events e WHERE e.task_id = t.id"
-        "   AND e.type = 'task.closed' ORDER BY e.seq DESC LIMIT 1) AS closed"
+        "   AND e.type = 'task.closed' ORDER BY e.seq DESC LIMIT 1) AS closed,"
+        " (SELECT json_extract(data, '$.text') FROM events e WHERE e.task_id = t.id"
+        "   AND e.type = 'job.compared') AS compared"
         " FROM tasks t WHERE t.parent_id = ? ORDER BY t.rowid",
         (task_id,),
     )
@@ -303,6 +305,8 @@ def _runs(conn: sqlite3.Connection, task_id: str) -> list[Entry]:
         text = f"{r['why']} {result[0].upper()}{result[1:].rstrip('.')}. ({used})"
         if r["cut"]:
             text += " A try before was cut off."
+        if r["compared"]:
+            text += f" {r['compared']}"
         found.append(
             Entry(
                 parse_time(r["created_at"]),

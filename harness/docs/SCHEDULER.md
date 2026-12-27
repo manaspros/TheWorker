@@ -51,8 +51,16 @@ The harness keeps the tool steps of each run. `suggest` is code and calls no mod
 runs of each agent schedule, five at least. If all of them ran the same commands in the same order, and changed
 files only through these commands, it shows the commands, what the runs used, and the `worker schedule` line that
 would replace them. If only one part differs, such as a date, it says which, and suggests nothing by itself.
-The person decides, and pauses the old schedule. Comparing the first runs of the job with what the agent left
-before is planned and not built. The same line appears once under the list of schedules, without being asked for.
+The person decides, and pauses the old schedule. The same line appears once under the list of schedules, without
+being asked for.
+
+A job made with `--replaces` is compared with what the agent left, for its first three runs, by code with no
+model. What the agent left is the files that its checks name and its last proven runs wrote, as they are when
+the job is made. A run is the same when it exits with 0, its checks pass, and it writes each of these files with
+the same content, not counting dates, times and durations. The history of the job says it for each run, and one
+notice says whether the runs match, differ (and in which files) or cannot be compared. It never stops or changes
+the job. Files that no check names are not known and not compared, the exit codes of the agent's own commands are
+not stored (a proven run stands for 0), and data that changed since then shows as other content.
 
 An agent may propose a job too (R18). The person sees the exact command, the script files, and their text.
 

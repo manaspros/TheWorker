@@ -171,6 +171,7 @@ def new(args: argparse.Namespace) -> int:
         if args.replaces
         else None
     )
+    args.replaces = replaced.id if replaced else None
     code = tasks.do(args)
     if code not in (OK, WILL_CONTINUE):
         return code

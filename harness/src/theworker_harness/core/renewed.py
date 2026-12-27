@@ -81,7 +81,8 @@ def _note_written(home: Home, task: Task) -> tuple[dict[int, list[str]], Seen, s
     written = _written(conn, task, before)
     if written - made(conn, task.id):
         with home.db.tx() as tx:
-            emit(tx, task.owner, MADE, {"files": sorted(written)}, task_id=task.id)
+            seen = {name: before[name] for name in sorted(written)}
+            emit(tx, task.owner, MADE, {"files": sorted(written), "seen": seen}, task_id=task.id)
     old = {at: _old(names, before.keys() & earlier, written) for at, names in named.items()}
     return {at: names for at, names in old.items() if names}, before, written
 

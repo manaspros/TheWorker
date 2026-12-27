@@ -402,3 +402,15 @@ def test_HP02_a_job_edit_shows_what_will_run_and_needs_a_yes(
     code, out = cli("schedule", "edit", name, "--env", "A=the-value-9141", "--yes")
     assert code != 0
     assert "the-value" not in out
+
+
+def test_HP14_replaces_notes_what_the_agent_schedule_left(cli: Run, home: Home) -> None:
+    name = add(cli, "--file-check", "done.txt", every="day 9am")
+    code, out = cli(
+        "schedule", "add", "Numbers", "--every", "day 9am", "--replaces", name,
+        "--run", f'"{sys.executable}" -c pass',
+    )  # fmt: skip
+    assert code == 0, out
+    noted = home.db.read().execute("SELECT data FROM events WHERE type = 'job.replaces'").fetchall()
+    assert len(noted) == 1
+    assert json.loads(noted[0]["data"])["of"].startswith(name)

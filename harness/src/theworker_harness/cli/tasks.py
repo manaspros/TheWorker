@@ -522,6 +522,10 @@ def _do_job(args: argparse.Namespace, home: Home, engines: dict[str, Any], works
         tz=tz,
         also=_who_gave_it(),
     )
+    if rule and getattr(args, "replaces", None):
+        from ..core import replaced
+
+        replaced.note(home, task_id, args.replaces)
     if look:
         try:
             watches.set_watch(home, home.owner, task_id, look, **_full_every(args))
