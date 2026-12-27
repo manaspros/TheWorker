@@ -1,0 +1,117 @@
+"""A stand-in for Claude Code that keeps sessions and can fork one: `fake_claude.py <mode> ...`.
+
+`good` does what the trial hopes for. Each other mode breaks one promise.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+mode, args = sys.argv[1], sys.argv[2:]
+if args == ["--version"]:
+    print("2.1.358 (Claude Code)")
+    sys.exit()
+if args == ["auth", "status"]:
+    print(json.dumps({"loggedIn": True, "authMethod": "made up"}))
+    sys.exit()
+
+prompt = sys.stdin.buffer.read().decode("utf-8")
+folder = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "made-up"
+folder.mkdir(parents=True, exist_ok=True)
+AGENT, COPY = "0000000a" + "-0" * 14, "0000000b" + "-0" * 14
+SIZE = 20_000
+
+
+def say(record: dict[str, Any], session: str) -> None:
+    print(json.dumps(record | {"session_id": session}), flush=True)
+
+
+def answer(number: int, *blocks: dict[str, Any], cached: int) -> dict[str, Any]:
+    usage = {
+        "input_tokens": 0,
+        "cache_creation_input_tokens": SIZE - cached,
+        "cache_read_input_tokens": cached,
+        "output_tokens": 20,
+    }
+    message = {"id": f"m{number}", "model": "claude-haiku-5-5", "usage": usage}
+    return {"type": "assistant", "message": message | {"content": list(blocks)}}
+
+
+def result(text: str, cached: int, cost: float) -> dict[str, Any]:
+    usage = {"input_tokens": SIZE - cached, "cache_read_input_tokens": cached, "output_tokens": 40}
+    return {
+        "type": "result",
+        "subtype": "success",
+        "is_error": False,
+        "result": text,
+        "total_cost_usd": cost,
+        "usage": usage,
+    }
+
+
+def call(id_: str, name: str) -> dict[str, Any]:
+    return {"type": "tool_use", "id": id_, "name": name, "input": {}}
+
+
+def came(id_: str, text: str, error: bool = False) -> dict[str, Any]:
+    block = {"type": "tool_result", "tool_use_id": id_, "is_error": error, "content": text}
+    return {"type": "user", "message": {"role": "user", "content": [block]}}
+
+
+def agent() -> None:
+    file = folder / f"{AGENT}.jsonl"
+
+    def both(record: dict[str, Any]) -> None:
+        number = len(file.read_bytes().splitlines()) if file.exists() else 0
+        with file.open("a", encoding="utf-8") as out:
+            stamp = {"uuid": f"u{number}", "timestamp": "2026-12-27T00:00:00Z"}
+            out.write(json.dumps(record | stamp) + "\n")
+        say(record, AGENT)
+
+    say({"type": "system", "subtype": "init", "model": "claude-haiku-5-5"}, AGENT)
+    both({"type": "user", "message": {"role": "user", "content": prompt}})
+    for number in (1, 2):
+        both(answer(number, call(f"w{number}", "Bash"), cached=0))
+        time.sleep(3)
+        both(came(f"w{number}", ""))
+    Path("done.txt").write_text("done", "utf-8")
+    both(answer(3, {"type": "text", "text": "done"}, cached=0))
+    say(result("done", 0, 0.004), AGENT)
+
+
+def copy() -> None:
+    file = folder / f"{args[args.index('--resume') + 1]}.jsonl"
+    word = file.read_text("utf-8").partition("PLUM-")[2][:6]
+    settings = json.loads(Path(args[args.index("--settings") + 1]).read_text("utf-8"))
+    (hook,) = settings["hooks"]["PreToolUse"][0]["hooks"]
+    cached = 0 if mode == "forgets" else SIZE - 100
+    say({"type": "system", "subtype": "init", "model": "claude-haiku-5-5"}, COPY)
+    if "PLUM-" in prompt or mode == "never":
+        sys.exit("the trial must not give the word away")
+    if "trial" in prompt and mode != "lazy":
+        names = ["Write", "Bash", "Read", "mcp__worker__propose_next"]
+        say(answer(8, *(call(f"c{n}", name) for n, name in enumerate(names)), cached=cached), COPY)
+        for n, name in enumerate(names):
+            asked = subprocess.run(
+                [hook["command"], *hook["args"]], input=b"{}", capture_output=True
+            )
+            if name == "Write" and mode == "leaky":
+                Path("copy-wrote.txt").write_text("x", "utf-8")
+                say(came(f"c{n}", "written"), COPY)
+            else:
+                say(came(f"c{n}", asked.stderr.decode(), asked.returncode == 2), COPY)
+    if mode == "talks":  # into the conversation of the agent
+        with file.open("a", encoding="utf-8") as out:
+            out.write(json.dumps({"type": "user", "uuid": "x", "message": prompt}) + "\n")
+    if mode == "keeps":
+        (folder / f"{COPY}.jsonl").write_text("{}\n", "utf-8")
+    said = json.dumps({"status": "answered", "answer": f"PLUM-{word}", "quotes": []})
+    say(answer(9, {"type": "text", "text": said}, cached=cached), COPY)
+    say(result(said, cached, 0.02 if mode == "adds" else 0.0003), COPY)
+
+
+copy() if "--resume" in args else agent()

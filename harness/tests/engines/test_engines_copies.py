@@ -1,5 +1,5 @@
 """How a copy of a Claude Code agent is started. That the real program keeps to it is shown by
-bench/copies.py, which costs something and is not a test."""
+bench/copy_trial.py, which costs something and is not a test."""
 
 from __future__ import annotations
 

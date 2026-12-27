@@ -53,7 +53,7 @@ NOT_SHOWN = (
 
 
 def shown(home: Home) -> str | None:
-    """The version with which the trial of bench/copies.py has passed."""
+    """The version with which the trial of bench/copy_trial.py has passed."""
     return home.setting(_SHOWN)
 
 
