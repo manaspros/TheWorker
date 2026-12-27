@@ -102,11 +102,16 @@ class Sessions:
             found = codex.read(session.path)
         else:
             found = claude.read(session.path)
-            if not found.record.connections and any(
-                claude.used_a_service(p) for p in self._family(session) if p != session.path
-            ):
-                found = replace(found, record=replace(found.record, connections=True))
+            services = claude.Services(self._plugins())
+            for path in self._family(session):
+                services.look(path)
+            found = replace(found, record=replace(found.record, connections=services.used))
         return Talk(found.record, found.folders, found.version, session.folder)
+
+    def _plugins(self) -> set[str]:
+        """The names of the plugins of Claude Code that the person installed."""
+        known = (_json(self.claude / "plugins" / "installed_plugins.json") or {}).get("plugins")
+        return {name.partition("@")[0] for name in known} if isinstance(known, dict) else set()
 
     # --- Files ------------------------------------------------------------------------------------
 
