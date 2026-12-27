@@ -236,6 +236,7 @@ def forget(home: Home, kind: Kind, ident: str) -> Done:
             _check(home, tx, found)
             words = leftover.phrases(_texts(tx, found))
             files = _files(home, tx, found)
+            _note_entries(files)
             lines = _lines_with_words(home, tx, found, words)
             _keep_amounts(home, tx, found)
             _write(tx, found)
@@ -813,6 +814,19 @@ def _files(home: Home, tx: sqlite3.Connection, found: _Set) -> list[dict[str, An
     return files
 
 
+def _note_entries(files: list[dict[str, Any]]) -> None:
+    """Which entry of git each work folder has, noted with the forget itself. So a later try, also
+    after a crash, removes that one only."""
+    for file in files:
+        if "repo" not in file:
+            continue
+        root = Path(file["path"])
+        with contextlib.suppress(OSError):  # such as a locked one: then none is noted, none goes
+            standing = os.path.lexists(root)
+            if listed := orchestrate.listed(Path(file["repo"]), root, standing=standing):
+                file["note"]["entries"] = listed.ours
+
+
 def _of_files(files: list[dict[str, Any]]) -> list[str]:
     trees = sum("repo" in f for f in files)
     others = len(files) - trees
@@ -957,15 +971,17 @@ def _delete_file(
             deleting.patiently(partial(deleting.delete, home.path, path))
             return orchestrate.made_again(path)
         note = json.loads((row["ids"] if row else None) or "{}")
-        ours = not note.get("gone") and ("was" not in note or deleting.mark(path) == note["was"])
+        gone = note.get("gone", False)
+        # A row of version 10 does not say which folder stood there, so nothing proves it ours.
+        ours = not gone and (row is None or ("was" in note and deleting.mark(path) == note["was"]))
         standing = ours and os.path.lexists(path)
         listed = orchestrate.listed(Path(repo), path, standing=standing)
-        if row and listed:
-            if "entries" in note:  # only what we saw the first time is provably ours
-                listed = orchestrate.only(listed, note["entries"])
-            else:  # noted before anything goes, for the tries after this one
-                note["entries"] = listed.ours
-                _renote(home, row["id"], note)
+        if row and listed:  # only the very entry that was noted when it was forgotten is ours
+            noted = note.get("entries", {})
+            listed = orchestrate.only(listed, noted)
+            if standing and noted and listed.others and not listed.ours:
+                ours = False  # its entry was made anew, so the folder was too
+        kept = not ours and not gone and os.path.lexists(path)
         delete = deleting.delete if ours else deleting.delete_begun
         deleting.patiently(partial(delete, home.path, path))
         if row:  # from here on, whatever stands there is not ours
@@ -976,7 +992,12 @@ def _delete_file(
     except OSError as error:
         _log.warning("%s could not be deleted yet: %s", path, error)
         return f"{path}: {error.strerror or error}"
-    if why := orchestrate.made_again(path):
+    if kept:
+        left.append(
+            f"{path} was left. It cannot be proven that it is the folder that was there when this"
+            " was forgotten. Look into it before you delete it."
+        )
+    elif why := orchestrate.made_again(path):
         left.append(why)
     if listed:
         left.extend(orchestrate.not_ours(listed, path))

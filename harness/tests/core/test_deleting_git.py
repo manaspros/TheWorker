@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -354,3 +355,40 @@ def test_HF12_a_branch_that_the_person_adds_again_there_keeps_its_entry(
     assert names(repo) == [tree.name]
     assert (tree / "staged.txt").exists()
     assert "git also lists" in str(done.left)  # type: ignore[attr-defined]
+
+
+def adds_it_again(repo: Path, tree: Path) -> None:
+    """The person removes the folder and checks the same branch out there again."""
+    shutil.rmtree(tree)
+    git_in(repo, "worktree", "add", "-q", "-f", str(tree), f"worker/{tree.name}")
+    (tree / "staged.txt").write_text("mine", "utf-8")
+    git_in(tree, "add", "staged.txt")
+
+
+def test_HF12_after_a_crash_before_the_first_try_a_branch_added_again_stays(
+    home: Home, repo: Path, top: str, tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as cut:
+        cut.setattr(forget, "finish", lambda home: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            forget.forget(home, "task", top)
+    adds_it_again(repo, tree)
+    done = forget.finish(home)
+    assert names(repo) == [tree.name]
+    assert (tree / "staged.txt").exists()
+    assert f"{tree} was left" in " ".join(done.left)  # type: ignore[attr-defined]
+
+
+def test_HF12_a_row_of_the_version_before_deletes_nothing_without_proof(
+    home: Home, repo: Path, tree: Path
+) -> None:
+    """Version 10 noted the path and the repository, and not which folder stood there."""
+    adds_it_again(repo, tree)
+    with home.db.tx() as tx:
+        add = "INSERT INTO forget_todo(what, path, repo) VALUES ('file', ?, ?)"
+        tx.execute(add, (str(tree), str(repo)))
+    done = forget.finish(home)
+    assert names(repo) == [tree.name]
+    assert (tree / "staged.txt").exists()
+    assert f"{tree} was left" in " ".join(done.left)  # type: ignore[attr-defined]
+    assert forget.finish(home) == []
