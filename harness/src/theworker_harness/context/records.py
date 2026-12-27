@@ -46,9 +46,8 @@ _SOME = 0.25  # of the best match: less than this is no match
 _LOOKED = 300  # of the best that are put in order
 _EVERYWHERE = 0.1  # of the texts: a word in more of them is no name
 _ENOUGH = 500  # texts, to tell that
-_OWN_WELL = 0.8  # of the room, for the words that were asked for when they fit well themselves
-_OWN_UNSURE = 0.3  # when one of them is nowhere: it may be the name
-_OWN_WEAK = 0.2  # when another name fits better
+_OWN_KNOWN = 0.8  # of the room, for the words that were asked for, when texts have their name
+_OWN_NOWHERE = 0.2  # when no text has it, so that only the other words of the question find any
 _FEW = 3  # hits. With fewer it says that another name may help
 _WHOLE = 320  # characters. Of a longer text the part around the words is shown
 _ASKED = 200  # characters of the question that a short answer belongs to
@@ -532,25 +531,39 @@ def _best(
     weights |= dict.fromkeys(asked.general, math.log(1 + size / _COMMON))
     lists = {"": _reachable(conn, owner, scores, reach)}  # by name. '': what was asked for
     general, read = [], 0
+    of_name: dict[str, list[Other]] = {}  # one name can stand for two in the question
     for other in others:
-        match = names.phrase(other.name)
+        of_name.setdefault(other.name, []).append(other)
+    for name, meant in of_name.items():
+        match = names.phrase(name)
         count = _count(conn, index, match)
         if count > _COMMON or (read and read + count > _READ):
-            general.append(other.name)
+            general.append(name)
             continue
         read += count
-        slot = [w for w in weights if w in other.stands_for]
         named: dict[int, float] = {}
-        for seq in _inside(conn, owner, _matches(conn, index, match), other.projects):
-            missing = sum(weights[w] for w in slot if seq not in has.get(w, ()))
-            if missing:
-                worth = min(math.log(1 + size / count), missing)
-                named[seq] = scores.get(seq, 0.0) + worth
-        lists[other.name] = _reachable(conn, owner, named, reach)
+        matches = _matches(conn, index, match)
+        for other in meant:
+            slot = [w for w in weights if w in other.stands_for]
+            for seq in _inside(conn, owner, matches, other.projects):
+                missing = sum(weights[w] for w in slot if seq not in has.get(w, ()))
+                if missing:
+                    worth = scores.get(seq, 0.0) + min(math.log(1 + size / count), missing)
+                    named[seq] = max(worth, named.get(seq, 0.0))
+        lists[name] = _reachable(conn, owner, named, reach)
     held = [w for w in words(" ".join(weights)) if w not in asked.general]
     own = lists[""].scores.keys()
-    unknown = any(not any(has.get(p, set()) & own for p in (w, *pieces(w))) for w in held)
-    taken, by, place = _in_turn(lists, unknown)
+
+    def known(name: frozenset[str]) -> bool:
+        """Whether a text that the asker may read has this name of the question, all of it."""
+        there = [
+            set[int]().union(*(has.get(p, ()) for p in (w, *pieces(w)))) & own
+            for w in held
+            if w in name
+        ]
+        return not there or bool(set.intersection(*there))
+
+    taken, by, place = _in_turn(lists, not any(known(other.stands_for) for other in others))
     rows = {row["seq"]: row for one in lists.values() for row in one.rows}
     theirs = {seq for one in lists.values() for seq in one.theirs}
     nowhere = tuple(
@@ -560,15 +573,14 @@ def _best(
 
 
 def _in_turn(
-    lists: Mapping[str, _List], unknown: bool
+    lists: Mapping[str, _List], nowhere: bool
 ) -> tuple[list[sqlite3.Row], dict[int, str], dict[int, int]]:
     """In which order the rows take the room, the other name that found each, and its place in what
     is shown.
 
     The names take turns, so that one of them with many texts does not crowd out the right one. The
-    words that were asked for have most of the turns when they fit well by themselves, and few when
-    the best of another name fits better, or when a word of them stands nowhere. What is shown is
-    in the order of how good it is."""
+    words that were asked for have most of the turns, unless the name among them stands `nowhere`.
+    What is shown is in the order of how good it is."""
     own = lists[""]
     top = max(one.best for one in lists.values())
     fits = own.best >= _GOOD * top
@@ -592,7 +604,7 @@ def _in_turn(
         for name, one in lists.items()
     }
     waiting = {name: rows[::-1] for name, rows in waiting.items() if rows}
-    share = (_OWN_UNSURE if unknown else _OWN_WELL) if fits else _OWN_WEAK
+    share = _OWN_NOWHERE if nowhere else _OWN_KNOWN
     names_ = max(1, len(waiting) - ("" in waiting))
     turns = {name: (1 - share) / names_ if name else share for name in waiting}
     had = dict.fromkeys(waiting, 0)
