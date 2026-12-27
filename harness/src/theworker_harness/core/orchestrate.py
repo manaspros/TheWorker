@@ -419,10 +419,12 @@ def _go_to(root: Path, base: str) -> bool:
     entries = list(zip(raw[::2], raw[1::2], strict=False))
     if any("160000" in entry.split(" ", 2)[1] + entry[1:7] for entry, _ in entries):
         return False  # a submodule: its files are not ours to move
+    ours = [name for entry, name in entries if not entry.startswith(":000000")]
+    if any(_shared(root / name) for name in ours):
+        return False
     try:
-        for entry, name in entries:
-            if not entry.startswith(":000000"):
-                _delete(root, name)
+        for name in ours:
+            _delete(root, name)
     except (OSError, git.Unsafe):  # in use, for example: put back what is gone already
         _no_links(root)
         git.run(root, "checkout-index", "--all", "--quiet")
@@ -448,6 +450,8 @@ def _delete(root: Path, name: str) -> None:
         raise git.Unsafe(f"{name} is behind a link.")
     if not os.path.lexists(path):
         return
+    if _shared(path):
+        raise git.Unsafe(f"{name} is read-only and has another name in another place.")
     if not _is_link(path) and not path.stat().st_mode & stat.S_IWRITE:
         path.chmod(stat.S_IWRITE | stat.S_IREAD)
     path.unlink()
@@ -458,12 +462,35 @@ def _delete(root: Path, name: str) -> None:
             break  # not empty
 
 
+def _shared(path: Path) -> bool:
+    """Whether it is read-only and has a second name, perhaps outside. To make it writable here
+    would make it writable there."""
+    try:
+        found = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(found.st_mode) and not found.st_mode & stat.S_IWRITE and found.st_nlink > 1
+
+
+def _protected(root: Path) -> str | None:
+    """What would stop us in the middle of deleting a work folder. Looked for before we begin."""
+    for name, _, files in os.walk(root):  # goes through no link
+        if not os.lstat(name).st_mode & stat.S_IWRITE:
+            return f"The folder {name} is read-only."
+        # Elsewhere a read-only file can be deleted as it is.
+        for file in files if sys.platform == "win32" else ():
+            if _shared(path := Path(name, file)):
+                return f"{path} is read-only and has another name in another place."
+    return None
+
+
 def _delete_all(root: Path) -> None:
     """A whole work folder. A link in it goes, and what it leads to stays."""
 
     def writable(_: Callable[..., object], name: str, error: BaseException) -> None:
         path = Path(name)
-        if not isinstance(error, PermissionError) or _is_link(path) or path.is_dir():
+        kept = _is_link(path) or path.is_dir() or _shared(path)
+        if not isinstance(error, PermissionError) or kept:
             raise error
         path.chmod(stat.S_IWRITE | stat.S_IREAD)
         path.unlink()
@@ -577,9 +604,11 @@ def _remove(root: Path, folder: Path, branch: str) -> str | None:
     if any(git.must(sub, "status", "--porcelain", _SHALLOW) for sub in subs):
         return "A submodule in it has files that are in no commit."
     try:
+        if why := _protected(root):
+            return why
         _delete_all(root)
     except OSError as error_:
-        return f"Something in it is in use: {error_}"
+        return f"Something in it is in use or protected, so it is only partly deleted: {error_}"
     # The files are gone, so git only forgets the worktree.
     code, _, error = git.run(repo.top, "worktree", "remove", "--force", str(root))
     if code != 0:

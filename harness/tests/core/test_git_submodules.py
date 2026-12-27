@@ -89,3 +89,30 @@ async def test_HO03_what_was_changed_in_a_submodule_is_not_called_merged(
     else:
         wanted = "filter.x.clean" if "filter" in how else "would not bring them"
         assert wanted in (task.waiting_on or "")
+
+
+@pytest.mark.parametrize("filled", [True, False])
+def test_files_in_the_folder_of_a_submodule_that_is_not_checked_out_are_never_deleted(
+    home: Home, with_library: Path, filled: bool
+) -> None:
+    """Git calls such a folder clean, and takes nothing of it into a commit."""
+    root = home.path / "worktrees" / "t"
+    root.parent.mkdir(parents=True, exist_ok=True)
+    git_in(with_library, "worktree", "add", "-q", "-b", "worker/t", str(root))
+    if not filled:
+        assert orchestrate._remove(root, with_library, "worker/t") is None
+        assert not root.exists()
+        return
+    mine = root / "lib" / "mine.txt"
+    mine.write_text("work", "utf-8")
+    (root / "a.txt").write_text("other", "utf-8")
+    assert not orchestrate._put_aside(home, root, with_library, "run_1")
+    assert (root / "a.txt").read_text("utf-8") == "other"
+    done = orchestrate._up_to_date(root, with_library, "Part")
+    assert isinstance(done, orchestrate.Blocked)
+    assert "is not checked out" in done.text
+    git_in(root, "checkout", "-q", "--", "a.txt")
+    kept = orchestrate._remove(root, with_library, "worker/t")
+    assert kept is not None
+    assert "is not checked out, but there are files in it" in kept
+    assert mine.read_text("utf-8") == "work"
