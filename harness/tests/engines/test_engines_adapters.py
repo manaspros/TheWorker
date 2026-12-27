@@ -124,6 +124,44 @@ async def test_claude_says_when_a_second_model_answers(fake: Fake) -> None:
         assert found == expected
 
 
+async def test_claude_says_when_another_model_answers_than_the_one_it_named(fake: Fake) -> None:
+    """At its start it says one, and every answer is from another: then it is a run of neither."""
+    fake.replay("claude_tools")
+    file = fake.folder / "replay.jsonl"
+    lines = [json.loads(line) for line in file.read_text("utf-8").splitlines()]
+    noise = [{"type": "system", "subtype": f"new_{n}"} for n in range(60)]
+    haiku = "claude-haiku-5-5"
+    for named, answered, expected in (
+        (haiku, "claude-sonnet-5-6", ["claude-sonnet-5-6"]),
+        (haiku, f"{haiku}-20261001", []),
+        (f"{haiku}[1m]", haiku, []),
+        (f"us.anthropic.{haiku}-20261001-v1:0", haiku, []),
+        (f"{haiku}@20261001", haiku, []),
+        ("arn:aws:bedrock:us-east-1:1:profile/x", haiku, []),  # it does not say which model it is
+        (haiku, "<synthetic>", []),  # Claude Code wrote it itself
+        # A family name, and names with their provider in front.
+        ("haiku", "claude-sonnet-5-6", ["claude-sonnet-5-6"]),
+        ("haiku[1m]", "claude-sonnet-5-6", ["claude-sonnet-5-6"]),
+        ("haiku", haiku, []),
+        ("haiku", "my-deployment", []),  # it does not say which model it is
+        (f"anthropic/{haiku}", haiku, []),
+        ("openrouter/anthropic/claude-haiku-5.5", haiku, []),
+        (f"bedrock/eu.anthropic.{haiku}-20261001-v1:0", f"anthropic/{haiku}", []),
+        (f"anthropic/{haiku}", "anthropic/claude-sonnet-5-6", ["anthropic/claude-sonnet-5-6"]),
+    ):
+        for record in lines:
+            if record["type"] == "assistant":
+                record["message"]["model"] = answered
+        lines[0]["model"] = named
+        # However much else there is to note, this is always told.
+        file.write_text("\n".join(map(json.dumps, [lines[0], *noise, *lines[1:]])), "utf-8")
+        events = await collect(fake.engine("claude").run(fake.request()))
+        found = [
+            e.data["model"] for e in events if isinstance(e, Note) and e.kind == "another_model"
+        ]
+        assert found == expected, named
+
+
 async def test_claude_resume_reports_this_runs_cost(fake: Fake) -> None:
     fake.replay("claude_resume", 0)
     first = finish_of(await collect(fake.engine("claude").run(fake.request())))

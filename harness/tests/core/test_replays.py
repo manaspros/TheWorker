@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from core_support import Clock, git_in, has, start_repo
 from model_support import CONFIG, Cast, give, opus_and_haiku, work
 
 from theworker_harness.connect import bots
-from theworker_harness.core import orchestrate, replays, tasks
+from theworker_harness.core import choices, orchestrate, replays, tasks
 from theworker_harness.core.orchestrate import Part
 from theworker_harness.home import Home
 from theworker_harness.types import Contract, FileCheck, PersonCheck
@@ -114,3 +115,44 @@ async def test_the_numbers_for_later(
     tasks.cancel(home, "local", task_id)
     _, later = replays.numbers(home, "local")
     assert [(x.now, x.wanted) for x in later] == [(1, 10), (3, 20), (1, 10), (0, 20)]
+
+
+@pytest.mark.parametrize("kind", ["broken config", "repository that moved"])
+async def test_a_repository_that_git_cannot_read_stops_no_run(
+    home: Home, workspace: Path, tmp_path: Path, clock: Clock, kind: str
+) -> None:
+    """Nobody here uses any of this. The task starts as it would without it."""
+    main = start_repo(tmp_path / "main", {"base.txt": "x"})
+    folder = main
+    if kind == "broken config":
+        (main / ".git" / "config").write_text("[broken\n", "utf-8")
+    else:
+        folder = tmp_path / "linked"
+        git_in(main, "worktree", "add", "-q", str(folder))
+        main.rename(tmp_path / "moved")
+    cast = opus_and_haiku()
+    task_id = give(home, folder, 1)
+    await work(home, cast)
+    assert cast.asked == ["opus"]
+    assert tasks.get(home, "local", task_id).status == "done"
+    row = home.db.read().execute("SELECT commit_id, why_not FROM task_starts").fetchone()
+    assert tuple(row) == (None, "git could not look at its folder")
+
+
+@pytest.mark.parametrize("broken", ["_note_start", "_picks", "_counted"])
+async def test_a_fault_in_what_is_counted_or_chosen_stops_no_run(
+    home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    def fails(*_: object) -> NoReturn:
+        raise ValueError("a fault of ours")
+
+    monkeypatch.setattr(choices, "drawn", lambda task_id, every: False)
+    limit = choices.Limit("money", 1_000_000)
+    seen = choices.terms(home, "local", "claude", "haiku", "code", workspace, ["claude"], limit)
+    choices.begin(home, "local", seen, ["claude"])
+    monkeypatch.setattr(replays if broken == "_note_start" else choices, broken, fails)
+    cast = opus_and_haiku()
+    task_id = give(home, workspace, 1)
+    await work(home, cast)
+    assert cast.asked == ["opus" if broken == "_picks" else "haiku"]
+    assert tasks.get(home, "local", task_id).status == "done"

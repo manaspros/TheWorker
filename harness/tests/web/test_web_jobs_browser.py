@@ -90,6 +90,7 @@ def test_HP08_a_job_is_changed_only_after_the_person_saw_what_would_run(
     form.get_by_role("button", name="Show what would run").click()
     expect(would.get_by_label("Text of totals.py")).to_contain_text("something else")
     would.get_by_role("button", name="Yes, run exactly this").click()
+    expect(form).to_have_count(0)  # saved; before that, "Change" would only close it
     sheet.get_by_role("button", name="Change", exact=True).click()
     expect(commands).to_have_value("python totals.py")
     # The browser says on its console that a request was refused, which this test asks for.

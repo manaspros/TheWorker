@@ -37,6 +37,7 @@ class Try:
     said: bool  # whether the engine told us which model answered
     asked: str | None
     named: bool  # the person chose the engine or the model, so it is no draw
+    apart: bool  # it belongs to a bot or has full access, where no cheaper model tries first
     mixed: bool
     pick: models.Pick
     choice_id: str | None
@@ -48,6 +49,7 @@ class Try:
     tokens: tuple[int, int, int]  # input, of these from the cache, output
     at: datetime
     closed: bool  # the task has ended
+    judged: datetime | None = None  # when it was, at first
 
     @property
     def label(self) -> str:
@@ -66,6 +68,7 @@ def tries(
         f"SELECT r.id, r.task_id, t.task_class, t.workspace, t.parent_id, r.engine, r.usage,"  # noqa: S608
         f" {models.SAID} AS said, coalesce(m.asked, t.model) AS asked, r.model, r.status,"
         " t.engine <> 'auto' OR t.model IS NOT NULL AS named, coalesce(m.mixed, 0) AS mixed,"
+        " t.bot_id IS NOT NULL OR t.access = 'full' AS apart,"
         " coalesce(m.pick, 'usual') AS pick, m.choice_id,"
         f" {models.CUT_OFF.format(r='r')} AS cut, r.cost_microusd AS cost, r.started_at AS at,"
         " t.status IN ('done','failed','cancelled','expired') AS closed,"
@@ -73,7 +76,8 @@ def tries(
         " coalesce(json_extract(r.usage, '$.cached_tokens'), 0) AS tokens_cached,"
         " coalesce(json_extract(r.usage, '$.output_tokens'), 0) AS tokens_out,"
         " (SELECT max(w.passed) FROM proofs p JOIN rewards w ON w.proof_id = p.id"
-        "   WHERE p.run_id = r.id AND p.task_id = t.id AND w.arm_kind = 'engine') AS passed"
+        "   WHERE p.run_id = r.id AND p.task_id = t.id AND w.arm_kind = 'engine') AS passed,"
+        " (SELECT min(created_at) FROM proofs WHERE run_id = r.id AND task_id = t.id) AS judged"
         " FROM runs r JOIN tasks t ON t.id = r.task_id LEFT JOIN run_models m ON m.run_id = r.id"
         " WHERE t.owner = ? AND r.engine <> ? AND (? IS NULL OR t.task_class = ?) ORDER BY r.rowid",
         (owner, jobs.JOB, task_class, task_class),
@@ -99,6 +103,7 @@ def tries(
                 said=r["said"] is not None and models.kind(r["engine"]) != "codex",
                 asked=r["asked"],
                 named=bool(r["named"]),
+                apart=bool(r["apart"]),
                 mixed=bool(r["mixed"]),
                 pick=r["pick"],
                 choice_id=r["choice_id"],
@@ -110,6 +115,7 @@ def tries(
                 tokens=(r["tokens_in"], r["tokens_cached"], r["tokens_out"]),
                 at=parse_time(r["at"]),
                 closed=bool(r["closed"]),
+                judged=parse_time(r["judged"]) if r["judged"] else None,
             )
         )
     return found
