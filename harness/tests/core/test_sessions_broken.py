@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from session_support import AGENT_ID, CLAUDE_ID, CODEX_ID, Claude, Codex
+from session_support import AGENT_ID, CLAUDE_ID, CODEX_ID, Claude, Codex, repository
 
 from theworker_harness.core import outside
 from theworker_harness.core.asking import Asker
@@ -206,6 +206,8 @@ def test_a_link_leads_to_no_session_elsewhere(
     assert there.look(CLAUDE_ID, AGENT_ID, workspace) is None
     (one,) = [s for s in there.near(workspace) if s.of == "claude"]
     assert there.read(one).record.lines
+    # What its agents used cannot be seen, so its words stay back.
+    assert there.read(one).record.connections
 
 
 def test_a_file_that_is_a_link_is_no_session(
@@ -230,3 +232,40 @@ def test_the_folder_itself_may_be_a_link(tmp_path: Path, workspace: Path) -> Non
     link(tmp_path / "linked", tmp_path / "real")
     there = Sessions(tmp_path / "linked", tmp_path / "none")
     assert [s.id for s in there.near(workspace)] == [CLAUDE_ID]
+
+
+@pytest.mark.parametrize("where", ["session", "subagents", "deeper", "very deep"])
+def test_agents_behind_a_link_keep_the_words_of_the_session_back(
+    tmp_path: Path, workspace: Path, where: str
+) -> None:
+    there = Sessions(tmp_path / "claude", tmp_path / "codex")
+    made = Claude(workspace)
+    made.person("Go.")
+    own = made.write(there.claude).parent / CLAUDE_ID
+    (session,) = there.near(workspace)
+    assert not there.read(session).record.connections
+    far = tmp_path / "far"
+    if where == "very deep":  # nobody looks so far down
+        own.joinpath("subagents", *"abcdefghijkl").mkdir(parents=True)
+    else:
+        far.mkdir()
+        inside = {"session": "", "subagents": "subagents", "deeper": "subagents/workflows/w1"}
+        link(own / inside[where], far)
+    assert there.read(session).record.connections
+
+
+def test_work_behind_a_link_is_done_where_the_link_leads(tmp_path: Path) -> None:
+    there = Sessions(tmp_path / "claude", tmp_path / "codex")
+    mine, other = repository(tmp_path / "mine"), repository(tmp_path / "other")
+    (other / "src").mkdir()
+    (mine / "deeper").mkdir()
+    link(mine / "link", other)
+    link(mine / "short", mine / "deeper")
+    for folder, inside in (("link", False), ("link/src", False), ("short", True), ("gone", True)):
+        made = Claude(mine)
+        made.person("Go.")
+        made.cwd = mine / folder
+        made.says("I am here now.")
+        made.write(there.claude)
+        (session,) = there.near(mine)
+        assert there.read(session).all_in(mine) == inside, folder

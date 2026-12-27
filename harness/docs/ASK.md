@@ -65,10 +65,11 @@ the missing terminal. That is a hurdle and not a wall, because an agent with a s
 
 The files of these programs are read and never written, and files that hold keys are not opened. A file that is
 broken is passed over. Links inside the folders of sessions are not followed, so sessions that you moved elsewhere
-and linked one by one are not found. A link in place of the whole folder is fine. Their form is
-internal to the programs and can change with any version. Seen were Claude Code 2.1.226 and 2.1.348 to 2.1.358, and
-Codex 0.149, 0.178 and 0.180. For any other form the answer is "I cannot read this version", and never a guess.
-The page and the hosted server cannot reach these sessions at all.
+and linked one by one are not found. If agents of a session are behind such a link, its words are kept back as if it
+had used a service. A folder that a session worked in counts by where its links lead. A link in place of the whole
+folder is fine. Their form is internal to the programs and can change with any version. Seen were Claude Code 2.1.226
+and 2.1.348 to 2.1.358, and Codex 0.149, 0.178 and 0.180. For any other form the answer is "I cannot read this
+version", and never a guess. The page and the hosted server cannot reach these sessions at all.
 
 ## Who reads, and what it costs
 

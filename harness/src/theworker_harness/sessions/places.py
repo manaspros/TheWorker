@@ -103,9 +103,11 @@ class Sessions:
         else:
             found = claude.read(session.path)
             services = claude.Services(self._plugins())
-            for path in self._family(session):
+            family, whole = self._family(session)
+            for path in family:
                 services.look(path)
-            found = replace(found, record=replace(found.record, connections=services.used))
+            used = services.used or not whole
+            found = replace(found, record=replace(found.record, connections=used))
         return Talk(found.record, found.folders, found.version, session.folder)
 
     def _plugins(self) -> set[str]:
@@ -177,7 +179,7 @@ class Sessions:
         if session.of != "claude" or session.agent is not None:
             return []
         found = []
-        for path, at in _dated(self._family(session)[1:]):
+        for path, at in _dated(self._family(session)[0][1:]):
             name = _AGENT.fullmatch(path.name)
             if name is None:
                 continue
@@ -188,17 +190,19 @@ class Sessions:
         return found
 
     @staticmethod
-    def _family(session: Session) -> list[Path]:
-        """The file of the session, and those of all its agents."""
+    def _family(session: Session) -> tuple[list[Path], bool]:
+        """The file of the session, and those of all its agents; and whether that is all of them. Of
+        an agent behind a link it is not known what it used."""
         folder = session.path.parent
         if session.agent is not None:
             folder = next(p for p in session.path.parents if p.name == "subagents").parent.parent
         below = folder / session.id / "subagents"
-        agents = [] if _is_link(below.parent) or _is_link(below) else _below_it(below, 0, 9)
+        unseen = [p for p in (below.parent, below) if _is_link(p)]
+        agents = [] if unseen else [*_below_it(below, 0, 9, unseen)]
         return [
             folder / f"{session.id}.jsonl",
             *(p for p in agents if p.match("agent-*.jsonl")),
-        ]
+        ], not unseen
 
 
 def _one(those: list[Session], wanted: str, id_of: Any) -> Session | None:
@@ -212,21 +216,32 @@ def _one(those: list[Session], wanted: str, id_of: Any) -> Session | None:
     return None
 
 
-def _below_it(folder: Path, first: int, last: int) -> Iterator[Path]:
+def _below_it(
+    folder: Path, first: int, last: int, unseen: list[Path] | None = None
+) -> Iterator[Path]:
     """Files that stand between `first` and `last` folders deeper. A link or junction below the
     folder is passed over and not looked at: it can lead anywhere, also to another computer. The
-    folder itself may be one, because the person put it there."""
+    folder itself may be one, because the person put it there. What was not looked at goes into
+    `unseen`."""
+    passed = [] if unseen is None else unseen
     try:
         with os.scandir(folder) as found:
-            inside = [e for e in found if not e.is_symlink() and not e.is_junction()]
+            inside = list(found)
+    except FileNotFoundError:
+        return
     except OSError:
+        passed.append(folder)
         return
     for entry in inside:
-        if not entry.is_dir(follow_symlinks=False):
+        if entry.is_symlink() or entry.is_junction():
+            passed.append(Path(entry.path))
+        elif not entry.is_dir(follow_symlinks=False):
             if first <= 0:
                 yield Path(entry.path)
         elif last > 0:
-            yield from _below_it(Path(entry.path), first - 1, last - 1)
+            yield from _below_it(Path(entry.path), first - 1, last - 1, passed)
+        else:
+            passed.append(Path(entry.path))
 
 
 def _is_link(path: Path) -> bool:
@@ -275,8 +290,10 @@ def same(one: Path, other: Path) -> bool:
 
 
 def _below(folder: str, above: str) -> bool:
-    a, b = (Path(os.path.normcase(os.path.normpath(f))) for f in (folder, above))
-    return a.is_relative_to(b)
+    """Where links lead, and not where they stand. A folder that is gone is taken by its name."""
+    if any(_far(Path(f)) for f in (folder, above)):
+        return False
+    return Path(_plain(Path(folder))).is_relative_to(_plain(Path(above)))
 
 
 def _root(folder: Path) -> str | None:
