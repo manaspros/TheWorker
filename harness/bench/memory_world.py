@@ -173,7 +173,8 @@ def make(
     rng.shuffle(pairs)
     kinds = ["changed"] * changed + ["unchanged"] * unchanged + ["implied"] * implied
     new_value = _values(rng)
-    facts, said = [], []
+    facts: list[Fact] = []
+    said: list[Message] = []
     for kind, (name, attribute) in zip(kinds, pairs, strict=False):
         fact = Fact(kind, name, attribute)
         _live(rng, fact, new_value, said)
@@ -236,10 +237,10 @@ def _talk(
         if rng.random() < 0.35:
             name = rng.choices(names, weights)[0]
             kind = rng.random()
-            fact = rng.choice(of[name]) if name in of else None
-            value = fact.present(at) if fact else None
-            if kind < 0.15 and fact and value:
-                parts = {"name": name, "attribute": fact.attribute, "value": value}
+            told = rng.choice(of[name]) if name in of else None
+            value = told.present(at) if told else None
+            if kind < 0.15 and told and value:
+                parts = {"name": name, "attribute": told.attribute, "value": value}
                 text = rng.choice(_REPEATED).format(**parts)
             elif kind < 0.45:
                 attribute = rng.choice(list(ATTRIBUTES))

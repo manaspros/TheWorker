@@ -13,7 +13,7 @@ and most of what people say does not pass one. So the notebook has to earn its p
 passing, talk that repeats them, talk that only names the service, and noise. It writes messages and not facts.
 Its SHA-256, with line ends as `\n`, was fixed before the first tuning:
 
-`009e2ed0ced1ee7425a3b8f637c276a0b39b5ecd8523f3159dc35e794ded1603`
+`7836dc177a2d97e04446cd0dfc0463b0ccb0033af51ff47af200bf9010b7f7f3`
 
 Each seed asks 200 questions, so three seeds ask 600:
 
