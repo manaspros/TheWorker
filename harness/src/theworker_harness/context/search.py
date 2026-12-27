@@ -30,7 +30,7 @@ _PASSAGE_LINES = 3
 _KEPT_WORKSPACES = 4
 
 # Default settings split Hindi words at their vowel signs. Listing marks (M*) keeps them whole.
-_TOKENS = "tokenize=\"porter unicode61 remove_diacritics 0 categories 'L* N* Co M*'\""
+TOKENS = "tokenize=\"porter unicode61 remove_diacritics 0 categories 'L* N* Co M*'\""
 
 _COMMON_WORDS = """
 a an and are as at be by can do does for from has have how if in into is it its of on or that the
@@ -213,7 +213,7 @@ class _Index:
         self._lock = threading.Lock()
         self._known: dict[str, tuple[int, int]] = {}
         self._db = sqlite3.connect(":memory:", check_same_thread=False)
-        self._db.execute(f"CREATE VIRTUAL TABLE files USING fts5(path, body, parts, {_TOKENS})")
+        self._db.execute(f"CREATE VIRTUAL TABLE files USING fts5(path, body, parts, {TOKENS})")
 
     def rank(self, question: str, limit: int) -> list[Passage]:
         query = _query(question)
@@ -242,7 +242,7 @@ class _Index:
                 if file is not None:
                     text = unicodedata.normalize("NFC", file.text)
                     self._db.execute(
-                        "INSERT INTO files VALUES (?,?,?)", (path, text, _word_parts(text))
+                        "INSERT INTO files VALUES (?,?,?)", (path, text, word_parts(text))
                     )
                 self._known[path] = state
         self._db.commit()
@@ -252,7 +252,7 @@ class _Index:
         self._db.execute("DROP TABLE IF EXISTS passages")
         self._db.execute(
             "CREATE VIRTUAL TABLE temp.passages USING fts5("
-            f"path UNINDEXED, start UNINDEXED, stop UNINDEXED, body, parts, {_TOKENS})"
+            f"path UNINDEXED, start UNINDEXED, stop UNINDEXED, body, parts, {TOKENS})"
         )
         for path in paths:
             file = read_listed(self._workspace, path)
@@ -263,7 +263,7 @@ class _Index:
                 text = unicodedata.normalize("NFC", "\n".join(window))
                 self._db.execute(
                     "INSERT INTO passages VALUES (?,?,?,?,?)",
-                    (path, at + 1, at + len(window), text, _word_parts(text)),
+                    (path, at + 1, at + len(window), text, word_parts(text)),
                 )
         rows = self._db.execute(
             "SELECT path, start, stop FROM passages WHERE passages MATCH ?"
@@ -302,18 +302,18 @@ def words(question: str) -> list[str]:
 
 
 def _query(question: str) -> str:
-    terms = [part for word in words(question) for part in (word, *_split(word))]
+    terms = [part for word in words(question) for part in (word, *pieces(word))]
     return " OR ".join(f'"{t}"' for t in dict.fromkeys(terms))
 
 
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
-def _split(word: str) -> list[str]:
+def pieces(word: str) -> list[str]:
     parts = _CAMEL.split(word)
     return parts if len(parts) > 1 else []
 
 
-def _word_parts(text: str) -> str:
+def word_parts(text: str) -> str:
     """`parseHTTPReply` again as `parse HTTP Reply`. The tokenizer already splits at `_`."""
-    return " ".join(p for word in re.findall(r"[A-Za-z0-9]+", text) for p in _split(word))
+    return " ".join(p for word in re.findall(r"[A-Za-z0-9]+", text) for p in pieces(word))

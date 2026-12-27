@@ -1,0 +1,453 @@
+"""The searchable record: what a person and the agents said, found again by its words.
+
+One text index for each person, so that nobody's words change what another one finds, or its order.
+The triggers of the database say what there is to index (`records`); its words are read here, just
+before a search. Only this module reads or writes these tables, and every reader names an owner.
+
+What an agent wrote in a task or chat after it had used a connection is left out: it may repeat
+what somebody's account showed. So are our own notices.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+import sqlite3
+import time
+import unicodedata
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from ..store.db import Db
+from . import clean
+from .findings import READING, Findings
+from .messages import tokens
+from .place import Reach, project_of
+from .search import TOKENS, pieces, word_parts, words
+
+TOLD_TOKENS = 2_000
+PAGE_TOKENS = 6_000  # for a person, who reads it without paying
+_BATCH = 500
+_AT_ONCE_S = 5.0  # how long a search waits for words that are not in the index yet
+_COMMON = 20_000  # a word in more texts than this is left out
+_READ = 30_000  # texts looked at for one search
+_GOOD = 0.6  # of the best match: these come first, the newest at the top
+_SOME = 0.25  # of the best match: less than this is no match
+_LOOKED = 300  # of the best, whose texts are read
+_WHOLE = 320  # characters. Of a longer text the part around the words is shown
+_ASKED = 200  # characters of the question that a short answer belongs to
+_SHORT = 80  # an answer this short says nothing without its question
+_AROUND = 200  # tokens for the words before and after the hits
+
+Term = tuple[str, int]  # a word, and how many texts have it
+
+
+@dataclass(frozen=True)
+class Hit:
+    at: str
+    kind: str  # goal, person, agent, run, note or finding
+    text: str  # a part of it, if it is long
+    work: str  # the task or chat
+    title: str
+    ref: str
+    project: str
+    times: int = 1  # the same words again and again: this is the newest
+    first_at: str = ""
+    mark: str = ""  # what code knows about it now
+
+
+@dataclass(frozen=True)
+class Found:
+    hits: list[Hit]
+    more: int  # that match and did not fit
+    general: list[str]  # words left out because they are nearly everywhere
+    withheld: int  # said by agents of other engines
+    behind: int  # texts whose words are not in the index yet
+
+
+class Records:
+    def __init__(self, db: Db) -> None:
+        self._db = db
+
+    # --- Keeping the index -------------------------------------------------------------------
+
+    def catch_up(self, owner: str, seconds: float = _AT_ONCE_S) -> int:
+        """Put the words of new texts into the index, and take out those of deleted ones. Returns
+        how many are left for the next time."""
+        until = time.monotonic() + seconds
+        if self._db.read().in_transaction:
+            return self._behind(owner)
+        while self._is_behind(owner):
+            if time.monotonic() >= until:
+                return self._behind(owner)
+            with self._db.tx() as tx:
+                self._some(tx, owner)
+        return 0
+
+    def _is_behind(self, owner: str) -> bool:
+        query = (
+            "SELECT 1 FROM records WHERE owner = ? AND project IS NULL"
+            " UNION ALL SELECT 1 FROM records_gone WHERE owner = ? LIMIT 1"
+        )
+        return self._db.read().execute(query, (owner, owner)).fetchone() is not None
+
+    def owners_behind(self) -> list[str]:
+        rows = self._db.read().execute(
+            "SELECT owner FROM records WHERE project IS NULL"
+            " UNION SELECT owner FROM records_gone ORDER BY owner"
+        )
+        return [r["owner"] for r in rows]
+
+    def _behind(self, owner: str) -> int:
+        row = (
+            self._db.read()
+            .execute(
+                "SELECT (SELECT count(*) FROM records WHERE owner = ? AND project IS NULL)"
+                " + (SELECT count(*) FROM records_gone WHERE owner = ?)",
+                (owner, owner),
+            )
+            .fetchone()
+        )
+        return int(row[0])
+
+    def _some(self, tx: sqlite3.Connection, owner: str) -> None:
+        index = _index_of(tx, owner, make=True)
+        take_out(tx, owner)
+        rows = tx.execute(
+            "SELECT * FROM records WHERE owner = ? AND project IS NULL ORDER BY seq LIMIT ?",
+            (owner, _BATCH),
+        ).fetchall()
+        projects: dict[str, str] = {}
+        for row in rows:
+            text = None if _repeats_a_service(tx, row) else _words_of(tx, row)
+            folder = _folder(tx, row)
+            if text is None or folder is None:
+                tx.execute("DELETE FROM records WHERE seq = ?", (row["seq"],))
+                continue
+            if folder not in projects:
+                projects[folder] = project_of(self._db, owner, Path(folder))
+            text = unicodedata.normalize("NFC", clean.text(text))
+            tx.execute(
+                f"INSERT INTO {index}(rowid, body, parts) VALUES (?,?,?)",  # noqa: S608
+                (row["seq"], text, word_parts(text)),
+            )
+            tx.execute(
+                "UPDATE records SET project = ? WHERE seq = ?", (projects[folder], row["seq"])
+            )
+
+    # --- Finding -----------------------------------------------------------------------------
+
+    def search(self, owner: str, query: str, reach: Reach, *, limit: int = TOLD_TOKENS) -> Found:
+        """The newest first among the good matches, then the weaker ones, inside `limit` tokens."""
+        behind = self.catch_up(owner)
+        conn = self._db.read()
+        index = _index_of(conn, owner)
+        terms, general = _terms(conn, index, query) if index else ([], [])
+        if index is None or not terms:
+            return Found([], 0, general, 0, behind)
+        scores, places, withheld = _score(conn, index, owner, terms, reach)
+        best = max(scores.values(), default=0.0)
+        good = [seq for seq, score in scores.items() if score >= _SOME * best]
+        good.sort(key=lambda s: (scores[s] >= _GOOD * best, places[s]["at"], s), reverse=True)
+        hits = self._hits([places[s] for s in good[:_LOOKED]], terms)
+        shown, room = [], limit - _AROUND
+        for hit in hits:
+            if hit.kind == "finding":
+                hit = replace(hit, mark=self._mark(owner, hit))
+            size = tokens(line(hit)) + 1
+            if size > room:
+                break
+            shown.append(hit)
+            room -= size
+        more = len(good) - sum(h.times for h in shown)
+        return Found(shown, max(0, more), general, withheld, behind)
+
+    def _hits(self, rows: Sequence[sqlite3.Row], terms: Sequence[Term]) -> list[Hit]:
+        conn = self._db.read()
+        seen: dict[str, int] = {}
+        hits: list[Hit] = []
+        for row in rows:
+            text = _words_of(conn, row)
+            if text is None:
+                continue
+            text = clean.text(text)
+            same = " ".join(text.split())
+            if same in seen:
+                old = hits[seen[same]]
+                at, first = max(old.at, row["at"]), min(old.first_at, row["at"])
+                hits[seen[same]] = replace(old, times=old.times + 1, at=at, first_at=first)
+                continue
+            seen[same] = len(hits)
+            hits.append(
+                Hit(
+                    row["at"],
+                    row["kind"],
+                    passage(text, terms),
+                    row["work"],
+                    _title(conn, row["work"]),
+                    row["ref"],
+                    row["project"],
+                    first_at=row["at"],
+                )
+            )
+        return hits
+
+    def _mark(self, owner: str, hit: Hit) -> str:
+        """A finding is compared with its files each time that it is shown."""
+        known = Findings(self._db).get(owner, Path(hit.project), hit.ref, watch_folder=False)
+        if known is None or known.stale:
+            return "STALE, a file changed since"
+        if known.status != "found":
+            return "nobody has looked again since"
+        return f"its quotes are in the files, {READING}"
+
+
+def take_out(tx: sqlite3.Connection, owner: str | None = None) -> None:
+    """Remove the words of deleted texts from the index, in the transaction that deleted them.
+    Without an owner: for everybody."""
+    query = "SELECT DISTINCT owner FROM records_gone WHERE owner = coalesce(?, owner)"
+    for (one,) in tx.execute(query, (owner,)).fetchall():
+        if index := _index_of(tx, one):
+            tx.execute(
+                f"DELETE FROM {index} WHERE rowid IN"  # noqa: S608
+                " (SELECT seq FROM records_gone WHERE owner = ?)",
+                (one,),
+            )
+        tx.execute("DELETE FROM records_gone WHERE owner = ?", (one,))
+
+
+def forget_owner(tx: sqlite3.Connection, owner: str) -> None:
+    tx.execute("DELETE FROM records WHERE owner = ?", (owner,))
+    tx.execute("DELETE FROM records_gone WHERE owner = ?", (owner,))
+    if index := _index_of(tx, owner):
+        tx.execute(f"DROP TABLE {index}")
+
+
+def _index_of(conn: sqlite3.Connection, owner: str, *, make: bool = False) -> str | None:
+    """The name of this person's index. It is made with the first text."""
+    name = f"words_{hashlib.sha256(owner.encode()).hexdigest()[:24]}"
+    query = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
+    if conn.execute(query, (name,)).fetchone():
+        return name
+    if not make:
+        return None
+    conn.execute(f"CREATE VIRTUAL TABLE {name} USING fts5(body, parts, {TOKENS})")
+    # Without this a deleted word stays in the file.
+    conn.execute(f"INSERT INTO {name}({name}, rank) VALUES ('secure-delete', 1)")  # noqa: S608
+    return name
+
+
+# --- What a row stands for ------------------------------------------------------------------------
+
+
+def _words_of(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
+    """The text itself, read where it is kept. None: it is not there any more."""
+    kind, ref = row["kind"], (row["ref"],)
+    if kind == "goal":
+        found = conn.execute("SELECT title, goal FROM tasks WHERE id = ?", ref).fetchone()
+        if found is None:
+            return None
+        first = found["goal"].strip().splitlines()[0][:120]
+        same = found["title"] == first.strip()
+        return str(found["goal"] if same else f"{found['title']}\n{found['goal']}")
+    if kind in ("person", "agent"):
+        return _message(conn, row)
+    if kind == "finding":
+        found = conn.execute("SELECT question, answer FROM findings WHERE id = ?", ref).fetchone()
+        return f"{found['question']}\n{found['answer']}" if found else None
+    table, column = {"run": ("runs", "summary"), "note": ("blobs", "text")}[kind]
+    query = f"SELECT {column} AS text FROM {table} WHERE id = ?"  # noqa: S608
+    found = conn.execute(query, ref).fetchone()
+    return str(found["text"]) if found and found["text"] else None
+
+
+def _message(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
+    found = conn.execute(
+        "SELECT rowid AS n, text, chat_id, task_id FROM messages WHERE id = ?", (row["ref"],)
+    ).fetchone()
+    if found is None:
+        return None
+    text = str(found["text"])
+    if row["kind"] == "agent" or len(text) > _SHORT:
+        return text
+    column = "task_id" if found["task_id"] else "chat_id"
+    asked = conn.execute(
+        f"SELECT role, text FROM messages WHERE {column} = ? AND rowid < ?"  # noqa: S608
+        " AND role <> 'harness' ORDER BY rowid DESC LIMIT 1",
+        (row["work"], found["n"]),
+    ).fetchone()
+    if asked is None or asked["role"] != "agent" or _repeats_a_service(conn, row, always=True):
+        return text
+    question = " ".join(asked["text"].split())
+    return f"(asked: {question[-_ASKED:]}) {text}"
+
+
+def _repeats_a_service(conn: sqlite3.Connection, row: sqlite3.Row, *, always: bool = False) -> bool:
+    if not always and row["kind"] in ("goal", "person"):
+        return False
+    query = (
+        "SELECT 1 FROM calls WHERE (task_id = ? OR chat_id = ?) AND created_at <= ?"
+        " AND status IN ('sent','ok','error','unknown') LIMIT 1"
+    )
+    return conn.execute(query, (row["work"], row["work"], row["at"])).fetchone() is not None
+
+
+def _folder(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
+    if row["kind"] == "finding":
+        query, ident = "SELECT workspace FROM findings WHERE id = ?", row["ref"]
+        found = conn.execute(query, (ident,)).fetchone()
+    else:
+        found = conn.execute(
+            "SELECT workspace FROM tasks WHERE id = ? UNION ALL"
+            " SELECT workspace FROM chats WHERE id = ?",
+            (row["work"], row["work"]),
+        ).fetchone()
+    return str(found["workspace"]) if found else None
+
+
+def _title(conn: sqlite3.Connection, work: str) -> str:
+    found = conn.execute(
+        "SELECT title FROM tasks WHERE id = ? UNION ALL SELECT title FROM chats WHERE id = ?",
+        (work, work),
+    ).fetchone()
+    return " ".join(found["title"].split())[:80] if found else ""
+
+
+# --- Matching -------------------------------------------------------------------------------------
+
+
+def _terms(conn: sqlite3.Connection, index: str, query: str) -> tuple[list[Term], list[str]]:
+    """The words to look for, each with the number of texts that have it, and the ones left out."""
+    found: dict[str, int] = {}
+    general: list[str] = []
+    for word in dict.fromkeys(p for w in words(query) for p in (w, *pieces(w))):
+        count = conn.execute(
+            f"SELECT count(*) FROM (SELECT 1 FROM {index} WHERE {index} MATCH ? LIMIT ?)",  # noqa: S608
+            (f'"{word}"', _COMMON + 1),
+        ).fetchone()[0]
+        if count > _COMMON:
+            general.append(word)
+        elif count:
+            found[word] = count
+    kept: list[Term] = []
+    read = 0
+    for word, count in sorted(found.items(), key=lambda one: one[1]):
+        if kept and read + count > _READ:
+            general.append(word)
+            continue
+        kept.append((word, count))
+        read += count
+    return kept, general
+
+
+def _score(
+    conn: sqlite3.Connection,
+    index: str,
+    owner: str,
+    terms: Sequence[Term],
+    reach: Reach,
+) -> tuple[dict[int, float], dict[int, sqlite3.Row], int]:
+    """How much of the question each text has, its rare words counting most."""
+    size = conn.execute(
+        "SELECT count(*) FROM (SELECT 1 FROM records WHERE owner = ? LIMIT ?)", (owner, _COMMON)
+    ).fetchone()[0]
+    bots = None if reach.bots is None else json.dumps(reach.bots)
+    scores: dict[int, float] = {}
+    places: dict[int, sqlite3.Row] = {}
+    theirs: set[int] = set()
+    for word, count in terms:
+        weight = math.log(1 + size / count)
+        for row in conn.execute(
+            f"SELECT r.* FROM {index} i JOIN records r ON r.seq = i.rowid"  # noqa: S608
+            f" WHERE {index} MATCH ? AND r.owner = ? AND (? IS NULL OR r.project = ?)"
+            " AND (? IS NULL OR r.bot_id IN (SELECT value FROM json_each(?)))",
+            (f'"{word}"', owner, reach.project, reach.project, bots, bots),
+        ):
+            seq = row["seq"]
+            if reach.engine is not None and row["said_by"] not in ("", "any", reach.engine):
+                theirs.add(seq)
+                continue
+            scores[seq] = scores.get(seq, 0.0) + weight
+            places[seq] = row
+    return scores, places, len(theirs)
+
+
+def passage(text: str, terms: Sequence[Term]) -> str:
+    """One line: the whole text, or the part of it with the most of these words."""
+    flat = " ".join(text.split())
+    if len(flat) <= _WHOLE:
+        return flat
+    places = sorted(
+        (m.start(), n)
+        for n, (word, _) in enumerate(terms)
+        for m in re.finditer(re.escape(_stem(word)), flat, re.IGNORECASE)
+    )
+    start, most = 0, 0
+    for at, _ in places:
+        those = {n for other, n in places if at <= other < at + _WHOLE * 3 // 4}
+        if len(those) > most:
+            start, most = at, len(those)
+    start = max(0, start - _WHOLE // 5)
+    if start:  # at the beginning of a sentence or a word
+        cut = [m.end() for m in re.finditer(r"[.!?;:] |\s", flat[start : start + _WHOLE // 5])]
+        start += cut[0] if cut else 0
+    part = flat[start : start + _WHOLE]
+    if start + _WHOLE < len(flat):
+        part = part.rsplit(" ", 1)[0] + " …"
+    return ("… " if start else "") + part
+
+
+def _stem(word: str) -> str:
+    """The index finds `ports` by `port` and the other way round, so the place is looked up by the
+    beginning of the word."""
+    return word if len(word) < 5 else word[: max(4, len(word) - 3)]
+
+
+# --- Words ----------------------------------------------------------------------------------------
+
+_WHO = {
+    "goal": "the person gave the task",
+    "person": "the person said in",
+    "agent": "an agent said in",
+    "run": "an agent said at the end of a run of",
+    "note": "an agent noted in",
+    "finding": "an agent found in",
+}
+HEAD = (
+    "From the record of what was said, the newest first among the good matches. Each line says when"
+    " it was said and by whom. It may have changed since, and what an agent said nobody checked."
+)
+
+
+def line(hit: Hit, *, you: bool = False) -> str:
+    """`you`: the person themself reads it."""
+    where = f' "{hit.title}" ({hit.work[:13]})' if hit.title else ""
+    who = _WHO[hit.kind].replace("the person", "you") if you else _WHO[hit.kind]
+    said = f"{hit.at[:10]} {who}{where}"
+    if hit.times > 1:
+        said += f", {hit.times} times since {hit.first_at[:10]}"
+    if hit.mark:
+        said += f", {hit.ref}: {hit.mark}"
+    return f"- {said}: {hit.text}"
+
+
+def render(found: Found, *, you: bool = False) -> str:
+    """Without a match it says why."""
+    parts = ["Nothing in the record matches."]
+    if found.hits:
+        parts = [HEAD, *(line(hit, you=you) for hit in found.hits)]
+    if found.general and not found.hits:
+        parts = [
+            f"Too general: {', '.join(found.general)} is in too many texts. Use rarer words, such"
+            " as a name."
+        ]
+    if found.more:
+        parts.append(f"{found.more} more match less or did not fit. Use more or rarer words.")
+    if found.withheld:
+        parts.append(f"{found.withheld} more were said by agents of other engines.")
+    if found.behind:
+        parts.append(f"{found.behind} texts are not searchable yet. Try again later.")
+    return "\n".join(parts)

@@ -20,6 +20,7 @@ from ..types import Evidence, Finding, ToolContext, ToolError
 from . import clean, verify
 from .blobs import short
 from .messages import tokens
+from .place import project_of
 from .workspace import folder_state
 
 # An "absent" answer has no file to watch. It holds only while no readable file has changed.
@@ -92,7 +93,7 @@ class Findings:
                 (
                     finding.id,
                     ctx.owner,
-                    self._project(ctx.owner, ctx.workspace),
+                    project_of(self._db, ctx.owner, ctx.workspace),
                     ctx.scope,
                     question,
                     answer,
@@ -141,7 +142,7 @@ class Findings:
             self._db.read()
             .execute(
                 "SELECT * FROM findings WHERE id = ? AND owner = ? AND workspace = ?",
-                (finding_id, owner, self._project(owner, workspace)),
+                (finding_id, owner, project_of(self._db, owner, workspace)),
             )
             .fetchone()
         )
@@ -175,33 +176,13 @@ class Findings:
                 found[asked] = finding
         return list(found.values())
 
-    def _project(self, owner: str, workspace: Path) -> str:
-        """The folder that a subtask's worktree was made from, or the folder itself."""
-        folder = workspace.resolve()
-        trees = (self._db.path.parent / "worktrees").resolve()
-        while folder.is_relative_to(trees) and folder != trees:
-            row = (
-                self._db.read()
-                .execute(
-                    "SELECT t.workspace AS own, p.workspace AS parent FROM tasks t"
-                    " JOIN tasks p ON p.id = t.parent_id AND p.owner = t.owner"
-                    " WHERE t.id = ? AND t.owner = ?",
-                    (folder.relative_to(trees).parts[0], owner),
-                )
-                .fetchone()
-            )
-            if row is None or Path(row["own"]).resolve() != folder:
-                break
-            folder = Path(row["parent"]).resolve()
-        return str(folder)
-
     def _newest(self, owner: str, workspace: Path, limit: int) -> list[sqlite3.Row]:
         return (
             self._db.read()
             .execute(
                 "SELECT * FROM findings WHERE owner = ? AND workspace = ?"
                 " ORDER BY created_at DESC LIMIT ?",
-                (owner, self._project(owner, workspace), limit),
+                (owner, project_of(self._db, owner, workspace), limit),
             )
             .fetchall()
         )

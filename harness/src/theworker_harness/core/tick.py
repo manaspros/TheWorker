@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..connect import broker
+from ..context.records import Records
 from ..context.tools import with_searches
 from ..engines import memory
 from ..home import Home
@@ -308,6 +309,7 @@ async def sweep(home: Home) -> None:
     except Exception:
         _log.exception("could not tidy up after bots and connections")
     await _tidy(home)
+    await _index(home)
 
 
 async def _tidy(home: Home) -> None:
@@ -315,6 +317,16 @@ async def _tidy(home: Home) -> None:
         await orchestrate.tidy(home)
     except Exception:
         _log.exception("could not clean up worktrees")
+
+
+async def _index(home: Home) -> None:
+    """After an update there may be years of texts. A search waits for a few seconds only."""
+    try:
+        records = Records(home.db)
+        for owner in records.owners_behind():
+            await asyncio.to_thread(records.catch_up, owner)
+    except Exception:
+        _log.exception("could not index what was said")
 
 
 def _withdraw_skills(home: Home) -> None:

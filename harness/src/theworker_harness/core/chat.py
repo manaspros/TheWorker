@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from ..connect import broker
+from ..context import records
 from ..context.tools import with_searches
 from ..home import Home
 from ..store.db import canonical, new_id, parse_time, stamp
@@ -201,6 +202,7 @@ def withdraw(home: Home, owner: str, chat_id: str, message_id: str | None = None
             _close(tx, kept.run)
         for one in gone:
             tx.execute("DELETE FROM messages WHERE id = ? AND chat_id = ?", (one, chat_id))
+        records.take_out(tx, owner)
         left = {m: at for m, at in kept.messages.items() if m not in gone}
         unanswered.write(tx, chat_id, replace(kept, messages=left, run=None))
         tx.execute("UPDATE chats SET engine_session = NULL WHERE id = ?", (chat_id,))

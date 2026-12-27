@@ -44,6 +44,7 @@ from . import (
     machine_routes,
     model_routes,
     people_routes,
+    record_routes,
     schedule_routes,
     views,
     wording,
@@ -417,6 +418,7 @@ def create_app(
     people_routes.add_routes(app)
     codemode_routes.add_routes(app)
     ask_routes.add_routes(app)
+    record_routes.add_routes(app)
     if not hosted:
         machine_routes.add_routes(app)
         ask_routes.add_local_routes(app)
