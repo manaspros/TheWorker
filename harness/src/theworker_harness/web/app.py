@@ -37,6 +37,7 @@ from ..home import Home
 from ..store import events
 from ..types import Access, Check, Contract, Engine, Limits, Look
 from . import (
+    about,
     ask_routes,
     auth,
     backend,
@@ -419,6 +420,7 @@ def create_app(
     codemode_routes.add_routes(app)
     ask_routes.add_routes(app)
     record_routes.add_routes(app)
+    about.add_routes(app)
     if not hosted:
         machine_routes.add_routes(app)
         ask_routes.add_local_routes(app)

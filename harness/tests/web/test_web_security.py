@@ -273,7 +273,7 @@ CHECKED_POSTS = {
     # Answers only a sign-in that the same person made (test_web_connect.py, HB13).
     "/api/signin/confirm",
 }
-OPEN_TO_ALL = {"/api/me", "/api/login", "/api/logout", "/api/signup"}
+OPEN_TO_ALL = {"/api/about", "/api/me", "/api/login", "/api/logout", "/api/signup"}
 # What concerns the computer itself. A hosted server does not have these routes at all.
 LOCAL_ONLY = {
     ("POST", "/api/ask-pairs"),
