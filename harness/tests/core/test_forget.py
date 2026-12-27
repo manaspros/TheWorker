@@ -116,6 +116,8 @@ def test_HF12_every_table_has_a_rule_and_every_text_column_was_planted(
         "records",
         "records_gone",
         "forgetting",
+        "forgotten_use",
+        "forgotten_tries",
         "notes",
     }
     kept = {t for t, rule in forget.TABLES.items() if rule.stays}
@@ -124,6 +126,7 @@ def test_HF12_every_table_has_a_rule_and_every_text_column_was_planted(
         for column in conn.execute(f"PRAGMA table_info({table})"):
             if column["type"] == "TEXT" and not FIXED.fullmatch(column["name"]):
                 given = (table, column["name"]) in {("runs", "summary"), ("asks", "about")} | {
+                    ("asks", "engine"),
                     ("connections", "name"),
                     ("connections", "url"),
                     ("blob_refs", "tool"),
@@ -266,7 +269,7 @@ def test_a_task_goes_whole_or_not_at_all(home: Home, workspace: Path) -> None:
     with home.db.tx() as tx:
         tx.execute(
             "INSERT INTO runs(id, task_id, engine, status, started_at)"
-            " VALUES ('r', ?, 'fake', 'running', 'x')",
+            " VALUES ('r', ?, 'fake', 'running', '2027-01-04T10:00:00.000000Z')",
             (sub,),
         )
     for ask in (forget.plan, forget.forget):

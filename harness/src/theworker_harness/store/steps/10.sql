@@ -163,3 +163,29 @@ BEGIN
 END;
 CREATE TRIGGER record_kept_deleted AFTER DELETE ON notes
 BEGIN DELETE FROM records WHERE ref = OLD.id; END;
+
+-- What forgotten work used, so that forgetting gives back no money and no tokens (core/used_up.py).
+-- Bare amounts: no text, and no id of what was forgotten.
+CREATE TABLE forgotten_use (
+  what TEXT NOT NULL CHECK (what IN ('run','ask')),
+  at TEXT NOT NULL,                         -- the midnight before it, or its time while task_id stands
+  owner TEXT,                               -- NULL: forgotten too
+  engine TEXT NOT NULL,
+  tokens INTEGER NOT NULL,
+  known INTEGER NOT NULL CHECK (known IN (0,1)), -- the tokens were counted
+  cost_microusd INTEGER,                    -- NULL means unknown
+  outside INTEGER NOT NULL DEFAULT 0 CHECK (outside IN (0,1)), -- paid from the limit for outside
+  task_id TEXT REFERENCES tasks(id)         -- a task that asked and is still here: its limits pay
+) STRICT;
+CREATE INDEX forgotten_use_at ON forgotten_use(at);
+CREATE INDEX forgotten_use_task ON forgotten_use(task_id) WHERE task_id IS NOT NULL;
+-- What forgotten tries of a trial that goes on used, for the limit on its loss.
+CREATE TABLE forgotten_tries (
+  choice_id TEXT NOT NULL REFERENCES model_choices(id),
+  pick TEXT NOT NULL CHECK (pick IN ('first','drawn')),
+  used INTEGER,                             -- in the unit of that limit; NULL means unknown
+  judged INTEGER NOT NULL CHECK (judged IN (0,1)), -- by its checks, and it was the model of the trial
+  proven INTEGER NOT NULL CHECK (proven IN (0,1)),
+  cut_off INTEGER NOT NULL CHECK (cut_off IN (0,1))
+) STRICT;
+CREATE INDEX forgotten_tries_of ON forgotten_tries(choice_id);

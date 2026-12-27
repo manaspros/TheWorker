@@ -68,7 +68,7 @@ class Planter:
                     values[name] = "x"
                 continue
             text = f"A note about {word(*goes)} {self.suffix} in {table} {name}"
-            values[name] = json.dumps([text]) if name in JSON else text
+            values[name] = json.dumps({"text": text}) if name in JSON else text
             self.filled.setdefault(table, set()).add(name)
         names = ",".join(values)
         marks = ",".join("?" * len(values))
@@ -87,12 +87,16 @@ class World:
         for one in (
             "top", "sub", "chat", "bot", "conn", "run", "subrun", "chatrun", "call", "chatcall",
             "msg", "chatmsg", "proof", "wake", "sign", "prog", "choice", "test", "ask", "appr", "f",
-            "note",
+            "note", "asker", "askrun", "quoting", "served",
         ):  # fmt: skip
-            prefix = {"top": "task", "sub": "task", "subrun": "run", "chatrun": "run"}.get(one, one)
+            prefix = {
+                "top": "task", "sub": "task", "asker": "task", "subrun": "run", "chatrun": "run",
+                "askrun": "run", "quoting": "ask", "served": "ask",
+            }.get(one, one)  # fmt: skip
             setattr(self, one, ident(prefix, one, *made))
         self.session = "s_" + ident("s", "session", *made)[2:]
         self.chat_session = "s_" + ident("s", "chat session", *made)[2:]
+        self.ask_session = "s_" + ident("s", "ask session", *made)[2:]
         self._rows(planter)
         self._files()
 
@@ -229,6 +233,11 @@ class World:
                 )
                 p.row("messages", words, id=ident("msg", t), task_id=t, role="person", **own)
             p.row("task_deps", task, task_id=self.sub, needs_id=self.top)
+
+            def known(name: str) -> str:
+                text = f"{name} is {word(*both)}"
+                return json.dumps({"engine": "native", "name": text, "id": text, "address": text})
+
             p.row(
                 "model_choices",
                 both,
@@ -238,9 +247,13 @@ class World:
                 limit_unit="tries",
                 limit_value=1,
                 drawn_every=4,
-                status="suggested",
+                status="yes",
+                decided_by=self.owner,
+                first=known("first"),
+                usual=known("usual"),
                 **own,
             )
+            p.filled["model_choices"] |= {"first", "usual"}
             p.row("run_models", task, run_id=self.run, pick="first", choice_id=self.choice)
             p.row(
                 "chats",
@@ -262,7 +275,7 @@ class World:
                 engine="native",
                 status="ok",
                 engine_session=self.chat_session,
-                started_at="x",
+                started_at=AT.format(2),
                 ended_at="x",
             )
             for role in ("person", "agent"):
@@ -345,18 +358,15 @@ class World:
             p.row("secrets", (*task, "connection"), id=f"program/{self.prog}")
             p.row("secrets", conn, id=f"client/{self.conn}")
             p.row("secrets", ("person",), id=f"key/{self.sign}")
-            p.row(
-                "asks",
-                task,
-                id=self.ask,
-                owner=self.owner,
-                asked_by="person",
-                status="failed",
-                about=None,
-                about_task=self.sub,
-                ended_at="x",
-                **own,
-            )
+            asked: dict[str, Any] = {
+                "owner": self.owner, "asked_by": "person", "engine": "native", "status": "answered",
+                "about": None, "until": "x", "ended_at": "x",
+            }  # fmt: skip
+            p.row("asks", task, id=self.ask, about_task=self.sub, **asked, **own)
+            # Asked after the task had used the service, so its answer may repeat that.
+            served = {"about_task": self.top, "created_at": AT.format(4)}
+            p.row("asks", (*task, "connection"), id=self.served, **asked | served)
+            self._another_that_asked(p, asked)
             for scope, words in ((self.top, task), (self.chat, chat)):
                 p.row(
                     "findings",
@@ -381,12 +391,57 @@ class World:
             p.row("settings", chat, key=f"chat.waits.{self.chat}")
         self.title = str(title)
 
+    def _another_that_asked(self, p: Planter, asked: dict[str, Any]) -> None:
+        """A task of the same folder asked about something else, and the answer repeats this one."""
+        both = ("project", "person")
+        work = {"task_id": self.asker, "run_id": self.askrun}
+        p.row(
+            "tasks",
+            both,
+            id=self.asker,
+            owner=self.owner,
+            bot_id=self.bot,
+            status="cancelled",
+            engine="native",
+            workspace=str(self.folder),
+            created_at=AT.format(1),
+            updated_at="x",
+        )
+        p.row(
+            "runs",
+            both,
+            id=self.askrun,
+            task_id=self.asker,
+            engine="native",
+            status="ok",
+            engine_session=self.ask_session,
+            started_at=AT.format(4),
+            ended_at="x",
+        )
+        query = "SELECT text FROM messages WHERE id = ?"
+        said = p.tx.execute(query, (ident("msg", self.top),)).fetchone()[0]
+        p.row(
+            "asks",
+            ("task", *both),
+            id=self.quoting,
+            **work,
+            **asked | {"asked_by": "agent", "about": "claude:abc"},
+            answer=json.dumps({"text": "Yes.", "quotes": [{"step": 1, "text": said}]}),
+            created_at=AT.format(4),
+        )
+        told = json.dumps({"id": "t1", "ok": True, "output": f"Found:\n  step 1: {said!r}"})
+        at = {"owner": self.owner, "at": AT.format(4)}
+        p.row("events", (), type="tool_finished", data=told, **at, **work)
+        p.row("events", both, type="tool_finished", **at, **work)
+        p.row("events", both, type="text", **at, **work)
+
     def _files(self) -> None:
         path = self.home.path
         both = ("project", "person")
         texts = {
             f"sessions/{self.session}.jsonl": ("task", "connection", *both),
             f"sessions/{self.chat_session}.jsonl": ("chat", "connection", *both),
+            f"sessions/{self.ask_session}.jsonl": ("task", *both),
             f"worktrees/{self.sub}/new.txt": ("task", *both),
             f"programs/{self.conn}/tmp/cache.txt": ("connection", "person"),
             f"workspaces/{self.owner}/{self.name}notes.txt": ("person",),

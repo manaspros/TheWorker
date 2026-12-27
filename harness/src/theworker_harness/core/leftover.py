@@ -21,7 +21,7 @@ from ..home import Home
 
 _PHRASES = 60
 _WORDS = 7
-_SHORTEST = 16  # characters. A shorter text says too little to search for
+SHORTEST = 16  # characters. A shorter text says too little to search for
 _LARGEST = 64 * 2**20  # bytes of a file that are read
 _SHOWN = 10
 _ESCAPE = re.compile(r"(?:\\u[0-9a-fA-F]{4})+")
@@ -39,7 +39,7 @@ def phrases(texts: Iterable[str]) -> list[str]:
         words = line.split(" ")
         start = max(0, (len(words) - _WORDS) // 2)
         piece = " ".join(words[start : start + _WORDS]).strip()
-        if len(piece) >= _SHORTEST:
+        if len(piece) >= SHORTEST:
             found.append(piece)
     return list(dict.fromkeys(found))[:_PHRASES]
 

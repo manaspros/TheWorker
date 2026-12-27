@@ -178,7 +178,9 @@ def task_spend(home: Home, task_id: str) -> tuple[int, bool]:
         "     + coalesce(json_extract(a.usage, '$.output_tokens'), 0),"
         "   coalesce(json_extract(a.usage, '$.known'), 0)"
         "   FROM asks a JOIN tree ON a.task_id = tree.id"
-        "   WHERE a.engine IS NOT NULL AND a.ended_at IS NOT NULL)"
+        "   WHERE a.engine IS NOT NULL AND a.ended_at IS NOT NULL"
+        "   UNION ALL SELECT f.cost_microusd, f.tokens, f.known"
+        "   FROM forgotten_use f JOIN tree ON f.task_id = tree.id)"
         " SELECT coalesce(sum(tokens), 0),"
         "   coalesce(sum(NOT known OR (tokens = 0 AND cost IS NULL)), 0) FROM used",
         (task_id,),
@@ -196,6 +198,8 @@ def task_starting(home: Home, owner: str, start: str) -> str | None:
 
 
 def tokens_since(home: Home, owner: str, since: str) -> int:
+    """`since` is a midnight. What was forgotten counts too."""
+    gone = "SELECT sum(tokens) FROM forgotten_use WHERE owner = ? AND at >= ?"
     row = home.db.read().execute(
         "SELECT sum(coalesce(json_extract(usage, '$.input_tokens'), 0)"
         " + coalesce(json_extract(usage, '$.output_tokens'), 0)) FROM ("
@@ -206,6 +210,7 @@ def tokens_since(home: Home, owner: str, since: str) -> int:
         (owner, since, owner, since),
     )
     counted = int(row.fetchone()[0] or 0)
+    counted += int(home.db.read().execute(gone, (owner, since)).fetchone()[0] or 0)
     asked = asks.used(home.db.read(), "a.owner = ? AND a.created_at >= ?", (owner, since))
     unknown = sum(not one.working and not one.known for one in asked)  # charged, and not for free
     return counted + unknown * asks.MOST_TOKENS

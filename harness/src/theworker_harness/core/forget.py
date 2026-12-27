@@ -17,7 +17,7 @@ import os
 import re
 import sqlite3
 import subprocess
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -27,7 +27,7 @@ from ..connect.model import ConnectError
 from ..context import records
 from ..context.ledger import session_path
 from ..home import LOCAL_OWNER, Home
-from . import git, leftover, orchestrate
+from . import choices, clock, git, leftover, orchestrate, used_up
 from .errors import NotFound, Refused
 from .life import OPEN
 
@@ -63,6 +63,7 @@ TABLES: dict[str, Table] = {
     "rewards": Table("proof_id IN (SELECT id FROM proofs WHERE task_id IN {task})"),
     "skill_uses": Table("task_id IN {task} OR run_id IN {run}"),
     "run_models": Table("run_id IN {run} OR choice_id IN {choice}"),
+    "forgotten_tries": Table("choice_id IN {choice}"),
     "model_choices": Table("id IN {choice}"),
     "task_starts": Table("task_id IN {task}"),
     "task_deps": Table("task_id IN {task} OR needs_id IN {task}"),
@@ -70,9 +71,7 @@ TABLES: dict[str, Table] = {
     "approvals": Table("task_id IN {task}"),
     "wakes": Table("task_id IN {task}"),
     "proofs": Table("task_id IN {task}"),
-    "asks": Table(
-        "task_id IN {task} OR about_task IN {task} OR run_id IN {run} OR owner IN {person}"
-    ),
+    "asks": Table("id IN {ask}"),
     "programs": Table("id IN {program}"),
     "connection_tests": Table(
         "connection_id IN {connection} OR call_id IN {call} OR person IN {person}"
@@ -99,6 +98,7 @@ TABLES: dict[str, Table] = {
     "records": Table(stays="triggers delete a record with its text"),
     "records_gone": Table(stays="the index is told in the same transaction: `records.take_out`"),
     "forgetting": Table(stays="it is empty after each forget"),
+    "forgotten_use": Table(stays="bare amounts, so that the limits still count them: `used_up`"),
     "engine_pauses": Table(stays="about a provider. No words of a person or of work"),
     "model_list": Table(stays="prices of models"),
     "skills": Table(stays="a person approved it for every bot. `worker skills` removes one"),
@@ -146,6 +146,10 @@ class _Set:
     ids: dict[str, set[str]] = field(default_factory=dict)
     titles: set[str] = field(default_factory=set)  # those that are long enough to mean one thing
     owners: set[str] = field(default_factory=set)
+    # Other work that got its words from a service or by a question: the column, and the id. The log
+    # of its tools and the record that the built-in engine continues from repeat them.
+    heard: set[tuple[str, str]] = field(default_factory=set)
+    told: list[tuple[str, list[str]]] = field(default_factory=list)  # a run, and what it was told
 
     def add(self, kind: str, found: Iterable[Any]) -> None:
         self.ids.setdefault(kind, set()).update(str(one) for one in found if one)
@@ -182,7 +186,7 @@ def plan(home: Home, kind: Kind, ident: str) -> Plan:
         ).fetchone()[0]
         if still_open:
             said.append(f"{still_open} of the tasks have not ended, or come back at set times")
-        files = [f for f in _files(home, tx, kind, ident, found) if Path(f["path"]).exists()]
+        files = [f for f in _files(home, tx, found) if Path(f["path"]).exists()]
         said += _of_files(files)
         stays = _stays(home, tx, kind, ident, found)
         name = _name(tx, kind, ident)
@@ -201,7 +205,8 @@ def forget(home: Home, kind: Kind, ident: str) -> Done:
         found = _collect(home, tx, kind, ident, lone)
         _check(home, tx, found)
         words = leftover.phrases(_texts(tx, found))
-        files = _files(home, tx, kind, ident, found)
+        files = _files(home, tx, found)
+        _keep_amounts(home, tx, found)
         _write(tx, found)
         _delete(tx, found, kind)
         if files:
@@ -345,6 +350,15 @@ def _add_parts(tx: sqlite3.Connection, found: _Set) -> None:
     add("ask", "asks", "about_task", "task")
     add("ask", "asks", "run_id", "run")
     add("ask", "asks", "owner", "person")
+    for connection in found.of("connection"):  # an answer may repeat what the service showed
+        query = (
+            "SELECT DISTINCT a.id FROM asks a JOIN calls c ON c.task_id = a.about_task"
+            " WHERE c.connection_id = ? AND a.created_at >= c.created_at"
+        )
+        found.add("ask", (r[0] for r in tx.execute(query, (connection,))))
+        for column in ("task_id", "chat_id"):
+            query = f"SELECT DISTINCT {column} FROM calls WHERE connection_id = ?"  # noqa: S608
+            found.heard |= {(column, r[0]) for r in tx.execute(query, (connection,)) if r[0]}
     for part in ("approvals", "wakes", "proofs"):
         add(part, part, "task_id", "task")
     for of in ("task", "chat"):
@@ -358,6 +372,69 @@ def _add_parts(tx: sqlite3.Connection, found: _Set) -> None:
             found.owners.add(row["owner"])
             if len(row["title"]) >= _TITLE:
                 found.titles.add(row["title"])
+    _add_repeated(tx, found)
+
+
+def _add_repeated(tx: sqlite3.Connection, found: _Set) -> None:
+    """Questions about other work whose answer repeats words of this one. And who asked: a task that
+    stays has read the answer."""
+    texts = _Texts(tx, found)
+    for owner in sorted(found.owners):
+        for row in tx.execute(
+            "SELECT id, question, answer FROM asks WHERE owner = ?", (owner,)
+        ).fetchall():
+            if row["id"] not in found.of("ask") and texts.are_in(row["question"], row["answer"]):
+                found.add("ask", [row["id"]])
+    for ask in sorted(found.of("ask")):
+        row = tx.execute(
+            "SELECT run_id, task_id, question, answer FROM asks WHERE id = ?", (ask,)
+        ).fetchone()
+        if row["run_id"] and row["run_id"] not in found.of("run"):
+            found.told.append((row["run_id"], [row["question"], *_strings(row["answer"])]))
+            if row["task_id"]:
+                found.heard.add(("task_id", row["task_id"]))
+
+
+class _Texts:
+    """The words of what is being forgotten, read once and only when somebody asked something."""
+
+    def __init__(self, tx: sqlite3.Connection, found: _Set) -> None:
+        self._tx, self._found = tx, found
+        self._all: list[str] | None = None
+
+    def are_in(self, question: str, answer: str) -> bool:
+        if self._all is None:
+            said = _texts(self._tx, self._found)
+            self._needles = leftover.Needles(
+                self._found.names(), [*self._found.titles, *leftover.phrases(said)]
+            )
+            for column, of in (("task_id", "task"), ("chat_id", "chat")):
+                query = f"SELECT data FROM events WHERE {column} = ?"  # noqa: S608
+                for one in sorted(self._found.of(of)):
+                    said += [t for r in self._tx.execute(query, (one,)) for t in _strings(r[0])]
+            self._all = [_squeezed(text) for text in said]
+        if self._needles.found(question) or self._needles.found(answer):
+            return True
+        quotes = json.loads(answer).get("quotes") or []
+        words = (_squeezed(str(quote.get("text", ""))) for quote in quotes)
+        return any(len(w) >= leftover.SHORTEST and any(w in t for t in self._all) for w in words)
+
+
+def _squeezed(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _strings(data: str) -> list[str]:
+    """Every text in some JSON."""
+
+    def walk(value: Any) -> Iterator[str]:
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict | list):
+            for one in value.values() if isinstance(value, dict) else value:
+                yield from walk(one)
+
+    return list(walk(json.loads(data)))
 
 
 def _check(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
@@ -366,6 +443,14 @@ def _check(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
         row = tx.execute("SELECT status FROM runs WHERE id = ?", (run,)).fetchone()
         if row["status"] == "running":
             raise Refused("Something in it is running now. Stop it first, then forget it.")
+    for column, work in sorted(found.heard):
+        query = f"SELECT 1 FROM runs WHERE {column} = ? AND status = 'running'"  # noqa: S608
+        if tx.execute(query, (work,)).fetchone():
+            raise Refused(f"{work} has read some of it and is running now. Stop it first.")
+    for ask in found.of("ask"):
+        query = "SELECT 1 FROM asks WHERE id = ? AND ended_at IS NULL AND until > ?"
+        if tx.execute(query, (ask, clock.stamp())).fetchone():
+            raise Refused("A question about it is being answered. Try again in a few minutes.")
     for program in found.of("program"):
         query = "SELECT ended_at, status FROM programs WHERE id = ?"
         row = tx.execute(query, (program,)).fetchone()
@@ -488,9 +573,16 @@ def _where(table: str) -> str:
     )
 
 
+def _keep_amounts(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
+    """What limits count. First of all, as it is read from what goes."""
+    for owner in sorted(found.owners - found.of("person")):
+        choices.keep_what_was_used(tx, home, owner, found.of("run"), found.of("choice"))
+    used_up.keep(tx, *(found.of(kind) for kind in ("run", "ask", "task", "person")))
+
+
 def _delete(tx: sqlite3.Connection, found: _Set, kind: Kind) -> None:
-    if kind == "connection":
-        _after_a_service(tx, found)
+    _after_a_service(tx, found)
+    _after_an_answer(tx, found)
     for table, rule in TABLES.items():
         if rule.goes:
             tx.execute(f"DELETE FROM {table} WHERE {_where(table)}")  # noqa: S608
@@ -517,12 +609,23 @@ def _after_a_service(tx: sqlite3.Connection, found: _Set) -> None:
                 " AND type IN ('tool_started','tool_finished')",
                 (work, use["at"]),
             )
-            tx.execute(
-                f"UPDATE runs SET engine_session = NULL WHERE {column} = ?",  # noqa: S608
-                (work,),
-            )
-            if use["chat_id"]:
-                tx.execute("UPDATE chats SET engine_session = NULL WHERE id = ?", (work,))
+    for column, work in found.heard:
+        tx.execute(f"UPDATE runs SET engine_session = NULL WHERE {column} = ?", (work,))  # noqa: S608
+        if column == "chat_id":
+            tx.execute("UPDATE chats SET engine_session = NULL WHERE id = ?", (work,))
+
+
+def _after_an_answer(tx: sqlite3.Connection, found: _Set) -> None:
+    """The log of another run's tools holds what it asked and what it was told."""
+    for run, texts in found.told:
+        needles = leftover.Needles(found.names(), [*found.titles, *leftover.phrases(texts)])
+        for row in tx.execute(
+            "SELECT seq, data FROM events WHERE run_id = ?"
+            " AND type IN ('tool_started','tool_finished')",
+            (run,),
+        ).fetchall():
+            if needles.found(row["data"]):
+                tx.execute("DELETE FROM events WHERE seq = ?", (row["seq"],))
 
 
 def _person(tx: sqlite3.Connection, person: str) -> None:
@@ -587,6 +690,7 @@ def _texts(tx: sqlite3.Connection, found: _Set) -> list[str]:
         ("message", "SELECT text FROM messages WHERE id = ?"),
         ("run", "SELECT summary FROM runs WHERE id = ?"),
         ("ask", "SELECT question FROM asks WHERE id = ?"),
+        ("ask", "SELECT json_extract(answer, '$.text') FROM asks WHERE id = ?"),
         ("finding", "SELECT answer FROM findings WHERE id = ?"),
         ("call", "SELECT args_shown FROM calls WHERE id = ?"),
         ("note", "SELECT text FROM notes WHERE id = ?"),
@@ -600,18 +704,12 @@ def _texts(tx: sqlite3.Connection, found: _Set) -> list[str]:
 # --- Files ----------------------------------------------------------------------------------------
 
 
-def _files(
-    home: Home, tx: sqlite3.Connection, kind: Kind, ident: str, found: _Set
-) -> list[dict[str, str]]:
+def _files(home: Home, tx: sqlite3.Connection, found: _Set) -> list[dict[str, str]]:
     """What is ours under the home folder and belongs to it. Relative to nothing: full paths."""
     sessions = set(found.of("session"))
-    if kind == "connection":
-        for column in ("task_id", "chat_id"):
-            query = (
-                f"SELECT DISTINCT r.engine_session FROM runs r JOIN calls c ON c.{column} ="  # noqa: S608
-                f" r.{column} WHERE c.connection_id = ? AND r.engine_session IS NOT NULL"
-            )
-            sessions |= {r[0] for r in tx.execute(query, (ident,))}
+    for column, work in found.heard:
+        query = f"SELECT engine_session FROM runs WHERE {column} = ?"  # noqa: S608
+        sessions |= {r[0] for r in tx.execute(query, (work,)) if r[0]}
     files: list[dict[str, str]] = []
     for session in sorted(sessions):
         with contextlib.suppress(ValueError):  # of another engine, which keeps its own
@@ -728,6 +826,11 @@ def _stays(home: Home, tx: sqlite3.Connection, kind: Kind, ident: str, found: _S
     said = []
     for find in (_elsewhere, _in_git, _with_engines):
         said += find(home, tx, kind, ident, found)
+    if found.of("run") or found.of("ask"):
+        said.append(
+            "What it used, as bare amounts with the day and the engine, so that your limits still"
+            " count it."
+        )
     if kind != "connection":
         said.append("Files in your own folders, also those that the agents wrote there.")
     said.append(
@@ -798,11 +901,14 @@ def _elsewhere(
                 " sign-ins that everybody there shares."
             )
         said.append("The log of skills, which says who approved which one.")
-    others = tx.execute(
-        "SELECT count(*) FROM asks WHERE about_task IN"
-        " (SELECT id FROM forgetting WHERE kind = 'task') AND asked_by = 'agent'"
-        " AND task_id NOT IN (SELECT id FROM forgetting WHERE kind = 'task')"
-    ).fetchone()[0]
+    others = sum(
+        tx.execute(
+            "SELECT count(*) FROM asks WHERE id = ? AND asked_by = 'agent'"
+            " AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM forgetting WHERE kind = 'run'))",
+            (ask,),
+        ).fetchone()[0]
+        for ask in found.of("ask")
+    )
     if others:
         said.append(
             f"What other agents wrote after they had asked about it. That was {others} times."
@@ -851,7 +957,10 @@ def _with_engines(
     ]
     if not engines:
         return []
-    return [f"What {_listed(engines)} keeps of these sessions in its own folders on this computer."]
+    return [
+        f"What {_listed(engines)} keeps of these sessions in its own folders on this computer. If"
+        " one was cut off, also its last instructions, in the folder for temporary files."
+    ]
 
 
 def _listed(names: list[str]) -> str:

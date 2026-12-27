@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 
 from theworker_harness import store
-from theworker_harness.context.records import Reach, Records
+from theworker_harness.context.place import Reach
+from theworker_harness.context.records import Records
 from theworker_harness.home import Home
 from theworker_harness.store import db as stored
 from theworker_harness.store.db import OLDEST, SCHEMA_VERSION, Db

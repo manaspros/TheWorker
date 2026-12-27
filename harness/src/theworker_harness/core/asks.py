@@ -208,14 +208,18 @@ class Used:
 
 
 def used(conn: sqlite3.Connection, where: str, values: tuple[object, ...]) -> list[Used]:
-    """What the questions that started a model used. If its process died, that is not known."""
+    """What the questions that started a model used, forgotten ones too. If its process died, that
+    is not known. `where` may name the owner, `task_id`, `created_at` and `outside`."""
     rows = conn.execute(
         "SELECT a.engine, coalesce(json_extract(a.usage, '$.input_tokens'), 0)"  # noqa: S608
         " + coalesce(json_extract(a.usage, '$.output_tokens'), 0) AS tokens,"
         " a.cost_microusd AS cost, coalesce(json_extract(a.usage, '$.known'), 0) AS known,"
         " a.ended_at IS NULL AND a.until > ? AS working"
-        f" FROM asks a WHERE a.engine IS NOT NULL AND {where}",
-        (clock.stamp(), *values),
+        f" FROM asks a WHERE a.engine IS NOT NULL AND {where}"
+        " UNION ALL SELECT a.engine, a.tokens, a.cost_microusd, a.known, 0"
+        " FROM (SELECT *, at AS created_at FROM forgotten_use WHERE what = 'ask') a"
+        f" WHERE {where}",
+        (clock.stamp(), *values, *values),
     ).fetchall()
     return [
         Used(r["engine"], r["tokens"], r["cost"], bool(r["known"]), bool(r["working"]))
