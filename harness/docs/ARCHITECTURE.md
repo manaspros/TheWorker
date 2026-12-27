@@ -83,7 +83,7 @@ JSON under `/api`, cookies or a local token for auth, `X-Worker: 1` required on 
 | `GET/POST /api/chats`, `GET /api/chats/{id}`, `POST /api/chats/{id}/messages`, `POST /api/chats/{id}/task` | chat |
 | `GET/POST /api/tasks`, `GET /api/tasks/{id}`, `POST /api/tasks/{id}/{wake,cancel,answer,confirm,schedule,limits,accept}` | tasks |
 | `POST /api/approvals/{id}` `{ "yes": bool }` | decide |
-| `GET /api/record?words=`, `GET/POST /api/names`, `POST /api/names/{id}/{yes,undo}` | what was said, and names that mean the same |
+| `GET /api/record?words=`, `GET/POST /api/names`, `POST /api/names/{pair_id}/{yes,undo}` | what was said, and names that mean the same |
 | `GET /api/calendar`, `POST /api/calendar/rotate`, `POST /api/chats/{id}/stop` | coming wakes, new secret link, stop a reply |
 | `GET /api/events?after=&task=&chat=` | server-sent events, resumes by `seq` |
 | `GET /api/engines`, `GET /api/skills`, `POST /api/skills/{digest}/{approve,suspend,rollback}`, `GET /api/rewards` | manage |

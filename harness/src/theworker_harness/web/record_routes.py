@@ -84,12 +84,12 @@ def _name_routes(app: FastAPI, folder_of: Callable[[State, str, str | None], Pat
         folder = folder_of(state, owner, body.folder)
         return {"id": names.add(state.home, owner, folder, body.name, body.other)}
 
-    @app.post("/api/names/{ident}/yes")
-    def agree(ident: str, owner: Owner, state: Ctx) -> dict[str, bool]:
-        names.yes(state.home, owner, ident)
+    @app.post("/api/names/{pair_id}/yes")
+    def agree(pair_id: str, owner: Owner, state: Ctx) -> dict[str, bool]:
+        names.yes(state.home, owner, pair_id)
         return {"ok": True}
 
-    @app.post("/api/names/{ident}/undo")
-    def undo(ident: str, owner: Owner, state: Ctx) -> dict[str, bool]:
-        names.undo(state.home, owner, ident)
+    @app.post("/api/names/{pair_id}/undo")
+    def undo(pair_id: str, owner: Owner, state: Ctx) -> dict[str, bool]:
+        names.undo(state.home, owner, pair_id)
         return {"ok": True}
