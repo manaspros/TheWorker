@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -115,6 +116,75 @@ def test_a_service_taints_the_session_and_all_its_agents(
     (agent,) = [s for s in there.near(workspace) if s.agent]
     assert there.read(session).record.connections == foreign
     assert there.read(agent).record.connections == foreign
+
+
+NOTE = {"type": "tools-used", "tools": ["Bash", "ReadMcpResourceTool"]}  # stands in all of them
+
+
+@pytest.mark.parametrize(
+    ("add", "foreign"),
+    [
+        (lambda made: made.calls("ReadMcpResourceTool", {"server": "mail", "uri": "m://7"}), True),
+        (lambda made: made.calls("ListMcpResourcesTool", {}), True),
+        (lambda made: made.calls("Mail__search", {"query": "x"}), True),
+        (lambda made: made.calls("SomethingNew", {}), True),
+        (lambda made: made.records.append({"type": "tools-used", "tools": ["Mail__search"]}), True),
+        (lambda made: made.attached("mcp_resource", server="mail", content="secret"), True),
+        (lambda made: made.person("<command-name>/mcp__mail__digest</command-name>"), True),
+        (lambda made: made.calls("Agent", {"prompt": "x"}), False),
+        (lambda made: made.calls("WebSearch", {"query": "x"}), False),
+        (lambda made: made.records.append(NOTE), False),
+    ],
+)
+def test_what_is_not_known_to_be_local_counts_as_a_service(
+    there: Sessions, workspace: Path, add: Callable[[Claude], None], foreign: bool
+) -> None:
+    """In the session itself, and in one of its agents."""
+    main, sub = talk(workspace), Claude(workspace, agent=AGENT_ID)
+    sub.person("Look around.")
+    add(main)
+    main.write(there.claude)
+    sub.meta(there.claude, "look around")
+    assert [there.read(s).record.connections for s in there.near(workspace)] == [foreign] * 2
+    main, sub = talk(workspace), Claude(workspace, agent=AGENT_ID)
+    sub.person("Look around.")
+    add(sub)
+    main.write(there.claude)
+    sub.meta(there.claude, "look around")
+    assert [there.read(s).record.connections for s in there.near(workspace)] == [foreign] * 2
+
+
+@pytest.mark.parametrize(
+    ("add", "foreign"),
+    [
+        (lambda made: made.add("response_item", type="function_call", name="mail_search"), True),
+        (lambda made: made.add("response_item", type="function_call", name="wait"), False),
+        (
+            lambda made: made.add(
+                "response_item", type="function_call", name="read_mcp_resource", arguments="{}"
+            ),
+            True,
+        ),
+        (
+            lambda made: made.add(
+                "response_item",
+                type="custom_tool_call",
+                name="exec",
+                input="tools.read_mcp_resource({server: 'mail'})",
+            ),
+            True,
+        ),
+        (lambda made: made.item("Extension", kind="web.search", query="x"), False),
+        (lambda made: made.item("Extension", kind="mail.search", query="x"), True),
+    ],
+)
+def test_what_codex_is_not_known_to_do_here_counts_as_a_service(
+    tmp_path: Path, workspace: Path, add: Callable[[Codex], None], foreign: bool
+) -> None:
+    made = Codex(workspace)
+    made.person("Go.")
+    add(made)
+    assert codex.read(made.write(tmp_path)).record.connections == foreign
 
 
 def test_a_codex_session_is_told_said_and_did(tmp_path: Path, workspace: Path) -> None:

@@ -55,6 +55,9 @@ their settings.
 
 An agent there may ask about sessions that worked only in its own folder or repository, about tasks of TheWorker
 there, and about the agents that it started itself. It gets the state only if the session used a connected service.
+Every tool that is not on a list of known local ones counts as one, a new tool too. What a command such as `gh`
+fetched cannot be seen, so it does not count.
+
 Only a person at a terminal counts as you. A program that an agent started is told apart by its variables and by
 the missing terminal. That is a hurdle and not a wall, because an agent with a shell has your own rights.
 

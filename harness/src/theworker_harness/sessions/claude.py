@@ -30,6 +30,19 @@ _ADDED = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.DOTALL)
 _PRINTED = ("<local-command-", "<bash-stdout>", "<bash-stderr>", "<task-notification>")
 _OURS = "mcp__worker-ask__"  # the tools of a run of ours can be those of a connected service
 _MARK = "marker_only_not_a_tool_call"  # says that a service is connected, and not that it was used
+_NOTED = "ReadMcpResourceTool"  # stands in the notes of sessions that never called it
+# Tools that use no account at another service. Any other one counts as one that does, so a new tool
+# keeps words back until it is known here. The web is read without an account.
+_NAMES = """
+    Agent AskUserQuestion Bash BashOutput CronCreate CronDelete CronList Edit EnterPlanMode
+    EnterWorktree ExitPlanMode ExitWorktree Glob Grep KillBash KillShell LS LSP ListAgents Monitor
+    MultiEdit NotebookEdit NotebookRead PowerShell Read ScheduleWakeup SendMessage Skill
+    SlashCommand StructuredOutput Task TaskCreate TaskGet TaskList TaskOutput TaskStop TaskUpdate
+    TodoRead TodoWrite ToolSearch WebFetch WebSearch Workflow Write web_fetch web_search
+"""
+_LOCAL = frozenset(_NAMES.split())
+_PROMPT = "<command-name>/mcp__"  # a text that a service gave, asked for by the person
+_HINTS = (b"tool_use", b"tools-used", b"mcp_")  # in every line that `_foreign` can say yes to
 
 
 def read(path: Path) -> Found:
@@ -48,14 +61,13 @@ def read(path: Path) -> Found:
                 continue
             seen.add(id_)
         type_ = record.get("type")
+        if _foreign(record):
+            made.uses_connections()
         if type_ in ("user", "assistant"):
             talk = True
             _talk(made, record, version)
         elif type_ == "attachment":
             _queued(made, record)
-        elif type_ == "tools-used":
-            if _services(record.get("tools")):
-                made.uses_connections()
         elif not isinstance(type_, str) or (type_ not in _COPIES and "message" in record):
             raise CannotRead(WHOSE, version)
     if not talk:
@@ -64,30 +76,43 @@ def read(path: Path) -> Found:
 
 
 def used_a_service(path: Path) -> bool:
-    """Whether an agent called a tool of a connected service. Quicker than `read`."""
+    """Whether an agent got something from a connected service. Quicker than `read`. A line that
+    cannot be read may say so, so it counts."""
     for line in whole_lines(path):
-        record = parsed(line) if b'"mcp__' in line else None
-        if record is None:
-            continue
-        if record.get("type") == "tools-used" and _services(record.get("tools")):
-            return True
-        message = record.get("message")
-        if record.get("type") == "assistant" and isinstance(message, dict):
-            blocks = message.get("content")
-            blocks = blocks if isinstance(blocks, list) else []
-            if _services([b.get("name") for b in blocks if isinstance(b, dict)]):
+        if any(hint in line for hint in _HINTS):
+            record = parsed(line)
+            if record is None or _foreign(record):
                 return True
     return False
 
 
-def _services(names: object) -> bool:
-    return isinstance(names, list) and any(
-        isinstance(name, str)
-        and name.startswith("mcp__")
-        and not name.startswith(_OURS)
-        and not name.endswith(_MARK)
-        for name in names
+def _foreign(record: dict[str, Any]) -> bool:
+    """Whether this record says that something of a connected service came into the talk."""
+    type_ = record.get("type")
+    if type_ == "tools-used":
+        names = record.get("tools")
+        return isinstance(names, list) and any(
+            _is_service(n) for n in names if not str(n).endswith((_MARK, _NOTED))
+        )
+    if type_ == "attachment":
+        note = record.get("attachment")
+        return isinstance(note, dict) and "mcp_resource" in str(note.get("type"))
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if type_ not in ("user", "assistant") or not content:
+        return False
+    if isinstance(content, str):
+        return _PROMPT in content
+    return isinstance(content, list) and any(
+        (str(b.get("type")).endswith("tool_use") and _is_service(b.get("name")))
+        or _PROMPT in str(b.get("text"))
+        for b in content
+        if isinstance(b, dict)
     )
+
+
+def _is_service(name: object) -> bool:
+    return not isinstance(name, str) or not (name in _LOCAL or name.startswith(_OURS))
 
 
 def _talk(made: Builder, record: dict[str, Any], version: str | None) -> None:
@@ -111,8 +136,6 @@ def _talk(made: Builder, record: dict[str, Any], version: str | None) -> None:
         elif type_ in ("tool_use", "server_tool_use"):
             given = block.get("input")
             name = str(block.get("name"))
-            if _services([name]):
-                made.uses_connections()
             made.started(str(block.get("id")), name, given if isinstance(given, dict) else {}, at)
         elif isinstance(type_, str) and type_.endswith("tool_result"):
             made.finished(str(block.get("tool_use_id")), at, not block.get("is_error"))
