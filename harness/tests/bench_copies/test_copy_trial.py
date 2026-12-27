@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -89,3 +90,51 @@ def test_a_start_without_a_known_cost_is_charged_its_highest(tmp_path: Path) -> 
     assert not agreed(None, 1)
     assert not agreed(0.21, HIGHEST)
     assert agreed(0.22, HIGHEST)
+
+
+def test_two_runs_at_the_same_time_share_one_cap(tmp_path: Path) -> None:
+    file = tmp_path / "spent.jsonl"
+    one, two = Purse(file, 100), Purse(file, 100)
+    first = one.hold(60, "a")
+    with pytest.raises(Stop, match="only .* is left"):
+        two.hold(60, "b")
+    second = two.hold(40, "b")
+    assert first != second
+    one.settle(first, 10, "a")
+    two.settle(second, None, "b")
+    assert (one.spent, two.spent) == (50, 50)
+
+
+def test_two_processes_at_the_same_time_share_one_cap(tmp_path: Path) -> None:
+    code = (
+        "import sys; from pathlib import Path; from bench.purse import Purse, Stop\n"
+        "purse, held = Purse(Path(sys.argv[1]), 50), 0\n"
+        "print('ready', flush=True); sys.stdin.readline()\n"
+        "for _ in range(50):\n"
+        "    try: purse.hold(1, 'x'); held += 1\n"
+        "    except Stop: break\n"
+        "print(held)"
+    )
+    argv = [sys.executable, "-c", code, str(tmp_path / "spent.jsonl")]
+    both = [
+        subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            cwd=Path(copy_trial.__file__).parents[1],
+        )
+        for _ in range(2)
+    ]
+    for each in both:
+        assert each.stdout is not None
+        assert each.stdout.readline() == "ready\n"
+    said = []
+    for each in both:
+        assert each.stdin is not None
+        each.stdin.write("\n")
+        each.stdin.flush()
+    for each in both:
+        said.append(int(each.communicate(timeout=60)[0]))
+    assert sum(said) == 50
+    assert Purse(tmp_path / "spent.jsonl", 50).left == 0

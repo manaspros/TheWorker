@@ -16,3 +16,4 @@ var/
 *.log
 .orca/
 private/
+harness/bench/*.lock

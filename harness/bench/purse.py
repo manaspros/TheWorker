@@ -1,9 +1,14 @@
-"""A cap in dollars that outlives the process. Nothing starts that could take the total over it."""
+"""A cap in dollars that outlives the process. Nothing starts that could take the total over it, also
+when two runs use the same file at the same time."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+
+from theworker_harness.core import locks
 
 
 class Stop(Exception):
@@ -11,42 +16,53 @@ class Stop(Exception):
 
 
 class Purse:
-    """All in microdollars. `path` holds a line for each start, written before it."""
+    """All in microdollars. `path` holds a line for each start, written before it. What is paid is
+    read from there each time, because another run can have written to it."""
 
     def __init__(self, path: Path, cap: int) -> None:
         self._path, self.cap = path, cap
-        lines = path.read_text("utf-8").splitlines() if path.exists() else []
-        self._paid: dict[int, int] = {}  # by number; a start that never ended costs its highest
-        for line in lines:
-            entry = json.loads(line)
-            self._paid[entry["number"]] = entry["microusd"]
+        self.measured = 0  # starts of this run whose cost was reported
+
+    def _paid(self) -> dict[int, int]:
+        """By number. A start that never ended costs its highest."""
+        lines = self._path.read_text("utf-8").splitlines() if self._path.exists() else []
+        return {entry["number"]: entry["microusd"] for entry in map(json.loads, lines)}
 
     @property
     def spent(self) -> int:
-        return sum(self._paid.values())
+        with self._alone():
+            return sum(self._paid().values())
 
     @property
     def left(self) -> int:
         return max(0, self.cap - self.spent)
 
     def hold(self, most: int, label: str) -> int:
-        if most > self.left:
-            raise Stop(
-                f"{label} could cost {usd(most)}, and only {usd(self.left)} of {usd(self.cap)} is"
-                f" left. Paid so far, in {self._path.name}: {usd(self.spent)}."
-            )
-        number = len(self._paid)
-        self._write(number, most, label)
-        return number
+        with self._alone():
+            paid = self._paid()
+            spent = sum(paid.values())
+            left = max(0, self.cap - spent)
+            if most > left:
+                raise Stop(
+                    f"{label} could cost {usd(most)}, and only {usd(left)} of {usd(self.cap)} is"
+                    f" left. Paid so far, in {self._path.name}: {usd(spent)}."
+                )
+            self._write(len(paid), most, label)
+            return len(paid)
 
     def settle(self, number: int, cost: int | None, label: str) -> None:
         """Without a known cost, the highest stays charged."""
         if cost is not None:
-            self._write(number, cost, label)
+            with self._alone():
+                self._write(number, cost, label)
+            self.measured += 1
+
+    @contextmanager
+    def _alone(self) -> Iterator[None]:
+        with locks.held(self._path.with_suffix(".lock"), 30):
+            yield
 
     def _write(self, number: int, microusd: int, label: str) -> None:
-        self._paid[number] = microusd
-        self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._path.open("a", encoding="utf-8") as file:
             file.write(json.dumps({"number": number, "microusd": microusd, "label": label}) + "\n")
 
