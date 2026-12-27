@@ -23,6 +23,7 @@ of an organization stand above ours. A version that does not know the setting ig
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import subprocess
 import tempfile
@@ -253,7 +254,8 @@ class _Translator(JsonTranslator):
         self._resumed = resumed
         self._previous_cost = previous_cost
         self._streamed = False
-        self._model: str | None = None  # that answered first
+        self._model: str | None = None  # as `init` named it, or that answered first
+        self._other = False  # whether another one answered too
         self._texts: list[str] = []
         self._result: dict[str, Any] | None = None
         self._rejected: dict[str, Any] = {}  # the last word about the plan's limit, if it was a no
@@ -292,6 +294,8 @@ class _Translator(JsonTranslator):
         subtype = record.get("subtype")
         if subtype == "init":
             self.session_id = record.get("session_id")
+            if "claude" in (named := str(record.get("model"))).lower():
+                self._model = named  # else the name of a deployment, which does not say the model
             events: list[EngineEvent] = [Started(self.session_id, record.get("model"))]
             for server in record.get("mcp_servers", []):
                 if server.get("name") == MCP_NAME and server.get("status") != "connected":
@@ -317,9 +321,11 @@ class _Translator(JsonTranslator):
             return []
         self._refused = None
         said = None if subagent else record["message"].get("model")
-        self._model = self._model or said
-        if said and said != self._model:
-            events += self.note("another_model", model=said)
+        if said and not said.startswith("<"):  # `<synthetic>` is Claude Code itself
+            self._model = self._model or said
+            if _bare(said) != _bare(self._model) and not self._other:
+                self._other = True
+                events.append(Note("another_model", {"model": said}))
         for block in record["message"]["content"]:
             if block["type"] == "tool_use":
                 events.append(ToolStarted(block["id"], block["name"], block.get("input") or {}))
@@ -404,6 +410,12 @@ class _Translator(JsonTranslator):
             return None
         spent = self.total_cost - round(self._previous_cost)
         return spent if spent >= 0 else self.total_cost
+
+
+def _bare(model: str) -> str:
+    """The name without the date, the size of the window, and what a cloud adds to it."""
+    name = re.sub(r"\[[^\]]*\]$", "", model.strip().lower()).rpartition("anthropic.")[2]
+    return re.sub(r"[-@]\d{8}$", "", re.sub(r"-v\d+(:\d+)?$", "", name))
 
 
 def _reason(result: dict[str, Any]) -> str:
