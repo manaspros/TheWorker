@@ -1,131 +1,131 @@
 {
  "name": "watched",
- "code": "6ae08ef, with changes that are not committed",
+ "code": "0ddb215",
  "seed": 1,
- "python": "3.12.9",
+ "python": "3.12.11",
  "system": "Windows",
- "real_seconds": 454,
+ "real_seconds": 555,
  "days": {
   "calm": {
-   "calls": 168,
+   "calls": 174,
    "refused_requests": 0,
-   "input": 333350,
-   "system": 51260,
-   "tools": 223988,
-   "output": 4617,
-   "needless_input": 27359,
-   "claude_estimate": 1336159,
-   "codex_estimate": 1972879,
+   "input": 331443,
+   "system": 53282,
+   "tools": 216598,
+   "output": 4713,
+   "needless_input": 37484,
+   "claude_estimate": 1382920,
+   "codex_estimate": 2042380,
    "work": {
-    "mailbox": {
-     "runs": 10,
-     "needless": 1,
-     "no_answer": 0,
-     "calls": 38,
-     "input": 75631
-    },
     "service status": {
-     "runs": 9,
-     "needless": 5,
+     "runs": 13,
+     "needless": 9,
      "no_answer": 0,
-     "calls": 22,
-     "input": 42515
+     "calls": 30,
+     "input": 55593
     },
     "price page": {
      "runs": 6,
      "needless": 1,
      "no_answer": 0,
      "calls": 17,
-     "input": 39753
+     "input": 38169
+    },
+    "mailbox": {
+     "runs": 9,
+     "needless": 0,
+     "no_answer": 0,
+     "calls": 36,
+     "input": 68564
     },
     "daily report": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 5,
-     "input": 10312
+     "input": 9712
     },
     "chat": {
      "runs": 20,
      "needless": 0,
      "no_answer": 0,
      "calls": 26,
-     "input": 33421
+     "input": 35007
     },
     "fix 1": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 13340
+     "input": 12608
     },
     "fix 2": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 13365
+     "input": 12633
     },
     "release after the build": {
      "runs": 2,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 11697
+     "input": 10965
     },
     "fix 3, special": {
      "runs": 3,
      "needless": 0,
      "no_answer": 0,
      "calls": 9,
-     "input": 19354
+     "input": 18256
     },
     "fix 4, special": {
      "runs": 2,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 12922
+     "input": 12190
     },
     "fix 5": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 13525
+     "input": 12793
     },
     "draft": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 3,
-     "input": 6185
+     "input": 5819
     },
     "fix 6": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 13755
+     "input": 13023
     },
     "fix 7": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 13775
+     "input": 13043
     },
     "fix 8": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 13800
+     "input": 13068
     }
    },
    "matter": {
     "m-6": 1231,
-    "p-1": 2594,
+    "p-1": 2595,
     "INC-1": 33,
     "m-7": 549,
     "m-1": 329,
@@ -134,13 +134,13 @@
     "m-3": 1178,
     "INC-2": 12,
     "m-4": 819,
-    "INC-3": 33,
-    "p-3": 1373,
-    "build": 37,
+    "INC-3": 32,
+    "p-3": 1374,
+    "build": 32,
     "m-8": 841,
-    "p-4": 274,
-    "m-5": 1099,
-    "m-9": 810,
+    "p-4": 275,
+    "m-5": 1098,
+    "m-9": 811,
     "p-5": 510,
     "INC-4": 52,
     "m-10": 1775
@@ -151,12 +151,12 @@
     "task: release after the build": 0,
     "task: fix 3, special": 0,
     "task: fix 4, special": 1,
-    "task: fix 5": 0,
-    "answer: fix 4, special": 0,
-    "task: draft": 1,
-    "task: fix 6": 1,
-    "task: fix 7": 1,
-    "task: fix 8": 0
+    "task: fix 5": 1,
+    "answer: fix 4, special": 1,
+    "task: draft": 0,
+    "task: fix 6": 0,
+    "task: fix 7": 0,
+    "task: fix 8": 1
    },
    "did_not_matter": 200,
    "replies": {
@@ -205,148 +205,148 @@
     "stuck": []
    },
    "database": {
-    "bytes": 692224,
-    "session_bytes": 213035,
-    "tasks": 39,
-    "wakes": 71,
-    "runs": 60,
-    "proofs": 45,
-    "events": 828,
-    "bytes_empty": 315392
+    "bytes": 1024000,
+    "session_bytes": 226043,
+    "tasks": 38,
+    "wakes": 73,
+    "runs": 63,
+    "proofs": 48,
+    "events": 940,
+    "bytes_empty": 528384
    }
   },
   "rough": {
-   "calls": 166,
+   "calls": 172,
    "refused_requests": 78,
-   "input": 334836,
-   "system": 51616,
-   "tools": 225890,
-   "output": 4459,
-   "needless_input": 31196,
-   "claude_estimate": 1321765,
-   "codex_estimate": 1950905,
+   "input": 332310,
+   "system": 53638,
+   "tools": 217827,
+   "output": 4555,
+   "needless_input": 41249,
+   "claude_estimate": 1368522,
+   "codex_estimate": 2020402,
    "work": {
     "service status": {
-     "runs": 11,
-     "needless": 6,
+     "runs": 15,
+     "needless": 10,
      "no_answer": 2,
-     "calls": 21,
-     "input": 40515
-    },
-    "mailbox": {
-     "runs": 12,
-     "needless": 1,
-     "no_answer": 2,
-     "calls": 38,
-     "input": 75911
+     "calls": 29,
+     "input": 53767
     },
     "price page": {
      "runs": 6,
      "needless": 1,
      "no_answer": 0,
      "calls": 17,
-     "input": 39753
+     "input": 38169
+    },
+    "mailbox": {
+     "runs": 11,
+     "needless": 0,
+     "no_answer": 2,
+     "calls": 36,
+     "input": 68844
     },
     "daily report": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 5,
-     "input": 10312
+     "input": 9712
     },
     "chat": {
      "runs": 25,
      "needless": 0,
      "no_answer": 9,
      "calls": 21,
-     "input": 27158
+     "input": 28439
     },
     "fix 1": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 13340
+     "input": 12608
     },
     "fix 2": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 13365
+     "input": 12633
     },
     "release after the build": {
      "runs": 2,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 11697
+     "input": 10965
     },
     "fix 3, special": {
      "runs": 3,
      "needless": 0,
      "no_answer": 0,
      "calls": 9,
-     "input": 19354
+     "input": 18256
     },
     "fix 4, special": {
      "runs": 3,
      "needless": 0,
      "no_answer": 1,
      "calls": 6,
-     "input": 12922
+     "input": 12190
     },
     "fix 5": {
      "runs": 7,
      "needless": 0,
      "no_answer": 6,
      "calls": 6,
-     "input": 13932
+     "input": 13200
     },
     "draft": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 3,
-     "input": 6185
+     "input": 5819
     },
     "fix 6": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 13755
+     "input": 13023
     },
     "fix 7": {
      "runs": 1,
      "needless": 0,
      "no_answer": 0,
      "calls": 6,
-     "input": 13775
+     "input": 13043
     },
     "fix 8": {
      "runs": 2,
      "needless": 0,
      "no_answer": 0,
      "calls": 10,
-     "input": 22862
+     "input": 21642
     }
    },
    "matter": {
     "m-6": 1231,
-    "p-1": 2595,
+    "p-1": 2594,
     "INC-1": 33,
-    "m-7": 550,
+    "m-7": 549,
     "m-1": 329,
     "p-2": 1867,
-    "m-2": 1219,
-    "m-3": 1179,
-    "INC-2": 13,
+    "m-2": 1218,
+    "m-3": 1178,
+    "INC-2": 12,
     "m-4": 6341,
     "INC-3": null,
     "p-3": 4502,
     "build": 34,
-    "m-8": 2040,
+    "m-8": 2041,
     "p-4": 275,
     "m-5": 1098,
     "m-9": 811,
@@ -355,17 +355,17 @@
     "m-10": 1774
    },
    "person": {
-    "task: fix 1": 1,
-    "task: fix 2": 0,
-    "task: release after the build": 1,
-    "task: fix 3, special": 1,
-    "task: fix 4, special": 0,
+    "task: fix 1": 0,
+    "task: fix 2": 1,
+    "task: release after the build": 0,
+    "task: fix 3, special": 0,
+    "task: fix 4, special": 1,
     "task: fix 5": 9148,
     "answer: fix 4, special": 3724,
-    "task: draft": 0,
-    "task: fix 6": 1,
+    "task: draft": 1,
+    "task: fix 6": 0,
     "task: fix 7": 847,
-    "task: fix 8": 1
+    "task: fix 8": 0
    },
    "did_not_matter": 200,
    "replies": {
@@ -414,14 +414,14 @@
     "stuck": []
    },
    "database": {
-    "bytes": 745472,
-    "session_bytes": 237874,
-    "tasks": 39,
-    "wakes": 89,
-    "runs": 77,
-    "proofs": 60,
-    "events": 948,
-    "bytes_empty": 315392
+    "bytes": 1060864,
+    "session_bytes": 251860,
+    "tasks": 38,
+    "wakes": 91,
+    "runs": 80,
+    "proofs": 63,
+    "events": 1059,
+    "bytes_empty": 528384
    }
   }
  }

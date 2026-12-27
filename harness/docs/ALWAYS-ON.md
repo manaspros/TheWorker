@@ -28,6 +28,9 @@ Behaviour:
    engine names the files or the address that changed, as data and not as instructions.
 3. The hash is taken **before** the work starts and becomes the known one only when that occurrence is
    done. So a change during the run, or a run that failed, is found by the next look.
+   A change can need nothing to be written. If a watched run fails only because a file that its check names is still
+   the one from an earlier run, it is told so once. If it still does not write it, the run closes as not checked,
+   what it looked at counts as seen, and the looking goes on.
 4. The first look starts the work, with two exceptions. A look at the task's `checks` says by itself whether there
    is work: if they pass at the first look, nothing starts. And a task that will become a schedule can note what the
    look sees just before each of its runs. If it is done, and the schedule follows it with the same look in the

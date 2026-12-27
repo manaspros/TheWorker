@@ -44,8 +44,8 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 ## How it is counted
 
 - **Tokens, native:** the system text, tool list and messages of every request that was sent, at four
-  bytes a token, as everywhere in the harness. The system text comes to 337 tokens and the tool list to
-  1,131 for `today` and 1,484 for `watched`. The research counted 355 and 1,202 with a real tokenizer, for
+  bytes a token, as everywhere in the harness. On the calm day the system text comes to 337 tokens and the tool
+  list to 1,131 for a task in `today`. In `watched` they are 306 and 1,245 on average over all requests. The research counted 355 and 1,202 with a real tokenizer, for
   one tool more.
 - **Tokens, Claude Code and Codex: estimates.** The same requests, each at 7,759 or 11,549 tokens, plus
   what the conversation grew by. These two numbers come from the few recorded runs in
@@ -58,16 +58,16 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 
 | Count | today, calm | today, rough | watched, calm | watched, rough |
 | --- | ---: | ---: | ---: | ---: |
-| Model calls | 365 | 211 | 168 | 166 |
+| Model calls | 365 | 211 | 174 | 172 |
 | Requests that the provider refused | 0 | 117 | 0 | 78 |
-| Input tokens, native | 597,772 | 348,619 | 333,350 | 334,836 |
-| of these: system text and tool list | 513,486 | 294,286 | 275,248 | 277,506 |
-| of these: in needless runs | 342,833 | 163,390 | 27,359 | 31,196 |
-| Output tokens, native | 7,111 | 4,054 | 4,617 | 4,459 |
-| Input tokens, Claude Code (estimate) | about 2,880,000 | about 1,670,000 | about 1,340,000 | about 1,320,000 |
-| Input tokens, Codex (estimate) | about 4,260,000 | about 2,470,000 | about 1,970,000 | about 1,950,000 |
-| Runs | 158 | 116 | 60 | 77 |
-| Needless runs: nothing to do | 106 | 51 | 7 | 8 |
+| Input tokens, native | 597,772 | 348,619 | 331,443 | 332,310 |
+| of these: system text and tool list | 513,486 | 294,286 | 269,880 | 271,465 |
+| of these: in needless runs | 342,833 | 163,390 | 37,484 | 41,249 |
+| Output tokens, native | 7,111 | 4,054 | 4,713 | 4,555 |
+| Input tokens, Claude Code (estimate) | about 2,880,000 | about 1,670,000 | about 1,380,000 | about 1,370,000 |
+| Input tokens, Codex (estimate) | about 4,260,000 | about 2,470,000 | about 2,040,000 | about 2,020,000 |
+| Runs | 158 | 116 | 63 | 80 |
+| Needless runs: nothing to do | 106 | 51 | 10 | 11 |
 | Runs without any answer from the provider | 0 | 29 | 0 | 20 |
 | Events that mattered | 20 | 20 | 20 | 20 |
 | of these missed by midnight | 1 | 12 | 0 | 1 |
@@ -85,29 +85,29 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 | Planned looks skipped | 0 | 62 | 0 | 2 |
 | Standing jobs stuck at midnight | 0 | 3 | 0 | 0 |
 | Engine probes | 308 | 307 | 308 | 312 |
-| Database growth, KB | 972 | 648 | 368 | 420 |
-| Session files, KB | 499 | 326 | 208 | 232 |
-| Event rows | 2,177 | 1,480 | 828 | 948 |
+| Database growth, KB | 972 | 648 | 484 | 520 |
+| Session files, KB | 499 | 326 | 221 | 246 |
+| Event rows | 2,177 | 1,480 | 940 | 1,059 |
 
 Runs / needless / without an answer / input tokens, by kind of work:
 
 | Work | today, calm | today, rough | watched, calm | watched, rough |
 | --- | ---: | ---: | ---: | ---: |
-| mailbox | 49 / 40 / 0 / 182,880 | 28 / 20 / 4 / 86,845 | 10 / 1 / 0 / 75,631 | 12 / 1 / 2 / 75,911 |
-| price page | 24 / 19 / 0 / 98,985 | 15 / 9 / 4 / 44,669 | 6 / 1 / 0 / 39,753 | 6 / 1 / 0 / 39,753 |
-| service status | 48 / 45 / 0 / 154,637 | 26 / 21 / 4 / 70,226 | 9 / 5 / 0 / 42,515 | 11 / 6 / 2 / 40,515 |
-| daily report | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 10,312 | 1 / 0 / 0 / 10,312 |
-| chat | 20 / 0 / 0 / 32,589 | 20 / 0 / 6 / 19,377 | 20 / 0 / 0 / 33,421 | 25 / 0 / 9 / 27,158 |
-| fix 1 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 13,340 | 1 / 0 / 0 / 13,340 |
-| fix 2 | 1 / 0 / 0 / 11,247 | 1 / 0 / 0 / 11,247 | 1 / 0 / 0 / 13,365 | 1 / 0 / 0 / 13,365 |
-| release after the build | 4 / 2 / 0 / 19,175 | 5 / 1 / 3 / 9,597 | 2 / 0 / 0 / 11,697 | 2 / 0 / 0 / 11,697 |
-| fix 3, special | 3 / 0 / 0 / 16,177 | 3 / 0 / 0 / 16,177 | 3 / 0 / 0 / 19,354 | 3 / 0 / 0 / 19,354 |
-| fix 4, special | 2 / 0 / 0 / 10,804 | 5 / 0 / 3 / 10,870 | 2 / 0 / 0 / 12,922 | 3 / 0 / 1 / 12,922 |
-| fix 5 | 1 / 0 / 0 / 11,407 | 4 / 0 / 3 / 11,946 | 1 / 0 / 0 / 13,525 | 7 / 0 / 6 / 13,932 |
-| draft | 1 / 0 / 0 / 5,126 | 1 / 0 / 0 / 5,126 | 1 / 0 / 0 / 6,185 | 1 / 0 / 0 / 6,185 |
-| fix 6 | 1 / 0 / 0 / 11,637 | 1 / 0 / 0 / 11,637 | 1 / 0 / 0 / 13,755 | 1 / 0 / 0 / 13,755 |
-| fix 7 | 1 / 0 / 0 / 11,657 | 3 / 0 / 2 / 12,023 | 1 / 0 / 0 / 13,775 | 1 / 0 / 0 / 13,775 |
-| fix 8 | 1 / 0 / 0 / 11,682 | 2 / 0 / 0 / 19,110 | 1 / 0 / 0 / 13,800 | 2 / 0 / 0 / 22,862 |
+| mailbox | 49 / 40 / 0 / 182,880 | 28 / 20 / 4 / 86,845 | 9 / 0 / 0 / 68,564 | 11 / 0 / 2 / 68,844 |
+| price page | 24 / 19 / 0 / 98,985 | 15 / 9 / 4 / 44,669 | 6 / 1 / 0 / 38,169 | 6 / 1 / 0 / 38,169 |
+| service status | 48 / 45 / 0 / 154,637 | 26 / 21 / 4 / 70,226 | 13 / 9 / 0 / 55,593 | 15 / 10 / 2 / 53,767 |
+| daily report | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 9,712 | 1 / 0 / 0 / 9,712 |
+| chat | 20 / 0 / 0 / 32,589 | 20 / 0 / 6 / 19,377 | 20 / 0 / 0 / 35,007 | 25 / 0 / 9 / 28,439 |
+| fix 1 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 12,608 | 1 / 0 / 0 / 12,608 |
+| fix 2 | 1 / 0 / 0 / 11,247 | 1 / 0 / 0 / 11,247 | 1 / 0 / 0 / 12,633 | 1 / 0 / 0 / 12,633 |
+| release after the build | 4 / 2 / 0 / 19,175 | 5 / 1 / 3 / 9,597 | 2 / 0 / 0 / 10,965 | 2 / 0 / 0 / 10,965 |
+| fix 3, special | 3 / 0 / 0 / 16,177 | 3 / 0 / 0 / 16,177 | 3 / 0 / 0 / 18,256 | 3 / 0 / 0 / 18,256 |
+| fix 4, special | 2 / 0 / 0 / 10,804 | 5 / 0 / 3 / 10,870 | 2 / 0 / 0 / 12,190 | 3 / 0 / 1 / 12,190 |
+| fix 5 | 1 / 0 / 0 / 11,407 | 4 / 0 / 3 / 11,946 | 1 / 0 / 0 / 12,793 | 7 / 0 / 6 / 13,200 |
+| draft | 1 / 0 / 0 / 5,126 | 1 / 0 / 0 / 5,126 | 1 / 0 / 0 / 5,819 | 1 / 0 / 0 / 5,819 |
+| fix 6 | 1 / 0 / 0 / 11,637 | 1 / 0 / 0 / 11,637 | 1 / 0 / 0 / 13,023 | 1 / 0 / 0 / 13,023 |
+| fix 7 | 1 / 0 / 0 / 11,657 | 3 / 0 / 2 / 12,023 | 1 / 0 / 0 / 13,043 | 1 / 0 / 0 / 13,043 |
+| fix 8 | 1 / 0 / 0 / 11,682 | 2 / 0 / 0 / 19,110 | 1 / 0 / 0 / 13,068 | 2 / 0 / 0 / 21,642 |
 
 Missed:
 
@@ -118,9 +118,7 @@ Missed:
 
 The four numbers in the second table are runs / needless runs / runs without an answer / input tokens.
 "fix 3" is the one that gets it wrong twice, "fix 4" the one with the question, and "fix 8" the one that
-is cut off. `today` is commit `9bf5cb0`.
-`watched` ran in the working tree above `6ae08ef`, which held work of others too, so no commit gives exactly
-this code.
+is cut off. `today` is commit `9bf5cb0`, `watched` is commit `0ddb215`.
 
 ## What `today` showed
 
@@ -133,14 +131,13 @@ this code.
 
 ## What changed with `watched`
 
-- **Calm:** 365 to 168 model calls, 597,772 to 333,350 input tokens, 106 to 7 needless runs. Missed events: 1
+- **Calm:** 365 to 174 model calls, 597,772 to 331,443 input tokens, 106 to 10 needless runs. Missed events: 1
   to 0. `INC-2` is found because the status page is looked at every minute, which costs no tokens. The build is
-  acted on after 37 seconds and not 50 minutes, because its task names the file it waits for.
+  acted on after 32 seconds and not 50 minutes, because its task names the file it waits for.
 - **Rough:** missed events 12 to 1. The one left, `INC-3`, was over before the provider was back. Standing jobs
-  stuck at midnight: 3 to 0. One-off tasks done: 9 to 10 of 10. After the outage and after the rate limit,
-  every open task was tried within 4 minutes.
+  stuck at midnight: 3 to 0. One-off tasks done: 9 to 10 of 10.
 - **Chat messages without an answer, rough: 6 to 0.** The six that were sent during the outage waited, and got
-  two answers, one in each chat, within 4 minutes of the provider's return.
+  their answer when the provider was back.
 
 ### What did not get better, or got worse
 
@@ -151,24 +148,27 @@ this code.
 - **A task from the person still waits for the provider:** 152.5 minutes at the longest (155.9 before).
 - "fix 5" made 6 tries without an answer (3 before), because one task or chat at a time tries again every 15
   minutes at the latest. All work together: 29 to 20 runs without an answer, 117 to 78 refused requests.
-- **Each request is 353 tokens longer.** The tool list grew from 1,131 to 1,484 tokens: 234 for the new tool
-  `schedule`, about 90 for `files` in `propose_next`, the rest for other texts. An earlier run of `watched`,
-  before these two were there, used 297,556 input tokens on the calm day and 285,951 on the rough one, now
-  333,350 and 334,836. The rough day now also answers six more messages.
 - "Planned looks skipped" does not mean the same in both. `today` counts each skipped look. `watched` counts
   the runs during which looks were held back, once for each.
 
 ## Not accepted yet: needless runs
 
-The limit is 5% on the calm day. It is **7 of 60 runs, 11.7%** (14.5% before `propose_next` could name files):
+The limit is 5% on the calm day. It is **10 of 63 runs, 15.9%**:
 
 | Needless runs | Why |
 |---|---|
-| 4, service status | The incident ended. The page did change, and code cannot know that this change needs nothing |
-| 3, one for each standing job | The first look always starts the work, so that nothing from before is missed |
+| 8, service status | Four incidents ended. The page did change, and code cannot know that this change needs nothing: 4 runs. Each then wrote no `alerts.md`, so the file of an earlier run does not prove it, and the engine is told so once: 4 more |
+| 2, price page and service status | The first look at a watched file starts the work, so that nothing from before is missed |
 
-Both follow from rules 2 and 4 of the watch in ALWAYS-ON.md. The limit and the rules stay as they are, so the
-test for it is a known failure.
+The first look at a job whose watch is its checks starts nothing when they pass, so the mailbox has no such run
+any more.
+
+The goal is not reached and the test for it stays a known failure. What would be left to remove does not reach it
+either: without the second try it would be 6 of 59, 10.2%, and a run that did nothing would be believed.
+
+An earlier run of `watched`, on older code, had 7 needless runs of 60. Run again before the repair of this
+change, the code of that day had 20 of 71 and missed `INC-2` and `INC-4`: since a result of an earlier run no
+longer counts, a run that had nothing to write was retried until the schedule stood still.
 
 ## Limits
 
