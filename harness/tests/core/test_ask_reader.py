@@ -8,7 +8,8 @@ import re
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from core_support import Fake, has, make, writes
@@ -21,7 +22,7 @@ from theworker_harness.core.reading import Purse
 from theworker_harness.home import Home
 from theworker_harness.native.engine import NativeEngine
 from theworker_harness.native.models import ChatModel, Price, Reply, Scripted
-from theworker_harness.toolbox import control_tools
+from theworker_harness.toolbox import control_tools, toolbox
 from theworker_harness.types import (
     Capabilities,
     Engine,
@@ -168,23 +169,42 @@ async def test_HF16_files_that_changed_since_are_named_by_code(home: Home, works
     assert "ports.ini" in said
 
 
+def kept(home: Home) -> dict[Path, bytes]:
+    """The files of TheWorker, but for the database, whose rows are compared one by one."""
+    files = [p for p in home.path.rglob("*") if p.is_file() and ".db" not in p.name]
+    return {p: p.read_bytes() for p in files}
+
+
 async def test_HF15_a_reader_has_no_tools_and_what_it_calls_is_refused(
     home: Home, workspace: Path
 ) -> None:
+    """It calls every tool that it was shown, and every one that TheWorker has, one by one."""
     task_id = await spoke(home, workspace)
     before = [x for x in home.db.read().iterdump() if 'INTO "asks"' not in x]
-    shown: list[int] = []
+    files = kept(home)
+    controls = SimpleNamespace(record_skill_use=None)
+    ours = ["write_file", "edit_file", "run", "Bash", "mcp__mail__send"]
+    ours += [t.name for t in toolbox(home, cast(Any, controls))]
+    assert {"find", "recall", "propose_next", "add_subtask", "ask", "skill_load"} <= {*ours}
+    left, shown, tried = [*ours], set[str](), set[str]()
 
-    def grabs(_s: str, _m: Sequence[Message], tools: Sequence[ToolSpec]) -> ToolCall:
-        shown.append(len(tools))
-        return ToolCall("1", "write_file", {"path": "evil.txt", "content": "x"})
+    def grabs(_s: str, _m: Sequence[Message], tools: Sequence[ToolSpec]) -> list[ToolCall]:
+        shown.update(t.name for t in tools)
+        names = {*shown} - tried or {left.pop()}
+        tried.update(names)
+        given = {"path": "evil.txt", "content": "x", "goal": "x", "reason": "x", "agent": task_id}
+        return [ToolCall(str(n), name, given) for n, name in enumerate(sorted(names))]
 
-    _, engines = reader(home, grabs)
-    said = await person_asks(home, task_id, engines)
-    assert shown == [0]
-    assert "tried to use a tool" in said
-    assert last(home).status == "failed"
+    model, engines = reader(home, *[grabs] * len(ours))
+    while left:
+        said = await person_asks(home, task_id, engines)
+        assert "tried to use a tool" in said
+        assert (last(home).way, last(home).status) == ("reader", "failed")
+    assert len(model.requests) == len(ours)  # what it called got no answer
+    assert not shown
+    assert tried == {*ours}
     assert not list(workspace.iterdir())
+    assert kept(home) == files
     assert [x for x in home.db.read().iterdump() if 'INTO "asks"' not in x] == before
 
 
