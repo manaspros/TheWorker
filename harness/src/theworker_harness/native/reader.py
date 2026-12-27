@@ -7,11 +7,11 @@ from contextlib import aclosing
 from dataclasses import dataclass
 
 from ..context.messages import Message, tokens
-from ..types import Finished, Usage
+from ..types import Finished, Usage, too_dear
 from .http import ModelError
-from .models import ChatModel, Reply
+from .models import Brief, ChatModel, Reply
 
-_ANSWER_TOKENS = 2_000  # what the answer is reckoned at, and where a longer one is cut off
+_ANSWER_TOKENS = 2_000  # of the longest answer, with its thinking
 _UNKNOWN = Usage(known=False)
 
 
@@ -25,24 +25,25 @@ class NativeReader:
     def model(self) -> str:
         return self.chat.name
 
-    def refuses(self, chars: int, max_microusd: int, *, known_cost: bool) -> str | None:
+    def refuses(self, tokens: int, max_microusd: int, *, known_cost: bool) -> str | None:
         price = getattr(self.chat, "price", None)
-        if price is None:
+        if price is None or not isinstance(self.chat, Brief):
             if known_cost:
                 return "It has no price in the settings, and there is a money limit."
             return None
-        if price.cost(Usage(chars // 3, 0, _ANSWER_TOKENS)) > max_microusd:
-            return f"It could cost more than ${max_microusd / 1_000_000:.2f}."
+        if price.cost(Usage(tokens, 0, _ANSWER_TOKENS)) > max_microusd:
+            return too_dear(max_microusd)
         return None
 
     async def read(
         self, system: str, prompt: str, *, timeout_s: float, max_microusd: int
     ) -> Finished:
         said = ""
+        chat = self.chat.brief(_ANSWER_TOKENS) if isinstance(self.chat, Brief) else self.chat
         try:
             async with asyncio.timeout(timeout_s):
                 asked = [Message("person", prompt)]
-                async with aclosing(self.chat.stream(system, asked, ())) as parts:
+                async with aclosing(chat.stream(system, asked, ())) as parts:
                     async for part in parts:
                         if isinstance(part, Reply):
                             return _finished(part)
@@ -66,6 +67,8 @@ def _finished(reply: Reply) -> Finished:
         error = "It tried to use a tool, and it has none."
     elif reply.stop not in ("end", "length"):
         error = "It did not want to answer."
+    elif not reply.message.text.strip():
+        error = "Its answer reached the longest length before it said anything."
     return Finished("error" if error else "ok", reply.message.text, usage, cost, error=error)
 
 

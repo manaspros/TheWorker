@@ -8,7 +8,7 @@ import pytest
 from core_support import PERSON, Clock
 from model_support import CONFIG, Cast, give, opus_and_haiku, work
 
-from theworker_harness.core import choices, models, notices, suggestions, tasks, tick
+from theworker_harness.core import cheaper, choices, models, notices, suggestions, tasks, tick
 from theworker_harness.core.choices import Choice
 from theworker_harness.core.errors import Refused
 from theworker_harness.home import Home
@@ -24,7 +24,7 @@ def config(home: Home) -> None:
 
 
 async def proven(
-    home: Home, folder: Path, clock: Clock, tasks_: int = 5, **options: object
+    home: Home, folder: Path, clock: Clock, tasks_: int = cheaper.PRICED_BEFORE, **options: object
 ) -> None:
     cast = opus_and_haiku()
     for number in range(1, tasks_ + 1):
@@ -73,16 +73,17 @@ async def test_what_is_not_suggested(
     home: Home, workspace: Path, clock: Clock, missing: str
 ) -> None:
     options: dict[str, object] = {}
+    enough = cheaper.PRICED_BEFORE
     if missing == "part":  # only a person can say whether this is done
         options = {"model": "opus", "engine": "claude"}
     if missing == "money":
         cast = opus_and_haiku()
         cast.parts["opus"].cost = None
-        for number in range(1, 6):
+        for number in range(1, cheaper.PRICED_BEFORE + 1):
             give(home, workspace, number)
         await work(home, cast)
     else:
-        await proven(home, workspace, clock, 4 if missing == "proven" else 5, **options)
+        await proven(home, workspace, clock, enough - (missing == "proven"), **options)
     price = {"price": None, "half": models.Price(60, 60, 60)}.get(missing, CHEAP)
     models.add(home, "claude", "haiku", price)
     assert look(home, ["say"] if missing == "engine" else CLAUDE) == []
@@ -91,7 +92,7 @@ async def test_what_is_not_suggested(
 async def test_work_that_a_person_judges_is_not_suggested(
     home: Home, workspace: Path, clock: Clock
 ) -> None:
-    ids = [give(home, workspace, n, contract=PERSON) for n in range(1, 6)]
+    ids = [give(home, workspace, n, contract=PERSON) for n in range(1, cheaper.PRICED_BEFORE + 1)]
     await work(home, opus_and_haiku())
     for task_id in ids:
         tasks.confirm_done(home, home.owner, task_id, True)
@@ -122,7 +123,7 @@ async def test_HF02_the_same_model_twice_in_the_config_is_not_suggested(
     cast = opus_and_haiku()
     cast.name = "native"
     cast.parts["opus"].says = "m-1"
-    for number in range(1, 6):
+    for number in range(1, cheaper.PRICED_BEFORE + 1):
         give(home, workspace, number)
     await work(home, cast)
     assert look(home, ["native"]) == []
@@ -150,7 +151,7 @@ async def test_without_a_price_what_it_cost_here_is_used(
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     cast = opus_and_haiku()
-    for number in range(1, 6):
+    for number in range(1, cheaper.PRICED + 1):
         assert look(home) == []
         give(home, elsewhere, number, model="haiku", engine="claude", task_class="other")
         await work(home, cast)

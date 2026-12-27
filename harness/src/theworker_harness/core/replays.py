@@ -8,6 +8,7 @@ tried it: a check may need a file that git ignores.
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import subprocess
 from collections import Counter, defaultdict
@@ -22,6 +23,8 @@ from . import cheaper, choices, clock, git, life
 from .errors import Refused
 from .life import OPEN, Task
 from .model_counts import Try, folder_of, place, tries
+
+_log = logging.getLogger(__name__)
 
 STORE = 10  # such tasks in 30 days at one kind of work in one folder: then keeping them is worth it
 REPLAY = 20  # such tasks there in all: then doing them again is
@@ -45,7 +48,15 @@ def _by_itself(task: Task) -> str | None:
 
 
 def note_start(home: Home, task: Task) -> None:
-    """Before the first run of a task: the commit it starts from."""
+    """Before the first run of a task: the commit it starts from. A fault in here never stops the
+    run: then the start is not known, which is what the count says."""
+    try:
+        _note_start(home, task)
+    except Exception:
+        _log.exception("could not note where task %s starts", task.id)
+
+
+def _note_start(home: Home, task: Task) -> None:
     known = home.db.read().execute(
         "SELECT 1 FROM task_starts WHERE task_id = ? UNION ALL SELECT 1 FROM runs"
         " WHERE task_id = ? AND status <> 'running' LIMIT 1",
@@ -76,7 +87,7 @@ def _commit(folder: Path) -> tuple[str | None, str | None]:
         if changes:
             return None, "its folder had changes that were not committed when it began"
         return head, None
-    except (Refused, OSError, subprocess.SubprocessError):
+    except (Refused, RuntimeError, OSError, subprocess.SubprocessError):
         return None, "git could not look at its folder"
 
 

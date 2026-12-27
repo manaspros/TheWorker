@@ -14,7 +14,7 @@ from ..store.events import emit
 from ..types import Finding, Finished, ToolContext, ToolError, ToolSpec, Usage
 from . import scout
 from .blobs import Blobs, short
-from .findings import READING, Findings, render
+from .findings import READING, RECALLED, Findings, render
 from .look import int_arg, schema, text_arg
 from .messages import tokens
 from .place import reach_of
@@ -176,11 +176,13 @@ def with_searches(tx: sqlite3.Connection, run_id: str, finished: Finished) -> Fi
 
 def _known(ctx: ToolContext, findings: Findings, blobs: Blobs) -> str:
     lines = [f"Note: {blob.text}" for blob in blobs.made_by(ctx.owner, ctx.scope, "note")]
-    current = findings.current(ctx.owner, ctx.workspace)
+    current, more = findings.current_and_more(ctx.owner, ctx.workspace, RECALLED)
     if current:
         lines.append(f"Findings. Their quoted lines are in the files; {READING}:")
     for finding in current:
         lines.append(f"{finding.id}: {finding.question} -> {finding.answer[:200]}")
+    if count := more.and_(0):
+        lines.append(f"{count} not listed here. find with the same question still gives each.")
     return "\n".join(lines) or "Nothing is stored yet."
 
 

@@ -63,20 +63,27 @@ async def test_the_day_counts_what_a_question_used_and_not_as_a_run(
     assert caps.today(home) == after
 
 
-async def test_a_question_whose_process_died_costs_the_guess(
+async def test_a_question_whose_process_died_costs_the_most_that_one_may(
     home: Home, workspace: Path, clock: Clock
 ) -> None:
     task_id = await ran(home, workspace)
     before = caps.today(home)
     used(home, task_id, task_id, None, None, end=False)
     assert caps.today(home).assumed_microusd == before.assumed_microusd  # it is at work
+    assert asks.reserved(home.db.read()) == (asks.MOST_TOKENS, asks.MOST)
     clock.move(seconds=asks.SECONDS + 60)
     after = caps.today(home)
-    assert (after.assumed_tokens, after.assumed_microusd) == (110, 1000)  # its largest run
+    # Its largest run cost 1000. That says nothing about a question.
+    assert (after.assumed_tokens, after.assumed_microusd) == (asks.MOST_TOKENS, asks.MOST)
     # The limit of the task that asked is charged the same, and does not stop it for good.
     tasks.raise_limits(home, "local", task_id, max_microusd=1_000_000)
     spent = tick._spent(home.db.read(), task_id)
-    assert (spent.tokens, spent.money, spent.unmeasured, spent.unpriced) == (220, 2000, 0, 0)
+    assert (spent.tokens, spent.money, spent.unmeasured, spent.unpriced) == (
+        110 + asks.MOST_TOKENS,
+        1000 + asks.MOST,
+        0,
+        0,
+    )
 
 
 async def test_the_limits_of_the_one_who_asks_pay_and_not_those_of_the_asked(
@@ -106,14 +113,28 @@ async def test_the_day_limit_for_outside_is_nothing_until_the_person_sets_it(
     task_id = await ran(home, workspace)
     conn = home.db.read()
     assert asks.outside_left(conn) == 0
-    asks.set_outside(home, "local", 5000)
-    assert asks.outside_left(conn) == 5000
+    asks.set_outside(home, "local", 90_000)
+    assert asks.outside_left(conn) == 90_000
     used(home, None, task_id, Usage(1, 0, 1), 700, outside=True)
     used(home, task_id, task_id, Usage(1, 0, 1), 900)  # from inside: another purse
-    assert asks.outside_left(conn) == 4300
+    assert asks.outside_left(conn) == 89_300
     used(home, None, task_id, Usage(known=False), None, outside=True)
-    assert asks.outside_left(conn) == 3300
+    assert asks.outside_left(conn) == 39_300  # the most that one may cost
     clock.move(days=1)
-    assert asks.outside_left(conn) == 5000
+    assert asks.outside_left(conn) == 90_000
     with pytest.raises(Refused):
-        asks.set_outside(home, "somebody else", 5000)
+        asks.set_outside(home, "somebody else", 90_000)
+
+
+async def test_questions_whose_process_died_cannot_pass_a_limit(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    """However many are asked, one after the other, and however cheap the runs were."""
+    asks.set_outside(home, "local", 3 * asks.MOST)
+    task_id = await ran(home, workspace, limits=Limits(max_microusd=1000 + 3 * asks.MOST))
+    for left in (2, 1, 0):
+        used(home, task_id, task_id, None, None, end=False, outside=True)
+        clock.move(seconds=asks.SECONDS + 60)
+        assert asks.outside_left(home.db.read()) == left * asks.MOST
+    with home.db.tx() as tx:
+        assert tick._purse(tx, life.load(tx, task_id)).refuses

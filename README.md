@@ -82,6 +82,7 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 | **No old results** | A file from an earlier run does not prove the next one. A check that had passed before the work is shown as "Done, but not checked" |
 | **Questions** | An agent can ask you, and the task goes on when you answer |
 | **Limits** | 12 attempts, 3 runs without progress and 30 minutes for each run, unless you change them. Tokens and money too, where the engine reports them |
+| **Memory of a run** | An engine that uses too much memory is stopped with all it started. The work is kept and a new run goes on. After two in a row it asks you |
 | **Many agents** | Subtasks run in order or at the same time, each in a git worktree of its own. Work is merged only after its proof passed |
 
 #### Going on by itself
@@ -113,6 +114,8 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 | **Your own model** | Any server that speaks Chat Completions, Anthropic's API, or one on your own computer |
 | **Any command** | A program that takes a prompt can be an engine |
 | **Choosing by results** | `auto` changes its choice only when your own proofs show that another engine does better on the same kind of task, after at least 10 tasks each. `worker why` shows the counts |
+| **The cheaper model first** | `worker models` shows what each model proved on your own tasks and what a proven one cost. After your yes, a cheaper model tries first and the usual one goes on when a check fails. One task in five still starts with the usual model, so that the comparison stays honest, and the trial stops at a limit you set |
+| **A model that got worse** | Told once a week from your own results. It needs at least 10 first tries in 4 weeks, and says nothing before |
 
 #### Search and long conversations
 
@@ -121,6 +124,16 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 | **Findings** | `find` brings back the lines that matter. Code compares each quote with the file. The answer stays a model's reading and is shown as that. A finding goes stale when its file changes |
 | **Rewind** | At three quarters of the model's window, and at 200,000 tokens at most, old large results go. The full text stays on disk, and the model can ask for it |
 | **Nothing sent twice** | A question that a current finding answers needs no new search |
+
+#### Agents asking each other
+
+| | |
+|---|---|
+| **Without disturbing** | `ask` answers a question about another agent while that one works on. It is never sent the question |
+| **Cheap first** | Its state and stored findings need no model. Only then a small model reads what the other one said and did, and code looks up each quote |
+| **Your own sessions too** | `worker ask --session` does it for Claude Code and Codex sessions of the same project, also for their subagents. It only reads their files. Spending there is 0 until you set a limit |
+| **Who may ask** | Only your own agents in the same piece of work. If the other one used a connected service, they learn its state and nothing more |
+| **Closed to other sessions** | A Claude Code run started here refuses messages from your other sessions |
 
 #### Skills
 
@@ -166,6 +179,10 @@ claims with a simulated office. There the harness stays on a claim until the off
 - An engine that may run commands has your own rights. It could do anything you can, including approving its own request.
   This covers command engines, and Claude Code or Codex when they may run commands.
 - Codex and command engines report no cost, so a money limit cannot work for them. A task with one stops and waits.
+- What a data-fetching shell command such as `gh` brought into a session is not recognised as a connected service when agents
+  ask about it. A server that ignores the longest allowed answer can pass a money limit by one question.
+- On Windows, a program that places a folder link at the exact moment when a work folder is cleaned could make a file of the
+  same name elsewhere change.
 - A sleeping or switched-off computer does nothing.
 - A check proves what it checks and no more. The list of files that can steer one cannot be complete, so protect what matters.
 - It has run on Windows only. Support for macOS and Linux is written and was not tried there.
@@ -179,7 +196,7 @@ claims with a simulated office. There the harness stays on a claim until the off
 |---|---|
 | [`harness/`](harness/) | The product: the `worker` command, the web page and the desktop app |
 | [Guide](harness/docs/GUIDE.md) | Tasks, checks, engines, skills, hosting and troubleshooting |
-| [Always on](harness/docs/ALWAYS-ON.md), [scheduler](harness/docs/SCHEDULER.md), [connections](harness/docs/CONNECTIONS.md), [bot setup](harness/docs/BOT-SETUP.md), [code mode](harness/docs/CODE-MODE.md), [desktop](harness/docs/DESKTOP.md) | The rules behind each part |
+| [Always on](harness/docs/ALWAYS-ON.md), [scheduler](harness/docs/SCHEDULER.md), [connections](harness/docs/CONNECTIONS.md), [bot setup](harness/docs/BOT-SETUP.md), [code mode](harness/docs/CODE-MODE.md), [asking](harness/docs/ASK.md), [desktop](harness/docs/DESKTOP.md) | The rules behind each part |
 | [`harness/bench/`](harness/bench/README.md) | Four benchmark rounds with their plans, and the simulated day |
 | [`docs/research/`](docs/research/) | What was read before building |
 | The rest | The paperwork app of the case study |

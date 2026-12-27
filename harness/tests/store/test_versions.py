@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from theworker_harness import store
+from theworker_harness.context.records import Reach, Records
 from theworker_harness.home import Home
 from theworker_harness.store import db as stored
 from theworker_harness.store.db import OLDEST, SCHEMA_VERSION, Db
@@ -175,6 +176,78 @@ def test_HU09_data_of_version_5_opens_with_everything_kept(tmp_path: Path) -> No
         wide = len(columns)
         assert new_columns[:wide] == columns, table
         assert [r[:wide] for r in new_rows] == rows, table
+
+
+LATER_ROWS: dict[str, list[tuple[object, ...]]] = {
+    "tasks": [("task_1", "C:/w"), ("task_2", "C:/w")],
+    "asks": [("ask_1", "task_1", "task_2", "What is the port?", '{"text":"7792"}')],
+    "model_choices": [("choice_1", "yes"), ("choice_2", "no")],
+    "run_models": [("run_2", "small", 0, "first", "choice_1")],
+    "model_list": [("codex", "small", 1.0, 0.5, 2.0, AT)],
+    "task_starts": [("task_1", "c0ffee", None)],
+}
+
+
+def version_9(path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[tuple[object, ...]]]:
+    """The same data one version ago, with rows in the tables that came after version 5."""
+    version_5(path)
+    with monkeypatch.context() as earlier:
+        earlier.setattr(stored, "SCHEMA_VERSION", 9)
+        Db(path).close()
+    path.with_name("worker.db.version-5").unlink()
+    with closing(sqlite3.connect(path, isolation_level=None)) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        for ident, folder in LATER_ROWS["tasks"]:
+            conn.execute(
+                "INSERT INTO tasks(id, owner, title, goal, workspace, engine, contract, limits,"
+                " status, created_at, updated_at) VALUES (?,'local','Ports',"
+                "'Find the port of the heron',?,'codex','{}','{}','cancelled',?,?)",
+                (ident, folder, AT, AT),
+            )
+        conn.execute(
+            "INSERT INTO runs(id, task_id, fence, engine, engine_version, model, status,"
+            " summary, usage, cost_microusd, started_at, ended_at, peak_mb) VALUES ('run_2',"
+            "'task_1',1,'codex','1','small','ok','The heron listens there','{}',7,?,?,300)",
+            (AT, AT),
+        )
+        conn.executemany(
+            "INSERT INTO asks(id, owner, asked_by, task_id, about_task, question, answer, way,"
+            " status, created_at, until, ended_at)"
+            f" VALUES (?,'local','person',?,?,?,?,'reader','answered','{AT}','{AT}','{AT}')",
+            LATER_ROWS["asks"],
+        )
+        conn.executemany(
+            "INSERT INTO model_choices(id, owner, task_class, folder, first, usual, limit_unit,"
+            " limit_value, drawn_every, status, why, created_at, decided_by, decided_at)"
+            " VALUES (?,'local','code','C:/w','{}','{}','money',9,5,?,'w','2026','local','2026')",
+            LATER_ROWS["model_choices"],
+        )
+        for table in ("run_models", "model_list", "task_starts"):
+            for row in LATER_ROWS[table]:
+                conn.execute(f"INSERT INTO {table} VALUES ({','.join('?' * len(row))})", row)
+        return content(conn)
+
+
+def test_HU09_data_of_version_9_opens_with_everything_kept_and_can_be_searched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "worker.db"
+    before = version_9(path, monkeypatch)
+    assert read(path)[0] == 9
+    assert all(len(before[table]) > 1 for table in LATER_ROWS)
+    home = Home.open(tmp_path)
+    version, after = read(path)
+    assert version == SCHEMA_VERSION
+    assert {table: after[table] for table in before} == before
+    found = Records(home.db).search("local", "heron", Reach())
+    said = Records(home.db).search("local", "Héllo", Reach())
+    home.db.close()
+    assert sorted(hit.kind for hit in found.hits) == ["goal", "run"]  # equal goals are one
+    assert [hit.kind for hit in said.hits] == ["person"]
+    assert read(tmp_path / "worker.db.version-9") == (9, before)
+    Db(tmp_path / "new.db").close()
+    ours = [row for row in shape(path) if "words_" not in str(row)]  # the index of one person
+    assert ours == shape(tmp_path / "new.db")
 
 
 def test_HU09_old_data_ends_with_the_same_schema_as_new(tmp_path: Path) -> None:

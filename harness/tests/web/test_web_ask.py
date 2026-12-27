@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import threading
+import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -141,6 +145,49 @@ def test_hosted_answers_within_the_tokens_of_the_day_and_names_no_model(
         bo.post(f"/api/tasks/{task}/asks", json={"question": "Why?"}, headers=CHANGE),
     ):
         assert answer.status_code == 404
+
+
+def test_many_at_once_pass_neither_the_open_questions_nor_the_tokens_of_the_day(
+    home: Home, person: Callable[[str], TestClient], workspace: Path
+) -> None:
+    asha = person("asha")
+    held = threading.Event()
+
+    started: list[int] = []
+
+    class Slow(Scripted):
+        async def stream(self, *given: Any) -> Any:
+            started.append(1)
+            while not held.is_set():
+                await asyncio.sleep(0.05)
+            async for part in super().stream(*given):
+                yield part
+
+    model = Slow([honest] * 12, name="small", price=Price(0.1, 0.01, 0.4))
+    metered = asha.app.state.web.engines["native"]  # type: ignore[attr-defined]
+    metered.engine = NativeEngine(home, model)
+    task = make_task(asha, engine="native")
+    metered.limits = HostedLimits(daily_tokens=200)
+
+    def one(number: int) -> int:
+        sent = {"question": f"Why, number {number}?"}
+        return asha.post(f"/api/tasks/{task}/asks", json=sent, headers=CHANGE).status_code
+
+    with ThreadPoolExecutor(12) as pool:
+        answers = list(pool.map(one, range(12)))
+    assert sorted(answers) == [200] * 2 + [409] * 10
+    assert home.db.read().execute("SELECT count(*) FROM asks").fetchone()[0] == 2
+    wait_for(lambda: started)
+    time.sleep(1)
+    assert len(started) == 1  # the other one waits, because this one may use up the day
+    held.set()
+
+    def ended() -> list[dict[str, Any]] | None:
+        found = asha.get(f"/api/tasks/{task}/asks").json()
+        return None if any(a["open"] for a in found) else found
+
+    wait_for(ended)
+    assert len(started) == 1  # which it did
 
 
 def test_there_is_no_way_to_sessions_outside(home: Home, workspace: Path) -> None:

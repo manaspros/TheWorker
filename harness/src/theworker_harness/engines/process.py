@@ -6,8 +6,9 @@ whoever opened it would keep the tree alive. A second job around it does nothing
 by which a process can tell that it is in one (`in_a_run`). On POSIX the child leads a new process
 group. A POSIX descendant that starts its own session escapes the group.
 
-Every two seconds the memory of the whole tree is added up. Over the limit (memory.py) the tree is
-ended like one that took too long. What is taken and given back between two looks goes unnoticed.
+Every two seconds the memory of the whole tree is added up. Over the limit (memory.py) it is
+counted again, with what forks share taken once, and then the tree is ended like one that took too
+long. What is taken and given back between two looks goes unnoticed.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -262,8 +264,8 @@ if sys.platform == "win32":
                 if process:
                     _kernel.CloseHandle(process)
 
-        def memory(self) -> int:
-            """Bytes that the whole tree has for itself now."""
+        def memory(self, once: bool = False) -> int:
+            """Bytes that the whole tree has for itself now. Private bytes are never shared."""
             found = _Pids()
             if not self._job or not (
                 self._ask(_PROCESS_IDS, found) or ctypes.get_last_error() == _MORE_DATA
@@ -303,36 +305,30 @@ else:
     class _Tree:
         def __init__(self, pid: int) -> None:
             self._group: int | None = pid
+            self._start = self._begun()
 
-        def memory(self) -> int:
-            return memory.of_group(self._group) if self._group is not None else 0
+        def memory(self, once: bool = False) -> int:
+            return memory.of_group(self._group, once=once) if self._group is not None else 0
 
         def peak(self) -> int:
             return 0  # only what was seen
 
         def kill(self) -> None:
-            if self._group is not None:
+            if self._group is not None and self._begun() in (None, self._start):
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(self._group, signal.SIGKILL)
-                self._group = None
+            self._group = None
 
-
-def output_of(
-    argv: Sequence[str], env: Mapping[str, str], timeout_s: float = 30
-) -> tuple[int, str]:
-    """Exit code and combined output of a short command such as `--version`."""
-    done = subprocess.run(
-        [*resolve_program(argv[0], env), *argv[1:]],
-        env=dict(env),
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout_s,
-        creationflags=_CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-        check=False,
-    )
-    return done.returncode, f"{done.stdout}\n{done.stderr}".strip()
+        def _begun(self) -> int | None:
+            """The start of the process that has the id of the group. Linux gives that id to no
+            other while anything in the group runs. So another start means that all has ended, and
+            that the group with this id now is not ours. macOS would need a program for each look,
+            so there it is not compared."""
+            if self._group is None or not sys.platform.startswith("linux"):
+                return None
+            with contextlib.suppress(OSError):
+                return memory.start_of(self._group)
+            return None
 
 
 def _pipe[T](stream: T | None) -> T:
@@ -410,14 +406,18 @@ class ChildProcess:
         if used:
             self.peak_mb = max(self.peak_mb or 0, used // 2**20)
 
-    async def _look(self) -> None:
+    async def _used(self, once: bool = False) -> int:
         if sys.platform == "win32":
-            used = self._tree.memory()  # well under a millisecond
-        else:
-            try:
-                used = await asyncio.to_thread(self._tree.memory)
-            except (OSError, subprocess.SubprocessError):
-                return
+            return self._tree.memory(once)  # well under a millisecond
+        return await asyncio.to_thread(self._tree.memory, once)
+
+    async def _look(self) -> None:
+        try:
+            used = await self._used()
+            if used // 2**20 > self.limit_mb:
+                used = await self._used(once=True)
+        except (OSError, subprocess.SubprocessError):
+            return
         self._note_memory(used)
         if used // 2**20 > self.limit_mb and not self.timed_out:
             self.over_memory = True
@@ -510,3 +510,28 @@ class ChildProcess:
                 stdin.write(prompt.encode("utf-8", errors="replace"))
                 await stdin.drain()
             stdin.close()
+
+
+async def ask(
+    argv: Sequence[str], env: Mapping[str, str], timeout_s: float = 30
+) -> tuple[int, str]:
+    """Exit code and combined output of a short command such as `--version`. After the time limit
+    it raises `TimeoutExpired`, also when something that the command started still runs."""
+    async with await ChildProcess.start(
+        argv, cwd=Path.cwd(), env=env, timeout_s=timeout_s
+    ) as child:
+        said = [line.text async for line in child.lines()]
+        code = await child.wait()
+        if child.timed_out:
+            raise subprocess.TimeoutExpired(list(argv), timeout_s)
+        if child.over_memory:
+            raise OSError(memory.over(child.limit_mb))
+        return code, "\n".join([*said, child.stderr_tail]).strip()
+
+
+def output_of(
+    argv: Sequence[str], env: Mapping[str, str], timeout_s: float = 30
+) -> tuple[int, str]:
+    """`ask` for a caller that waits. It may be inside an event loop, so this gets its own."""
+    with ThreadPoolExecutor(1, "ask") as pool:
+        return pool.submit(asyncio.run, ask(argv, env, timeout_s)).result()

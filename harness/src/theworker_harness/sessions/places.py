@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import Iterator
@@ -12,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from . import claude, codex
-from .form import Found, parsed, whole_lines
+from .form import BROKEN, CannotRead, Found, parsed, whole_lines
 
 _ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _AGENT = re.compile(r"agent-([\w-]+)\.jsonl")
@@ -92,48 +91,67 @@ class Sessions:
     def read(self, session: Session) -> Talk:
         """Raises CannotRead. What one agent of a session got from a service, the others may have
         been told, so one that used it counts for all."""
+        try:
+            return self._read(session)
+        except BROKEN as error:
+            whose = codex.WHOSE if session.of == "codex" else claude.WHOSE
+            raise CannotRead(whose) from error
+
+    def _read(self, session: Session) -> Talk:
         if session.of == "codex":
             found = codex.read(session.path)
         else:
             found = claude.read(session.path)
-            if not found.record.connections and any(
-                claude.used_a_service(p) for p in self._family(session) if p != session.path
-            ):
-                found = replace(found, record=replace(found.record, connections=True))
+            services = claude.Services(self._plugins())
+            family, whole = self._family(session)
+            for path in family:
+                services.look(path)
+            used = services.used or not whole
+            found = replace(found, record=replace(found.record, connections=used))
         return Talk(found.record, found.folders, found.version, session.folder)
+
+    def _plugins(self) -> set[str]:
+        """The names of the plugins of Claude Code that the person installed."""
+        known = (_json(self.claude / "plugins" / "installed_plugins.json") or {}).get("plugins")
+        return {name.partition("@")[0] for name in known} if isinstance(known, dict) else set()
 
     # --- Files ------------------------------------------------------------------------------------
 
     def _all(self) -> Iterator[Session]:
         live = self._live()
-        paths = [*self.claude.glob("projects/*/*.jsonl")]
-        paths += self.codex.glob("sessions/*/*/*/rollout-*.jsonl")
-        for path, _ in sorted(_dated(paths), key=lambda p: -p[1])[:_NEWEST]:
+        for path, _ in sorted(_dated(self._files()), key=lambda p: -p[1])[:_NEWEST]:
             if session := self._session(path, live):
                 yield session
 
     def _named(self, id_: str) -> Iterator[Session]:
-        if not _ID.fullmatch(id_):  # it goes into a pattern of file names
-            return
         live = self._live()
-        for path in (
-            *self.claude.glob(f"projects/*/{id_}.jsonl"),
-            *self.codex.glob(f"sessions/*/*/*/rollout-*{id_}.jsonl"),
-        ):
-            if session := self._session(path, live):
+        for path in self._files():
+            if path.stem.endswith(id_) and (session := self._session(path, live)):
                 yield session
 
+    def _files(self) -> list[Path]:
+        ours = [p for p in _below_it(self.claude / "projects", 1, 1) if p.suffix == ".jsonl"]
+        theirs = _below_it(self.codex / "sessions", 3, 3)
+        return ours + [p for p in theirs if p.match("rollout-*.jsonl")]
+
     def _session(self, path: Path, live: dict[str, dict[str, Any]]) -> Session | None:
+        """None for a file that is broken, so that it spoils no other."""
+        try:
+            return self._opened(path, live)
+        except BROKEN:
+            return None
+
+    @staticmethod
+    def _opened(path: Path, live: dict[str, dict[str, Any]]) -> Session | None:
         id_ = _ID.search(path.stem)
         if id_ is None:
             return None
-        try:
-            head = _head(path)
-            at = datetime.fromtimestamp(path.stat().st_mtime, UTC)
-        except OSError:
-            return None
+        head = _head(path)
+        at = datetime.fromtimestamp(path.stat().st_mtime, UTC)
         if path.name.startswith("rollout-"):
-            meta: Any = next((h["payload"] for h in head if h.get("type") == "session_meta"), {})
+            meta: Any = next(
+                (h.get("payload") for h in head if h.get("type") == "session_meta"), {}
+            )
             name = meta.get("agent_nickname") if isinstance(meta, dict) else None
             folder = meta.get("cwd") if isinstance(meta, dict) else None
             of: Literal["claude", "codex"] = "codex"
@@ -151,8 +169,8 @@ class Sessions:
         """What Claude Code says about the sessions that are open. The files beside these hold
         keys and are not opened."""
         found = {}
-        for path in self.claude.glob("sessions/*.json"):
-            state = _json(path) if path.stem.isdigit() else None
+        for path in _below_it(self.claude / "sessions", 0, 0):
+            state = _json(path) if path.suffix == ".json" and path.stem.isdigit() else None
             if state and isinstance(state.get("sessionId"), str):
                 found[state["sessionId"]] = state
         return found
@@ -161,7 +179,7 @@ class Sessions:
         if session.of != "claude" or session.agent is not None:
             return []
         found = []
-        for path, at in _dated(self._family(session)[1:]):
+        for path, at in _dated(self._family(session)[0][1:]):
             name = _AGENT.fullmatch(path.name)
             if name is None:
                 continue
@@ -172,13 +190,19 @@ class Sessions:
         return found
 
     @staticmethod
-    def _family(session: Session) -> list[Path]:
-        """The file of the session, and those of all its agents."""
+    def _family(session: Session) -> tuple[list[Path], bool]:
+        """The file of the session, and those of all its agents; and whether that is all of them. Of
+        an agent behind a link it is not known what it used."""
         folder = session.path.parent
         if session.agent is not None:
             folder = next(p for p in session.path.parents if p.name == "subagents").parent.parent
         below = folder / session.id / "subagents"
-        return [folder / f"{session.id}.jsonl", *below.glob("**/agent-*.jsonl")]
+        unseen = [p for p in (below.parent, below) if _is_link(p)]
+        agents = [] if unseen else [*_below_it(below, 0, 9, unseen)]
+        return [
+            folder / f"{session.id}.jsonl",
+            *(p for p in agents if p.match("agent-*.jsonl")),
+        ], not unseen
 
 
 def _one(those: list[Session], wanted: str, id_of: Any) -> Session | None:
@@ -190,6 +214,38 @@ def _one(those: list[Session], wanted: str, id_of: Any) -> Session | None:
         if match:
             return match[0] if len(match) == 1 else None
     return None
+
+
+def _below_it(
+    folder: Path, first: int, last: int, unseen: list[Path] | None = None
+) -> Iterator[Path]:
+    """Files that stand between `first` and `last` folders deeper. A link or junction below the
+    folder is passed over and not looked at: it can lead anywhere, also to another computer. The
+    folder itself may be one, because the person put it there. What was not looked at goes into
+    `unseen`."""
+    passed = [] if unseen is None else unseen
+    try:
+        with os.scandir(folder) as found:
+            inside = list(found)
+    except FileNotFoundError:
+        return
+    except OSError:
+        passed.append(folder)
+        return
+    for entry in inside:
+        if entry.is_symlink() or entry.is_junction():
+            passed.append(Path(entry.path))
+        elif not entry.is_dir(follow_symlinks=False):
+            if first <= 0:
+                yield Path(entry.path)
+        elif last > 0:
+            yield from _below_it(Path(entry.path), first - 1, last - 1, passed)
+        else:
+            passed.append(Path(entry.path))
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
 
 
 def _dated(paths: list[Path]) -> list[tuple[Path, float]]:
@@ -214,12 +270,14 @@ def _head(path: Path) -> list[dict[str, Any]]:
 
 
 def _json(path: Path) -> dict[str, Any] | None:
+    if _is_link(path):
+        return None
     try:
         with path.open("rb") as file:
-            found = json.loads(file.read(1_000_000))
-    except (OSError, ValueError):
+            found = parsed(file.read(1_000_000))
+    except OSError:
         return None
-    return found if isinstance(found, dict) else None
+    return found
 
 
 # --- Folders --------------------------------------------------------------------------------------
@@ -232,8 +290,10 @@ def same(one: Path, other: Path) -> bool:
 
 
 def _below(folder: str, above: str) -> bool:
-    a, b = (Path(os.path.normcase(os.path.normpath(f))) for f in (folder, above))
-    return a.is_relative_to(b)
+    """Where links lead, and not where they stand. A folder that is gone is taken by its name."""
+    if any(_far(Path(f)) for f in (folder, above)):
+        return False
+    return Path(_plain(Path(folder))).is_relative_to(_plain(Path(above)))
 
 
 def _root(folder: Path) -> str | None:

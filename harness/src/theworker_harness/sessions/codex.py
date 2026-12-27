@@ -16,8 +16,17 @@ from .form import CannotRead, Found, parsed, when, whole_lines, words
 WHOSE = "Codex"
 _SILENT = {"Reasoning", "ContextCompaction"}
 _OLD = {"user_message", "agent_message"}
-_SERVICE = re.compile(rb"mcp__(?!worker-ask__)")
+_SERVICE = re.compile(rb"mcp__(?!worker-ask__)|mcp_resource")
 _CALLS = {"custom_tool_call", "function_call"}
+# Calls that use no account at another service. Any other one counts as one that does.
+_NAMES = """
+    apply_patch close_agent create_goal exec exec_command followup_task get_goal interrupt_agent
+    list_agents request_user_input resume_agent send_input send_message shell shell_command
+    spawn_agent tool_search update_goal update_plan view_image wait wait_agent web_search
+    write_stdin
+"""
+_LOCAL = frozenset(_NAMES.split())
+_WEB = "web.search"
 
 
 def read(path: Path) -> Found:
@@ -35,8 +44,10 @@ def read(path: Path) -> Found:
         if isinstance(payload.get("cwd"), str) and payload.get("id", own) == own:
             folders.add(payload["cwd"])
         type_ = payload.get("type")
-        if record["type"] == "response_item" and type_ in _CALLS and _SERVICE.search(line):
-            made.uses_connections()  # called from code, so only the text names it
+        # A tool that is called from code is named only in the text.
+        known = payload.get("name") in _LOCAL and not _SERVICE.search(line)
+        if record["type"] == "response_item" and type_ in _CALLS and not known:
+            made.uses_connections()
         if record["type"] != "event_msg":
             continue
         if type_ in _OLD:
@@ -74,6 +85,8 @@ def _item(made: Builder, item: dict[str, Any], record: dict[str, Any], version: 
         name = f"agent {item.get('tool')}"
     elif type_ == "Extension":
         name, given = str(item.get("kind")), {"query": item.get("query")}
+        if name != _WEB:
+            made.uses_connections()
     else:
         raise CannotRead(WHOSE, version)
     id_ = str(item.get("id"))

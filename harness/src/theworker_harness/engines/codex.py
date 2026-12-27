@@ -33,9 +33,11 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Sequence
+import time
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from ..home import Home
@@ -51,7 +53,7 @@ from ..types import (
     ToolStarted,
     Usage,
 )
-from .process import clean_env, output_of, resolve_program
+from .process import ask, clean_env, output_of, resolve_program
 from .refusal import by_words, retry_time
 from .stream import (
     MCP_COMMAND,
@@ -82,6 +84,8 @@ _SWITCHED_OFF = {
     "plugins",
 }
 _FEATURE = re.compile(r"^(\w+) +\w[\w ]*? +(?:true|false)$", re.MULTILINE)
+# A launcher that picks a version by itself looks the same after an update.
+_ASK_AGAIN_S = 3600
 _TOOL_ITEMS = {"command_execution", "mcp_tool_call", "tool_call", "file_change", "web_search"}
 # The request may have been worked on before the connection broke.
 _CUT_OFF = ("stream disconnected", "server response")
@@ -109,6 +113,7 @@ class CodexEngine:
         self._pass_env = tuple(pass_env)
         self._mcp_command = tuple(mcp_command)
         self._totals = Totals(self.name, home)
+        self._known: tuple[Any, float, list[str]] | None = None  # program, until when, answer
 
     def probe(self) -> Capabilities:
         env = clean_env(("CODEX_HOME", *self._pass_env))
@@ -139,8 +144,7 @@ class CodexEngine:
         previous = self._totals.get(request.session_id) if request.session_id else None
         translator = _Translator(request, request.model or self._model, previous)
         prompt = f"{request.system}\n\n{request.prompt}" if request.system else request.prompt
-        # Asked for each run: it takes a moment, and an update may come while we run for weeks.
-        features = await asyncio.to_thread(self._features)
+        features = await self._features(request.timeout_s)
         if not features:
             yield Note("features_not_switched_off", {})
         events = run_process(
@@ -159,20 +163,45 @@ class CodexEngine:
                 if isinstance(event, Finished):
                     if translator.totals and translator.session_id:
                         self._totals.put(translator.session_id, translator.totals)
+                    if event.status == "error":
+                        self._known = None  # perhaps it no longer knows one of these names
                     if translator.includes_earlier_runs:
                         yield Note("usage_includes_earlier_runs", {})
                 yield event
         finally:
             await events.aclose()  # type: ignore[attr-defined]
 
-    def _features(self) -> list[str]:
-        """The features to switch off that this version has."""
+    async def _features(self, timeout_s: float) -> list[str]:
+        """The features to switch off that this version has. An answer is kept for the same program:
+        an update may come while we run for weeks."""
         env = clean_env(("CODEX_HOME", *self._pass_env))
         try:
-            code, said = output_of([*self._command, "features", "list"], env)
+            program = await asyncio.to_thread(self._program, env)
+            if self._known and self._known[0] == program and time.monotonic() < self._known[1]:
+                return self._known[2]
+            argv = [*self._command, "features", "list"]
+            code, said = await ask(argv, env, min(30, timeout_s))
         except (OSError, subprocess.TimeoutExpired):
             return []
-        return sorted(_SWITCHED_OFF.intersection(_FEATURE.findall(said))) if code == 0 else []
+        found = sorted(_SWITCHED_OFF.intersection(_FEATURE.findall(said))) if code == 0 else []
+        self._known = (program, time.monotonic() + _ASK_AGAIN_S, found) if found else None
+        return found
+
+    def _program(self, env: Mapping[str, str]) -> list[Any]:
+        """What tells one version of the program files from another, without starting it."""
+        seen: list[Any] = []
+        for part in (*resolve_program(self._command[0], env), *self._command[1:]):
+            file = Path(part)
+            if not (file.is_absolute() and file.is_file()):
+                continue
+            file = file.resolve()
+            stat = file.stat()
+            seen.append((str(file), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+            # npm gives every file the same date, and only this one names the version for sure.
+            about = file.parent.parent / "package.json"
+            if about.is_file():
+                seen.append(about.read_bytes())
+        return seen
 
     def _argv(self, request: RunRequest, features: Sequence[str]) -> list[str]:
         argv = [*self._command, "exec", "--sandbox", _SANDBOX[request.access]]

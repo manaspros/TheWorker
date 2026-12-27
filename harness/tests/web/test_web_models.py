@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from theworker_harness.core import choices, tasks, tick
+from theworker_harness.core import choices, contracts, tasks, tick
 from theworker_harness.core.choices import Limit
 from theworker_harness.home import Home
-from theworker_harness.types import Capabilities, Finished, Started, Usage
+from theworker_harness.types import (
+    Capabilities,
+    Contract,
+    FileCheck,
+    Finished,
+    Started,
+    Usage,
+)
 
 from .conftest import CHANGE, PORT, FakeEngine, make_local
 
@@ -27,12 +37,20 @@ def page(home: Home, workspace: Path) -> Iterator[TestClient]:
 
 
 def did(home: Home, folder: Path, model: str, passed: bool, cost: int | None) -> None:
-    task_id = tasks.create(home, home.owner, "Do it", folder, task_class="code")
+    """One task that a file alone decides, as a cheaper model could have begun it."""
+    file = f"{uuid4().hex}.txt"
+    contract = Contract(checks=[FileCheck(path=file)])
+    task_id = tasks.create(home, home.owner, "Do it", folder, task_class="code", contract=contract)
     claim = tick.claim_next(home, {"claude": Capabilities("claude", True)}, "w", set())
     assert claim is not None
     tick._note_start(home, claim, Started("s", model))
-    tick.finish(home, claim, Finished("ok", "", Usage(1000, 0, 100), cost), None)
-    tasks.confirm_done(home, home.owner, task_id, passed)
+    if passed:
+        (folder / file).write_text("x", "utf-8")
+    with ThreadPoolExecutor(1) as pool:  # a browser test has a loop in this thread
+        proof = pool.submit(
+            lambda: asyncio.run(contracts.prove(home, claim.task, claim.run_id))
+        ).result()
+    tick.finish(home, claim, Finished("ok", "", Usage(1000, 0, 100), cost), proof)
     if not passed:
         tasks.cancel(home, home.owner, task_id)
 
@@ -88,6 +106,24 @@ def test_HF03_a_suggestion_begins_with_a_yes_on_the_page(
     assert "not enough yet" in " ".join(running["account"])
     ended = page.post(f"/api/models/{choice}/stop", json={}, headers=CHANGE).json()
     assert [c["status"] for c in ended["choices"]] == ["stopped"]
+
+
+def test_HF03_a_program_that_only_knows_the_address_cannot_say_yes(
+    page: TestClient, home: Home, workspace: Path
+) -> None:
+    """Such as an engine in its run: this server is no part of the run, so it needs the sign-in,
+    which is in no file."""
+    waits, runs = suggested(home, workspace), tasks.create(home, "local", "x", workspace)
+    assert runs
+    stranger = TestClient(page.app, base_url=f"http://127.0.0.1:{PORT}")
+    for path, body in ((waits, {"yes": True}), (f"{waits}/stop", None)):
+        answer = stranger.post(f"/api/models/{path}", json=body, headers=CHANGE)
+        assert answer.status_code == 401
+    assert page.post(f"/api/models/{waits}", json={"yes": True}).status_code == 403  # another site
+    assert choices.get(home.db.read(), "local", waits).status == "suggested"
+    kept = [p for p in home.path.rglob("*") if p.is_file()]
+    assert kept
+    assert not any(b"start-token" in p.read_bytes() for p in kept)
 
 
 def test_a_no_on_the_page_is_kept(page: TestClient, home: Home, workspace: Path) -> None:

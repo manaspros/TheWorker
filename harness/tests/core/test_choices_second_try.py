@@ -96,7 +96,7 @@ async def test_in_the_persons_folder_nothing_is_reset_and_the_prompt_says_so(
     await work(home, cast)
     assert cast.asked == ["haiku", "opus"]
     assert found == [{"wrong.txt": True, "cache": True, "base": False}]
-    said = "Another model tried first; its changes are still in the folder."
+    said = "Another model tried first; work from before is still in the folder."
     assert said in cast.requests[1].prompt
     assert said not in cast.requests[0].prompt
     assert git_in(repo, "for-each-ref", "refs/worker") == ""
@@ -122,23 +122,83 @@ def test_work_is_put_aside_once(home: Home, repo: Path) -> None:
     (root / "wrong.txt").write_text("b", "utf-8")
     assert orchestrate._put_aside(home, root, repo, "run_1")
     assert not (root / "wrong.txt").exists()
-    # The usual model began and was cut off. What it has must not be taken for the failed work.
-    (root / "good.txt").write_text("a", "utf-8")
     assert orchestrate._put_aside(home, root, repo, "run_1")
+    # The usual model began and was cut off. What it has must not be taken for the failed work, and
+    # nobody may say that the folder is clean.
+    (root / "good.txt").write_text("a", "utf-8")
+    assert not orchestrate._put_aside(home, root, repo, "run_1")
     assert (root / "good.txt").exists()
 
 
-def test_a_first_try_that_changed_nothing_leaves_nothing_to_put_aside(
-    home: Home, repo: Path
+@pytest.mark.parametrize("wrote", [True, False])
+@pytest.mark.parametrize("parent", ["the same", "went on", "was amended"])
+@pytest.mark.parametrize("half", ["new", "changed", "committed"])
+def test_half_done_work_of_the_usual_model_is_never_deleted(
+    home: Home, repo: Path, wrote: bool, parent: str, half: str
 ) -> None:
     root = own(home, repo)
+    if wrote:
+        (root / "wrong.txt").write_text("b", "utf-8")
     assert orchestrate._put_aside(home, root, repo, "run_1")
-    (root / "good.txt").write_text("a", "utf-8")
-    (repo / "new.txt").write_text("x", "utf-8")
+    name = "base.txt" if half == "changed" else "good.txt"
+    (root / name).write_text("by the usual one", "utf-8")
+    if half == "committed":
+        git_in(root, "add", "-A")
+        git_in(root, "commit", "-qm", "half")
+    if parent == "went on":
+        (repo / "new.txt").write_text("x", "utf-8")
+        git_in(repo, "add", "-A")
+        git_in(repo, "commit", "-qm", "the parent went on")
+    elif parent == "was amended":
+        git_in(repo, "commit", "-q", "--amend", "-m", "in other words")
+    assert not orchestrate._put_aside(home, root, repo, "run_1")
+    assert (root / name).read_text("utf-8") == "by the usual one"
+
+
+def test_the_folder_is_as_the_parent_has_it_now(home: Home, repo: Path) -> None:
+    """Changed, deleted, renamed and new files, a file in place of a folder and the reverse."""
+    (repo / "docs").mkdir()
+    for name in ("docs/read.txt", "gone.txt", "Name.txt", "plain"):
+        (repo / name).write_text(name, "utf-8")
     git_in(repo, "add", "-A")
-    git_in(repo, "commit", "-qm", "the parent went on")
+    git_in(repo, "commit", "-qm", "more")
+    root = own(home, repo)
+    before = everything(root)
+    (root / "base.txt").write_text("b", "utf-8")
+    (root / "gone.txt").unlink()
+    (root / "Name.txt").rename(root / "other name.txt")
+    (root / "docs" / "read.txt").unlink()
+    (root / "docs").rmdir()
+    (root / "docs").write_text("now a file", "utf-8")
+    (root / "plain").unlink()
+    (root / "plain" / "deep").mkdir(parents=True)
+    (root / "plain" / "deep" / "x.txt").write_text("x", "utf-8")
+    (root / "read only.txt").write_text("x", "utf-8")
+    (root / "read only.txt").chmod(0o444)
+    (root / "cache").write_text("ignored", "utf-8")
     assert orchestrate._put_aside(home, root, repo, "run_1")
-    assert (root / "good.txt").exists()
+    assert everything(root) == {**before, "cache": b"ignored"}
+    assert git_in(root, "status", "--porcelain") == ""
+    assert git_in(root, "rev-parse", "HEAD") == git_in(repo, "rev-parse", "HEAD")
+
+
+def test_a_file_that_is_in_use_leaves_the_failed_work_as_it_was(
+    home: Home, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = own(home, repo)
+    for name in ("a.txt", "b.txt"):
+        (root / name).write_text(name, "utf-8")
+    real = Path.unlink
+
+    def busy(path: Path, missing_ok: bool = False) -> None:
+        if path.name == "b.txt":
+            raise PermissionError("in use")
+        real(path, missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", busy)
+    before = everything(root)
+    assert not orchestrate._put_aside(home, root, repo, "run_1")
+    assert everything(root) == before
 
 
 def test_a_crash_before_the_reset_is_made_good(
@@ -345,6 +405,56 @@ def test_what_a_link_inside_leads_to_is_not_deleted(
     assert done == (sys.platform != "win32")  # elsewhere git knows a link when it sees one
 
 
+@pytest.mark.parametrize("name", ["new", "docs"])
+@pytest.mark.parametrize("look", range(6))
+@pytest.mark.parametrize("what", ["put aside", "bring up to date", "remove"])
+def test_a_link_that_comes_right_after_a_look_deletes_and_changes_nothing_outside(
+    home: Home,
+    workspace: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    what: str,
+    look: int,
+    name: str,
+) -> None:
+    repo = start_repo(workspace, {"base.txt": "base"})
+    (repo / "docs").mkdir()
+    (repo / "docs" / "read.txt").write_text("x", "utf-8")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "docs")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "read.txt").write_text("private", "utf-8")
+    (outside / "other.txt").write_text("private", "utf-8")
+    root = own(home, repo)
+    if what != "remove":
+        (root / "wrong.txt").write_text("b", "utf-8")
+        (root / "docs" / "read.txt").write_text("b", "utf-8")
+    real, looks = orchestrate.leads_out, 0
+
+    def then_a_link(folder: Path) -> list[Path]:
+        nonlocal looks
+        found = real(folder)
+        if looks == look and not (root / name).is_junction():
+            if (root / name).exists():
+                (root / name / "read.txt").unlink(missing_ok=True)
+                (root / name).rmdir()
+            link(root / name, outside)
+        looks += 1
+        return found
+
+    monkeypatch.setattr(orchestrate, "leads_out", then_a_link)
+    if what == "put aside":
+        orchestrate._put_aside(home, root, repo, "run_1")
+    elif what == "remove":
+        orchestrate._remove(root, repo, "worker/t")
+    else:
+        orchestrate._up_to_date(root, repo, "Part")
+    assert everything(outside) == {"read.txt": b"private", "other.txt": b"private"}
+    if sys.platform == "win32":
+        assert "private" not in git_in(repo, "log", "-p", "--all")
+
+
 def test_a_work_folder_with_a_link_to_another_folder_is_kept(
     home: Home, repo: Path, tmp_path: Path
 ) -> None:
@@ -358,6 +468,51 @@ def test_a_work_folder_with_a_link_to_another_folder_is_kept(
     kept = orchestrate._remove(root, repo, "worker/t")
     assert everything(outside) == {"read.txt": b"precious"}
     assert (kept is not None) == (sys.platform == "win32")
+
+
+def test_a_work_folder_with_a_read_only_folder_is_left_whole(home: Home, repo: Path) -> None:
+    (repo / "docs").mkdir()
+    (repo / "docs" / "read.txt").write_text("x", "utf-8")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "docs")
+    root = own(home, repo)
+    before = everything(root)
+    (root / "docs").chmod(0o555)
+    try:
+        kept = orchestrate._remove(root, repo, "worker/t")
+        assert everything(root) == before
+        assert kept == f"The folder {root / 'docs'} is read-only."
+    finally:
+        (root / "docs").chmod(0o755)
+    assert orchestrate._remove(root, repo, "worker/t") is None
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("way", ["put aside", "remove"])
+def test_a_read_only_file_with_a_second_name_stays_read_only(
+    home: Home, repo: Path, tmp_path: Path, way: str
+) -> None:
+    """Both names are one file, so what is changed here is changed there."""
+    root = own(home, repo)
+    outside = tmp_path / "store.txt"
+    outside.write_text("kept", "utf-8")
+    os.link(outside, root / "linked.txt")
+    outside.chmod(0o444)
+    if way == "put aside":
+        (root / "base.txt").write_text("by haiku", "utf-8")
+        assert not orchestrate._put_aside(home, root, repo, "run_1")
+        assert (root / "base.txt").read_text("utf-8") == "by haiku"
+    else:
+        git_in(root, "add", "-A")
+        git_in(root, "commit", "-qm", "with a second name")
+        kept = orchestrate._remove(root, repo, "worker/t")
+        assert (root / "base.txt").exists() == (sys.platform == "win32")
+        if sys.platform == "win32":  # elsewhere a read-only file can be deleted as it is
+            assert kept is not None
+            assert "linked.txt is read-only and has another name in another place" in kept
+    assert not outside.stat().st_mode & 0o200
+    assert outside.read_text("utf-8") == "kept"
+    outside.chmod(0o644)
 
 
 @pytest.mark.parametrize("name", ["new", "docs", "cache"])

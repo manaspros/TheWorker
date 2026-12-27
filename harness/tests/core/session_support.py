@@ -51,6 +51,9 @@ class Claude:
             attachment={"type": "queued_command", "prompt": text, "origin": {"kind": origin}},
         )
 
+    def attached(self, type_: str, **more: Any) -> None:
+        self._add("attachment", attachment={"type": type_, **more})
+
     def says(self, text: str, thinking: str = "") -> None:
         blocks: list[dict[str, Any]] = [{"type": "text", "text": text}]
         if thinking:

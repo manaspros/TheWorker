@@ -12,7 +12,7 @@ from pathlib import Path
 from ..home import Home
 from ..sessions.form import CannotRead
 from ..sessions.places import Session, Sessions, Talk
-from .asking import Asker, Other, ago, crossing, its_work, one_line, where_it_is
+from .asking import Asker, Other, ago, crossing, its_work, named, one_line, where_it_is
 from .errors import NotFound, Refused
 
 _LISTED = 12
@@ -48,8 +48,8 @@ def open_session(
     """By its id or name, or as the list writes it: claude:ID/AGENT."""
     if is_session(wanted):
         wanted = wanted.strip().partition(":")[2]
-        wanted, _, named = wanted.partition("/")
-        agent = agent or named or None
+        wanted, _, below = wanted.partition("/")
+        agent = agent or below or None
     session = sessions.look(wanted, agent, _folder(asker))
     if session is None and agent is None and asker.session is not None:
         session = sessions.look(asker.session, wanted, _folder(asker))  # one that it started
@@ -68,7 +68,9 @@ def open_session(
     if asker.by == "agent":
         withheld = _SERVICES if record.connections else None
         withheld = withheld or crossing(home, asker, [session.provider])
-    title = one_line(session.name, 80) or session.key
+    if withheld and not _its_own(asker, session) and not _by_id(session, wanted, agent):
+        raise NotFound("session here")  # that the name is right would tell it
+    title = named(session.name, 80) or session.key
 
     def stands(full: bool) -> str:
         name = f" {title!r}" if full and session.name else ""
@@ -92,9 +94,20 @@ def open_session(
     )
 
 
+def _its_own(asker: Asker, session: Session) -> bool:
+    """An agent that the asker started, and named."""
+    return session.agent is not None and session.id == asker.session
+
+
+def _by_id(session: Session, wanted: str, agent: str | None) -> bool:
+    return session.id.startswith(wanted.strip()) and (
+        session.agent is None or session.agent.startswith((agent or "").strip())
+    )
+
+
 def _may_know(asker: Asker, session: Session, talk: Talk | None) -> bool:
     """That it exists, and what its state is."""
-    if asker.by == "person" or (session.agent is not None and session.id == asker.session):
+    if asker.by == "person" or _its_own(asker, session):
         return True
     folder = _folder(asker)
     return talk is not None and talk.all_in(folder)
@@ -103,9 +116,9 @@ def _may_know(asker: Asker, session: Session, talk: Talk | None) -> bool:
 def _name(home: Home, asker: Asker, sessions: Sessions, session: Session) -> str | None:
     """How the list calls it; None leaves it out. A name is made from what was said, so an agent
     sees it only where it may see the words."""
-    named = repr(one_line(session.name, 80)) if session.name else "without a name"
-    if asker.by == "person" or (session.agent is not None and session.id == asker.session):
-        return named
+    name = repr(named(session.name, 80)) if session.name else "without a name"
+    if asker.by == "person" or _its_own(asker, session):
+        return name
     try:
         talk = sessions.read(session)
     except (CannotRead, OSError):
@@ -114,7 +127,7 @@ def _name(home: Home, asker: Asker, sessions: Sessions, session: Session) -> str
         return None
     if talk.record.connections or crossing(home, asker, [session.provider]):
         return "(its name is not shown)"
-    return named
+    return name
 
 
 def _busy(session: Session) -> str:

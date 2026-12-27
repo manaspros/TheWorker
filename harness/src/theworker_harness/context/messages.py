@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -47,6 +48,19 @@ class Message:
 def tokens(text: str) -> int:
     """A rough count for limits and displays. Bills come from the provider's own numbers."""
     return math.ceil(len(text.encode("utf-8", "replace")) / 4)
+
+
+_LETTERS = re.compile(rb"[A-Za-z]+")
+_SPACES = re.compile(rb" +")
+
+
+def most_tokens(text: str) -> int:
+    """A count that no usual tokenizer passes, for what a request can cost at the most. Two letters
+    of a word share a token at least, a space belongs to the word after it, and every other byte
+    counts as one."""
+    data = text.encode("utf-8", "replace")
+    saved = sum(len(run) // 2 for run in _LETTERS.findall(data))
+    return len(data) - saved - sum(len(run) - len(run) // 4 for run in _SPACES.findall(data))
 
 
 def message_tokens(message: Message) -> int:

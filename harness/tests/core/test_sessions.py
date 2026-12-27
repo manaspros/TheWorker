@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -115,6 +116,145 @@ def test_a_service_taints_the_session_and_all_its_agents(
     (agent,) = [s for s in there.near(workspace) if s.agent]
     assert there.read(session).record.connections == foreign
     assert there.read(agent).record.connections == foreign
+
+
+PEER = {"kind": "peer", "from": "s2", "name": "other", "body": "x", "msg_id": "m1"}
+OWN = {"kind": "peer", "from": "a1", "name": "find the bug", "body": "x", "senderTaskId": "a1"}
+
+
+def noted(made: Claude, *names: str) -> None:
+    made.records.append({"type": "tools-used", "tools": list(names)})
+
+
+def called_and_noted(made: Claude, name: str, *others: str) -> None:
+    made.calls(name, {})
+    noted(made, name, *others)
+
+
+@pytest.mark.parametrize(
+    ("add", "foreign"),
+    [
+        (lambda made: made.calls("ReadMcpResourceTool", {"server": "mail", "uri": "m://7"}), True),
+        (lambda made: made.calls("ListMcpResourcesTool", {}), True),
+        (lambda made: made.calls("Mail__search", {"query": "x"}), True),
+        (lambda made: made.calls("SomethingNew", {}), True),
+        (lambda made: made.records.append({"type": "tools-used", "tools": ["Mail__search"]}), True),
+        (lambda made: made.attached("mcp_resource", server="mail", content="secret"), True),
+        (lambda made: made.person("<command-name>/mcp__mail__digest</command-name>"), True),
+        (lambda made: made.calls("Agent", {"prompt": "x"}), False),
+        (lambda made: made.calls("WebSearch", {"query": "x"}), False),
+        # A skill can come from a connected server, and then its name begins with that server's.
+        (lambda made: made.calls("Skill", {"skill": "review"}), False),
+        (lambda made: made.calls("Skill", {"skill": "tools-of-mine:plan", "args": "x"}), False),
+        (lambda made: made.calls("Skill", {"skill": "mail:digest"}), True),
+        (lambda made: made.calls("Skill", {"skill": "mcp__mail__digest"}), True),
+        (lambda made: made.calls("Skill", {"skill": 5}), True),
+        (lambda made: made.calls("Skill", {}), True),
+        (lambda made: made.calls("SlashCommand", {"command": "/mail:digest today"}), True),
+        (lambda made: made.calls("SlashCommand", {"command": "/review a:b"}), False),
+        (lambda made: made.person("<command-name>/mail:digest</command-name>"), True),
+        (lambda made: made.person("<command-name>/tools-of-mine:plan</command-name>"), False),
+        (lambda made: made.person("<command-name>/review</command-name>"), False),
+        # What another session was told can come from a service that this one never used.
+        (lambda made: made.person("<cross-session-message>x", origin=PEER), True),
+        (lambda made: made.attached("queued_command", prompt="x", origin=PEER), True),
+        (lambda made: made.attached("queued_command", prompt="x", origin=OWN), False),
+        (lambda made: made.person("x", origin={"kind": "something new"}), True),
+        (lambda made: made.person("x", origin="odd"), True),
+        (lambda made: made.calls("SendMessage", {"to": "s2", "message": "x"}), False),
+        # This name stands in the notes of sessions that never called it. That it was not called is
+        # believed only if the file holds the calls of the other tools in the notes.
+        (lambda made: called_and_noted(made, "Bash", "ReadMcpResourceTool"), False),
+        (lambda made: noted(made, "Skill"), True),
+        (lambda made: noted(made, "ReadMcpResourceTool"), True),
+        (lambda made: noted(made, "Read", "ReadMcpResourceTool"), True),
+        (lambda made: noted(made, "Grep", "ReadMcpResourceTool"), True),
+        (lambda made: noted(made, "mcp__mail__ReadMcpResourceTool"), True),
+        (lambda made: noted(made, "mcp__mail__a_marker_only_not_a_tool_call"), True),
+        (lambda made: noted(made, "mcp__mail__marker_only_not_a_tool_call"), False),
+        (lambda made: made.records.append({"type": "tools-used", "tools": "odd"}), True),
+    ],
+)
+def test_what_is_not_known_to_be_local_counts_as_a_service(
+    there: Sessions, workspace: Path, add: Callable[[Claude], None], foreign: bool
+) -> None:
+    """In the session itself, and in one of its agents."""
+    plugins = there.claude / "plugins" / "installed_plugins.json"
+    plugins.parent.mkdir(parents=True)
+    plugins.write_text('{"version": 2, "plugins": {"tools-of-mine@market": []}}', "utf-8")
+    main, sub = talk(workspace), Claude(workspace, agent=AGENT_ID)
+    sub.person("Look around.")
+    add(main)
+    main.write(there.claude)
+    sub.meta(there.claude, "look around")
+    assert [there.read(s).record.connections for s in there.near(workspace)] == [foreign] * 2
+    main, sub = talk(workspace), Claude(workspace, agent=AGENT_ID)
+    sub.person("Look around.")
+    add(sub)
+    main.write(there.claude)
+    sub.meta(there.claude, "look around")
+    assert [there.read(s).record.connections for s in there.near(workspace)] == [foreign] * 2
+
+
+def test_without_a_list_of_plugins_no_skill_with_a_prefix_is_local(
+    there: Sessions, workspace: Path
+) -> None:
+    made = talk(workspace)
+    made.calls("Skill", {"skill": "tools-of-mine:plan"})
+    made.write(there.claude)
+    (session,) = there.near(workspace)
+    plugins = there.claude / "plugins" / "installed_plugins.json"
+    plugins.parent.mkdir(parents=True)
+    for text in ("", "[]", '{"plugins": 5}', '{"plugins": {"other@market": []}}'):
+        plugins.write_text(text, "utf-8")
+        assert there.read(session).record.connections
+
+
+def test_what_an_agent_called_is_found_for_the_notes_of_its_session(
+    there: Sessions, workspace: Path
+) -> None:
+    main, sub = talk(workspace), Claude(workspace, agent=AGENT_ID)
+    noted(main, "Bash", "WebFetch", "ReadMcpResourceTool")
+    sub.person("Look around.")
+    main.write(there.claude)
+    sub.meta(there.claude, "look around")
+    assert all(there.read(s).record.connections for s in there.near(workspace))
+    sub.calls("WebFetch", {"url": "https://example.com"})
+    sub.write(there.claude)
+    assert not any(there.read(s).record.connections for s in there.near(workspace))
+
+
+@pytest.mark.parametrize(
+    ("add", "foreign"),
+    [
+        (lambda made: made.add("response_item", type="function_call", name="mail_search"), True),
+        (lambda made: made.add("response_item", type="function_call", name="wait"), False),
+        (
+            lambda made: made.add(
+                "response_item", type="function_call", name="read_mcp_resource", arguments="{}"
+            ),
+            True,
+        ),
+        (
+            lambda made: made.add(
+                "response_item",
+                type="custom_tool_call",
+                name="exec",
+                input="tools.read_mcp_resource({server: 'mail'})",
+            ),
+            True,
+        ),
+        (lambda made: made.item("Extension", kind="web.search", query="x"), False),
+        (lambda made: made.item("Extension", kind="mail.search", query="x"), True),
+    ],
+)
+def test_what_codex_is_not_known_to_do_here_counts_as_a_service(
+    tmp_path: Path, workspace: Path, add: Callable[[Codex], None], foreign: bool
+) -> None:
+    made = Codex(workspace)
+    made.person("Go.")
+    add(made)
+    assert codex.read(made.write(tmp_path)).record.connections == foreign
 
 
 def test_a_codex_session_is_told_said_and_did(tmp_path: Path, workspace: Path) -> None:

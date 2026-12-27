@@ -13,6 +13,8 @@ from pathlib import Path
 behaviour, folder = sys.argv[1], Path(sys.argv[2])
 if sys.argv[3:] == ["features", "list"]:  # Codex names what can be switched off
     known = folder / "features.txt"
+    with (folder / "asked.txt").open("a") as asked:
+        asked.write("x")
     if not known.exists():
         sys.exit("error: unrecognized subcommand 'features'")
     print(known.read_text("utf-8"))

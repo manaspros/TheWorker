@@ -172,7 +172,7 @@ class Record:
             except FileNotFoundError:
                 found.append(f"{name} (not there any more)")
                 continue
-            except OSError:
+            except (OSError, ValueError):  # ValueError: no file can have this name
                 continue
             if state.st_mtime > touched.at.timestamp() + _SLACK_S:
                 found.append(name)
@@ -217,11 +217,14 @@ class Builder:
 
     def started(self, id_: str, name: str, given: Mapping[str, Any], at: datetime | None) -> None:
         self._steps += 1
-        if name.startswith("mcp__") and not name.startswith(_OURS):
+        if (
+            name.startswith("mcp__") and not name.startswith(_OURS)
+        ) or "mcpresource" in name.lower():
             self._connections = True
         paths = _paths(given)
         about = ", ".join(paths) if name == "file_change" else _about(given)
-        text = clean.text(f"{name}: {about}" if about else name)
+        # One line, whatever is in a name or a path: a line of its own could pass for one of ours.
+        text = " ".join(clean.text(f"{name}: {about}" if about else name).split())
         self._add("did", _cut(text), at)
         self._open[id_] = (_cut(text), paths)
         for path in paths:

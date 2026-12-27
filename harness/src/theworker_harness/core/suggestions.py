@@ -172,7 +172,7 @@ def _share(home: Home, owner: str, made: Terms) -> float | None:
     usual = choices.usual_tries(conn, home, owner, made.task_class, made.folder, made.usual)
     priced = [(t.cost, t.tokens) for t in usual if t.cost is not None]
     cost = sum(c for c, _ in priced)
-    if len(priced) < cheaper.PRICED or not cost:
+    if len(priced) < cheaper.PRICED_BEFORE or not cost:
         return None
     tokens = (
         float(sum(t[0] for _, t in priced)),

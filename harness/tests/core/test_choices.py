@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,7 @@ from theworker_harness.core import (
     cheaper,
     choices,
     model_counts,
+    models,
     notices,
     pauses,
     tasks,
@@ -323,6 +326,136 @@ async def test_HF03_any_change_in_the_config_asks_again(
     assert says in notices.recent(home, "local")[0].text
 
 
+SECRET = "sk-not-for-the-page"
+
+
+@pytest.mark.parametrize(
+    ("options", "variables", "says"),
+    [
+        (
+            'pass_env = ["CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_BEDROCK_BASE_URL"]',
+            {
+                "CLAUDE_CODE_USE_BEDROCK": "1",
+                "ANTHROPIC_BEDROCK_BASE_URL": f"https://me:{SECRET}@b.example/x?key={SECRET}",
+            },
+            ["Amazon Bedrock", "https://b.example/x"],
+        ),
+        (
+            'pass_env = ["CLAUDE_CODE_USE_VERTEX", "ANTHROPIC_VERTEX_PROJECT_ID"]',
+            {"CLAUDE_CODE_USE_VERTEX": "1", "ANTHROPIC_VERTEX_PROJECT_ID": "p-1"},
+            ["Google Vertex AI", "ANTHROPIC_VERTEX_PROJECT_ID=p-1"],
+        ),
+        (  # a pattern lets it through as well
+            'pass_env = ["ANTHROPIC_*"]',
+            {"ANTHROPIC_BASE_URL": "https://a.example"},
+            ["https://a.example"],
+        ),
+        (
+            'pass_env = ["ANTHROPIC_API_KEY"]',
+            {"ANTHROPIC_API_KEY": SECRET},
+            ["ANTHROPIC_API_KEY"],
+        ),
+        ('command = ["other-wrapper", "--x"]', {}, ["`other-wrapper --x`", "decides where"]),
+        ("", {"CLAUDE_CONFIG_DIR": "/another/sign-in"}, ["CLAUDE_CONFIG_DIR=/another/sign-in"]),
+    ],
+)
+@pytest.mark.usefixtures("undrawn")
+async def test_HF03_another_way_to_the_model_asks_again(
+    home: Home,
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    options: str,
+    variables: dict[str, str],
+    says: list[str],
+) -> None:
+    for name in ("CLAUDE_CONFIG_DIR", *variables):
+        monkeypatch.delenv(name, raising=False)
+    choice = yes(home, workspace)
+    assert (
+        "answers through your Claude Code sign-in." in choices.in_words(now(home, choice).terms)[1]
+    )
+    home.config_file.write_text(f"{CONFIG}{options}\n", "utf-8")
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    cast = opus_and_haiku()
+    give(home, workspace, 1)
+    await work(home, cast)
+    assert cast.asked == ["opus"]
+    assert "The model or the address behind claude/haiku changed" in now(home, choice).why
+    # The next yes names it, and shows no secret.
+    seen = choices.terms(
+        home, "local", "claude", "haiku", "code", workspace, CLAUDE, Limit("tries", 1)
+    )
+    said = choices.in_words(seen)[1]
+    assert all(part in said for part in says)
+    assert SECRET not in f"{said} {seen}"
+    choices.begin(home, "local", seen, CLAUDE)
+    give(home, workspace, 2)
+    await work(home, cast)
+    assert cast.asked == ["opus", "haiku"]
+
+
+def with_secret(host: str) -> str:
+    return f"https://me:{SECRET}@{host}/x"
+
+
+@pytest.mark.parametrize(
+    ("name", "was", "is_", "says"),
+    [
+        ("HTTPS_PROXY", with_secret("a.example"), with_secret("b.example"), "https://b.example/x"),
+        ("HTTPS_PROXY", f"me:{SECRET}@a.example:80", f"me:{SECRET}@b.example:80", "b.example:80"),
+        ("https_proxy", "http://a.example", "http://b.example", "http://b.example"),
+        ("ALL_PROXY", "socks5://a.example", "socks5://b.example", "socks5://b.example"),
+        ("NO_PROXY", "a.example", "b.example", "b.example"),
+        ("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "https://a.example", "https://b.example", "b.example"),
+        ("VERTEX_REGION_CLAUDE_HAIKU_5_5", "us-east5", "europe-west1", "europe-west1"),
+        ("GOOGLE_CLOUD_PROJECT", "p-1", "p-2", "GOOGLE_CLOUD_PROJECT=p-2"),
+        # Only the hidden part is another: that is noticed as well, and still not shown.
+        (
+            "ALL_PROXY",
+            with_secret("a.example"),
+            "https://me:other@a.example/x",
+            "https://a.example/x",
+        ),
+        ("X_CUSTOM_HEADERS", f"to: a {SECRET}", f"to: b {SECRET}", "X_CUSTOM_HEADERS"),
+    ],
+)
+def test_HF03_every_variable_that_decides_where_the_words_go_is_seen(
+    home: Home,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    was: str,
+    is_: str,
+    says: str,
+) -> None:
+    proxy = name.lower().endswith("_proxy")  # always passed on, so no config names it
+    for engine in ("claude", "codex", *(["native"] if proxy else [])):
+        passed = "" if proxy else f'pass_env = ["{name}"]\n'
+        home.config_file.write_text(f'[engines.{engine}]\nmodel = "m"\n{passed}', "utf-8")
+        for other in (name, "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "NO_PROXY"):
+            monkeypatch.delenv(other, raising=False)
+        before = models.known(home, engine)
+        found = []
+        for value in (was, is_):
+            monkeypatch.setenv(name, value)
+            found.append(models.known(home, engine))
+            assert found[-1] == models.known(home, engine)
+        assert len({before, *found}) == 3
+        assert says in models.where(found[1])
+        assert SECRET not in f"{found} {models.where(found[0])}"
+
+
+def test_HF03_keys_that_a_cloud_renews_by_itself_do_not_ask_again(
+    home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home.config_file.write_text(f'{CONFIG}pass_env = ["AWS_*"]\n', "utf-8")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "one")
+    before = models.known(home, "claude")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "two")
+    assert models.known(home, "claude") == before
+    assert "AWS_SESSION_TOKEN" in models.where(before)
+
+
 @pytest.mark.usefixtures("undrawn")
 async def test_HF03_a_new_version_under_the_same_name_asks_again(
     home: Home, workspace: Path, clock: Clock
@@ -403,19 +536,142 @@ def test_HF04_before_the_first_try_the_account_claims_nothing(home: Home, worksp
     assert "-0" not in " ".join(said)
 
 
-@pytest.mark.usefixtures("undrawn")
-async def test_HF04_a_proven_try_earns_what_the_usual_model_costs(
-    home: Home, workspace: Path, clock: Clock
+async def test_HF04_a_proven_try_earns_what_the_drawn_tasks_cost(
+    home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(choices, "drawn", lambda task_id, every: True)
     cast = opus_and_haiku(does=lambda n: n % 2 == 0)
-    for number in range(1, 6):
+    choice = yes(home, workspace)
+    for number in range(1, cheaper.PRICED + 1):
         await each(home, cast, clock, give(home, workspace, number))
-    seen = choices.terms(home, "local", "claude", "haiku", "code", workspace, CLAUDE)
-    assert seen.limit == Limit("money", cheaper.TASKS_AT_RISK * 100_000)
-    choice = choices.begin(home, "local", seen, CLAUDE)
+    monkeypatch.setattr(choices, "drawn", lambda task_id, every: False)
     for number in (6, 7):
         await each(home, cast, clock, give(home, workspace, number))
     assert account(home, choice).lost == 2 * 10_000 - 100_000
+
+
+async def test_HF04_without_a_limit_it_may_lose_what_a_few_tasks_cost(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    cast = opus_and_haiku()
+    for number in range(1, cheaper.PRICED_BEFORE + 1):
+        with pytest.raises(Refused, match="Say how much"):
+            choices.terms(home, "local", "claude", "haiku", "code", workspace, CLAUDE)
+        await each(home, cast, clock, give(home, workspace, number))
+    seen = choices.terms(home, "local", "claude", "haiku", "code", workspace, CLAUDE)
+    assert seen.limit == Limit("money", cheaper.TASKS_AT_RISK * 100_000)
+
+
+@pytest.mark.usefixtures("undrawn")
+@pytest.mark.parametrize("kind", ["named", "of a bot", "judged by a person", "one attempt"])
+async def test_HF04_only_tasks_that_could_take_part_say_what_the_usual_model_costs(
+    home: Home, workspace: Path, clock: Clock, kind: str
+) -> None:
+    """Other tasks may be ten times as large. Then each proven try would seem to save ten times too
+    much, and the limit would never be reached."""
+    cast = opus_and_haiku(does=lambda n: n % 2 == 0, cost=90_000)
+    cast.parts["opus"].cost = 1_000_000
+    for number in range(1, 6):
+        others: dict[str, dict[str, object]] = {
+            "named": {"engine": "claude", "model": "opus"},
+            "of a bot": {"bot_id": bots.create(home, "local", f"Helper {number}")},
+            "judged by a person": {
+                "contract": Contract(checks=[FileCheck(path=f"{number}.txt"), PersonCheck()])
+            },
+            "one attempt": {"limits": Limits(max_attempts=1)},
+        }
+        task_id = give(home, workspace, number, **others[kind])
+        await work(home, cast)
+        if kind == "judged by a person":
+            tasks.confirm_done(home, "local", task_id, True)
+            await work(home, cast)
+        assert tasks.get(home, "local", task_id).status == "done"
+    with pytest.raises(Refused, match="Say how much"):
+        choices.terms(home, "local", "claude", "haiku", "code", workspace, CLAUDE)
+    cast.parts["opus"].cost = 100_000
+    choice = yes(home, workspace, Limit("money", 500_000))
+    for number in range(11, 51):
+        if now(home, choice).status != "yes":
+            break
+        await each(home, cast, clock, give(home, workspace, number))
+    assert now(home, choice).status == "stopped"
+    assert account(home, choice).lost <= 500_000 + 90_000  # by at most one run
+
+
+@pytest.mark.usefixtures("undrawn")
+async def test_HF04_larger_tasks_from_before_do_not_hide_a_loss(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    """Nobody named their model, but the work was ten times as large then."""
+    cast = opus_and_haiku(does=lambda n: n % 2 == 0, cost=90_000)
+    cast.parts["opus"].cost = 1_000_000
+    for number in range(1, 9):
+        await each(home, cast, clock, give(home, workspace, number))
+    choice = yes(home, workspace, Limit("money", 500_000))
+    cast.parts["opus"].cost = 100_000
+    begun = 0
+    while now(home, choice).status == "yes" and begun < 40:
+        begun += 1
+        await each(home, cast, clock, give(home, workspace, 10 + begun))
+    (paid,) = (
+        home.db.read()
+        .execute(
+            "SELECT sum(r.cost_microusd) FROM runs r JOIN run_models m ON m.run_id = r.id"
+            " WHERE m.choice_id = ?",
+            (choice,),
+        )
+        .fetchone()
+    )
+    assert paid - begun * 100_000 <= 500_000 + 90_000  # by at most one run
+
+
+async def test_HF02_the_usual_model_gets_every_second_task_until_its_cost_is_known(
+    home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[int] = []
+
+    def drawn(task_id: str, every: int) -> bool:
+        asked.append(every)
+        return True
+
+    monkeypatch.setattr(choices, "drawn", drawn)
+    choice = yes(home, workspace)
+    said = " ".join(choices.in_words(now(home, choice).terms))
+    assert "every second task" in said
+    assert "every second task" in " ".join(
+        choices.how_it_goes(now(home, choice), account(home, choice))
+    )
+    cast = opus_and_haiku()
+    for number in range(1, cheaper.PRICED + 2):
+        await each(home, cast, clock, give(home, workspace, number))
+    assert asked == [cheaper.DRAWN_AT_FIRST] * cheaper.PRICED + [cheaper.DRAWN_EVERY]
+    assert "every second task" not in " ".join(
+        choices.how_it_goes(now(home, choice), account(home, choice))
+    )
+
+
+async def test_HF02_a_usual_model_that_never_tells_its_cost_is_not_waited_for(
+    home: Home, workspace: Path
+) -> None:
+    home.config_file.write_text("", "utf-8")
+    with home.db.tx() as tx:
+        tx.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('default_engine','codex')")
+    seen = choices.terms(
+        home,
+        "local",
+        "claude",
+        "haiku",
+        "code",
+        workspace,
+        ["claude", "codex"],
+        Limit("money", 500_000),
+    )
+    assert seen.usual.label == "codex"
+    choice = choices.begin(home, "local", seen, ["claude", "codex"])
+    assert "every second task" not in " ".join(choices.in_words(seen))
+    said = " ".join(choices.how_it_goes(now(home, choice), account(home, choice)))
+    assert "codex does not say what it costs, so all that failed tries cost counts as lost." in said
+    assert "Whether it saves money cannot be said" in said
 
 
 @pytest.mark.usefixtures("undrawn")
@@ -457,6 +713,38 @@ def test_HF04_one_cheaper_try_runs_at_a_time(home: Home, workspace: Path) -> Non
         assert claim.picked is not None
         picked.append(claim.picked.pick)
     assert picked == ["first", "usual"]
+
+
+@pytest.mark.usefixtures("undrawn")
+def test_HF04_two_workers_at_once_start_one_cheaper_try(home: Home, workspace: Path) -> None:
+    """Each has its own connection to the data, as two processes have."""
+    seen = choices.terms(
+        home, "local", "claude", "haiku", "code", workspace, CLAUDE, Limit("money", 1_000_000)
+    )
+    for number in range(8):
+        give(home, workspace, number, access="read_only")
+    ready, able = threading.Barrier(4), {"claude": opus_and_haiku().probe()}
+
+    def worker(name: str) -> tuple[bool, list[str]]:
+        own = Home.open(home.path)
+        try:
+            ready.wait(timeout=30)
+            try:
+                choices.begin(own, "local", seen, CLAUDE)
+                began = True
+            except Refused:
+                began = False
+            ready.wait(timeout=30)
+            claims = [tick.claim_next(own, able, name, set()) for _ in range(2)]
+            return began, [c.picked.pick for c in claims if c is not None and c.picked is not None]
+        finally:
+            own.db.close()
+
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(worker, "abcd"))
+    assert sum(began for began, _ in found) == 1
+    picks = [pick for _, picked in found for pick in picked]
+    assert sorted(picks) == ["first"] + ["usual"] * 7
 
 
 @pytest.mark.usefixtures("undrawn")
@@ -510,21 +798,63 @@ async def test_a_task_with_a_limit_in_money_gets_no_model_of_unknown_cost(
 # --- The verdict ----------------------------------------------------------------------------------
 
 
-async def test_the_verdict_counts_what_each_task_took_in_all(
+async def test_one_unknown_cost_is_said_and_not_taken_for_too_few_tasks(
     home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(cheaper, "ENOUGH", 4)
     monkeypatch.setattr(cheaper, "PRICED", 2)
     drawn: set[str] = set()
     monkeypatch.setattr(choices, "drawn", lambda task_id, every: task_id in drawn)
-    cast = opus_and_haiku(does=lambda n: n != 1)
+    cast = opus_and_haiku()
     choice = yes(home, workspace)
-    for number in range(1, 7):
-        assert account(home, choice).verdict is None
+    for number in range(1, 9):
+        clock.move(seconds=1)
         task_id = give(home, workspace, number)
-        if number > 4:
+        if number in (1, 2, 7, 8):
+            drawn.add(task_id)
+        if number == 3:  # its process is killed, and the task goes on after that
+            claim = await claim_run(home, cast, "w")
+            assert claim is not None
+            clock.move(seconds=tick.LEASE_S + 1)
+            tick.recover(home)
+            clock.now = max(clock.now, due(home, task_id))
+        await each(home, cast, clock, task_id)
+    found = account(home, choice)
+    assert found.verdict is None
+    said = " ".join(choices.how_it_goes(now(home, choice), found))
+    assert "not enough yet" not in said
+    assert (
+        "Whether it saves cannot be said: what 1 of the tasks cost is not known, so no average is"
+        " known." in said
+    )
+
+
+async def test_the_verdict_counts_what_each_task_took_in_all(
+    home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the tasks of the start, where the draw is more frequent: if those were larger, more
+    of the large ones would be among the drawn."""
+    monkeypatch.setattr(cheaper, "ENOUGH", 4)
+    monkeypatch.setattr(cheaper, "PRICED", 2)
+    drawn: set[str] = set()
+    monkeypatch.setattr(choices, "drawn", lambda task_id, every: task_id in drawn)
+    cast = opus_and_haiku(does=lambda n: n != 5, cost=30_000)
+    cast.parts["opus"].cost = 300_000
+    choice = yes(home, workspace)
+    for number in range(1, 11):
+        assert account(home, choice).verdict is None
+        clock.move(seconds=1)
+        if number == 5:  # the cost of two drawn tasks is known, so the start is over
+            assert account(home, choice).tally.usual == 300_000
+            cast.parts["haiku"].cost, cast.parts["opus"].cost = 10_000, 100_000
+        task_id = give(home, workspace, number)
+        if number in (2, 4, 6, 10):
             drawn.add(task_id)
         await each(home, cast, clock, task_id)
+        if number == 6:
+            said = " ".join(choices.how_it_goes(now(home, choice), account(home, choice)))
+            assert "4 first tries of claude/haiku (1 so far)" in said
+            assert "2 of claude/opus that were drawn (1 so far), after the tasks of the" in said
     found = account(home, choice).verdict
     assert found is not None
     assert found.tasks == 4

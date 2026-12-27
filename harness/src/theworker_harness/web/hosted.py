@@ -64,9 +64,10 @@ class Metered:
         readers = getattr(self.engine, "readers", None)
         return readers(models) if readers else []
 
-    def may_read(self, owner: str) -> bool:
+    def may_read(self, owner: str, more: int = 0) -> bool:
+        """`more`: what the person's questions at work may still use."""
         used = views.tokens_since(self.home, owner, views.day_start())
-        return used < self.limits.daily_tokens
+        return used + more < self.limits.daily_tokens
 
     async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
         owner = views.run_owner(self.home, request.run_id)

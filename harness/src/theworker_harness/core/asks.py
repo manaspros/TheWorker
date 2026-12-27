@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
+from ..context.record import MAX_TOKENS
 from ..home import Home
 from ..store.db import canonical, new_id, parse_time, stamp
 from ..types import Usage
@@ -22,7 +23,10 @@ Status = Literal["asked", "running", "answered", "not_said", "refused", "failed"
 PER_RUN = 3  # questions of one run that start a model, and as many notes for the person
 AT_ONCE = 2  # on this computer
 SECONDS = 120.0
+MOST = 50_000  # microdollars that one question may cost
+MOST_TOKENS = MAX_TOKENS + 5_000  # with our own words, the question and the answer
 WAIT_S = 60.0  # for a place, and for the process that holds the run
+CROWDED = "Questions at work may use up what is left of the limit. Ask again later."
 _PAIR = "ask.pair."
 _SERVED = "ask.run."
 _OUTSIDE = "ask.outside_microusd"
@@ -193,6 +197,15 @@ class Used:
     known: bool  # the tokens were counted
     working: bool
 
+    @property
+    def charged(self) -> tuple[int, int]:
+        """The tokens and the money that a limit counts. Of unknown use, it is the most that one
+        may use: nothing else is sure, and a cheap run before it says nothing about it."""
+        return (
+            self.tokens if self.known else max(self.tokens, MOST_TOKENS),
+            MOST if self.cost is None else self.cost,
+        )
+
 
 def used(conn: sqlite3.Connection, where: str, values: tuple[object, ...]) -> list[Used]:
     """What the questions that started a model used. If its process died, that is not known."""
@@ -224,7 +237,20 @@ def set_outside(home: Home, owner: str, microusd: int) -> None:
     home.set_setting(_OUTSIDE, str(microusd))
 
 
+def reserved(
+    conn: sqlite3.Connection, where: str = "1", values: tuple[object, ...] = ()
+) -> tuple[int, int]:
+    """The tokens and the money that the questions at work may use at the most. For the next
+    question only: a run is not held back by something that is over in two minutes."""
+    count = conn.execute(
+        f"SELECT count(*) FROM asks a WHERE a.status = 'running' AND a.until > ? AND {where}",  # noqa: S608
+        (clock.stamp(), *values),
+    ).fetchone()[0]
+    return count * MOST_TOKENS, count * MOST
+
+
 def outside_left(conn: sqlite3.Connection) -> int:
+    """What those that have ended leave of it. See `reserved` for those at work."""
     from . import caps  # which counts questions too
 
     start, end = caps.day()
@@ -232,7 +258,8 @@ def outside_left(conn: sqlite3.Connection) -> int:
     for one in used(
         conn, "a.outside = 1 AND a.created_at >= ? AND a.created_at < ?", (stamp(start), stamp(end))
     ):
-        left -= caps.guess(conn, one.engine)[1] if one.cost is None else one.cost
+        if not one.working:
+            left -= one.charged[1]
     return max(0, left)
 
 

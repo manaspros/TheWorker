@@ -887,13 +887,12 @@ def _spent(tx: sqlite3.Connection, task_id: str) -> Spent:
         (task_id,),
     ).fetchone()
     tokens, money, unmeasured, unpriced = row
-    # Its questions about other agents. One of unknown use is charged with a guess, so that it
-    # does not stop the task for good.
+    # Its questions about other agents. One of unknown use is charged with the most that it may
+    # use, so that it does not stop the task for good.
     for one in asks.used(tx, f"a.task_id IN ({_TREE} SELECT id FROM tree)", (task_id,)):  # noqa: S608
         if not one.working:
-            guess = caps.guess(tx, one.engine)
-            tokens += one.tokens if one.known else guess[0]
-            money += guess[1] if one.cost is None else one.cost
+            tokens += one.charged[0]
+            money += one.charged[1]
     return Spent(tokens, money, unmeasured, unpriced)
 
 
@@ -947,20 +946,30 @@ def _tokens_left(tx: sqlite3.Connection, task: Task) -> int | None:
 def _purse(tx: sqlite3.Connection, task: Task) -> Purse:
     """Whether the limits of a task at work leave something for a question about another agent. What
     its own run costs is known when that has ended, so questions can pass a money limit by a little:
-    three of them, at the most that one may cost."""
-    known_cost = False
+    three of them, at the most that one may cost. The questions alone cannot pass it."""
+    below = f"a.task_id IN ({_TREE} SELECT id FROM tree)"  # noqa: S608
+    known_cost, crowded, most = False, caps.crowded(tx, task), asks.MOST
     for spender in _budgets(tx, task):
         limits, spent = spender.limits, _spent(tx, spender.id)
-        known_cost = known_cost or limits.max_microusd is not None
-        if limits.max_microusd is not None and spent.money >= limits.max_microusd:
-            return Purse("The money limit is used up.")
-        if limits.max_tokens is not None and spent.tokens >= limits.max_tokens:
-            return Purse("The token limit is used up.")
+        tokens, money = asks.reserved(tx, below, (spender.id,))
+        if limits.max_microusd is not None:
+            known_cost = True
+            free = limits.max_microusd - spent.money
+            if free <= 0:
+                return Purse("The money limit is used up.")
+            most = min(most, free)
+            crowded = crowded or free - money < min(asks.MOST, free)
+        if limits.max_tokens is not None:
+            if spent.tokens >= limits.max_tokens:
+                return Purse("The token limit is used up.")
+            crowded = crowded or spent.tokens + tokens >= limits.max_tokens
     if held := caps.reached(tx, task):
         return Purse(held.on.text)
     if (left := _tokens_left(tx, task)) is not None and left <= 1:
         return Purse("The token limit is used up.")
-    return Purse(known_cost=known_cost)
+    later = asks.CROWDED if crowded else None
+    purse = Purse(later=later, known_cost=known_cost, most=most)
+    return purse.within(caps.money(tx, task))
 
 
 # --- Working --------------------------------------------------------------------------------------

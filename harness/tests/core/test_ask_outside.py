@@ -146,6 +146,36 @@ async def test_an_agent_gets_the_state_only_of_one_that_used_a_service(
     )
 
 
+def test_the_name_of_what_is_withheld_is_not_told_by_finding_it(
+    home: Home, workspace: Path, there: Sessions
+) -> None:
+    talk(there, workspace, "mcp__mail__read")
+    sub(there, workspace)
+    made = Claude(workspace)
+    made.live(there.claude, "tell the bank")
+    main = f"claude:{CLAUDE_ID}"
+    assert outside.open_session(home, person(workspace), there, "tell the bank").about == main
+    said = []
+    for wanted in ("tell the bank", "tell the bench", f"{main}/find the printer", f"{main}/x"):
+        with pytest.raises(NotFound) as error:
+            outside.open_session(home, agent(workspace), there, wanted)
+        said.append(str(error.value))
+    assert len({*said}) == 1
+    assert outside.open_session(home, agent(workspace), there, main[:15]).withheld
+
+
+def test_a_key_in_a_name_is_hidden(home: Home, workspace: Path, there: Sessions) -> None:
+    key = "sk-ant-" + "a1B2" * 12
+    talk(there, workspace)
+    Claude(workspace).live(there.claude, f"use {key}")
+    for asker in (person(workspace), agent(workspace)):
+        said = outside.listing(home, asker, there)
+        assert CLAUDE_ID in said
+        assert "use " in said
+        other = outside.open_session(home, asker, there, CLAUDE_ID)
+        assert key not in said + other.stands(True) + other.title
+
+
 def test_an_agent_knows_only_its_own_place_and_its_own_agents(
     home: Home, tmp_path: Path, there: Sessions
 ) -> None:

@@ -9,14 +9,15 @@ passed by at most what these still use. Held work waits for the next midnight.
 
 A run that gave no count is not free. Under a cap it is charged with the largest run that was
 measured for its engine, else for any engine, else with a fixed amount, and every text and total
-says how much of it is such an assumption.
+says how much of it is such an assumption. A question about another agent that gave no count is
+charged with the most that one may use.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, tzinfo
 
 from ..home import LOCAL_OWNER, Home
@@ -137,16 +138,62 @@ def of_schedule(home: Home, owner: str, task_id: str) -> Use:
 
 def reached(tx: sqlite3.Connection, task: Task) -> Held | None:
     """Whether a cap forbids a run of this task now. The person is told once a day."""
-    if schedule := _schedule_above(tx, task):
-        limits = schedule.limits
-        if limits.day_tokens is not None or limits.day_microusd is not None:
-            start, end = _day(clock.now(), zone(life.zone_of(tx, schedule.id)))
-            caps = Caps(limits.day_tokens, limits.day_microusd, 0)
-            whose = f"the schedule {schedule.title!r}"
-            use = _use(tx, start, end, schedule.id)
-            if said := _over(caps, use, whose, by_person=True):
-                return _hold(tx, schedule.owner, schedule.id, said, start, end)
+    if (schedule := _schedule_above(tx, task)) and (found := _of_schedule(tx, schedule)):
+        return _hold(tx, schedule.owner, schedule.id, *found)
     return _reached_by_all(tx, by_person=_by_person(tx, task))
+
+
+def crowded(tx: sqlite3.Connection, task: Task | None, *, by_person: bool = True) -> bool:
+    """Whether the questions at work may use up what a cap leaves, so that one more has to wait for
+    them. Nothing is over yet, so nobody is told."""
+    if task is not None:
+        if (schedule := _schedule_above(tx, task)) and _of_schedule(tx, schedule, reserve=True):
+            return True
+        by_person = _by_person(tx, task)
+    return _of_all(tx, by_person=by_person, reserve=True) is not None
+
+
+def money(
+    tx: sqlite3.Connection, task: Task | None, *, by_person: bool = True
+) -> tuple[int, bool] | None:
+    """What the caps in money leave for one question, and whether those at work may need so much of
+    it that one more has to wait. None: there is no such cap."""
+    found = []
+    if task is not None:
+        by_person = _by_person(tx, task)
+        if (schedule := _schedule_above(tx, task)) and (cap := schedule.limits.day_microusd):
+            day_ = _day(clock.now(), zone(life.zone_of(tx, schedule.id)))
+            used = _use(tx, *day_, schedule.id)
+            held_ = asks.reserved(tx, "1" + _ASKED_IN_TREE, (schedule.id,))[1]
+            found.append((cap - used.microusd - used.assumed_microusd, held_))
+    caps = _read(tx)
+    if caps.microusd is not None:
+        part = caps.microusd * (100 if by_person else 100 - caps.reserve_percent) // 100
+        used = _use(tx, *_day(clock.now(), None))
+        found.append((part - used.microusd - used.assumed_microusd, asks.reserved(tx)[1]))
+    if not found:
+        return None
+    crowded = any(left - held_ < min(asks.MOST, left) for left, held_ in found)
+    return max(0, min(left for left, _ in found)), crowded
+
+
+def _of_schedule(
+    tx: sqlite3.Connection, schedule: Task, *, reserve: bool = False
+) -> tuple[str, datetime, datetime] | None:
+    limits = schedule.limits
+    if limits.day_tokens is None and limits.day_microusd is None:
+        return None
+    start, end = _day(clock.now(), zone(life.zone_of(tx, schedule.id)))
+    caps = Caps(limits.day_tokens, limits.day_microusd, 0)
+    use = _use(tx, start, end, schedule.id)
+    if reserve:
+        use = _reserve(use, asks.reserved(tx, "1" + _ASKED_IN_TREE, (schedule.id,)))
+    said = _over(caps, use, f"the schedule {schedule.title!r}", by_person=True)
+    return (said, start, end) if said else None
+
+
+def _reserve(use: Use, more: tuple[int, int]) -> Use:
+    return replace(use, tokens=use.tokens + more[0], microusd=use.microusd + more[1])
 
 
 def held(tx: sqlite3.Connection, *, by_person: bool) -> str | None:
@@ -163,13 +210,22 @@ def check_chat(home: Home, *, by_person: bool) -> None:
 
 
 def _reached_by_all(tx: sqlite3.Connection, *, by_person: bool) -> Held | None:
+    found = _of_all(tx, by_person=by_person)
+    return _hold(tx, LOCAL_OWNER, "all", *found) if found else None
+
+
+def _of_all(
+    tx: sqlite3.Connection, *, by_person: bool, reserve: bool = False
+) -> tuple[str, datetime, datetime] | None:
     caps = _read(tx)
     if caps.tokens is None and caps.microusd is None:
         return None
     start, end = _day(clock.now(), None)
     use = _use(tx, start, end)
+    if reserve:
+        use = _reserve(use, asks.reserved(tx))
     said = _over(caps, use, "this computer", by_person=by_person)
-    return _hold(tx, LOCAL_OWNER, "all", said, start, end) if said else None
+    return (said, start, end) if said else None
 
 
 def _hold(
@@ -262,9 +318,10 @@ def _use(
     unmeasured = [
         r["engine"] for r in ended if not r["known"] or (r["tokens"] == 0 and r["cost"] is None)
     ]
-    unmeasured += [a.engine for a in asked if not a.working and not a.known]
     unpriced = [r["engine"] for r in ended if r["cost"] is None]
-    unpriced += [a.engine for a in asked if not a.working and a.cost is None]
+    over = [a for a in asked if not a.working]
+    uncounted = [a for a in over if not a.known]
+    costless = [a for a in over if a.cost is None]
     largest = _largest(conn) if unmeasured or unpriced else {}
     guess = largest.get("", (0, 0))
     return Use(
@@ -272,23 +329,17 @@ def _use(
         questions=len(asked),
         tokens=sum(r["tokens"] for r in rows) + sum(a.tokens for a in asked),
         microusd=sum(r["cost"] or 0 for r in rows) + sum(a.cost or 0 for a in asked),
-        unmeasured=len(unmeasured),
-        unpriced=len(unpriced),
+        unmeasured=len(unmeasured) + len(uncounted),
+        unpriced=len(unpriced) + len(costless),
         assumed_tokens=sum(
             largest.get(e, (0, 0))[0] or guess[0] or _GUESS_TOKENS for e in unmeasured
-        ),
+        )
+        + sum(a.charged[0] - a.tokens for a in uncounted),
         assumed_microusd=sum(
             largest.get(e, (0, 0))[1] or guess[1] or _GUESS_MICROUSD for e in unpriced
-        ),
+        )
+        + sum(a.charged[1] for a in costless),
     )
-
-
-def guess(conn: sqlite3.Connection, engine: str) -> tuple[int, int]:
-    """The tokens and the money that something of unknown use is charged with."""
-    largest = _largest(conn)
-    tokens, money = largest.get(engine, (0, 0))
-    any_tokens, any_money = largest[""]
-    return tokens or any_tokens or _GUESS_TOKENS, money or any_money or _GUESS_MICROUSD
 
 
 def _largest(conn: sqlite3.Connection) -> dict[str, tuple[int, int]]:

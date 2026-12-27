@@ -14,6 +14,14 @@ A merge brings only what is committed. If a file or receipt check needs a file t
 the subtask waits for the person instead of being done without it. What a command reads cannot be
 known, so a command that passes only because of an ignored file is not noticed.
 
+On Windows git goes through a junction and changes or deletes what is behind it. So work is put
+aside and worktrees are removed without a git command that deletes: we do that by our own walk,
+which never enters a link, and git then writes only files that are missing. Links to folders
+outside are looked for right before each step, and after `add`. What stays is a moment, on
+Windows: a process that puts a junction in place of a folder after our look at it and before the
+next call of the system (for a merge: before git is done) could lose a file of the same name
+elsewhere, or get one written there.
+
 Subtasks in a folder that is not a git repository share it. `tick` runs only one writer per folder
 at a time.
 """
@@ -22,10 +30,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -234,6 +244,8 @@ def _prepare(home: Home, root: Path, folder: Path, branch: str) -> Blocked | Non
 def _fill(root: Path) -> None:
     """Write the files of a new worktree. Git makes the index last, so a crash is noticed."""
     if not (root / git.must(root, "rev-parse", "--git-path", "index")).exists():
+        if out := leads_out(root):
+            raise git.Unsafe(f"{out[0]} leads to another place. Remove this link.")
         git.must(root, "reset", "--hard", "--quiet")
 
 
@@ -267,20 +279,17 @@ def _up_to_date(root: Path, folder: Path, title: str) -> str | Blocked:
         _own(root, repo)
         base = git.must(repo.top, "rev-parse", "HEAD")
         git.refuse_nested(root, base)
-        out = [link for link in leads_out(root) if _would_be_added(root, link)]
+        if unfinished := _conflicts(root):
+            return Blocked(
+                f"A merge in {root} is not finished: {_names(unfinished)}. Finish it there."
+            )
+        _add_all(root, lambda: _links_in(root, base))
+        if git.run(root, "diff", *_PLAIN, "--cached", "--quiet")[0] != 0:
+            git.must(root, "commit", *_QUIET, "-m", title or "Subtask")
+        if out := _links_in(root, base):
+            raise git.Unsafe(f"{out[0]} is a link to another folder. Remove it and wake the task.")
     except (git.Unsafe, OSError) as unsafe:
         return Blocked(str(unsafe))
-    if out:
-        return Blocked(
-            f"{out[0]} is a link to another folder, whose files would get into a commit. Remove the"
-            " link, or let git ignore it. Then wake the task."
-        )
-    unfinished = _conflicts(root)
-    if unfinished:
-        return Blocked(f"A merge in {root} is not finished: {_names(unfinished)}. Finish it there.")
-    git.must(root, "add", "-A")
-    if git.run(root, "diff", *_PLAIN, "--cached", "--quiet")[0] != 0:
-        git.must(root, "commit", *_QUIET, "-m", title or "Subtask")
     code, _, error = git.run(root, "merge", *_QUIET, "--no-edit", "--no-stat", base)
     if code != 0:
         files = _conflicts(root)
@@ -315,8 +324,10 @@ def _only_ours(home: Home, root: Path, repo: git.Repo) -> None:
         f"refs/heads/worker/{root.name}"
     ):
         raise git.Unsafe(f"{root} is not on its own branch.")
-    if out := leads_out(root):
-        raise git.Unsafe(f"{out[0]} leads to another place.")
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
 
 
 def leads_out(root: Path) -> list[Path]:
@@ -333,17 +344,38 @@ def leads_out(root: Path) -> list[Path]:
     for at, names, _ in os.walk(root, onerror=unreadable):  # it does not go through links
         for name in names:
             found = Path(at, name)
-            linked = found.is_junction() or found.is_symlink()
-            if linked and not found.resolve().is_relative_to(inside):
+            if _is_link(found) and not found.resolve().is_relative_to(inside):
                 out.append(found)
     return out
 
 
-def _would_be_added(root: Path, link: Path) -> bool:
-    """`add` leaves out what git ignores, unless something there is in the index already."""
+def _links_in(root: Path, base: str) -> list[Path]:
+    return [link for link in leads_out(root) if _would_be_added(root, link, base)]
+
+
+def _would_be_added(root: Path, link: Path, base: str) -> bool:
+    """`add` leaves out what git ignores, unless something there is in the index already. If the
+    commit `base` has something there, merging it would write through the link."""
     name = link.relative_to(root).as_posix()
     ignored = git.run(root, "check-ignore", "-q", "--", name)[0] == 0
-    return not ignored or git.run(root, "ls-files", "--", f":(top,literal){name}")[1] != ""
+    known = (("ls-files", "--", f":(top,literal){name}"), ("ls-tree", base, "--", name))
+    return not ignored or any(git.run(root, *look)[1] for look in known)
+
+
+def _add_all(root: Path, links: Callable[[], list[Path]]) -> None:
+    """Put everything into the index, but nothing that is behind a link to another folder. We look
+    before and after, so that what git took from there does not get into a commit."""
+    out = links()
+    if not out:
+        git.must(root, "add", "-A")
+        out = links()
+        if out:
+            git.must(root, "reset", "--mixed", "--quiet")
+    if out:
+        raise git.Unsafe(
+            f"{out[0]} is a link to another folder, whose files would get into a commit. Remove the"
+            " link, or let git ignore it. Then wake the task."
+        )
 
 
 def _put_aside(home: Home, root: Path, folder: Path, run_id: str) -> bool:
@@ -352,25 +384,118 @@ def _put_aside(home: Home, root: Path, folder: Path, run_id: str) -> bool:
         repo = _repo(folder)
         _only_ours(home, root, repo)
         base = git.must(repo.top, "rev-parse", "HEAD")
-        kept = git.run(root, "rev-parse", "--verify", "--quiet", ref)
-        if kept[0] != 0:
-            git.refuse_nested(root, base)
+        git.refuse_nested(root, base)
+        if git.run(root, "rev-parse", "--verify", "--quiet", ref)[0] == 0:
+            if not _all_kept(root, ref, base):
+                return False  # half-done work of the next model, whose run was cut off
+        else:
             if _conflicts(root):
                 return False
-            git.must(root, "add", "-A")
+            _add_all(root, lambda: leads_out(root))
             if git.run(root, "diff", *_PLAIN, "--cached", "--quiet")[0] != 0:
                 git.must(root, "commit", *_QUIET, "-m", "Work of another model that failed")
             git.must(root, "update-ref", ref, "HEAD")
-        # From here on it can be repeated. After a crash the folder may hold work of the next model:
-        # then its branch has left the kept commit, or nothing was kept.
-        head = git.must(root, "rev-parse", "HEAD")
-        theirs = git.must(root, "rev-parse", ref)
-        if head == theirs and git.run(root, "merge-base", "--is-ancestor", head, base)[0] != 0:
-            git.must(root, "reset", "--hard", "--quiet", base)
-            git.must(root, "clean", "-fdq")
+        return _go_to(root, base)
     except (git.Unsafe, RuntimeError, OSError, subprocess.SubprocessError):
         return False  # it goes on with what is there
-    return True
+
+
+def _all_kept(root: Path, ref: str, base: str) -> bool:
+    """Whether everything here is in a commit that stays. A file that is missing is no work: we were
+    interrupted while we deleted."""
+    if git.must(root, "rev-parse", "HEAD") != git.must(root, "rev-parse", ref) and (
+        git.run(root, "merge-base", "--is-ancestor", "HEAD", base)[0] != 0
+    ):
+        return False
+    changed = git.must(root, "status", "--porcelain", "-z", "--no-renames", _SHALLOW).split("\0")
+    return all(entry[:2].strip() == "D" for entry in changed if entry)
+
+
+def _go_to(root: Path, base: str) -> bool:
+    """From a folder of which everything is kept to the files of `base`. What git ignores stays.
+    False when something is in the way."""
+    _no_links(root)
+    raw = git.must(root, "diff", *_PLAIN, "--raw", "-z", "--no-renames", "HEAD", base).split("\0")
+    entries = list(zip(raw[::2], raw[1::2], strict=False))
+    if any("160000" in entry.split(" ", 2)[1] + entry[1:7] for entry, _ in entries):
+        return False  # a submodule: its files are not ours to move
+    ours = [name for entry, name in entries if not entry.startswith(":000000")]
+    if any(_shared(root / name) for name in ours):
+        return False
+    try:
+        for name in ours:
+            _delete(root, name)
+    except (OSError, git.Unsafe):  # in use, for example: put back what is gone already
+        _no_links(root)
+        git.run(root, "checkout-index", "--all", "--quiet")
+        return False
+    git.must(root, "reset", "--mixed", "--quiet", base)
+    git.run(root, "update-index", "-q", "--refresh")
+    _no_links(root)
+    # Without --force it goes over no file that is there.
+    git.run(root, "checkout-index", "--all", "--quiet", "--index")
+    return not git.must(root, "status", "--porcelain", _SHALLOW)
+
+
+def _no_links(root: Path) -> None:
+    if out := leads_out(root):
+        raise git.Unsafe(f"{out[0]} leads to another place.")
+
+
+def _delete(root: Path, name: str) -> None:
+    """One file, and the folders that are empty then. Never through a link."""
+    path = root / name
+    folders = [p for p in path.parents if p != root and p.is_relative_to(root)]
+    if any(_is_link(folder) for folder in folders):
+        raise git.Unsafe(f"{name} is behind a link.")
+    if not os.path.lexists(path):
+        return
+    if _shared(path):
+        raise git.Unsafe(f"{name} is read-only and has another name in another place.")
+    if not _is_link(path) and not path.stat().st_mode & stat.S_IWRITE:
+        path.chmod(stat.S_IWRITE | stat.S_IREAD)
+    path.unlink()
+    for folder in folders:  # the innermost first
+        try:
+            folder.rmdir()
+        except OSError:
+            break  # not empty
+
+
+def _shared(path: Path) -> bool:
+    """Whether it is read-only and has a second name, perhaps outside. To make it writable here
+    would make it writable there."""
+    try:
+        found = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(found.st_mode) and not found.st_mode & stat.S_IWRITE and found.st_nlink > 1
+
+
+def protected(root: Path) -> str | None:
+    """What would stop us in the middle of deleting a work folder. Looked for before we begin."""
+    for name, _, files in os.walk(root):  # goes through no link
+        if not os.lstat(name).st_mode & stat.S_IWRITE:
+            return f"The folder {name} is read-only."
+        # Elsewhere a read-only file can be deleted as it is.
+        for file in files if sys.platform == "win32" else ():
+            if _shared(path := Path(name, file)):
+                return f"{path} is read-only and has another name in another place."
+    return None
+
+
+def delete_all(root: Path) -> None:
+    """A whole work folder. A link in it goes, and what it leads to stays."""
+
+    def writable(_: Callable[..., object], name: str, error: BaseException) -> None:
+        path = Path(name)
+        kept = _is_link(path) or path.is_dir() or _shared(path)
+        if not isinstance(error, PermissionError) or kept:
+            raise error
+        path.chmod(stat.S_IWRITE | stat.S_IREAD)
+        path.unlink()
+
+    shutil.rmtree(root, onexc=writable)
 
 
 def _conflicts(root: Path) -> str:
@@ -460,25 +585,34 @@ def _remove(root: Path, folder: Path, branch: str) -> str | None:
         repo = _repo(folder)
         _own(root, repo)
         git.refuse_nested(root)
-        out = leads_out(root)
+        _no_links(root)
     except (git.Unsafe, OSError) as unsafe:
         return str(unsafe)
-    if out:
-        return f"{out[0]} leads to another folder, whose files would be deleted too."
+    if (root / git.must(root, "rev-parse", "--git-path", "locked")).exists():
+        return "It is locked with `git worktree lock`."
     status = git.must(root, "status", "--porcelain", "--ignored", _SHALLOW)
     left = [
         name
         for line in status.splitlines()
-        if not CACHES.intersection(Path(name := line[3:].strip('"')).parts)
+        if not (
+            CACHES.intersection(Path(name := line[3:].strip('"')).parts) and line.startswith("!!")
+        )
     ]
     if left:
         return f"It has files that were never merged: {_names(chr(10).join(left))}"
-    # Without --force git refuses if anything changed since we looked, but also any submodule.
     subs = git.submodules(root)
     if any(git.must(sub, "status", "--porcelain", _SHALLOW) for sub in subs):
         return "A submodule in it has files that are in no commit."
-    force = ("--force",) if subs else ()
-    code, _, error = git.run(repo.top, "worktree", "remove", *force, str(root))
+    try:
+        if why := protected(root):
+            return why
+        delete_all(root)
+    except OSError as error_:
+        return (
+            f"Something in it is in use or protected, so perhaps only a part is deleted: {error_}"
+        )
+    # The files are gone, so git only forgets the worktree.
+    code, _, error = git.run(repo.top, "worktree", "remove", "--force", str(root))
     if code != 0:
         return f"Git did not remove it: {error[:300]}"
     git.run(repo.top, "branch", "-d", branch)  # refuses while it has commits nobody merged

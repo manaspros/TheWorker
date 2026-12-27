@@ -16,7 +16,6 @@ import logging
 import os
 import re
 import sqlite3
-import stat
 import subprocess
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -390,11 +389,12 @@ def _check(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
 
 
 def _check_tree(home: Home, root: Path) -> None:
-    """A folder of ours that we may delete. `_empty` would not go through a link either, but
+    """A folder of ours that we may delete. `delete_all` would not go through a link either, but
     somebody who put one there should hear of it."""
     try:
         out = _is_link(root) or root.resolve() != home.path.resolve() / "worktrees" / root.name
         links = [root] if out else orchestrate.leads_out(root)
+        why = None if links else orchestrate.protected(root)
     except OSError as error:
         raise Refused(f"{root} cannot be read: {error.strerror}. Nothing was forgotten.") from error
     if links:
@@ -402,6 +402,8 @@ def _check_tree(home: Home, root: Path) -> None:
             f"{links[0]} is a link to another folder. Remove the link, then forget again. Nothing"
             " was forgotten."
         )
+    if why:
+        raise Refused(f"{why} Nothing was forgotten.")
 
 
 def _top(tx: sqlite3.Connection, task: str) -> str:
@@ -672,8 +674,7 @@ def _delete_file(home: Home, file: Mapping[str, str]) -> bool:
         if _is_link(path):
             _unlink(path)
         elif path.is_dir():
-            _empty(path)
-            path.rmdir()
+            orchestrate.delete_all(path)
         else:
             path.unlink(missing_ok=True)
     except OSError as error:
@@ -697,27 +698,6 @@ def _unlink(path: Path) -> None:
         path.rmdir()
     else:
         path.unlink()
-
-
-def _empty(folder: Path) -> None:
-    for entry in list(os.scandir(folder)):
-        path = Path(entry.path)
-        if _is_link(path):
-            _unlink(path)
-        elif entry.is_dir(follow_symlinks=False):
-            _writable(path)
-            _empty(path)
-            path.rmdir()
-        else:
-            _writable(path)
-            path.unlink()
-
-
-def _writable(path: Path) -> None:
-    """Git makes its files read-only, which Windows does not delete."""
-    mode = path.lstat().st_mode
-    if not mode & stat.S_IWUSR:
-        path.chmod(mode | stat.S_IWUSR)
 
 
 def _clean_logs(home: Home, needles: leftover.Needles) -> None:
