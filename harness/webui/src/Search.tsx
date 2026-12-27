@@ -13,6 +13,7 @@ const WHO: Record<RecordHit["kind"], string> = {
   run: "An agent, at the end of a run",
   note: "An agent’s note",
   finding: "Found by an agent",
+  kept: "You wrote down",
 };
 
 function Hit({ hit }: { hit: RecordHit }) {

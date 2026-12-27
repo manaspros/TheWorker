@@ -51,7 +51,7 @@ export interface RecordHit {
   at: string;
   first_at: string;
   times: number;
-  kind: "goal" | "person" | "agent" | "run" | "note" | "finding";
+  kind: "goal" | "person" | "agent" | "run" | "note" | "finding" | "kept";
   text: string;
   /** The task or the chat. */
   work: string;

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from playwright.sync_api import Browser, Locator, Page, expect
 
-from theworker_harness.core import chat
+from theworker_harness.core import chat, notes
 from theworker_harness.home import LOCAL_OWNER, Home
 from theworker_harness.store.db import now
 
@@ -66,6 +66,11 @@ def test_HF07_what_was_said_is_found_on_the_page(
         search.click()
         expect(page.get_by_text("Nothing was said with these words.")).to_be_visible()
         expect(found).to_have_count(0)
+
+        notes.remember(home, LOCAL_OWNER, tmp_path, "The heron sleeps at noon")
+        box.fill("heron noon")
+        search.click()
+        expect(found.first).to_contain_text("You wrote down, today")
 
         box.fill("billing port")
         search.click()
