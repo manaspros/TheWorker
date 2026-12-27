@@ -65,19 +65,32 @@ page has the same. Nothing is renamed: both names stay in the texts and in the l
 question stands nowhere or little was found, the answer says that another name may help.
 
 - **Only you decide.** An agent can propose a pair with its tool `note`, at most five at a time in one folder. That changes no
-  search before your yes, and you get a notice. A command that an agent or a script starts is refused.
+  search before your yes, and you get a notice with both names and the folder. A command that an agent or a script starts is
+  refused.
+- **What that does not close:** an engine with a full shell is the same user of the computer as you. If it finds the page's start
+  token, it can sign in there as you, and then say yes to a pair as to anything else on the page. It is no easier here than for other
+  approvals, and the harness cannot tell it from you. It tells you of each yes, so you see one that you did not give.
+- **Undo ends the pair in the whole folder**, whichever bot it came through, and says in which other folders the two names still
+  mean the same, or that other pairs still lead from one to the other. Your no is kept with the two names: an agent there cannot
+  propose them again. `undo` on the no forgets it.
 - A pair counts for the texts of its own folder. A run is not told that a pair exists for another folder, for another person,
   or for your own work when it runs through a bot that others use. Such a bot uses only pairs that were proposed through it.
 - Names lead to names: if invoices is billing and billing is accounts, a search for invoices finds all three. That ends after
   three steps and six names, the nearest first.
-- Refused are common words, a word that stands in more than a tenth of your texts, a name inside the other one, and
-  names longer than 60 characters.
-- **A wrong pair costs room.** The names take turns for the 2,000 tokens of an answer, so a wrong one takes turns from the right
-  one. If the name that was asked fits well by itself, it keeps four fifths of the room.
+- Refused are common words, a word that stands in more than a tenth of your texts, a name inside the other one, names longer than
+  60 characters, and characters that nobody sees or that turn the direction of the text. Some scripts, such as Persian, use one of
+  those (the zero-width non-joiner) in ordinary words: write such a name without it.
+- **If your texts have the name that was asked, a pair takes no line from it.** All that the search shows without the pair is still
+  there. The other name gets what is left of the 2,000 tokens, often only two or three lines. So after a rename, search for the new
+  name to see all of it.
+- If no text has the name that was asked, the other name gets four fifths of the room. Several other names share it, so a wrong pair
+  then takes room from a right one.
 
-In a simulated year, with half of the pairs stored, the search had the present value for 405 of 700 questions that used another
-name, and for 220 without pairs. With the same name it stayed at 690 of 700. **That half of the pairs are stored is an assumption**;
-nobody has measured what people do. With a tenth of the pairs false it was 383 ([all numbers](../bench/RESULTS-MEMORY-2.md)).
+In a simulated year, with half of the pairs stored, the search had the present value for 376 of 700 whole questions that used another
+name, and for 162 without pairs. For short questions it was 423 and 217. **That half of the pairs are stored is an assumption**; nobody
+has measured what people do. Our first test could not show what a wrong pair costs the name that was asked. A harder one did: 48 of
+700 answers were lost when all pairs were wrong. The search was repaired as described above, and on new questions none was lost
+([both runs](../bench/RESULTS-MEMORY-3.md)). How often a newer value stays hidden after a rename was not measured.
 
 We also built that the asker gives other names with each question. In the same test that cost 5 to 6 of the 700 answers with the same
 name, more than the rule allowed, so it was taken out. An agent or you can still search again with the other name.
@@ -139,7 +152,8 @@ next clean-up takes it the same way. A folder locked with `git worktree lock` is
 hosted server cannot be forgotten before another one is named with `worker web --hosted --admin NAME`.
 
 - A pair of names goes with its folder and its person. One that an agent proposed also goes with the task or chat it came from,
-  and with a connection that this work had used before, even if you had said yes to it: it holds that agent's words.
+  and with a connection that this work had used before, even if you had said yes to it: it holds that agent's words. Your no to it
+  goes the same way. A pair belongs to no note, so forgetting a note leaves the pairs.
 - "Project" is exactly that folder. Work about folders inside it is counted and stays.
 - After `forget connection`, what agents wrote in the tasks that used it stays. Forget those tasks too if it must go. Each
   of them keeps a bare mark that it used some service, without its name, so that its words are still kept from other

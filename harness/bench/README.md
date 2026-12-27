@@ -108,6 +108,9 @@ repeats the part that stayed, at no cost. [`record.py`](record.py) measures the 
 that the asker gives with each question lost too much and were taken out. How many pairs people store is assumed, not measured.
 `uv run python -m bench.memory_names --seeds 4 5 6 7 8 9 10 11 12 13` repeats the part that stayed, at no cost.
 
+That test could not show what a wrong pair costs the name that was asked. [A harder one](PROTOCOL-MEMORY-3.md) did, the search was
+repaired, and [both runs](RESULTS-MEMORY-3.md) are published.
+
 ## Running it
 
 `uv run python -m bench.round4` plays round 4 offline with a scripted model, at no cost. These print the recorded

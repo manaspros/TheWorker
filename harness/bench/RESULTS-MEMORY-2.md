@@ -11,6 +11,12 @@ stores.
 - **Names that the asker gives with the question did not pass, and they were taken out.** They helped enough with another name,
   but lost 5 or 6 of 700 questions that used the same name.
 
+**Correction: on the same name this test could not fail for stored names.** Each pair here, also each false one, joined a service to a
+word that stands in no message. So every question with the name of the messages got the same text with and without pairs, and
+"690 of 700" says nothing about harm. An independent check found this, and found a question that lost its answer through a wrong pair.
+What stored names cost the same name is measured in [RESULTS-MEMORY-3.md](RESULTS-MEMORY-3.md). The search was changed after it, so the
+numbers for other names below are those of an older search too.
+
 ## Right present value in the returned text, 2,000 tokens, after 12 months
 
 | What the search was given | Same name, of 700 | Other name, of 700 | The change names nothing, of 300 |
@@ -35,10 +41,10 @@ Against the question alone, in points, with the 95% interval:
 | asker 30% | -0.9 (**-1.6** to -0.3) | 5.0 (1.3 to 8.9) | |
 | asker 60%, which decides | -0.9 (**-1.6** to -0.3) | 25.9 (21.7 to 30.1) | did not pass |
 | asker 90% | -0.9 (**-1.6** to -0.3) | 46.0 (42.0 to 50.0) | |
-| stored 20% | 0.0 (0.0 to 0.0) | 9.9 (7.6 to 12.1) | |
-| stored 50%, which decides | 0.0 (0.0 to 0.0) | 26.4 (23.3 to 29.7) | passed |
-| stored 80% | 0.0 (0.0 to 0.0) | 45.9 (42.1 to 49.7) | |
-| stored 50%, a tenth false (no vote) | 0.0 (0.0 to 0.0) | 23.3 (20.1 to 26.6) | |
+| stored 20% | 0.0, could not fail | 9.9 (7.6 to 12.1) | |
+| stored 50%, which decides | 0.0, could not fail | 26.4 (23.3 to 29.7) | passed, by half a test |
+| stored 80% | 0.0, could not fail | 45.9 (42.1 to 49.7) | |
+| stored 50%, a tenth false (no vote) | 0.0, could not fail | 23.3 (20.1 to 26.6) | |
 
 ## What gets worse
 
