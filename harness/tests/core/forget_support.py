@@ -19,6 +19,7 @@ from typing import Any
 
 from core_support import git_in, start_repo
 
+from theworker_harness.core.forget import Kind
 from theworker_harness.core.life import contract_dump
 from theworker_harness.home import Home
 from theworker_harness.types import Contract, PersonCheck
@@ -86,10 +87,18 @@ class World:
     """The work of one owner: a top task with a subtask, a chat, a bot of their own with a
     connection that both used, and what every one of them leaves behind."""
 
-    def __init__(self, planter: Planter, owner: str, folder: Path, name: str = "first") -> None:
+    def __init__(
+        self,
+        planter: Planter,
+        owner: str,
+        folder: Path,
+        name: str = "first",
+        words: str | None = None,
+    ) -> None:
+        """`words`: what its texts end with. Two worlds with the same have the same texts."""
         self.owner, self.folder, self.name = owner, folder, name
-        self.home = planter.home
-        planter.suffix = name
+        self.home, self.words = planter.home, words or name
+        planter.suffix = self.words
         made = (owner, name)
         for one in (
             "top", "sub", "chat", "bot", "conn", "run", "subrun", "chatrun", "call", "chatcall",
@@ -117,7 +126,9 @@ class World:
         with self.home.db.tx() as tx:
             p.tx = tx
             tx.execute("PRAGMA defer_foreign_keys=ON")
+            p.suffix = self.name  # two bots cannot have one name
             p.row("bots", ("person",), id=self.bot, created_by=self.owner, **own)
+            p.suffix = self.words
             p.row("bot_members", ("person",), bot_id=self.bot, person=self.owner, role="admin")
             conn = ("connection", "person")
             p.row(
@@ -132,7 +143,11 @@ class World:
             )
             p.row("connection_tools", conn, connection_id=self.conn, read_only=1, policy="ask")
             p.row("commands", conn, connection_id=self.conn, digest="d")
-            sign = {"principal": f"person:{self.owner}", "made_by": self.owner}
+            sign = {
+                "principal": f"person:{self.owner}",
+                "made_by": self.owner,
+                "client_id": self.name,
+            }
             p.row("sign_ins", ("person",), id=self.sign, auth="key", made_at=AT.format(1), **sign)
             p.row(
                 "grants",
@@ -143,7 +158,12 @@ class World:
                 granted_at=AT.format(1),
             )
             p.row(
-                "skills", ("never",), digest=f"d{self.name}{self.owner}", status="supported", **own
+                "skills",
+                ("never",),
+                digest=f"d{self.name}{self.owner}",
+                version=self.name,
+                status="supported",
+                **own,
             )
             p.row(
                 "bot_skills",
@@ -209,7 +229,7 @@ class World:
                     started_at=AT.format(2),
                     summary=None,
                 )
-                text = f"I finished {word(*words)} {self.name} and it works well."
+                text = f"I finished {word(*words)} {self.words} and it works well."
                 tx.execute(
                     "UPDATE runs SET status = 'ok', summary = ?, ended_at = ? WHERE id = ?",
                     (text, AT.format(2), run),
@@ -247,6 +267,7 @@ class World:
                 text = f"{name} is {word(*both)}"
                 return json.dumps({"engine": "native", "name": text, "id": text, "address": text})
 
+            p.suffix = self.name  # one for each kind of work in a folder
             p.row(
                 "model_choices",
                 both,
@@ -264,6 +285,7 @@ class World:
             )
             p.filled["model_choices"] |= {"first", "usual"}
             p.filled["tasks"] |= {"contract", "limits"}  # there is no text in limits
+            p.suffix = self.words
             p.row("run_models", task, run_id=self.run, pick="first", choice_id=self.choice)
             p.row(
                 "chats",
@@ -395,14 +417,16 @@ class World:
             p.row("events", (), owner=self.owner, type="notice", data=told, at="x")
             title = tx.execute("SELECT title FROM tasks WHERE id = ?", (self.top,)).fetchone()[0]
             told = json.dumps({"about": "watch", "text": f"Look at {title}"})
-            p.row("events", (), owner=self.owner, type="notice", data=told, at="x")
+            p.row(
+                "events", (), owner=self.owner, type="notice", data=told, task_id=self.top, at="x"
+            )
             p.row("settings", ("person",), key=f"told.model.drop.{self.owner}.x{self.name}")
             p.row("settings", task, key=f"told.watch.{self.top}")
             p.row("settings", chat, key=f"chat.waits.{self.chat}")
         self.title = str(title)
 
     def _another_that_asked(self, p: Planter, asked: dict[str, Any]) -> None:
-        """A task of the same folder asked about something else, and the answer repeats this one."""
+        """A task of the same folder asked about the conversation of this one with its engine."""
         both = ("project", "person")
         work = {"task_id": self.asker, "run_id": self.askrun}
         p.row(
@@ -435,7 +459,7 @@ class World:
             ("task", *both),
             id=self.quoting,
             **work,
-            **asked | {"asked_by": "agent", "about": "claude:abc"},
+            **asked | {"asked_by": "agent", "about": f"claude:{self.session}"},
             answer=json.dumps({"text": "Yes.", "quotes": [{"step": 1, "text": said}]}),
             created_at=AT.format(4),
         )
@@ -464,7 +488,7 @@ class World:
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(json.dumps({"text": f"About {word(*goes)}"}) + "\n", "utf-8")
         with (path / "tick.log").open("a", encoding="utf-8") as log:
-            log.write(f"started {self.top}\nended {self.title}\nnothing to do\n")
+            log.write(f"started {self.top}\nended {self.sub}\nnothing to do\n")
 
 
 def words_left(home: Home) -> dict[str, set[str]]:
@@ -523,3 +547,41 @@ def rows_of(home: Home, world: World) -> Iterator[tuple[object, ...]]:
 
 def repo(folder: Path) -> Path:
     return start_repo(folder, {"a.txt": "one\n"})
+
+
+_IDENT = re.compile(r"[a-z]+_[0-9a-f]{20}")
+
+
+def idents(world: World) -> set[str]:
+    return {v for v in vars(world).values() if isinstance(v, str) and _IDENT.fullmatch(v)}
+
+
+def named_by(home: Home, names: set[str]) -> list[tuple[object, ...]]:
+    """Every row with one of these ids, also inside a text."""
+    conn = home.db.read()
+    query = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'words%'"
+    return [
+        (table, *row)
+        for (table,) in conn.execute(query).fetchall()
+        for row in conn.execute(f"SELECT rowid, * FROM {table}")
+        if any(isinstance(v, str) and not names.isdisjoint(_IDENT.findall(v)) for v in row)
+    ]
+
+
+def files_of(home: Home, names: set[str]) -> dict[str, bytes]:
+    return {
+        str(file.relative_to(home.path)): file.read_bytes()
+        for file in home.path.rglob("*")
+        if file.is_file() and not names.isdisjoint(_IDENT.findall(str(file)))
+    }
+
+
+def target(kind: Kind, world: World) -> str:
+    return {
+        "task": world.top,
+        "chat": world.chat,
+        "project": str(world.folder),
+        "connection": world.conn,
+        "person": world.owner,
+        "note": world.note,
+    }[kind]

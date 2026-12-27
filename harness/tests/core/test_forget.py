@@ -19,6 +19,7 @@ from forget_support import (
     plain,
     repo,
     rows_of,
+    target,
     words_left,
 )
 
@@ -47,17 +48,6 @@ def worlds(home: Home, tmp_path: Path) -> tuple[Planter, dict[str, World]]:
     for owner in (home.owner, "p_other"):
         Records(home.db).catch_up(owner)
     return planter, found
-
-
-def target(kind: forget.Kind, world: World) -> str:
-    return {
-        "task": world.top,
-        "chat": world.chat,
-        "project": str(world.folder),
-        "connection": world.conn,
-        "person": world.owner,
-        "note": world.note,
-    }[kind]
 
 
 def test_HF12_every_table_has_a_rule_and_every_text_column_was_planted(
@@ -232,11 +222,11 @@ def test_HF12_one_word_planted_everywhere_is_in_no_byte_of_the_home_folder(
     assert bool(index) == (kind != "connection"), "what repeats a service is not in the index"
     before = bytes_with_it(home)
     assert before >= {"worker.db"} | {
-        "task": {"sessions", "worktrees", "tick.log"},
+        "task": {"sessions", "worktrees"},
         "chat": {"sessions"},
-        "project": {"sessions", "worktrees", "tick.log"},
+        "project": {"sessions", "worktrees"},
         "connection": {"sessions", "programs"},
-        "person": {"sessions", "worktrees", "programs", "workspaces", "tick.log"},
+        "person": {"sessions", "worktrees", "programs", "workspaces"},
     }.get(kind, set())
     assert forget.forget(home, kind, target(kind, world)).compacted
     assert bytes_with_it(home) == set()

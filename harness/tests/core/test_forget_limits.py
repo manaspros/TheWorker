@@ -159,11 +159,10 @@ async def test_HF12_the_limit_for_copies_still_holds(
 async def test_HF12_the_limit_of_a_task_that_asked_and_stays_still_holds(
     home: Home, workspace: Path, clock: Clock
 ) -> None:
-    """Its question goes, because the answer repeats what is forgotten."""
+    """Its question goes, because it was about what is forgotten."""
     other = tasks.create(home, "local", "Count the seven sleeping herons at noon", workspace)
     asker = await ran(home, workspace, limits=Limits(max_microusd=1_500))
-    quote = {"step": 1, "kind": "told", "text": "Count the seven sleeping herons at noon"}
-    ask_id = asked(home, asker, None, Usage(500, 0, 50), 600, answer={"quotes": [quote]})
+    ask_id = asked(home, asker, other, Usage(500, 0, 50), 600)
     conn = home.db.read()
     before, spend = tick._spent(conn, asker), views.task_spend(home, asker)
     assert before[:2] == (660, 1600)
@@ -320,12 +319,13 @@ async def test_HF12_a_trial_goes_with_its_project_and_the_day_still_counts_it(
 async def test_HF12_a_reader_and_the_copy_after_it_are_one_question(
     home: Home, workspace: Path, clock: Clock
 ) -> None:
-    """Only the copy repeats what is forgotten. A reader's answer that names a copy which is gone
-    could not be shown any more."""
+    """Only the copy repeats what is forgotten: it is about a task that had asked about that. A
+    reader's answer that names a copy which is gone could not be shown any more."""
     other = tasks.create(home, "local", "Count the seven sleeping herons at noon", workspace)
     about = await ran(home, workspace)
     quote = {"step": 1, "kind": "told", "text": "Count the seven sleeping herons at noon"}
     used = Usage(1, 0, 1)
+    asked(home, about, other, used, 5, answer={"quotes": [quote]})
     copy = asked(home, None, about, used, 5, copy=True, answer={"quotes": [quote]})
     asked(home, None, about, used, 5, answer={"text": "It is not said.", "copy": copy})
     kept = asked(home, None, about, used, 5, answer={"text": "In the garden."})

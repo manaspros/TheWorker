@@ -19,6 +19,7 @@ import sqlite3
 import subprocess
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -27,7 +28,7 @@ from ..connect.model import ConnectError
 from ..context import records
 from ..context.ledger import session_path
 from ..home import LOCAL_OWNER, Home
-from . import choices, clock, deleting, git, leftover, orchestrate, used_up
+from . import choices, clock, deleting, forget_settings, git, leftover, orchestrate, used_up
 from .errors import NotFound, Refused
 from .life import OPEN
 
@@ -36,7 +37,6 @@ _log = logging.getLogger(__name__)
 Kind = Literal["task", "chat", "project", "connection", "person", "note"]
 FILES = "forget.files"  # the setting that says which files a forget still has to delete
 _ID = re.compile(r"[A-Za-z0-9_-]+")
-_TITLE = 8  # characters. A shorter title may be any word
 _TOLD = 12  # names in a list before it is cut
 
 
@@ -85,7 +85,7 @@ TABLES: dict[str, Table] = {
     "bot_members": Table("bot_id IN {bot} OR person IN {person}"),
     "bot_skills": Table("bot_id IN {bot}"),
     "blobs": Table(stays="a text goes when nothing refers to it any more: `_delete`"),
-    "events": Table(f"{_WORK} OR owner IN {{person}} OR told_of_one(owner, type, data)"),
+    "events": Table(f"{_WORK} OR owner IN {{person}} OR names_one(data)"),
     "messages": Table("task_id IN {task} OR chat_id IN {chat}"),
     "runs": Table("id IN {run}"),
     "tasks": Table("id IN {task}"),
@@ -145,7 +145,6 @@ class _Set:
     """Everything that belongs to what is being forgotten."""
 
     ids: dict[str, set[str]] = field(default_factory=dict)
-    titles: set[str] = field(default_factory=set)  # those that are long enough to mean one thing
     owners: set[str] = field(default_factory=set)
     # Other work that got its words from a service or by a question: the column, and the id. The log
     # of its tools and the record that the built-in engine continues from repeat them.
@@ -209,13 +208,13 @@ def forget(home: Home, kind: Kind, ident: str) -> Done:
         files = _files(home, tx, found)
         _keep_amounts(home, tx, found)
         _write(tx, found)
-        _delete(tx, found, kind)
+        _delete(home, tx, found)
         if files:
             before = _stored(tx)
             rows.set_setting(tx, FILES, {"files": [*before, *files]})
         tx.execute("DELETE FROM forgetting")
     left = finish_files(home)
-    _clean_logs(home, leftover.Needles(found.names(), [*found.titles, *words]))
+    _clean_logs(home, leftover.Needles(found.names(), []))
     try:
         home.db.compact()
         compacted = True
@@ -368,31 +367,40 @@ def _add_parts(tx: sqlite3.Connection, found: _Set) -> None:
     add("session", "chats", "id", "chat", "engine_session")
     for table, of in (("tasks", "task"), ("chats", "chat")):
         for one in found.of(of):
-            query = f"SELECT title, owner FROM {table} WHERE id = ?"  # noqa: S608
-            row = tx.execute(query, (one,)).fetchone()
-            found.owners.add(row["owner"])
-            if len(row["title"]) >= _TITLE:
-                found.titles.add(row["title"])
+            query = f"SELECT owner FROM {table} WHERE id = ?"  # noqa: S608
+            found.owners.add(tx.execute(query, (one,)).fetchone()["owner"])
     _add_repeated(tx, found)
 
 
 def _add_repeated(tx: sqlite3.Connection, found: _Set) -> None:
-    """Questions about other work whose answer repeats words of this one. And who asked: a task that
-    stays has read the answer."""
-    texts = _Texts(tx, found)
-    for owner in sorted(found.owners):
-        for row in tx.execute(
-            "SELECT id, question, answer FROM asks WHERE owner = ?", (owner,)
-        ).fetchall():
-            if row["id"] not in found.of("ask") and texts.are_in(row["question"], row["answer"]):
-                found.add("ask", [row["id"]])
-    # A reader's answer names the copy that was asked after it. They are one question.
-    for row in tx.execute(
-        "SELECT id, json_extract(answer, '$.copy') AS copy FROM asks"
-        " WHERE json_extract(answer, '$.copy') IS NOT NULL"
-    ).fetchall():
-        if {row["id"], row["copy"]} & found.of("ask"):
-            found.add("ask", [row["id"], row["copy"]])
+    """Questions about other work whose answer repeats words of this one, and who asked: a task that
+    stays has read the answer. The way there is by ids: a question that names one, or one about a
+    task that had been told of this work before. The words then say whether its answer repeats it.
+    Without such an id the same words are no proof, and what has them stays."""
+    asked = tx.execute(
+        "SELECT id, task_id, about, about_task, question, answer, created_at,"
+        " json_extract(answer, '$.copy') AS copy FROM asks"
+    ).fetchall()
+    names, before = found.names(), -1
+    while len(found.of("ask")) > before:
+        before = len(found.of("ask"))
+        texts = _Texts(tx, found)
+        told: dict[str, str] = {}  # who read one of these answers, and when first
+        for row in asked:
+            if row["id"] in found.of("ask") and row["task_id"]:
+                at = min(told.get(row["task_id"], row["created_at"]), row["created_at"])
+                told[row["task_id"]] = at
+        for row in asked:
+            # A reader's answer names the copy that was asked after it. They are one question.
+            if {row["id"], row["copy"]} & found.of("ask"):
+                found.add("ask", [row["id"], row["copy"]])
+                continue
+            said = f"{row['about'] or ''} {row['question']} {row['answer']}"
+            since = told.get(row["about_task"])
+            if not names.isdisjoint(_ID.findall(said)) or (
+                since is not None and row["created_at"] >= since and texts.are_in(row)
+            ):
+                found.add("ask", [row["id"], row["copy"]])
     for ask in sorted(found.of("ask")):
         row = tx.execute(
             "SELECT run_id, task_id, question, answer FROM asks WHERE id = ?", (ask,)
@@ -404,26 +412,24 @@ def _add_repeated(tx: sqlite3.Connection, found: _Set) -> None:
 
 
 class _Texts:
-    """The words of what is being forgotten, read once and only when somebody asked something."""
+    """The words of what is being forgotten, read once and only when they are needed."""
 
     def __init__(self, tx: sqlite3.Connection, found: _Set) -> None:
         self._tx, self._found = tx, found
         self._all: list[str] | None = None
 
-    def are_in(self, question: str, answer: str) -> bool:
+    def are_in(self, ask: sqlite3.Row) -> bool:
         if self._all is None:
             said = _texts(self._tx, self._found)
-            self._needles = leftover.Needles(
-                self._found.names(), [*self._found.titles, *leftover.phrases(said)]
-            )
+            self._needles = leftover.Needles(self._found.names(), leftover.phrases(said))
             for column, of in (("task_id", "task"), ("chat_id", "chat")):
                 query = f"SELECT data FROM events WHERE {column} = ?"  # noqa: S608
                 for one in sorted(self._found.of(of)):
                     said += [t for r in self._tx.execute(query, (one,)) for t in _strings(r[0])]
             self._all = [_squeezed(text) for text in said]
-        if self._needles.found(question) or self._needles.found(answer):
+        if self._needles.found(ask["question"]) or self._needles.found(ask["answer"]):
             return True
-        quotes = json.loads(answer).get("quotes") or []
+        quotes = json.loads(ask["answer"]).get("quotes") or []
         words = (_squeezed(str(quote.get("text", ""))) for quote in quotes)
         return any(len(w) >= leftover.SHORTEST and any(w in t for t in self._all) for w in words)
 
@@ -533,44 +539,13 @@ def _write(tx: sqlite3.Connection, found: _Set) -> None:
     tx.execute("DELETE FROM forgetting")
     for kind, ids in found.ids.items():
         tx.executemany("INSERT INTO forgetting VALUES (?,?)", ((kind, one) for one in ids))
-    names, people = found.names(), found.of("person")
+    names = found.names()
 
     def names_one(text: str) -> bool:
         return not names.isdisjoint(_ID.findall(text))
 
-    def told_of_one(owner: str, type_: str, text: str) -> bool:
-        """A notice names a task by its title only."""
-        if names_one(text):
-            return True
-        if type_ != "notice" or owner not in found.owners:
-            return False
-        said = str(json.loads(text).get("text", ""))
-        return any(t in said for t in found.titles)
-
-    def setting_of_one(key: str, value: str) -> bool:
-        if key == FILES:
-            return False
-        if names_one(key) or names_one(value):
-            return True
-        return bool(people) and (
-            bool(people.intersection(_ID.findall(key))) or _is_of(value, people)
-        )
-
     tx.create_function("names_one", 1, names_one)
-    tx.create_function("told_of_one", 3, told_of_one)
-    tx.create_function("setting_of_one", 2, setting_of_one)
-
-
-def _is_of(value: str, people: set[str]) -> bool:
-    if value in people:
-        return True
-    try:
-        parsed = json.loads(value)
-    except ValueError:
-        return False
-    return isinstance(parsed, dict) and any(
-        parsed.get(name) in people for name in ("owner", "person", "by", "actor")
-    )
+    tx.create_function("setting_of_one", 2, partial(forget_settings.goes, found.ids))
 
 
 def _where(table: str) -> str:
@@ -588,12 +563,13 @@ def _keep_amounts(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
     used_up.keep(tx, *(found.of(kind) for kind in ("run", "ask", "task", "person")))
 
 
-def _delete(tx: sqlite3.Connection, found: _Set, kind: Kind) -> None:
+def _delete(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
     _after_a_service(tx, found)
     _after_an_answer(tx, found)
     for table, rule in TABLES.items():
         if rule.goes:
             tx.execute(f"DELETE FROM {table} WHERE {_where(table)}")  # noqa: S608
+    forget_settings.drop_placements(tx, home, found.of("task"))
     tx.execute("DELETE FROM blobs WHERE id NOT IN (SELECT blob_id FROM blob_refs)")
     for person in found.of("person"):
         _person(tx, person)
@@ -634,7 +610,7 @@ def _after_a_service(tx: sqlite3.Connection, found: _Set) -> None:
 def _after_an_answer(tx: sqlite3.Connection, found: _Set) -> None:
     """The log of another run's tools holds what it asked and what it was told."""
     for run, texts in found.told:
-        needles = leftover.Needles(found.names(), [*found.titles, *leftover.phrases(texts)])
+        needles = leftover.Needles(found.names(), leftover.phrases(texts))
         for row in tx.execute(
             "SELECT seq, data FROM events WHERE run_id = ?"
             " AND type IN ('tool_started','tool_finished')",
@@ -796,9 +772,12 @@ def _is_link(path: Path) -> bool:
 
 
 def _clean_logs(home: Home, needles: leftover.Needles) -> None:
-    """Take out the lines that name it. A program that writes at this moment may lose a line."""
+    """Take out the lines with an id of it. A program that writes at this moment may lose a line. A
+    log with another name in another place is somebody's file too, and is not written."""
     for log in home.path.glob("*.log"):
         with contextlib.suppress(OSError), log.open("r+b") as file:
+            if _is_link(log) or os.fstat(file.fileno()).st_nlink > 1:
+                continue
             before = file.read()
             kept = b"".join(x for x in before.splitlines(keepends=True) if not needles.in_bytes(x))
             if kept != before:
