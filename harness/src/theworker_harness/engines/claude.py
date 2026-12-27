@@ -304,7 +304,8 @@ class _Translator(JsonTranslator):
         subtype = record.get("subtype")
         if subtype == "init":
             self.session_id = record.get("session_id")
-            if "claude" in (named := str(record.get("model"))).lower():
+            named = str(record.get("model"))
+            if "claude" in named.lower() or _bare(named) in _FAMILIES:
                 self._model = named  # else the name of a deployment, which does not say the model
             events: list[EngineEvent] = [Started(self.session_id, record.get("model"))]
             for server in record.get("mcp_servers", []):
@@ -332,8 +333,14 @@ class _Translator(JsonTranslator):
         self._refused = None
         said = None if subagent else record["message"].get("model")
         if said and not said.startswith("<"):  # `<synthetic>` is Claude Code itself
-            self._model = self._model or said
-            if _bare(said) != _bare(self._model) and not self._other:
+            named, answered = _bare(self._model or said), _bare(said)
+            if named in _FAMILIES:  # it stands for any of its versions
+                other = "claude" in answered and named not in answered.split("-")
+                self._model = said
+            else:
+                other = named != answered
+                self._model = self._model or said
+            if other and not self._other:
                 self._other = True
                 events.append(Note("another_model", {"model": said}))
         for block in record["message"]["content"]:
@@ -422,10 +429,14 @@ class _Translator(JsonTranslator):
         return spent if spent >= 0 else self.total_cost
 
 
+_FAMILIES = ("opus", "sonnet", "haiku", "fable")
+
+
 def _bare(model: str) -> str:
-    """The name without the date, the size of the window, and what a cloud adds to it."""
-    name = re.sub(r"\[[^\]]*\]$", "", model.strip().lower()).rpartition("anthropic.")[2]
-    return re.sub(r"[-@]\d{8}$", "", re.sub(r"-v\d+(:\d+)?$", "", name))
+    """The name without the date, the size of the window, its provider, and what a cloud adds."""
+    name = re.sub(r"\[[^\]]*\]$", "", model.strip().lower())
+    name = name.rpartition("/")[2].rpartition("anthropic.")[2]
+    return re.sub(r"[-@]\d{8}$", "", re.sub(r"-v\d+(:\d+)?$", "", name)).replace(".", "-")
 
 
 def _reason(result: dict[str, Any]) -> str:

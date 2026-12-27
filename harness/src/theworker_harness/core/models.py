@@ -48,6 +48,7 @@ _RENEWED = re.compile(r"AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN)", re
 _NATIVE = {"anthropic": "https://api.anthropic.com", "openai": "https://api.openai.com/v1"}
 _NAME = re.compile(r"[\w.:/@\[\]-]{1,100}")
 _DATED = re.compile(r"-\d{8}")
+_PROVIDER = re.compile(r"^.*(/|\banthropic\.)")  # what stands in front of a model's own name
 
 # Of a run `r`. The harness stopped it or died, or the provider refused before any answer, so the
 # run says nothing about its engine.
@@ -304,7 +305,7 @@ def same(asked: str | None, said: str | None) -> bool:
     `haiku`, stands for any of its versions."""
     if asked is None or said is None:
         return True
-    a, s = (re.sub(r"\[.*?\]$", "", name.strip().lower()) for name in (asked, said))
+    a, s = (_PROVIDER.sub("", re.sub(r"\[.*?\]$", "", n.strip().lower())) for n in (asked, said))
     if a == s or (s.startswith(a) and _DATED.fullmatch(s[len(a) :])):
         return True
     return a.isalpha() and a in re.split(r"[-./:]", s)
