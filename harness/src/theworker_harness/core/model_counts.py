@@ -49,6 +49,7 @@ class Try:
     tokens: tuple[int, int, int]  # input, of these from the cache, output
     at: datetime
     closed: bool  # the task has ended
+    judged: datetime | None = None  # when it was, at first
 
     @property
     def label(self) -> str:
@@ -75,7 +76,8 @@ def tries(
         " coalesce(json_extract(r.usage, '$.cached_tokens'), 0) AS tokens_cached,"
         " coalesce(json_extract(r.usage, '$.output_tokens'), 0) AS tokens_out,"
         " (SELECT max(w.passed) FROM proofs p JOIN rewards w ON w.proof_id = p.id"
-        "   WHERE p.run_id = r.id AND p.task_id = t.id AND w.arm_kind = 'engine') AS passed"
+        "   WHERE p.run_id = r.id AND p.task_id = t.id AND w.arm_kind = 'engine') AS passed,"
+        " (SELECT min(created_at) FROM proofs WHERE run_id = r.id AND task_id = t.id) AS judged"
         " FROM runs r JOIN tasks t ON t.id = r.task_id LEFT JOIN run_models m ON m.run_id = r.id"
         " WHERE t.owner = ? AND r.engine <> ? AND (? IS NULL OR t.task_class = ?) ORDER BY r.rowid",
         (owner, jobs.JOB, task_class, task_class),
@@ -113,6 +115,7 @@ def tries(
                 tokens=(r["tokens_in"], r["tokens_cached"], r["tokens_out"]),
                 at=parse_time(r["at"]),
                 closed=bool(r["closed"]),
+                judged=parse_time(r["judged"]) if r["judged"] else None,
             )
         )
     return found

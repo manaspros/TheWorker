@@ -187,6 +187,9 @@ async def test_auto_works_on_data_of_an_old_version(
         ("Claude-Opus-5-6[1m]", "claude-opus-5-6", True),
         ("claude-opus-5", "claude-opus-5-6", False),
         ("haiku", "claude-sonnet-5-6", False),
+        ("anthropic/claude-haiku-5-5", "claude-haiku-5-5", True),
+        ("claude-haiku-5-5", "us.anthropic.claude-haiku-5-5", True),
+        ("anthropic/claude-haiku-5-5", "claude-sonnet-5-6", False),
         (None, "anything", True),
         ("haiku", None, True),  # nothing was said, so nothing else is known
     ],

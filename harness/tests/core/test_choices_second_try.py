@@ -470,6 +470,51 @@ def test_a_work_folder_with_a_link_to_another_folder_is_kept(
     assert (kept is not None) == (sys.platform == "win32")
 
 
+def test_a_work_folder_with_a_read_only_folder_is_left_whole(home: Home, repo: Path) -> None:
+    (repo / "docs").mkdir()
+    (repo / "docs" / "read.txt").write_text("x", "utf-8")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "docs")
+    root = own(home, repo)
+    before = everything(root)
+    (root / "docs").chmod(0o555)
+    try:
+        kept = orchestrate._remove(root, repo, "worker/t")
+        assert everything(root) == before
+        assert kept == f"The folder {root / 'docs'} is read-only."
+    finally:
+        (root / "docs").chmod(0o755)
+    assert orchestrate._remove(root, repo, "worker/t") is None
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("way", ["put aside", "remove"])
+def test_a_read_only_file_with_a_second_name_stays_read_only(
+    home: Home, repo: Path, tmp_path: Path, way: str
+) -> None:
+    """Both names are one file, so what is changed here is changed there."""
+    root = own(home, repo)
+    outside = tmp_path / "store.txt"
+    outside.write_text("kept", "utf-8")
+    os.link(outside, root / "linked.txt")
+    outside.chmod(0o444)
+    if way == "put aside":
+        (root / "base.txt").write_text("by haiku", "utf-8")
+        assert not orchestrate._put_aside(home, root, repo, "run_1")
+        assert (root / "base.txt").read_text("utf-8") == "by haiku"
+    else:
+        git_in(root, "add", "-A")
+        git_in(root, "commit", "-qm", "with a second name")
+        kept = orchestrate._remove(root, repo, "worker/t")
+        assert (root / "base.txt").exists() == (sys.platform == "win32")
+        if sys.platform == "win32":  # elsewhere a read-only file can be deleted as it is
+            assert kept is not None
+            assert "linked.txt is read-only and has another name in another place" in kept
+    assert not outside.stat().st_mode & 0o200
+    assert outside.read_text("utf-8") == "kept"
+    outside.chmod(0o644)
+
+
 @pytest.mark.parametrize("name", ["new", "docs", "cache"])
 def test_what_a_link_inside_leads_to_is_not_committed(
     home: Home, repo: Path, tmp_path: Path, name: str

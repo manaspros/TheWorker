@@ -7,11 +7,13 @@ is known about it is only what was asked for.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -33,16 +35,20 @@ _CLOUDS = {
     "CLAUDE_CODE_USE_FOUNDRY": "Microsoft Foundry",
 }
 _SIGN_IN = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}  # always passed on
-# Variables whose value says where an engine goes or which model it takes. Of all others that the
-# config passes on only the name is kept, because the value may be a key.
+# Variables whose value says where an engine goes or which model it takes: these are shown. Of all
+# others that the config passes on a person sees only the name, because the value may be a key.
 _OPEN = re.compile(
-    r".*_(BASE_URL|ENDPOINT|ENDPOINT_URL|REGION|LOCATION|PROFILE|PROJECT|PROJECT_ID|RESOURCE|MODEL)"
-    r"|CLAUDE_CODE_USE_\w+|CLAUDE_CONFIG_DIR|CODEX_HOME",
+    r".*(_PROXY|_BASE_URL|_?ENDPOINT.*|_?REGION.*|_LOCATION|_PROFILE|_PROJECT|_PROJECT_ID)"
+    r"|.*_(RESOURCE|MODEL)|CLAUDE_CODE_USE_\w+|CLAUDE_CONFIG_DIR|CODEX_HOME",
     re.IGNORECASE,
 )
+_PROXY = re.compile(r"\w+_PROXY", re.IGNORECASE)  # every engine gets these, without any config
+# A cloud gives out new ones every few hours, so another one says nothing.
+_RENEWED = re.compile(r"AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN)", re.IGNORECASE)
 _NATIVE = {"anthropic": "https://api.anthropic.com", "openai": "https://api.openai.com/v1"}
 _NAME = re.compile(r"[\w.:/@\[\]-]{1,100}")
 _DATED = re.compile(r"-\d{8}")
+_PROVIDER = re.compile(r"^.*(/|\banthropic\.)")  # what stands in front of a model's own name
 
 # Of a run `r`. The harness stopped it or died, or the provider refused before any answer, so the
 # run says nothing about its engine.
@@ -70,6 +76,7 @@ class Known:
     id: str | None  # what its provider calls it, if the config says
     address: str  # "" is the engine's own sign-in
     way: str = ""  # what else the config or a variable says about how it gets there
+    hidden: str = ""  # a short hash of the values that are not shown, so that a change is noticed
 
     @property
     def kind(self) -> Kind:
@@ -144,23 +151,44 @@ def known(home: Home, engine: str, name: str | None = None) -> Known:
     if kind(engine) == "native":
         spec = _table(read, "models", name or "")
         address = _text(spec.get("base_url")) or _NATIVE.get(str(spec.get("api")), "")
-        return Known(engine, name, _text(spec.get("model")), address)
+        given = _given(())
+        shown = _in_words({n: _shown(n, value) for n, value in given.items()})
+        return Known(engine, name, _text(spec.get("model")), address, shown, _hidden(given))
     if kind(engine) == "command":
         return Known(engine, name, None, "")
     passed = options.get("pass_env")
     names = [str(n) for n in passed] if isinstance(passed, list) else []
-    own = _SIGN_IN[engine]
-    before = clean_env()
-    given = {
-        n: _shown(n, value)
-        for n, value in clean_env((own, *names)).items()
-        if value and n not in before
-    }
-    cloud = next((c for n, c in _CLOUDS.items() if given.get(n, "0").lower() not in _NO), "")
-    address = cloud or given.pop(_ADDRESS[engine], "")
+    given = _given((_SIGN_IN[engine], *names))
+    seen = {n: _shown(n, value) for n, value in given.items()}
+    cloud = next((c for n, c in _CLOUDS.items() if seen.get(n, "0").lower() not in _NO), "")
+    address = cloud or seen.pop(_ADDRESS[engine], "")
     way = [f"started as `{command}`"] if (command := _command(engine, options)) else []
-    way += [f"{n}={value}" if value else n for n, value in sorted(given.items())]
-    return Known(engine, name, None, address, ", ".join(way))
+    way += [_in_words(seen)] if seen else []
+    return Known(engine, name, None, address, ", ".join(way), _hidden(given))
+
+
+def _given(names: Sequence[str]) -> dict[str, str]:
+    """What the engine gets of these variables, and the proxies, which it gets in any case."""
+    before = clean_env()
+    return {
+        n: value
+        for n, value in clean_env(names).items()
+        if value and (n not in before or _PROXY.fullmatch(n))
+    }
+
+
+def _in_words(seen: dict[str, str]) -> str:
+    return ", ".join(f"{n}={value}" if value else n for n, value in sorted(seen.items()))
+
+
+def _hidden(given: dict[str, str]) -> str:
+    """Only this is stored of them. It is short, so that no value can be found from it for sure."""
+    values = [
+        [n, value]
+        for n, value in sorted(given.items())
+        if _shown(n, value) != value and not _RENEWED.fullmatch(n)
+    ]
+    return sha256(json.dumps(values).encode()).hexdigest()[:8] if values else ""
 
 
 _NO = ("", "0", "false", "no", "off")
@@ -170,8 +198,8 @@ def _shown(name: str, value: str) -> str:
     """Nothing of what could be a key. An address may have one in it too."""
     if not _OPEN.fullmatch(name):
         return ""
-    if "://" not in value:
-        return value
+    if "://" not in value:  # a proxy may be `name:password@host:port`
+        return value.rpartition("@")[2] if _PROXY.fullmatch(name) else value
     try:
         parts = urlsplit(value)
         return f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
@@ -277,7 +305,7 @@ def same(asked: str | None, said: str | None) -> bool:
     `haiku`, stands for any of its versions."""
     if asked is None or said is None:
         return True
-    a, s = (re.sub(r"\[.*?\]$", "", name.strip().lower()) for name in (asked, said))
+    a, s = (_PROVIDER.sub("", re.sub(r"\[.*?\]$", "", n.strip().lower())) for n in (asked, said))
     if a == s or (s.startswith(a) and _DATED.fullmatch(s[len(a) :])):
         return True
     return a.isalpha() and a in re.split(r"[-./:]", s)

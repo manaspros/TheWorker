@@ -139,6 +139,15 @@ async def test_claude_says_when_another_model_answers_than_the_one_it_named(fake
         (f"{haiku}@20261001", haiku, []),
         ("arn:aws:bedrock:us-east-1:1:profile/x", haiku, []),  # it does not say which model it is
         (haiku, "<synthetic>", []),  # Claude Code wrote it itself
+        # A family name, and names with their provider in front.
+        ("haiku", "claude-sonnet-5-6", ["claude-sonnet-5-6"]),
+        ("haiku[1m]", "claude-sonnet-5-6", ["claude-sonnet-5-6"]),
+        ("haiku", haiku, []),
+        ("haiku", "my-deployment", []),  # it does not say which model it is
+        (f"anthropic/{haiku}", haiku, []),
+        ("openrouter/anthropic/claude-haiku-5.5", haiku, []),
+        (f"bedrock/eu.anthropic.{haiku}-20261001-v1:0", f"anthropic/{haiku}", []),
+        (f"anthropic/{haiku}", "anthropic/claude-sonnet-5-6", ["anthropic/claude-sonnet-5-6"]),
     ):
         for record in lines:
             if record["type"] == "assistant":

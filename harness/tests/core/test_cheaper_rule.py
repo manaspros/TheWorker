@@ -28,10 +28,10 @@ def whole(rng: random.Random, one: float) -> float:
 
 def year(rng: random.Random, price: float, passes: float, known: int) -> tuple[bool, bool]:
     """100 tasks: whether the trial was stopped, and whether it cost less than staying. `known`: the
-    costs of the usual model that were known before."""
-    usual = [size(rng) for _ in range(known)]
-    enough = known >= cheaper.PRICED
-    limit = cheaper.TASKS_AT_RISK * (sum(usual) / len(usual) if enough else 1000)
+    costs of the usual model that were known before. They only say how much it may lose."""
+    before = [size(rng) for _ in range(known)]
+    enough = known >= cheaper.PRICED_BEFORE
+    limit = cheaper.TASKS_AT_RISK * (sum(before) / len(before) if enough else 1000)
     drawn: list[float] = []
     tries = proven = 0
     spent = on_failed = 0.0
@@ -40,11 +40,10 @@ def year(rng: random.Random, price: float, passes: float, known: int) -> tuple[b
     for _ in range(100):
         one = size(rng)
         stayed += whole(rng, one)
-        every = cheaper.DRAWN_EVERY if len(usual) >= cheaper.PRICED else cheaper.DRAWN_AT_FIRST
+        every = cheaper.DRAWN_EVERY if len(drawn) >= cheaper.PRICED else cheaper.DRAWN_AT_FIRST
         if stopped or rng.random() < 1 / every:
             paid += whole(rng, one)
             if not stopped:
-                usual.append(one)
                 drawn.append(one)
             continue
         cost = price * one * rng.lognormvariate(-0.02, 0.2)
@@ -56,8 +55,7 @@ def year(rng: random.Random, price: float, passes: float, known: int) -> tuple[b
         else:
             on_failed += cost
             paid += whole(rng, one)
-        costs = drawn if len(drawn) >= cheaper.DRAWN_ALONE else usual
-        tally = Tally(tries, proven, spent, on_failed, len(costs), sum(costs))
+        tally = Tally(tries, proven, spent, on_failed, len(drawn), sum(drawn))
         stopped = cheaper.lost(tally) >= limit
     return stopped, paid < stayed
 
@@ -69,7 +67,7 @@ def years(price: float, passes: float, known: int) -> tuple[float, float]:
     return sum(s for s, _ in found) / YEARS, sum(c for _, c in found) / YEARS
 
 
-KNOWN = pytest.mark.parametrize("known", [0, 3, cheaper.PRICED, 20])
+KNOWN = pytest.mark.parametrize("known", [0, 5, cheaper.PRICED_BEFORE, 20])
 
 
 @KNOWN
@@ -113,6 +111,32 @@ def test_the_verdict_is_seldom_wrong_and_finds_a_good_cheap_model() -> None:
     assert spoken(0.5, 0.41) <= 0.03  # it costs as much as staying
     assert spoken(1 / 3, 0.47) <= 0.05  # it saves just the 20% that are asked for
     assert spoken(0.1, 0.9) >= 0.6
+
+
+@pytest.mark.parametrize("larger", [1, 3])
+def test_larger_tasks_at_the_start_seldom_make_it_say_that_it_saves(larger: int) -> None:
+    """At the start every second task is drawn, so more of the large ones are. Those tasks are left
+    out. This model saves nothing."""
+    found = 0
+    for n in range(400):
+        rng = random.Random(f"start {larger} {n}")
+        drawn = 0
+        tried: list[float] = []
+        usual: list[float] = []
+        for number in range(100):
+            one = size(rng) * (larger if number < 10 else 1)
+            start = drawn < cheaper.PRICED
+            if rng.random() < 1 / (cheaper.DRAWN_AT_FIRST if start else cheaper.DRAWN_EVERY):
+                drawn += 1
+                if not start:
+                    usual.append(whole(rng, one))
+            elif not start:
+                tried.append(0.5 * one + (0 if rng.random() < 0.41 else whole(rng, one)))
+            if len(tried) == cheaper.ENOUGH and len(usual) >= cheaper.PRICED:
+                verdict = cheaper.verdict(tried, usual)
+                found += verdict is not None and verdict.saves
+                break
+    assert found / 400 <= 0.02
 
 
 def test_below_20_first_tries_or_5_drawn_ones_there_is_no_verdict() -> None:

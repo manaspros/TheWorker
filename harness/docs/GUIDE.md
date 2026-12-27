@@ -393,14 +393,18 @@ was too hard for the first. Under 20 first tries nothing is concluded.
 With `first`, or with your yes to a suggestion, the cheaper model tries first and the usual one goes on when the
 checks fail. One task in five still starts with the usual model, so that both can be compared. It takes part only
 in tasks that name no engine or model and that commands or files alone decide, never in work of a bot or with
-full access. With a limit in money and until 5 costs of the usual model are known, it is every second task.
+full access. With a limit in money it is every second task at the start, until 5 of these costs are known.
 
 It ends by itself when it has lost what you allowed, or when a model, an address or a version is another than you
 said yes to. At most one run goes over the limit. What was lost is an estimate: nobody knows what the usual model
-would have cost for the same task, so its average at such tasks is used.
+would have cost for the same task, so its average at the tasks that it began in this trial is used. Until 5 of
+these are known, all that failed tries cost counts as lost. Whether it saves is said only from the tasks after
+that start.
 
 - Your yes covers how the engine gets to the model: its address, a cloud such as Bedrock or Vertex, another
-  `command`, and the variables in `pass_env`. It does not see what Claude Code's or Codex's own settings files say.
+  `command`, a proxy, and the variables in `pass_env`. Of a value that may be a key only a short hash is kept. If
+  the value changes, you are asked again, except for the keys that AWS renews by itself. The yes does not see what
+  Claude Code's or Codex's own settings files say.
 - A suggestion compares prices. It does not know whether the model can do the work.
 - In your own folder nothing is reset after a failed try: the usual model goes on with what is there.
 - Codex does not say what a run costs, so its models are never suggested, and a trial of one needs

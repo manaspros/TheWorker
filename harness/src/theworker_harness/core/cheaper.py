@@ -4,9 +4,10 @@ A cheaper model gets the first try, and the usual one goes on when the checks fa
 if the cheaper one is proven often enough for its price. Three questions are asked of the numbers:
 
 - What has it lost so far? (`lost`) Each proven try saved what the usual model costs for a task, and
-  each try cost its price. Until the usual model has `PRICED` tries of known cost nobody knows what
-  was saved. Then all that failed tries cost is the loss, which is never too low. So that this
-  ends soon, the draw is more frequent until then.
+  each try cost its price. What the usual model costs is taken from the tasks that the draw gave
+  to it in this trial, and from no older ones, which may have been larger. Until `PRICED` of them
+  are known nobody knows what was saved. Then all that failed tries cost is the loss, which is
+  never too low. So that this ends soon, the draw is more frequent until then.
 - Does it save? (`verdict`) Asked at 20 first tries, of what each task really cost in the end, with
   the rescue by the usual model in it, against tasks that were given to the usual model by a draw.
 - Has a model become worse? (`dropped`)
@@ -30,9 +31,9 @@ DRAWN_AT_FIRST = 2
 # With 3 in under 1, and a bad one at half the price in more than 98.
 TASKS_AT_RISK = 3
 PRICED = 5
-# So many drawn tasks alone then say what the usual model costs. Older ones may have been larger: if
-# five times, a poor model was stopped in 97 of 100 simulated years, and in none without this.
-DRAWN_ALONE = 7
+# So many older costs are needed to say what TASKS_AT_RISK tasks cost. With 5, that limit was often
+# so low that a good model was stopped in 1.3 of 100 simulated years; with 8 in 0.6.
+PRICED_BEFORE = 8
 ENOUGH = 20
 MARGIN = 0.20  # less than this is not worth a change
 HALF = 0.5  # a price above this share of the usual one is not suggested
@@ -56,7 +57,7 @@ class Tally:
     proven: int
     spent: float
     spent_on_failed: float
-    usual_tries: int  # first tries of the usual model with a known cost
+    usual_tries: int  # that the draw gave to the usual model, with a known cost
     usual_spent: float
 
     @property

@@ -122,6 +122,12 @@ def _line(path: Path) -> str:
 def refuse_nested(top: Path, base: str = "HEAD") -> None:
     """Call it before anything looks at the files: git would run inside such a repository. The
     submodules of the commit `base` are those the person has."""
+    for folder in _submodule_folders(top):
+        if not os.path.lexists(folder / ".git") and folder.is_dir() and any(folder.iterdir()):
+            raise Unsafe(  # git calls it clean, and takes nothing of it into a commit
+                f"The submodule {folder} is not checked out, but there are files in it, and no"
+                " merge would bring them. Move them to another place."
+            )
     for sub in submodules(top):
         entry = must(top, "ls-tree", base, "--", sub.relative_to(top).as_posix())
         _check_submodule(sub, entry)
@@ -137,9 +143,13 @@ def refuse_nested(top: Path, base: str = "HEAD") -> None:
 
 def submodules(top: Path) -> list[Path]:
     """Those that are checked out."""
+    return [sub for sub in _submodule_folders(top) if os.path.lexists(sub / ".git")]
+
+
+def _submodule_folders(top: Path) -> list[Path]:
     listed = must(top, "ls-files", "-z", "--stage").split("\0")
     names = [entry.partition("\t")[2] for entry in listed if entry.startswith("160000 ")]
-    return [top / name for name in names if os.path.lexists(top / name / ".git")]
+    return [top / name for name in names]
 
 
 def _check_submodule(sub: Path, entry: str) -> None:
