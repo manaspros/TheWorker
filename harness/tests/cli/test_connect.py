@@ -200,7 +200,7 @@ def test_HB06_no_command_takes_a_secret_as_an_argument() -> None:
 
     from theworker_harness.cli.main import build_parser
 
-    bare = set()  # switches, which have no place for a value
+    bare: set[str] = set()  # switches, which have no place for a value
 
     def options(parser: argparse.ArgumentParser) -> Iterator[str]:
         for action in parser._actions:
