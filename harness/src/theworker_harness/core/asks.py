@@ -197,6 +197,15 @@ class Used:
     known: bool  # the tokens were counted
     working: bool
 
+    @property
+    def charged(self) -> tuple[int, int]:
+        """The tokens and the money that a limit counts. Of unknown use, it is the most that one
+        may use: nothing else is sure, and a cheap run before it says nothing about it."""
+        return (
+            self.tokens if self.known else max(self.tokens, MOST_TOKENS),
+            MOST if self.cost is None else self.cost,
+        )
+
 
 def used(conn: sqlite3.Connection, where: str, values: tuple[object, ...]) -> list[Used]:
     """What the questions that started a model used. If its process died, that is not known."""
@@ -250,7 +259,7 @@ def outside_left(conn: sqlite3.Connection) -> int:
         conn, "a.outside = 1 AND a.created_at >= ? AND a.created_at < ?", (stamp(start), stamp(end))
     ):
         if not one.working:
-            left -= caps.guess(conn, one.engine)[1] if one.cost is None else one.cost
+            left -= one.charged[1]
     return max(0, left)
 
 

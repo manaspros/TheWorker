@@ -247,6 +247,7 @@ async def test_a_cost_that_cannot_be_known_or_is_too_high_starts_nothing(
     cases: tuple[tuple[Price | None, Purse, str], ...] = (
         (None, Purse(known_cost=True), "no price"),
         (Price(500, 50, 1500), FREE, "more than"),
+        (Price(0, 0, 2), Purse(known_cost=True, most=3_999), "more than $0.003999"),
         (CHEAP, Purse("The money limit is used up."), "used up"),
     )
     for price, purse, why in cases:

@@ -15,8 +15,7 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 
-from ..context.messages import tokens
-from ..context.record import MAX_TOKENS
+from ..context.messages import most_tokens
 from ..engines import registry
 from ..home import Home
 from ..types import Engine, Finished, Reader
@@ -29,6 +28,7 @@ Engines = Callable[[], Mapping[str, Engine]]  # those that can be used now; may 
 Pays = Callable[[sqlite3.Connection], Purse]
 
 _POLL_S = 0.2
+_AROUND = 100  # tokens that a provider puts around the parts of a request
 _BUSY = f"{asks.AT_ONCE} other questions are being answered on this computer. Ask again later."
 _log = logging.getLogger(__name__)
 
@@ -118,13 +118,15 @@ async def answer(
         if other.withheld:
             result = Answer("state", "refused", why=other.withheld)
             return
-        chosen = await _begin(home, ask_id, asker, other, engines, pays)
+        request = await asyncio.to_thread(reading.prompt, other.record, question)
+        size = most_tokens(reading.SYSTEM + request) + _AROUND
+        chosen = await _begin(home, ask_id, asker, other, size, engines, pays)
         if isinstance(chosen, Answer):
             result = chosen
             return
         reader, purse = chosen
         result = replace(result, way="reader")
-        finished, result = await reading.read(reader, other.record, question, purse.most)
+        finished, result = await reading.read(reader, other.record, request, purse.most)
         if result.status != "failed":
             changed = await asyncio.to_thread(other.record.changed, other.folder)
             result = replace(result, changed=changed)
@@ -138,19 +140,18 @@ async def answer(
 
 
 async def _begin(
-    home: Home, ask_id: str, asker: Asker, other: Other, engines: Engines, pays: Pays
+    home: Home, ask_id: str, asker: Asker, other: Other, size: int, engines: Engines, pays: Pays
 ) -> tuple[Reader, Purse] | Answer:
-    """The reader, once there is a place for it; or why there is none. What allows it is looked at
-    again in the transaction that takes the place: others asked, and paid, while this one waited."""
+    """The reader, once there is a place for it; or why there is none. `size` is the most tokens
+    that the request can have. What allows it is looked at again in the transaction that takes the
+    place: others asked, and paid, while this one waited."""
     with home.db.tx() as tx:
         purse = pays(tx)
     if purse.refuses:
         return Answer("state", "refused", why=purse.refuses)
     there = await asyncio.to_thread(engines)
-    most = min(MAX_TOKENS, sum(tokens(line.text) + 8 for line in other.record.lines)) + 1_000
-    chars = 4 * most
     reader = await asyncio.to_thread(
-        reading.choose, home, there, asker.owner, other.providers, other.models, chars, purse
+        reading.choose, home, there, asker.owner, other.providers, other.models, size, purse
     )
     if isinstance(reader, Answer):
         return reader
@@ -162,7 +163,7 @@ async def _begin(
                 return Answer("state", "refused", why=purse.refuses)
             if not reading.may_read(there, asker.owner):
                 return Answer("state", "refused", why=reading.USED_UP)
-            why = reading.refusal(home, tx, reader, asker.owner, other.providers, chars, purse)
+            why = reading.refusal(home, tx, reader, asker.owner, other.providers, size, purse)
             if why is not None:
                 return why
             mine = asks.reserved(tx, "a.owner = ?", (asker.owner,))[0]
@@ -210,7 +211,8 @@ def purse_of(asker: Asker, other: Other) -> Pays:
 def the_person(tx: sqlite3.Connection) -> Purse:
     """A question of the person about a task counts for the day, like a message to a chat."""
     held = caps.held(tx, by_person=True)
-    return Purse(held, asks.CROWDED if caps.crowded(tx, None) else None)
+    purse = Purse(held, asks.CROWDED if caps.crowded(tx, None) else None)
+    return purse.within(caps.money(tx, None))
 
 
 def outside(tx: sqlite3.Connection) -> Purse:
@@ -224,4 +226,5 @@ def outside(tx: sqlite3.Connection) -> Purse:
     crowded = left - asks.reserved(tx, "a.outside = 1")[1] < most
     crowded = crowded or caps.crowded(tx, None, by_person=False)
     held = caps.held(tx, by_person=False)
-    return Purse(held, asks.CROWDED if crowded else None, known_cost=True, most=most)
+    purse = Purse(held, asks.CROWDED if crowded else None, known_cost=True, most=most)
+    return purse.within(caps.money(tx, None, by_person=False))

@@ -55,18 +55,21 @@ their settings.
 
 An agent there may ask about sessions that worked only in its own folder or repository, about tasks of TheWorker
 there, and about the agents that it started itself. It gets the state only if the session used a connected service.
-Every tool that is not on a list of known local ones counts as one, a new tool too. What a command such as `gh`
-fetched cannot be seen, so it does not count.
+Every tool that is not on a list of known local ones counts as one, a new tool too. So does a skill whose name begins
+with something else than a plugin that you installed, a message from another session, because it is not known what
+that one used, and a note that a service may have been used where the file does not hold the calls. What a command
+such as `gh` fetched cannot be seen, so it does not count.
 
 Only a person at a terminal counts as you. A program that an agent started is told apart by its variables and by
 the missing terminal. That is a hurdle and not a wall, because an agent with a shell has your own rights.
 
 The files of these programs are read and never written, and files that hold keys are not opened. A file that is
 broken is passed over. Links inside the folders of sessions are not followed, so sessions that you moved elsewhere
-and linked one by one are not found. A link in place of the whole folder is fine. Their form is
-internal to the programs and can change with any version. Seen were Claude Code 2.1.226 and 2.1.348 to 2.1.358, and
-Codex 0.149, 0.178 and 0.180. For any other form the answer is "I cannot read this version", and never a guess.
-The page and the hosted server cannot reach these sessions at all.
+and linked one by one are not found. If agents of a session are behind such a link, its words are kept back as if it
+had used a service. A folder that a session worked in counts by where its links lead. A link in place of the whole
+folder is fine. Their form is internal to the programs and can change with any version. Seen were Claude Code 2.1.226
+and 2.1.348 to 2.1.358, and Codex 0.149, 0.178 and 0.180. For any other form the answer is "I cannot read this
+version", and never a guess. The page and the hosted server cannot reach these sessions at all.
 
 ## Who reads, and what it costs
 
@@ -84,11 +87,17 @@ your settings, or your yes for the pair. A command engine is no reader either. W
 - While a question is at work it holds back $0.05 and 35,000 tokens of every limit that it counts for, so that
   questions at the same moment cannot pass a limit together. One that this leaves no room for waits up to a minute.
   Runs are not held back by it. A question of unknown use counts for 35,000 tokens of a hosted person's day.
-- The $0.05 is reckoned from the price in your settings, or kept by Claude Code itself. A provider that bills more
-  than its price can pass a limit by that one question.
-- If there is a money limit and the reader's cost could not be known, it is not started.
+- What it can cost at the most is reckoned before it starts: a high count of the tokens that are sent, and the
+  longest answer of 2,000 tokens with its thinking, each at its price. If that is more than $0.05, or more than what
+  is left, it is not started. The request says the longest answer, and it switches thinking off where Anthropic's
+  models allow that. The prices are those in your settings. A server that bills more than its price, or does not keep
+  to the longest answer, can pass a limit by that one question.
+- Claude Code gets an answer of 4,000 tokens at the most, because its smallest model always thinks. It can ask again
+  by itself for the rest of an answer that was cut off, so it is started only if two requests fit. Its price is that
+  of Claude Haiku 5.5 in December 2026. If you pass it variables that lead to another provider, its price is not known.
+- If there is a limit in money, also one for the day, and the reader has no known price, it is not started.
 - A run may ask three questions that start a model. Two are answered at once on this computer, for at most two
-  minutes each. A question ends with the run that asked it, and then a guess is charged for it.
+  minutes each. A question ends with the run that asked it, and then the most that one may cost is charged for it.
 - Each question is kept with who asked, how it was answered, the step, its age and its cost.
 
 ## Not built

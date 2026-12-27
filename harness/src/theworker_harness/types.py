@@ -250,6 +250,12 @@ class Engine(Protocol):
         ...
 
 
+def too_dear(microusd: int) -> str:
+    """Why a reader is not started. Small amounts are shown whole."""
+    usd = f"{microusd / 1_000_000:.6f}".rstrip("0")
+    return f"It could cost more than ${usd}, which is all that it may."
+
+
 class Reader(Protocol):
     """A model that answers from what it is given. It has no tools, and it keeps no conversation."""
 
@@ -266,8 +272,9 @@ class Reader(Protocol):
         """For display."""
         ...
 
-    def refuses(self, chars: int, max_microusd: int, *, known_cost: bool) -> str | None:
-        """Why it should not be given this much text, or None."""
+    def refuses(self, tokens: int, max_microusd: int, *, known_cost: bool) -> str | None:
+        """Why it should not be given a request of so many tokens at the most, or None. If its
+        longest answer to that could cost more than the limit, it must not start."""
         ...
 
     async def read(

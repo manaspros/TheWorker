@@ -870,13 +870,12 @@ def _spent(tx: sqlite3.Connection, task_id: str) -> Spent:
         (task_id,),
     ).fetchone()
     tokens, money, unmeasured, unpriced = row
-    # Its questions about other agents. One of unknown use is charged with a guess, so that it
-    # does not stop the task for good.
+    # Its questions about other agents. One of unknown use is charged with the most that it may
+    # use, so that it does not stop the task for good.
     for one in asks.used(tx, f"a.task_id IN ({_TREE} SELECT id FROM tree)", (task_id,)):  # noqa: S608
         if not one.working:
-            guess = caps.guess(tx, one.engine)
-            tokens += one.tokens if one.known else guess[0]
-            money += guess[1] if one.cost is None else one.cost
+            tokens += one.charged[0]
+            money += one.charged[1]
     return Spent(tokens, money, unmeasured, unpriced)
 
 
@@ -952,7 +951,8 @@ def _purse(tx: sqlite3.Connection, task: Task) -> Purse:
     if (left := _tokens_left(tx, task)) is not None and left <= 1:
         return Purse("The token limit is used up.")
     later = asks.CROWDED if crowded else None
-    return Purse(later=later, known_cost=known_cost, most=most)
+    purse = Purse(later=later, known_cost=known_cost, most=most)
+    return purse.within(caps.money(tx, task))
 
 
 # --- Working --------------------------------------------------------------------------------------

@@ -83,17 +83,17 @@ async def test_the_day_limit_for_outside_holds_when_many_ask_at_once(
 async def test_the_cap_of_the_day_holds_when_many_ask_at_once(
     home: Home, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One that starts below the cap may pass it by its own cost, like a run, and no other one."""
+    """One whose highest cost does not fit into what the cap leaves is not started."""
     monkeypatch.setattr(asks, "WAIT_S", 3.0)
     caps.set_caps(home, "local", tokens=None, microusd=60_000)
     model = Slow(cost=40_000)
     found = await together(home, workspace, model, PERSON)
-    assert len(model.requests) == 2  # 0, then 40,000, are below 60,000
-    assert spent(found) == 80_000
-    caps.set_caps(home, "local", tokens=3_100, microusd=None)
+    assert len(model.requests) == 1  # it leaves 20,000 of 60,000
+    assert spent(found) == 40_000
+    caps.set_caps(home, "local", tokens=2_100, microusd=None)
     model = Slow(cost=1)
     await together(home, workspace, model, PERSON)
-    assert len(model.requests) == 2  # 2,000 were used, and each uses 1,000
+    assert len(model.requests) == 2  # 1,000 were used, and each uses 1,000
 
 
 async def test_a_question_at_work_holds_back_no_run_and_tells_nobody(
@@ -164,3 +164,41 @@ async def test_what_changed_while_it_waited_for_a_place_counts(home: Home, works
             asks.end(tx, ask_id, "reader", "failed", {})
     assert "No money is set" in await asyncio.wait_for(asked, 30)
     assert model.requests == []
+
+
+async def test_a_cap_in_money_starts_no_reader_without_a_known_price(
+    home: Home, workspace: Path
+) -> None:
+    """The cap of the day, and that of a schedule for what it made. One in tokens needs no price."""
+    task_id = make(home, workspace)
+
+    async def asked() -> tuple[int, str]:
+        model = Scripted(["{}"], name="small")
+        engines: dict[str, Engine] = {"native": NativeEngine(home, model)}
+        other = asking.open_task(home, PERSON, task_id)
+        said = await answering.ask_now(
+            home, PERSON, other, "Why?", lambda: engines, answering.the_person
+        )
+        return len(model.requests), said
+
+    caps.set_caps(home, "local", tokens=1_000_000, microusd=None)
+    assert (await asked())[0] == 1
+    caps.set_caps(home, "local", tokens=None, microusd=1_000_000)
+    requests, said = await asked()
+    assert requests == 0
+    assert "no price" in said
+    caps.set_caps(home, "local", tokens=None, microusd=None)
+
+    def purse(task: str) -> Purse:
+        with home.db.tx() as tx:
+            return tick._purse(tx, life.load(tx, task))
+
+    plan = make(home, workspace, limits=Limits(day_microusd=30_000), rule="FREQ=HOURLY;BYMINUTE=0")
+    made = make(home, workspace, parent_id=plan)
+    assert (purse(made).known_cost, purse(made).most) == (True, 30_000)
+    assert (purse(task_id).known_cost, purse(task_id).most) == (False, asks.MOST)
+    # The part of the cap that is kept for the person is not for what starts by itself.
+    caps.set_caps(home, "local", tokens=None, microusd=70_000)  # 50,000 are charged
+    with home.db.tx() as tx:
+        assert answering.the_person(tx).most == 20_000
+        assert caps.money(tx, None, by_person=False) == (6_000, False)

@@ -53,6 +53,14 @@ class Purse:
     known_cost: bool = False  # there is a money limit, so what it cost has to be known
     most: int = MOST
 
+    def within(self, cap: tuple[int, bool] | None) -> Purse:
+        """The same under a cap in money: what it leaves, and whether others may need that."""
+        if cap is None:
+            return self
+        left, crowded = cap
+        later = self.later or (asks.CROWDED if crowded else None)
+        return replace(self, later=later, known_cost=True, most=min(self.most, left))
+
 
 @dataclass(frozen=True)
 class Answer:
@@ -92,7 +100,7 @@ def choose(
     owner: str,
     providers: Iterable[str],
     models: Iterable[str],
-    chars: int,
+    tokens: int,
     purse: Purse,
 ) -> Reader | Answer:
     """The first reader that may have these words, or why there is none. One that belongs to the
@@ -109,7 +117,7 @@ def choose(
     found.sort(key=lambda one: one[0] not in theirs)
     no = None
     for _, reader in found:
-        why = refusal(home, home.db.read(), reader, owner, theirs, chars, purse)
+        why = refusal(home, home.db.read(), reader, owner, theirs, tokens, purse)
         if why is None:
             return reader
         no = why if no is None or why.pair is None else no
@@ -122,7 +130,7 @@ def refusal(
     reader: Reader,
     owner: str,
     providers: Iterable[str],
-    chars: int,
+    tokens: int,
     purse: Purse,
 ) -> Answer | None:
     """Why this reader may not have these words now."""
@@ -133,7 +141,7 @@ def refusal(
     names = (reader.engine, pauses.name_of(reader.engine, reader.name))
     if any(pauses.find(conn, name) for name in names):
         return _no(f"{reader.engine} is paused, because its provider does not answer.")
-    said = reader.refuses(chars, purse.most, known_cost=purse.known_cost)
+    said = reader.refuses(tokens, purse.most, known_cost=purse.known_cost)
     return _no(said) if said else None
 
 
@@ -155,11 +163,10 @@ def _not_allowed(home: Home, owner: str, of: str, to: str) -> Answer:
 
 
 async def read(
-    reader: Reader, record: Record, question: str, most: int = MOST
+    reader: Reader, record: Record, request: str, most: int = MOST
 ) -> tuple[Finished, Answer]:
-    finished = await reader.read(
-        SYSTEM, prompt(record, question), timeout_s=SECONDS, max_microusd=most
-    )
+    """`request` comes from `prompt`."""
+    finished = await reader.read(SYSTEM, request, timeout_s=SECONDS, max_microusd=most)
     if finished.status != "ok":
         why = clean.text(finished.error or "It gave no answer.")[:300]
         return finished, Answer("reader", "failed", why=f"The reader failed. {why}")
