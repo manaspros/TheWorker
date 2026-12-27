@@ -22,7 +22,12 @@ in its window, a setup file for Windows, and updates from a file. Not built: pai
 - **It brings its own Python**, an ordinary one with the harness installed, in a folder for each version.
 - **The local port proves itself.** Another program could take the port first, so the app checks a secret that
   only this user can read before it sends anything.
-- **One interface.** The app shows the same page that `worker up` serves. It adds only what a page cannot do:
+- **Its sign-in is in no log.** The app makes the token for the local page and hands it to the harness on its input. It is kept encrypted by the
+  system (on Windows: for your account), because an engine can read your files. A program with full access under your account can still do
+  what you can. If the app is
+  killed in about the first ten seconds of its very first start, it cannot read the token again: then the next start ends the background program, starts a new one,
+  and tries again what ran. Untried on Linux: without a key store there, the app ends and starts the background program at each of its own starts.
+- **One interface. The app shows the same page that `worker up` serves. It adds only what a page cannot do:
   the tray, notices, starting with the computer, keeping it awake, choosing a folder, and finding programs.
 - **First start:** find Claude Code and Codex, say for each whether it is there and signed in, offer the
   official install page or sign-in for what is missing, choose a folder, then one first task. The harness never
@@ -43,6 +48,8 @@ in its window, a setup file for Windows, and updates from a file. Not built: pai
   people who make it. We do nothing to get around the warning. A computer of a company may refuse it altogether.
 - **Removing it** (Windows settings, Apps) takes the program, its Start menu entry and the entry for starting after
   sign-in. Your data stays, and the uninstaller says where. Delete that folder yourself if you want it gone.
+- **It takes only an empty folder, or its own.** Each folder that the setup makes has the file `made-by-setup.txt` in it. It deletes and renames
+  no folder without that, and refuses a place where something else already is. What you put *into* its folder `current` goes with the next update.
 - If the app still works, setup and uninstaller ask before they end it. Without a window they refuse, unless
   they are started with `/ENDWORK=1`.
 - **macOS and Linux: untried.** The packaging script has names for them, and there is no installer. Nobody has started it there.
@@ -54,10 +61,13 @@ in its window, a setup file for Windows, and updates from a file. Not built: pai
 - An update is two files in one folder: the setup file, and one with the same name and `.proof` at its end. The proof is a signature
   (Ed25519) over the app's name, the version, the kind of computer, the size and the SHA-256. The app has the public key in it.
   **No proof, a wrong one, the same or an older version, another program: refused,** and nothing of the file is started.
-- If work runs, the app asks: wait until it is finished, or cut it off now. While it waits no new task starts.
+- If work runs, the app asks: wait until it is finished, or cut it off now. While it waits no new task starts. While the background
+  program is just starting, nobody knows whether work runs, and that counts as running.
 - The new version is unpacked beside the old one, and they change places at the end. If that fails, the old one stays.
 - If the form of the data changes, the harness first makes a copy of the database beside it, `worker.db.version-<number>`.
   There is no button to go back to an older version.
+- The app checks its own copy of the file, and again right before it starts it. A program that already runs under your account could still
+  be quick enough to change it, and could change the installed app as well.
 - This proof is ours. It does not take away the warning of Windows, and it does not protect the first install.
 
 ## Part 2: this computer and a hosted server
@@ -76,7 +86,9 @@ in its window, a setup file for Windows, and updates from a file. Not built: pai
 - **What the page of a server cannot do:** call the app, choose a folder, start or stop anything here, send notices, use camera,
   microphone, location or clipboard reading, open windows in the app, or reach a port of this computer. Links open in the normal browser, one for each
   press. It can offer a plain file (json, md, txt, csv, ics) to save, and you are asked where.
-- **What it can do, as in any browser:** show anything inside its own page, and get a file that you choose in its own form.
+- **What it can do, as in any browser:** show anything inside its own page, and ask for files in its own form. Such a form can also ask for a **whole folder**, and then
+  it gets every file in the folder that you choose. The app cannot prevent that. Choose nothing there that the server should not have.
+- Its page is seen only after the server was checked again. No service worker of it runs, so nothing of a bad server stays after it was repaired.
 - **A certificate error is refused,** and there is no button to go on.
 - Limits: at most 12 servers. Signing in to a service for a bot from a server's page ends in the normal browser, where you may have
   to sign in to the server first. The app gives no notice about work on a server.

@@ -255,14 +255,16 @@ These run on scripted models and simulated days. They test our rule, not a real 
 - **HF06** Planted set with one task of each reason: counted and left out together are all finished tasks; first failures, unknown cost and the cost of failed tries are shown.
 
 ### Desktop app
-The tests are in `desktop/` and not in pytest, so `scripts/verify.py` does not count them. HK02 to HK04 and HK07 to HK10 are in
-`docs/DESKTOP.md`, with what is not shown yet.
+A table and not a list, on purpose: `scripts/verify.py` counts the IDs of a list, and only pytest can show it one. These need Node, a real
+window and, for HK01 and HK06, two setup files that take minutes and 5 GB to build and write into Windows. The unit tests alone would give
+a PASS for what they do not show. So they run by hand, `npm test`, `npm run e2e` and `npm run test:installer` in `desktop/`. HK02 to HK04
+and HK07 to HK10 are in `docs/DESKTOP.md`, with what is not shown yet.
 
 | ID | What the tests show |
 |---|---|
-| HK01 | The setup file installs without an administrator. With a PATH without Python, Node, uv and git and with new empty folders the page works and a task runs. Not a clean computer. |
+| HK01 | The setup file installs without an administrator, only into an empty folder or its own. With a PATH without Python, Node, uv and git and with new empty folders the page works and a task runs. Not a clean computer. |
 | HK05 | The page of a server, also a hostile one, has no bridge, no way to a port of this computer, and a storage of its own. A bad certificate is refused. |
-| HK06 | An update without a right proof is refused. A right one waits for the running task, keeps the data and copies the database when its form changes. A swap that fails leaves the old version. |
+| HK06 | An update without a right proof is refused. A right one waits for the running task, also while the harness is just starting, keeps the data and copies the database when its form changes. A swap that fails leaves the old version. |
 
 ### Install and case study
 - **HI01** The built wheel installs in a clean environment, and `worker demo` runs with no key and no network.

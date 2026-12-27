@@ -39,7 +39,7 @@ folders `var/package-2` to `var/package-4` keep their own data and ports.
 
 Nothing is published yet, and the setup file is not code-signed, so Windows warns.
 
-1. Once: `node scripts/update-key.mjs <file outside the repository>`. It writes the private key there, and the public one into
+1. Once: `node scripts/update-key.mjs <somewhere outside of git>/worker.update-key`. It writes the private key there, and the public one into
    `installer/update-key.pem`, which is committed. **Until that is done, a build refuses every update**, and says why.
    Who has the private key can make updates that every installed app takes. If it is lost, people have to install by hand once.
 2. A higher `version` in `package.json`, then `npm run runtime`, `npm run package`.

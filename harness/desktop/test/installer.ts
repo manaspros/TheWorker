@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,17 +69,18 @@ async function main(): Promise<void> {
   const installed = at("installed");
   const exe = join(installed, "current", `${KIND.name}.exe`);
   const chosen = at("chosen.exe");
+  const token = randomBytes(32).toString("base64url");
   const { SystemRoot = "", SystemDrive = "", TEMP = "", APPDATA = "", USERPROFILE = "" } = process.env;
   // The setup asks Windows for the real folders of the person. The app gets new and empty ones.
   const bare = { SystemRoot, SystemDrive, TEMP, TMP: TEMP, PATH: `${system32};${SystemRoot}`, WORKER_HOME: at("home") };
   const env = {
     ...bare, USERPROFILE: at("user"), APPDATA: join(at("user"), "Roaming"), LOCALAPPDATA: join(at("user"), "Local"),
     WORKER_APP_QUIET: "1", WORKER_APP_DATA: at("app"), WORKER_APP_HOME: at("home"), WORKER_APP_PORT: String(await freePort()),
-    WORKER_APP_FOLDER: at("work"), WORKER_APP_PROGRAMS: at("programs"), WORKER_APP_DOWNLOADS: at("downloads"), WORKER_APP_STARTS: at("starts"), WORKER_APP_UPDATE: chosen,
+    WORKER_APP_FOLDER: at("work"), WORKER_APP_PROGRAMS: at("programs"), WORKER_APP_DOWNLOADS: at("downloads"), WORKER_APP_STARTS: at("starts"), WORKER_APP_UPDATE: chosen, WORKER_APP_TOKEN: token,
   };
-  const p = { root, data: at("app"), home: at("home"), work: at("work"), programs: at("programs"), downloads: at("downloads"), port: Number(env.WORKER_APP_PORT), env } as unknown as Place;
+  const p = { root, data: at("app"), home: at("home"), work: at("work"), programs: at("programs"), downloads: at("downloads"), port: Number(env.WORKER_APP_PORT), token, env } as unknown as Place;
   const SILENT = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CURRENTUSER"];
-  const setup = (version: string, ...more: string[]) => spawnSync(setupOf(version), [...SILENT, `/DIR=${installed}`, `/LOG=${at(`setup-${version}.log`)}`, ...more], { env: { ...env, ...bare, USERPROFILE, APPDATA }, windowsHide: true }).status;
+  const setup = (version: string, ...more: string[]) => spawnSync(setupOf(version), [...SILENT, ...(more.some((m) => m.startsWith("/DIR=")) ? [] : [`/DIR=${installed}`]), `/LOG=${at(`setup-${version}.log`)}`, ...more], { env: { ...env, ...bare, USERPROFILE, APPDATA }, windowsHide: true }).status;
   const uninstall = (...more: string[]) => spawnSync(join(installed, "unins000.exe"), [...SILENT, `/LOG=${at("uninstall.log")}`, ...more], { env, windowsHide: true }).status;
   const log = () => (existsSync(join(p.data, "app.log")) ? readFileSync(join(p.data, "app.log"), "utf8") : "");
   const count = (word: string) => log().split("\n").filter((l) => l.split(" ")[1] === word).length;
@@ -115,6 +116,20 @@ async function main(): Promise<void> {
   };
 
   try {
+    // A folder of the person, with names that the setup uses too.
+    const theirs = at("theirs");
+    for (const name of ["new", "current", "previous"]) {
+      mkdirSync(join(theirs, name), { recursive: true });
+      writeFileSync(join(theirs, name, "keep.txt"), "mine");
+      assert.equal(setup(OLD, `/DIR=${theirs}`), 7);
+      assert.equal(readFileSync(join(theirs, name, "keep.txt"), "utf8"), "mine");
+      rmSync(join(theirs, name), { recursive: true });
+    }
+    writeFileSync(join(theirs, "letter.txt"), "mine");
+    assert.equal(setup(OLD, `/DIR=${theirs}`), 7);
+    assert.deepEqual([readdirSync(theirs), inWindows()], [["letter.txt"], NOTHING]);
+    step("a folder that is not empty and not ours is refused, and nothing in it is touched");
+
     let from = Date.now();
     assert.equal(setup(OLD), 0);
     assert.deepEqual(inWindows(), { entry: true, login: false, link: true });
@@ -163,28 +178,35 @@ async function main(): Promise<void> {
     const harness = pidOf(p);
     const long = await demo(30, "long");
     await until("the long task to run", 30, () => wrote("long") === "start ");
+    const secrets = [join(p.data, "harness.log"), join(p.data, "harness.json"), join(p.data, "app.log"), join(p.data, "settings.json")];
+    for (const file of secrets) assert.ok(!readFileSync(file, "utf8").includes(token), `${file} has the token`);
     await until("the app to see it", 10, async () => (await own.locator("#state").textContent())?.includes("Working on 1 task"));
     await own.click("#update-choose");
     await own.waitForSelector("#update-install", { timeout: 60_000 });
     assert.match(await says(), /1 task still runs\. The update can wait/);
-    await picture(own, "22-update-asks");
+    await own.locator("#update-row").screenshot({ path: join(ROOT, "var", "pictures", "22-update-asks.png") });
+    // The background program dies and is started again just when the person presses. Nobody knows then what runs.
+    process.kill(harness!);
     await own.click("#update-install");
+    await until("the harness to be started again", 60, () => count("harness-ready") === 2);
+    await until("the task to run again", 60, () => wrote("long") === "start start ");
+    const again = pidOf(p);
     await until("the wait", 20, async () => /starts when 1 task is finished/.test(await says()));
     const later = await demo(1, "later");
     await own.waitForTimeout(4_000);
-    assert.deepEqual([wrote("long"), wrote("later"), pidOf(p)], ["start ", "", harness], "the running task goes on, and no new one starts");
+    assert.deepEqual([wrote("long"), wrote("later"), pidOf(p)], ["start start ", "", again], "the running task goes on, and no new one starts");
     assert.equal(count("update-started"), 0);
     const app = mainPid();
-    await until("the end of the running task", 60, () => wrote("long") === "start end ");
+    await until("the end of the running task", 60, () => wrote("long") === "start start end ");
     await until("the update to start", 40, () => count("update-started"));
     await until("the old app to end", 40, () => !isAlive(app));
     await until("the new version to be there", 240, () => count("update-done"));
-    await until("its harness", 90, () => count("harness-ready") === 2);
-    assert.equal(wrote("long"), "start end ", "one run, not cut off");
+    await until("its harness", 90, () => count("harness-ready") === 3);
+    assert.equal(wrote("long"), "start start end ", "not cut off by the update");
     assert.equal(await status(long), "done");
     await until("the task that waited", 60, async () => (await status(later)) === "done");
     assert.equal((await call<Work>(await enter(p), "api/work")).state, "on");
-    step("HK06 the update waited for the running task, and what had to wait ran after it");
+    step("HK06 the update waited for the running task, also while the harness was just starting, and what had to wait ran after it");
 
     const version = (file: string) => Number(execFileSync(python, ["-I", "-c", "import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute('PRAGMA user_version').fetchone()[0])", file], { encoding: "utf8" }));
     const db = join(p.home, "worker.db");
@@ -212,6 +234,13 @@ async function main(): Promise<void> {
     assert.notEqual(uninstall(), 0, "the harness works on without its window, so it is not removed either");
     assert.ok(existsSync(exe));
     step("setup and uninstaller refuse while it works, and change nothing");
+
+    mkdirSync(join(installed, "previous"));
+    writeFileSync(join(installed, "previous", "keep.txt"), "mine");
+    assert.equal(setup(NEW, "/ENDWORK=1"), 7);
+    assert.equal(readFileSync(join(installed, "previous", "keep.txt"), "utf8"), "mine");
+    rmSync(join(installed, "previous"), { recursive: true });
+    step("a folder that the person put into ours stays too");
 
     // The swap fails: something else holds a file of the old version.
     const holder = spawn(join(system32, "cmd.exe"), ["/d", "/c", `ping -n 200 127.0.0.1 > "${join(installed, "current", "held.txt")}"`], { stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true });

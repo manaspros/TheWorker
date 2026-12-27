@@ -4,6 +4,9 @@
 ; more, "current" and "new" change places. So a broken update leaves the old version as it was, and the
 ; path of the program, which schedules and the entry for starting after sign-in hold, never changes.
 ;
+; Each of these folders has a file in it that says that this setup made it. Without that file a folder is
+; never deleted or renamed, and a folder that holds something else is refused before anything is written.
+;
 ;   /ENDWORK=1       end the app and its work without asking (for /VERYSILENT)
 ;   /RELAUNCH=<exe>  this is an update from the app: wait until it has ended, and start it again in any case
 
@@ -38,10 +41,9 @@ WizardStyle=modern dynamic
 [Messages]
 WelcomeLabel2=This puts [name/ver] on your computer, for you only. It brings everything that it needs.%n%nYour tasks and settings are kept in a folder of their own.
 
-[InstallDelete]
-Type: filesandordirs; Name: "{app}\new"
-
 [Files]
+; First, so that also a part of a copy can be told from a folder of somebody else.
+Source: "{#Mark}"; DestDir: "{app}\new"; DestName: "made-by-setup.txt"; Flags: ignoreversion uninsneveruninstall
 Source: "{#Source}\*"; DestDir: "{app}\new"; Flags: recursesubdirs createallsubdirs ignoreversion uninsneveruninstall
 
 [Icons]
@@ -51,9 +53,6 @@ Name: "{autoprograms}\{#Name}"; Filename: "{app}\current\{#Exe}"; AppUserModelID
 Filename: "{app}\current\{#Exe}"; Description: "Open {#Name}"; Flags: postinstall nowait skipifsilent; Check: Swapped
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}\current"
-Type: filesandordirs; Name: "{app}\new"
-Type: filesandordirs; Name: "{app}\previous"
 Type: dirifempty; Name: "{app}"
 
 [Code]
@@ -68,6 +67,80 @@ var
 function Swapped: Boolean;
 begin
   Result := IsSwapped;
+end;
+
+function Named(const Path: String): Boolean;
+begin
+  Result := FileExists(Path) or DirExists(Path);
+end;
+
+function Ours(const Folder: String): Boolean;
+var
+  Text: AnsiString;
+begin
+  Result := LoadStringFromFile(Folder + '\made-by-setup.txt', Text) and (Trim(String(Text)) = '{#Id}');
+end;
+
+{ The only way in which this setup deletes a folder. }
+procedure Remove(const Folder: String);
+begin
+  if Ours(Folder) then
+    DelTree(Folder, True, True, True)
+  else if Named(Folder) then
+    Log('not ours, so it stays: ' + Folder);
+end;
+
+{ An earlier start of this setup that did not get to its end leaves its uninstaller there. }
+function InstalledHere(const App: String): Boolean;
+var
+  Where: String;
+begin
+  Result := RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#Id}_is1', 'Inno Setup: App Path', Where)
+    and (CompareText(RemoveBackslashUnlessRoot(Where), RemoveBackslashUnlessRoot(App)) = 0);
+end;
+
+{ Why this folder cannot be used, or nothing. It is empty, or it is ours. }
+function Refusal(const App: String): String;
+var
+  Names: TArrayOfString;
+  Found: TFindRec;
+  I: Integer;
+  Known: Boolean;
+begin
+  Result := '';
+  Known := False;
+  Names := ['new', 'current', 'previous'];
+  for I := 0 to 2 do
+    if Ours(App + '\' + Names[I]) then
+      Known := True
+    else if Named(App + '\' + Names[I]) then begin
+      Result := 'In ' + App + ' there is already something with the name "' + Names[I] + '" that this setup did not make. Nothing was changed. Choose an empty folder.';
+      Exit;
+    end;
+  if Known or not DirExists(App) then
+    Exit;
+  if FindFirst(App + '\*', Found) then
+    try
+      repeat
+        if (Found.Name <> '.') and (Found.Name <> '..') and not ((Pos('unins', Lowercase(Found.Name)) = 1) and InstalledHere(App)) then
+          Result := 'The folder ' + App + ' is not empty, and {#Name} is not in it. Nothing was changed. Choose an empty folder.';
+      until (Result <> '') or not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Why: String;
+begin
+  Result := True;
+  if (CurPageID <> wpSelectDir) or WizardSilent then
+    Exit; { without a window PrepareToInstall says it }
+  Why := Refusal(WizardDirValue);
+  Result := Why = '';
+  if not Result then
+    MsgBox(Why, mbError, MB_OK);
 end;
 
 { A program that runs cannot be opened for writing. So this sees it without changing anything. }
@@ -132,7 +205,9 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Folder: String;
 begin
-  Result := '';
+  Result := Refusal(ExpandConstant('{app}'));
+  if Result <> '' then
+    Exit;
   Folder := ExpandConstant('{app}\current');
   if not Runs(Folder) then
     Exit;
@@ -165,10 +240,12 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   App: String;
 begin
+  App := ExpandConstant('{app}');
+  if CurStep = ssInstall then
+    Remove(App + '\new'); { of a setup that did not get to its end }
   if CurStep <> ssPostInstall then
     Exit;
-  App := ExpandConstant('{app}');
-  DelTree(App + '\previous', True, True, True);
+  Remove(App + '\previous');
   if DirExists(App + '\current') and not Move(App + '\current', App + '\previous') then
     Log('the old version stays')
   else if Move(App + '\new', App + '\current') then
@@ -176,9 +253,9 @@ begin
   else
     RenameFile(App + '\previous', App + '\current');
   if IsSwapped then
-    DelTree(App + '\previous', True, True, True)
+    Remove(App + '\previous')
   else begin
-    DelTree(App + '\new', True, True, True);
+    Remove(App + '\new');
     SuppressibleMsgBox('The new version could not take the place of the old one. The old one is as it was. Restart the computer and try again.', mbError, MB_OK, IDOK);
   end;
 end;
@@ -218,6 +295,11 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Data: String;
 begin
+  if CurUninstallStep = usUninstall then begin
+    Remove(ExpandConstant('{app}\current'));
+    Remove(ExpandConstant('{app}\new'));
+    Remove(ExpandConstant('{app}\previous'));
+  end;
   if CurUninstallStep <> usPostUninstall then
     Exit;
   { The app writes these when the person switches on "Start after I sign in". }
