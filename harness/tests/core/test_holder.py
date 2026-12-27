@@ -124,6 +124,20 @@ def test_HL02_every_doubt_means_that_the_lease_decides(monkeypatch: pytest.Monke
         assert not holder.is_dead(holder.new_name()), "a name that says less is still a name"
 
 
+def test_only_the_process_that_was_named_is_found_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    name = holder.new_name()
+    assert holder.pid_of(name) == os.getpid()
+    *front, started, rest = name.split("-")
+    assert holder.pid_of("-".join([*front, str(int(started) - 1), rest])) is None
+    assert holder.pid_of(f"{os.getpid()}-0123abcd") is None, "it does not say which one had the id"
+
+    def refused(*_: object) -> None:
+        raise PermissionError("Access is denied")  # so it is somebody else's
+
+    monkeypatch.setattr(holder, "_start_of", refused)
+    assert holder.pid_of(name) is None
+
+
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
 def test_HL02_elsewhere_only_the_lease_decides(
     monkeypatch: pytest.MonkeyPatch, platform: str
@@ -132,6 +146,8 @@ def test_HL02_elsewhere_only_the_lease_decides(
     monkeypatch.setattr(sys, "platform", platform)
     name = holder.new_name()
     assert name.startswith(f"{os.getpid()}-")
-    assert len(name.split("-")) == 2
+    assert len(name.split("-")) == 3, "with its start, so that the id alone is never enough"
+    assert holder.pid_of(name) == os.getpid()
+    assert holder.pid_of(dead) is None, "a data folder that came from a Windows computer"
     assert not holder.is_dead(name)
     assert not holder.is_dead(dead)

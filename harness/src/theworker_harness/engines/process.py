@@ -305,6 +305,7 @@ else:
     class _Tree:
         def __init__(self, pid: int) -> None:
             self._group: int | None = pid
+            self._start = self._begun()
 
         def memory(self, once: bool = False) -> int:
             return memory.of_group(self._group, once=once) if self._group is not None else 0
@@ -313,10 +314,21 @@ else:
             return 0  # only what was seen
 
         def kill(self) -> None:
-            if self._group is not None:
+            if self._group is not None and self._begun() in (None, self._start):
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(self._group, signal.SIGKILL)
-                self._group = None
+            self._group = None
+
+        def _begun(self) -> int | None:
+            """The start of the process that has the id of the group. Linux gives that id to no
+            other while anything in the group runs. So another start means that all has ended, and
+            that the group with this id now is not ours. macOS would need a program for each look,
+            so there it is not compared."""
+            if self._group is None or not sys.platform.startswith("linux"):
+                return None
+            with contextlib.suppress(OSError):
+                return memory.start_of(self._group)
+            return None
 
 
 def _pipe[T](stream: T | None) -> T:

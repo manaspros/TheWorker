@@ -108,6 +108,86 @@ async def test_what_a_process_has_started_can_be_listed(tmp_path: Path) -> None:
         pytest.fail(f"not found: {found}")
 
 
+def test_a_stranger_under_an_id_that_is_used_again_is_not_listed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Windows keeps the id of a parent that has ended, and another process may get that id."""
+    us = os.getpid()
+    begun = {us: 100, 71: 100, 72: 150, 73: 50, 74: 120, 75: 90}
+    monkeypatch.setattr(
+        memory,
+        "processes",
+        lambda: [
+            memory.One(us, 1, "worker"),
+            memory.One(71, us, "at once"),
+            memory.One(72, us, "later"),
+            memory.One(73, us, "older than us"),
+            memory.One(74, 72, "older than its parent"),
+            memory.One(75, 71, "older too"),
+            memory.One(76, us, "not for us to see"),
+            memory.One(77, us, "ended meanwhile"),
+        ],
+    )
+
+    def start_of(pid: int) -> int | None:
+        if pid == 76:
+            raise PermissionError
+        return begun.get(pid)
+
+    monkeypatch.setattr(memory, "start_of", start_of)
+    monkeypatch.setattr(memory, "of_process", lambda pid, once=False: pid * MB)
+    assert memory.trees(us) == [("at once", 71), ("later", 72)]
+
+
+def test_the_start_of_a_process_tells_it_from_another() -> None:
+    ours = memory.start_of(os.getpid())
+    assert ours is not None
+    assert memory.start_of(os.getpid()) == ours
+    child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    try:
+        begun = memory.start_of(child.pid)
+        assert begun is not None
+        assert begun > ours
+    finally:
+        child.communicate(b"\n")
+    assert memory.start_of(child.pid) is None
+
+
+def test_the_start_from_proc_and_from_ps(tmp_path: Path) -> None:
+    after = " ".join(str(n) for n in range(4, 53))
+    (tmp_path / "stat").write_text(f"7 (a) b) S {after}", "utf-8")
+    assert memory.start_in(tmp_path / "stat") == 22
+    (tmp_path / "stat").write_text(f"7 (a) b) Z {after}", "utf-8")
+    assert memory.start_in(tmp_path / "stat") is None, "it has ended"
+    assert memory.start_in(tmp_path / "gone") is None
+    first = memory.start_said("S+   Sun Dec 27 00:08:55 2026\n")
+    assert first is not None
+    assert memory.start_said("S+   Sun Dec 27 00:09:55 2026\n") == first + 60
+    assert memory.start_said("Z+   Sun Dec 27 00:08:55 2026\n") is None
+    assert memory.start_said("") is None
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="elsewhere nothing goes by id")
+def test_a_group_is_not_ended_when_its_id_belongs_to_another(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    child = subprocess.Popen(
+        [sys.executable, "-c", "input()"], stdin=subprocess.PIPE, start_new_session=True
+    )
+    try:
+        first, second = process._Tree(child.pid), process._Tree(child.pid)
+        with monkeypatch.context() as patched:
+            patched.setattr(memory, "start_of", lambda pid: 1)
+            first.kill()
+        with pytest.raises(subprocess.TimeoutExpired):
+            child.wait(0.5)
+        second.kill()
+        assert child.wait(5) == -9
+    finally:
+        child.kill()
+        child.communicate()
+
+
 # --- the setting ----------------------------------------------------------------------------------
 
 

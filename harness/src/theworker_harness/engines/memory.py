@@ -14,10 +14,12 @@ is not whole.
 
 from __future__ import annotations
 
+import calendar
 import contextlib
 import os
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,18 +58,30 @@ class One:
 def trees(pid: int) -> list[tuple[str, int]]:
     """What a process has started that still runs: each name, with the MB of it and of all below
     it. A process whose parent has ended is not found."""
-    below: dict[int, list[One]] = {}
+    named: dict[int, list[One]] = {}
     for one in processes():
         if one.pid != one.parent:
-            below.setdefault(one.parent, []).append(one)
+            named.setdefault(one.parent, []).append(one)
 
-    def used(root: One, seen: set[int]) -> int:
-        if root.pid in seen:
-            return 0
-        seen.add(root.pid)
-        return of_process(root.pid, once=True) + sum(used(o, seen) for o in below.get(root.pid, ()))
+    def below(parent: int, since: int) -> list[tuple[One, int]]:
+        """Windows keeps the id of a parent that has ended. Another process that gets this id did
+        not start what is older than itself."""
+        found = []
+        for one in named.get(parent, ()):
+            with contextlib.suppress(OSError):  # one that we may not look at is not ours
+                began = start_of(one.pid)
+                if began is not None and began >= since:
+                    found.append((one, began))
+        return found
 
-    return [(one.name, used(one, {pid}) // _MB) for one in below.get(pid, ())]
+    def used(root: int, since: int) -> int:
+        # Each is at least as old as what it started, and has one parent, so this ends.
+        return of_process(root, once=True) + sum(used(o.pid, b) for o, b in below(root, since))
+
+    first = start_of(pid)
+    if first is None:
+        return []
+    return [(one.name, used(one.pid, began) // _MB) for one, began in below(pid, first)]
 
 
 def in_words(mb: int) -> str:
@@ -147,13 +161,34 @@ def listed(said: str, us: int) -> list[One]:
     return [one for one in every if (one.name, one.parent) != ("ps", us)]
 
 
+def start_in(stat: Path) -> int | None:
+    """When the process of this /proc/<pid>/stat was started, in ticks since the computer was."""
+    try:
+        after = stat.read_text("utf-8", "replace").rpartition(")")[2].split()
+        return None if after[0] == "Z" else int(after[19])
+    except (FileNotFoundError, ProcessLookupError, IndexError, ValueError):
+        return None
+
+
+def start_said(said: str) -> int | None:
+    """The same from `ps -o stat=,lstart=`, in seconds."""
+    state, _, when = said.strip().partition(" ")
+    if not when or state.startswith("Z"):
+        return None
+    with contextlib.suppress(ValueError):
+        return calendar.timegm(time.strptime(when.strip(), "%a %b %d %H:%M:%S %Y"))
+    return None
+
+
 # --- Each system ----------------------------------------------------------------------------------
 
 if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
 
-    _QUERY_LIMITED = 0x1000
+    _QUERY_LIMITED, _SYNCHRONIZE = 0x1000, 0x00100000
+    _NO_SUCH_PROCESS = 87  # ERROR_INVALID_PARAMETER
+    _ENDED, _RUNS = 0, 0x102  # what WaitForSingleObject says
     _NO_MORE = 18
     _ALL_PROCESSES = 0x2
     _INVALID = ctypes.c_void_p(-1).value
@@ -199,6 +234,9 @@ if sys.platform == "win32":
     _kernel.OpenProcess.restype = wintypes.HANDLE
     _kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     _kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _kernel.WaitForSingleObject.restype = wintypes.DWORD
+    _kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    _kernel.GetProcessTimes.argtypes = (wintypes.HANDLE, *[ctypes.POINTER(wintypes.FILETIME)] * 4)
     _kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     _kernel.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
     _kernel.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_Entry))
@@ -252,6 +290,28 @@ if sys.platform == "win32":
         finally:
             _kernel.CloseHandle(handle)
 
+    def start_of(pid: int) -> int | None:
+        """When the process that has this id now was started. None if none runs. An id is used
+        again, and only both together say which process is meant."""
+        handle = _kernel.OpenProcess(_QUERY_LIMITED | _SYNCHRONIZE, False, pid)
+        if not handle:
+            if ctypes.get_last_error() == _NO_SUCH_PROCESS:
+                return None
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            # An ended process stays visible for as long as somebody holds a handle to it.
+            said = _kernel.WaitForSingleObject(handle, 0)
+            if said == _ENDED:
+                return None
+            made, *others = (wintypes.FILETIME() for _ in range(4))
+            if said != _RUNS or not _kernel.GetProcessTimes(
+                handle, ctypes.byref(made), *map(ctypes.byref, others)
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return int(made.dwHighDateTime) << 32 | int(made.dwLowDateTime)
+        finally:
+            _kernel.CloseHandle(handle)
+
     def processes() -> list[One]:
         snapshot = _kernel.CreateToolhelp32Snapshot(_ALL_PROCESSES, 0)
         if snapshot in (None, _INVALID):
@@ -289,6 +349,13 @@ else:
             return int(_ps("-o", "rss=", "-p", str(pid)) or 0) * 1024
         except (OSError, ValueError, subprocess.SubprocessError):
             return 0
+
+    def start_of(pid: int) -> int | None:
+        """When the process that has this id now was started. None if none runs. An id is used
+        again, and only both together say which process is meant."""
+        if sys.platform.startswith("linux"):
+            return start_in(Path(f"/proc/{pid}/stat"))
+        return start_said(_ps("-o", "stat=,lstart=", "-p", str(pid)))
 
     def processes() -> list[One]:
         return listed(_ps("-A", "-o", "pid=,ppid=,stat=,comm="), os.getpid())
