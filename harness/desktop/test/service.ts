@@ -15,7 +15,7 @@ import { call } from "../src/client.js";
 import { isAlive } from "../src/harness.js";
 import { cleanUp, enter, place, ROOT, times, until } from "./help.js";
 
-const APP = join(ROOT, "var", process.env.MEASURE ?? "package-4", "TheWorker trial-win32-x64");
+const APP = join(ROOT, "var", process.env.MEASURE ?? "package", "TheWorker-win32-x64");
 const kind = process.argv[2];
 const LINE = kind === "npm" ? "npx -y tiny-notes@latest" : "uvx tiny-notes";
 const freePort = () => new Promise<number>((done) => {
@@ -76,7 +76,7 @@ async function main(): Promise<void> {
   const env = { SystemRoot, SystemDrive, TEMP, TMP: TEMP, USERPROFILE: user, APPDATA: roaming, LOCALAPPDATA: local, PATH: join(SystemRoot, "System32"), ...registries, ...p.env };
   const standIn = kind === "npm" ? withoutRegistry(p.root) : null;
   const debug = await freePort();
-  const app = spawn(join(APP, "TheWorker trial.exe"), [`--remote-debugging-port=${debug}`], { env: { ...env, ...(standIn && { WORKER_APP_PYTHON: standIn.python }) }, stdio: "ignore", detached: true });
+  const app = spawn(join(APP, "TheWorker.exe"), [`--remote-debugging-port=${debug}`], { env: { ...env, ...(standIn && { WORKER_APP_PYTHON: standIn.python }) }, stdio: "ignore", detached: true });
   let browser: Browser | null = null;
   try {
     await until("the page", 60, () => times(p)["page-visible"]);
