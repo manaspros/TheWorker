@@ -119,7 +119,9 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
   failures and tool calls, the private memory of TheWorker itself stays within 10%: the median of runs 950 to
   1,000 against runs 50 to 100. Programs and handles are back to the start. (b) A child of a child passes the
   limit: the whole tree is gone, files, events and usage are kept, a fresh run is started, and there is no
-  endless loop. A program that ended for its memory is never a good run, whatever it said.
+  endless loop. A program that ended for its memory is never a good run, whatever it said. If the checks
+  pass all the same, the task is done and no fresh run follows: the proof decides (R2). Checks that passed
+  before the first run do not count for this.
 
 ### Engines
 - **HE01** Claude Code completes a task end to end (live).

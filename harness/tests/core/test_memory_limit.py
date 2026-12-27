@@ -79,6 +79,24 @@ async def test_HF11_the_tree_goes_the_work_stays_and_a_fresh_run_follows(
     assert pid not in {p.pid for p in memory.processes()}
 
 
+async def test_HF11_the_checks_decide_also_after_a_run_that_was_stopped(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    """The work was there before the program went over the limit. Nothing is done once more."""
+
+    def act(request: RunRequest) -> Finished:
+        (request.cwd / "done.txt").write_text("x")
+        return heavy(request)
+
+    engine = Fake(act)
+    task_id = make(home, workspace, engine="fake")
+    await tick.tick(home, {"fake": engine})
+    assert tasks.get(home, home.owner, task_id).status == "done"
+    await tick.tick(home, {"fake": engine})
+    assert len(engine.requests) == 1
+    assert runs(home) == [("error", 321)], "the run itself is still not a good one"
+
+
 async def test_HF11_twice_in_a_row_asks_the_person_and_not_again(
     home: Home, workspace: Path, clock: Clock
 ) -> None:
