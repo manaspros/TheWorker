@@ -59,8 +59,8 @@ their settings.
 An agent there may ask about sessions that worked only in its own folder or repository, about tasks of TheWorker
 there, and about the agents that it started itself. It gets the state only if the session used a connected service.
 Every tool that is not on a list of known local ones counts as one, a new tool too. So does a skill whose name begins
-with something else than a plugin that you installed, a message from another session, because it is not known what
-that one used, and a note that a service may have been used where the file does not hold the calls. What a command
+with something else than a plugin that you installed, a message from another session or from an agent that this one does not
+have, because it is not known what that one used, and a note that a service may have been used where the file does not hold the calls. What a command
 such as `gh` fetched cannot be seen, so it does not count.
 
 Only a person at a terminal counts as you. A program that an agent started is told apart by its variables and by

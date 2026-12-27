@@ -119,7 +119,7 @@ def test_a_service_taints_the_session_and_all_its_agents(
 
 
 PEER = {"kind": "peer", "from": "s2", "name": "other", "body": "x", "msg_id": "m1"}
-OWN = {"kind": "peer", "from": "a1", "name": "find the bug", "body": "x", "senderTaskId": "a1"}
+OWN = {"kind": "peer", "from": "x", "name": "look around", "body": "x", "senderTaskId": AGENT_ID}
 
 
 def noted(made: Claude, *names: str) -> None:
@@ -159,6 +159,11 @@ def called_and_noted(made: Claude, name: str, *others: str) -> None:
         (lambda made: made.person("<cross-session-message>x", origin=PEER), True),
         (lambda made: made.attached("queued_command", prompt="x", origin=PEER), True),
         (lambda made: made.attached("queued_command", prompt="x", origin=OWN), False),
+        # An agent that this session does not have belongs to another one.
+        *(
+            (lambda made, id_=id_: made.person("x", origin={**OWN, "senderTaskId": id_}), True)
+            for id_ in ("a1", AGENT_ID[:-1], "", 5)
+        ),
         (lambda made: made.person("x", origin={"kind": "something new"}), True),
         (lambda made: made.person("x", origin="odd"), True),
         (lambda made: made.calls("SendMessage", {"to": "s2", "message": "x"}), False),
