@@ -35,6 +35,7 @@ def week_of(clock: Clock, passed: list[bool]) -> list[Try]:
             said=True,
             asked=None,
             named=False,
+            apart=False,
             mixed=False,
             pick="usual",
             choice_id=None,

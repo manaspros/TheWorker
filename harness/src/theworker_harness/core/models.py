@@ -7,14 +7,16 @@ is known about it is only what was asked for.
 
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from ..connect.person import is_a_run
+from ..engines.process import clean_env
 from ..home import Home
 from . import clock
 from .errors import Refused
@@ -25,6 +27,19 @@ Kind = Literal["claude", "codex", "native", "command"]
 Pick = Literal["usual", "first", "drawn", "after"]
 _KINDS: tuple[Kind, ...] = ("claude", "codex", "native")
 _ADDRESS = {"claude": "ANTHROPIC_BASE_URL", "codex": "OPENAI_BASE_URL"}
+_CLOUDS = {
+    "CLAUDE_CODE_USE_BEDROCK": "Amazon Bedrock",
+    "CLAUDE_CODE_USE_VERTEX": "Google Vertex AI",
+    "CLAUDE_CODE_USE_FOUNDRY": "Microsoft Foundry",
+}
+_SIGN_IN = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}  # always passed on
+# Variables whose value says where an engine goes or which model it takes. Of all others that the
+# config passes on only the name is kept, because the value may be a key.
+_OPEN = re.compile(
+    r".*_(BASE_URL|ENDPOINT|ENDPOINT_URL|REGION|LOCATION|PROFILE|PROJECT|PROJECT_ID|RESOURCE|MODEL)"
+    r"|CLAUDE_CODE_USE_\w+|CLAUDE_CONFIG_DIR|CODEX_HOME",
+    re.IGNORECASE,
+)
 _NATIVE = {"anthropic": "https://api.anthropic.com", "openai": "https://api.openai.com/v1"}
 _NAME = re.compile(r"[\w.:/@\[\]-]{1,100}")
 _DATED = re.compile(r"-\d{8}")
@@ -54,6 +69,7 @@ class Known:
     name: str | None  # what is asked for; None is the engine's own default
     id: str | None  # what its provider calls it, if the config says
     address: str  # "" is the engine's own sign-in
+    way: str = ""  # what else the config or a variable says about how it gets there
 
     @property
     def kind(self) -> Kind:
@@ -129,18 +145,58 @@ def known(home: Home, engine: str, name: str | None = None) -> Known:
         spec = _table(read, "models", name or "")
         address = _text(spec.get("base_url")) or _NATIVE.get(str(spec.get("api")), "")
         return Known(engine, name, _text(spec.get("model")), address)
-    variable = _ADDRESS.get(engine)
+    if kind(engine) == "command":
+        return Known(engine, name, None, "")
     passed = options.get("pass_env")
-    given = variable and isinstance(passed, list) and variable in passed
-    return Known(engine, name, None, os.environ.get(variable or "", "") if given else "")
+    names = [str(n) for n in passed] if isinstance(passed, list) else []
+    own = _SIGN_IN[engine]
+    before = clean_env()
+    given = {
+        n: _shown(n, value)
+        for n, value in clean_env((own, *names)).items()
+        if value and n not in before
+    }
+    cloud = next((c for n, c in _CLOUDS.items() if given.get(n, "0").lower() not in _NO), "")
+    address = cloud or given.pop(_ADDRESS[engine], "")
+    way = [f"started as `{command}`"] if (command := _command(engine, options)) else []
+    way += [f"{n}={value}" if value else n for n, value in sorted(given.items())]
+    return Known(engine, name, None, address, ", ".join(way))
+
+
+_NO = ("", "0", "false", "no", "off")
+
+
+def _shown(name: str, value: str) -> str:
+    """Nothing of what could be a key. An address may have one in it too."""
+    if not _OPEN.fullmatch(name):
+        return ""
+    if "://" not in value:
+        return value
+    try:
+        parts = urlsplit(value)
+        return f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
+    except ValueError:
+        return ""
+
+
+def _command(engine: str, options: dict[str, Any]) -> str:
+    """The program that the config starts in place of the engine's own."""
+    found = options.get("command", engine)
+    words: Sequence[object] = found if isinstance(found, list) else [found]
+    return "" if list(words) == [engine] else " ".join(map(str, words))
 
 
 def where(model: Known) -> str:
     """Who gets to read what this model reads."""
-    if model.address:
-        return model.address
     own = {"claude": "your Claude Code sign-in", "codex": "your Codex sign-in"}
-    return own.get(model.kind, "an address that the config does not name")
+    place = model.address or own.get(model.kind, "an address that the config does not name")
+    if model.way.startswith("started as"):
+        return f"another program, which decides where it goes ({', '.join(_both(model))})"
+    return f"{place} ({model.way})" if model.way else place
+
+
+def _both(model: Known) -> list[str]:
+    return [part for part in (model.way, model.address) if part]
 
 
 def tells_cost(home: Home, model: Known) -> bool:
