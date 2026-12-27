@@ -133,7 +133,8 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HF12** Forget a person, a project, a chat, a task, a connection or a note: a unique word planted in every text column and file of theirs
   is found nowhere in the home folder by a search that reads each format. The other rows are unchanged, and no done task is without a proof.
   Nothing behind a link is deleted. What forgotten work used stays as bare amounts, so every limit that goes on holds as before. A run that
-  writes at the same moment loses no text.
+  writes at the same moment loses no text. It goes by ids: another task with the same words stays byte for byte. It says that it is
+  finished only when everything is done, and goes on by itself after a crash.
 - **HF13** One module reads the record, and every query names an owner; a test forbids other SQL on it. Every way in gives one owner byte for
   byte the same with and without the rows of another. Questions about agents and their answers are not in it.
 
