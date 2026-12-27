@@ -6,7 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from core_support import Clock, Fake, make, python
+from core_support import Clock, Fake, make
 
 from theworker_harness.core import clock as core_clock
 from theworker_harness.core import notices, tasks, tick, watches
@@ -15,6 +15,7 @@ from theworker_harness.home import Home
 from theworker_harness.types import (
     ChecksLook,
     Contract,
+    FileCheck,
     FilesLook,
     Finished,
     Limits,
@@ -25,7 +26,7 @@ from theworker_harness.types import (
 pytest_plugins = ("core_fixtures",)
 
 EVERY_TEN = "FREQ=MINUTELY;INTERVAL=10"
-BROKEN = "import pathlib,sys; sys.exit(pathlib.Path('status.txt').read_text() != 'fine')"
+FINE = FileCheck(path="status.txt", contains="fine")  # no process, as it is looked at for days
 
 
 @pytest.mark.parametrize("case", ["broken again", "failing anew", "after connection errors"])
@@ -38,7 +39,7 @@ async def test_HT08_a_real_event_starts_at_the_next_look_whatever_happened_befor
         home,
         workspace,
         rule=EVERY_TEN,
-        contract=Contract(checks=[python(BROKEN)]),
+        contract=Contract(checks=[FINE]),
         limits=Limits(max_attempts=1),
     )
     look = ChecksLook() if case == "failing anew" else FilesLook(patterns=["status.txt"])
@@ -56,7 +57,7 @@ async def test_HT08_a_real_event_starts_at_the_next_look_whatever_happened_befor
 
     await minutes(20)
     status.write_text("broken", "utf-8")
-    await minutes(24 * 60)
+    await minutes((24 if case == "broken again" else 8) * 60)  # so long that added waits had shown
     if case != "after connection errors":
         status.write_text("fine", "utf-8")
         await minutes(60)
@@ -71,7 +72,7 @@ async def test_HT08_a_run_that_stays_open_for_a_day_is_told_once_and_nothing_els
     status = workspace / "status.txt"
     status.write_text("broken", "utf-8")
     nine = "FREQ=DAILY;BYHOUR=9"
-    task_id = make(home, workspace, rule=nine, contract=Contract(checks=[python(BROKEN)]))
+    task_id = make(home, workspace, rule=nine, contract=Contract(checks=[FINE]))
     watches.set_watch(home, "local", task_id, FilesLook(patterns=["status.txt"]))
     engine = Fake(lambda request: "I am done.")
 
@@ -96,7 +97,7 @@ async def test_HT08_a_run_that_stays_open_for_a_day_is_told_once_and_nothing_els
 
 def _watched(home: Home, workspace: Path) -> str:
     (workspace / "status.txt").write_text("fine", "utf-8")
-    task_id = make(home, workspace, rule=EVERY_TEN, contract=Contract(checks=[python(BROKEN)]))
+    task_id = make(home, workspace, rule=EVERY_TEN, contract=Contract(checks=[FINE]))
     watches.set_watch(home, "local", task_id, FilesLook(patterns=["status.txt"]), full_every=None)
     return task_id
 
@@ -138,7 +139,7 @@ async def test_HT08_six_asks_to_go_on_later_for_one_event_are_told_once_with_the
     while len(engine.requests) < 5:
         await pass_time(10)
     assert told() == []
-    await pass_time(24 * 60)
+    await pass_time(8 * 60)
     (said,) = [text for text in told() if "asked to go on later" in text]
     assert "6 times" in said
     assert "$0.0060" in said

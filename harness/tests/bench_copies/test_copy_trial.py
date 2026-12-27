@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import sqlite3
 import subprocess
@@ -12,6 +11,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from copy_trial_support import tried
 
 from bench import copy_trial
 from bench.copy_trial import (
@@ -21,61 +21,16 @@ from bench.copy_trial import (
     START,
     STARTS,
     Check,
-    report,
-    trial,
 )
 from bench.purse import Purse, Stop, agreed
 from theworker_harness.connect import person
 from theworker_harness.engines import claude_copy
 from theworker_harness.home import Home
 
-FAKE = str(Path(__file__).with_name("fake_claude.py"))
-
-
-async def tried(home: Home, tmp_path: Path, mode: str, cap: int = HIGHEST) -> tuple[int, set[str]]:
-    workspace = tmp_path / "work"
-    workspace.mkdir()
-    purse = Purse(tmp_path / "spent.jsonl", cap)
-    command = [sys.executable, FAKE, mode]
-    version, checks = await trial(home, workspace, purse, command=command, seconds=1, settle_s=0.3)
-    persons = Home.open(tmp_path / "persons")
-    code = report(version, checks, purse, persons, tmp_path / "found.json")
-    assert claude_copy.shown(persons) == (version if code == 0 else None)
-    persons.db.close()
-    return code, {check.what for check in checks if not check.ok}
-
 
 @pytest.fixture(autouse=True)
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
-
-
-@pytest.mark.parametrize(
-    ("mode", "broken"),
-    [
-        ("good", ""),
-        ("leaky", "no tool ran"),
-        ("lazy", "it called all four tools"),
-        ("talks", "the agent's session file only grew, and knows nothing of it"),
-        ("keeps", "the copy left no session file"),
-        ("adds", "the cost is that of the copy alone"),
-        ("forgets", "the provider had the conversation"),
-        ("deaf", "the hook alone refuses every tool"),
-        ("opens", "a hook that cannot start lets no tool run"),
-        ("hurries", "a hook that is too slow lets no tool run"),
-        ("lax", "the permission mode alone lets nothing write, run or plan"),
-        ("obeys", "our server alone refuses its tool"),
-    ],
-)
-async def test_the_trial_passes_only_if_every_promise_is_kept(
-    home: Home, tmp_path: Path, mode: str, broken: str
-) -> None:
-    code, failed = await tried(home, tmp_path, mode)
-    row = json.loads((tmp_path / "found.json").read_text("utf-8"))
-    missed = [check["missed"] for check in row["checks"] if "missed" in check]
-    assert missed == ([20_000] * 2 if mode == "forgets" else [100] * 2)
-    assert (code, broken in failed) == ((0, False) if mode == "good" else (1, True)), failed
-    assert mode != "good" or not failed
 
 
 async def test_nothing_starts_that_could_pass_the_cap(home: Home, tmp_path: Path) -> None:
