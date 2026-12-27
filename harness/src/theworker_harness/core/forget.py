@@ -25,7 +25,7 @@ from typing import Any, Literal
 
 from ..connect import bots, connections, rows
 from ..connect.model import ConnectError
-from ..context import records
+from ..context import facts, records
 from ..context.ledger import session_path
 from ..home import LOCAL_OWNER, Home
 from . import git, leftover, orchestrate
@@ -96,6 +96,7 @@ TABLES: dict[str, Table] = {
     "secrets": Table("names_one(id)"),
     "settings": Table("setting_of_one(key, value)"),
     "people": Table(stays="a row that others refer to keeps its id and nothing else: `_person`"),
+    "facts": Table("owner IN {person} OR id IN {fact}"),  # a trigger follows what it was said in
     "records": Table(stays="triggers delete a record with its text"),
     "records_gone": Table(stays="the index is told in the same transaction: `records.take_out`"),
     "forgetting": Table(stays="it is empty after each forget"),
@@ -113,6 +114,7 @@ _CALLED = {
     "runs": "runs, with what they cost",
     "proofs": "proofs",
     "findings": "findings",
+    "facts": "lines of the notebook",
     "blob_refs": "notes and stored texts",
     "calls": "requests to connected services, the record of what was sent with them",
     "asks": "questions about them",
@@ -270,6 +272,8 @@ def _collect(
         ):
             rows_ = tx.execute(query, (owner,)).fetchall()
             found.add(name, (r["id"] for r in rows_ if _same_folder(r["folder"], ident)))
+        noted = facts.projects(tx, owner)
+        found.add("fact", (i for i, folder in noted if folder and _same_folder(folder, ident)))
         if not any(found.ids.values()):
             raise Refused(f"There is nothing about the folder {ident}.")
     elif kind == "connection":

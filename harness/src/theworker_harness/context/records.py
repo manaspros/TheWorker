@@ -351,7 +351,7 @@ def _best(
     reach: Reach,
 ) -> tuple[list[sqlite3.Row], int]:
     """The rows that have the most of the question, its rare words counting most: the good ones by
-    date, then the others by date. Also how many were left out for their engine."""
+    date, then the others by how good they are. Also how many were left out for their engine."""
     size = conn.execute(
         "SELECT count(*) FROM (SELECT 1 FROM records WHERE owner = ? LIMIT ?)", (owner, _COMMON)
     ).fetchone()[0]
@@ -394,7 +394,8 @@ def _best(
         if len(found) >= _LOOKED or (best and scores[ordered[start]] < _SOME * best):
             break
     del found[_LOOKED:]
-    found.sort(key=lambda r: (scores[r["seq"]] >= _GOOD * best, r["at"], r["seq"]), reverse=True)
+    # All good matches count the same. Of the others, one with the rarer word is first.
+    found.sort(key=lambda r: (min(scores[r["seq"]], _GOOD * best), r["at"], r["seq"]), reverse=True)
     return found, theirs
 
 

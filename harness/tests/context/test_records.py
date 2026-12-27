@@ -369,3 +369,22 @@ def test_a_search_with_almost_no_room_returns_nothing_and_does_not_break(
     assert len(find(home, "heron").hits) == 1
     for room in (0, 1, 150, 201):
         assert Records(home.db).search(home.owner, "heron", Reach(), limit=room).hits == []
+
+
+def test_a_weaker_match_with_the_rare_word_comes_before_newer_ones_with_the_common_word(
+    home: Home, workspace: Path
+) -> None:
+    talk = chat.create_chat(home, home.owner, workspace)
+    message(home, talk, "heron listens on 7792", day=1)
+    message(home, talk, "Is the port of heron written down?", day=1)
+    for n in range(10):
+        message(home, talk, f"Test number {n} of heron went well", day=1)
+        message(home, talk, f"Nothing new today, day number {n}, all is quiet here", day=1)
+    for n in range(100):
+        message(home, talk, f"{n} birds were counted at the lake this morning", day=1)
+    for n in range(23):
+        message(home, talk, f"The port of service {n} came up, nothing was decided", day=5)
+    found = texts(find(home, "heron port"))
+    assert "Is the port of heron" in found[0], "it has both words"
+    assert ["heron" in text for text in found] == [True] * 12 + [False] * (len(found) - 12)
+    assert len(found) > 12

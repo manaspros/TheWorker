@@ -115,6 +115,7 @@ def test_HF12_every_table_has_a_rule_and_every_text_column_was_planted(
         "records",
         "records_gone",
         "forgetting",
+        "facts",
     }
     kept = {t for t, rule in forget.TABLES.items() if rule.stays}
     assert all(bool(r.goes) != bool(r.stays) for r in forget.TABLES.values())

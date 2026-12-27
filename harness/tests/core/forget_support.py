@@ -30,6 +30,7 @@ FIXED = re.compile(
     r"|decided_by|approved_by|created_by|added_by|made_by|set_by|asked_by|probe_by|digest|.*_hash"
     r"|scope|work|ref|about_task|way|until|key_id|nonce|limit_unit|pick|engine_session|bot_id"
     r"|fence|tz|project|said_by|principal|action|type|arm_kind|approved|args_secret|waiting_on"
+    r"|relation|source_ref|true_from|true_to|closed_why|closed_by"
     r"|waiting_kind|lease_.*|workspace|folder|step_at|hash|occurrence_key"
 )
 JSON = {
@@ -366,6 +367,22 @@ class World:
                     workspace=str(self.folder),
                     status="found",
                     **own,
+                )
+            noted: tuple[tuple[str, tuple[str, ...], dict[str, str]], ...] = (
+                ("said", chat, {"source_ref": ident("msg", self.chat, "person")}),
+                ("asked", task, {"source_ref": self.top}),
+                ("folder", both, {"project": str(self.folder)}),
+                ("own", ("person",), {}),
+            )
+            for which, goes, given in noted:
+                p.row(
+                    "facts",
+                    goes,
+                    id=ident("fact", which, self.owner, self.name),
+                    owner=self.owner,
+                    relation="is",
+                    learned_at="x",
+                    **given,
                 )
             title = tx.execute("SELECT title FROM tasks WHERE id = ?", (self.top,)).fetchone()[0]
             told = json.dumps({"about": "watch", "text": f"Look at {title}"})
