@@ -964,17 +964,20 @@ def serve(
     ticks: bool = True,
     open_browser: bool = False,
     announce: Callable[[str], None] = print,
+    token: str | None = None,
     sockets: list[socket.socket] | None = None,
 ) -> None:
     """Serve until interrupted. Local mode always binds to 127.0.0.1.
 
     With `ticks` this process also runs due tasks, with the same engines the page offers.
+    A `token` that is given belongs to who gave it: it is not shown in the link.
     `sockets` hold the port already (`place.bind`); without them it is taken here.
     """
     app = create_app(
         home,
         engines,
         hosted,
+        token=token,
         allowed_hosts=allowed_hosts,
         proxies=proxies,
         public_url=public_url,
@@ -1012,7 +1015,7 @@ def serve(
                 beside.append(asyncio.create_task(state.keeper.keep()))
         for one in sockets or []:
             one.listen(config.backlog)  # from here on a program that is early waits for its answer
-        announce(f"Open {url}")
+        announce(f"Open {url.partition('#')[0] if token else url}")
         if open_browser and not hosted:
             webbrowser.open(url)
         try:

@@ -1,16 +1,19 @@
 /** An update: from the file that the person chose, over the wait for running work, to the setup that takes over. */
 import { spawn } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { contentOf, takeUpdate, type Build, type Taken } from "./update.js";
 import type { UpdateView } from "./view.js";
 
 export interface Work {
-  /** Starts no new task from now on, and says how many still run. The next start of the app goes on. */
-  hold(): Promise<number>;
+  /**
+   * Starts no new task from now on, and says how many still run. The next start of the app goes on.
+   * null: nobody knows, as while the harness starts. Then work may run.
+   */
+  hold(): Promise<number | null>;
   /** Takes that back. */
   goOn(): Promise<void>;
-  running(): number;
+  running(): number | null;
   /** Ends the harness, and with `cut` also what runs. That is started again later. */
   end(cut: boolean): Promise<void>;
 }
@@ -28,6 +31,14 @@ export interface Options {
   remember(update: { from: string; to: string } | null): void;
   quit(): void;
   note(what: string): void;
+  /** Starts the setup. A test has its own. */
+  run?(file: string, words: string[], folder: string): Promise<void>;
+}
+
+async function run(file: string, words: string[], folder: string): Promise<void> {
+  const setup = spawn(file, words, { detached: true, stdio: "ignore", cwd: folder });
+  await new Promise<void>((done, failed) => setup.once("spawn", done).once("error", failed));
+  setup.unref();
 }
 
 /** The folder that the setup installed into, or null for a copy that came in another way. */
@@ -42,10 +53,11 @@ export class Updates {
   #why: string | null = null;
   #taken: Taken | null = null;
   #to: string | null = null;
+  #held = false; // the harness has said how many run, and starts no new one
 
   constructor(options: Options, before: { from: string; to: string } | null) {
     this.#o = options;
-    rmSync(this.#folder, { recursive: true, force: true });
+    this.#clear();
     if (!before) return;
     this.#to = before.to;
     this.#state = options.build.version === before.to ? "done" : "failed";
@@ -54,6 +66,20 @@ export class Updates {
 
   get #folder(): string {
     return join(this.#o.data, "updates");
+  }
+
+  /** The setup that has just started this app can still hold its own file. Then the next start removes it. */
+  #clear(): void {
+    try {
+      rmSync(this.#folder, { recursive: true, force: true });
+    } catch (error) {
+      this.#o.note(`update-file-stays ${(error as NodeJS.ErrnoException).code ?? ""}`);
+    }
+  }
+
+  /** The work is held for an update, also over a new start of the harness. */
+  get holds(): boolean {
+    return this.#state === "waiting" || this.#state === "installing";
   }
 
   view(): UpdateView {
@@ -73,21 +99,28 @@ export class Updates {
     this.#now("checking");
     try {
       if (!installedIn(this.#o.program)) throw new Error("This copy of the app was not installed with its setup, so it cannot replace itself. Install the new version by hand.");
-      this.#taken = await takeUpdate(file, this.#folder, this.#o.key, this.#o.build);
+      mkdirSync(this.#folder, { recursive: true });
+      // A new folder each time: nobody has put anything beside the copy, and an old one is not in the way.
+      this.#taken = await takeUpdate(file, mkdtempSync(join(this.#folder, "new-")), this.#o.key, this.#o.build);
       this.#to = this.#taken.version;
       this.#now("ready");
     } catch (error) {
       this.#o.note("update-refused");
+      this.#clear();
       this.#now("refused", error instanceof Error ? error.message : String(error));
     }
   }
 
   /** `cut`: the person does not want to wait for what runs. */
   async install(cut: boolean): Promise<void> {
-    if (!this.#taken || (this.#state !== "ready" && this.#state !== "waiting")) return;
-    const running = await this.#o.work.hold(); // first, so that nothing starts between the look and the end
-    if (running > 0 && !cut) {
-      if (this.#state !== "waiting") this.#o.note("update-waits");
+    const was = this.#state;
+    if (!this.#taken || (was !== "ready" && was !== "waiting")) return;
+    // First, so that nothing starts between the look and the end. No answer is not "nothing runs".
+    const running = await this.#o.work.hold().catch(() => null);
+    if (this.#state !== was) return void (this.#state === null && (await this.#o.work.goOn())); // another press meanwhile
+    this.#held = running !== null;
+    if (running !== 0 && !cut) {
+      if (was !== "waiting") this.#o.note("update-waits");
       return this.#now("waiting");
     }
     this.#now("installing");
@@ -103,7 +136,9 @@ export class Updates {
 
   /** Called again and again while it waits. */
   async tick(): Promise<void> {
-    if (this.#state === "waiting" && this.#o.work.running() === 0) await this.install(false);
+    if (this.#state !== "waiting") return;
+    const running = this.#o.work.running();
+    if (running === 0 || (running !== null && !this.#held)) await this.install(false);
   }
 
   async cancel(): Promise<void> {
@@ -112,7 +147,7 @@ export class Updates {
     this.#taken = null;
     this.#to = null;
     this.#o.remember(null);
-    rmSync(this.#folder, { recursive: true, force: true });
+    this.#clear();
     if (waited) await this.#o.work.goOn();
     this.#now(null);
   }
@@ -120,14 +155,15 @@ export class Updates {
   async #start(cut: boolean): Promise<void> {
     const { build, data, program, quiet } = this.#o;
     const [root, taken] = [installedIn(program), this.#taken!];
-    if (!root || (await contentOf(taken.file)).sha256 !== taken.sha256) throw new Error("the file changed");
+    if (!root) throw new Error("not installed");
     this.#o.remember({ from: build.version, to: taken.version });
     await this.#o.work.end(cut);
     // The setup shows how far it is, waits until this app has ended, and starts the app again in any case.
     const words = [quiet ? "/VERYSILENT" : "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CURRENTUSER", `/DIR=${root}`, `/RELAUNCH=${program}`, `/LOG=${join(data, "update.log")}`];
-    const setup = spawn(taken.file, words, { detached: true, stdio: "ignore", cwd: root });
-    await new Promise<void>((done, failed) => setup.once("spawn", done).once("error", failed));
-    setup.unref();
+    // Last of all, because the end of the work takes seconds. A program of this person that is quick enough
+    // could still change it, and could as well change the installed app itself.
+    if ((await contentOf(taken.file)).sha256 !== taken.sha256) throw new Error("the file changed");
+    await (this.#o.run ?? run)(taken.file, words, root);
     this.#o.note("update-started");
     this.#o.quit();
   }

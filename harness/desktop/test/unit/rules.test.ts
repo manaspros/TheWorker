@@ -87,6 +87,14 @@ test("HK05 one press of the person allows one thing, for a short time", () => {
   touch.now();
   now += 6_000;
   assert.ok(!touch.take(), "too long ago");
+  touch.now();
+  touch.seen(false);
+  assert.ok(!touch.take(), "the person went to another place after the press");
+  touch.now();
+  touch.seen(true);
+  assert.ok(!touch.take(), "nobody presses in a page that is not shown");
+  touch.now();
+  assert.ok(touch.take());
 });
 
 test("HK05 the app adds its own policy to that of the server", () => {
@@ -95,6 +103,7 @@ test("HK05 the app adds its own policy to that of the server", () => {
   assert.equal(added["Content-Security-Policy"]?.[0], "default-src *");
   assert.match(added["Content-Security-Policy"]?.[1] ?? "", /connect-src 'self'/);
   assert.match(Object.values(withPolicy(undefined)).flat().join(), /frame-src 'self'/);
+  assert.match(Object.values(withPolicy(undefined)).flat().join(), /worker-src 'none'/, "a service worker would stay after the server is repaired");
 });
 
 test("HK05 the page of a server has a way to that server only", () => {

@@ -89,7 +89,8 @@ export interface UpdateView {
   state: "checking" | "refused" | "ready" | "waiting" | "installing" | "done" | "failed" | null;
   to: string | null;
   why: string | null;
-  running: number;
+  /** null: the harness is just starting, so nobody knows yet. */
+  running: number | null;
 }
 
 export interface View {

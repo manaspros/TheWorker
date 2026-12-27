@@ -1,7 +1,7 @@
 /** What happens to the work when the window, the app or the harness ends, and what the page may do. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { isAlive } from "../../src/harness.js";
@@ -162,6 +162,10 @@ test("after a killed app the next start waits for its lock", { timeout: 100_000,
   const first = await run(t, p);
   await first.own.waitForSelector("body[data-screen=page]", shown);
   const pid = pidOf(p);
+  // The key that the token of the harness is encrypted with is written some seconds after the very first start.
+  const from = Date.now();
+  await until("the key on disk", 40, () => existsSync(join(p.data, "Local State")) && readFileSync(join(p.data, "Local State"), "utf8").includes("encrypted_key"));
+  console.log(`the key was on disk ${Date.now() - from} ms after the page`);
   const main = await first.app.evaluate(() => process.pid); // Playwright's own is that of a shell around it
   process.kill(main, "SIGKILL");
   await until("the app to end", 10, () => !isAlive(main));

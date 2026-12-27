@@ -221,6 +221,7 @@ details[open] > summary::after { transform: rotate(45deg); }
 .set { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.375rem; border-top: 1px solid var(--line); padding: .55rem 0; min-height: 3rem; font-size: var(--s); color: var(--soft); }
 .set > span { flex: 1; min-width: 14rem; }
 .set b { display: block; font-weight: 500; font-size: var(--t); }
+#update-row > span { flex-basis: 100%; }
 #update-row .act { margin: 0; }
 #update-note { margin-left: auto; }
 #stop-ask { flex-basis: 100%; color: var(--ink); }

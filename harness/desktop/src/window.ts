@@ -88,6 +88,7 @@ interface Visit {
   view: WebContentsView;
   place: Place;
   loaded: boolean;
+  touch: Touch;
 }
 
 export class Window {
@@ -179,12 +180,15 @@ export class Window {
     // Before the page is made, so that nothing of it runs with another way out.
     const kept = session.fromPartition(storageOf(place));
     await kept.setProxy(wayOut(place.address, await session.fromPartition("check").resolveProxy(place.address)));
+    // What an earlier page left to answer in place of the server. The sign-in stays.
+    await kept.clearStorageData({ storages: ["serviceworkers", "cachestorage"] });
+    await kept.clearCache();
     if (this.it.isDestroyed()) return "It was closed.";
     this.leave(place);
     const touch = new Touch();
     const base = () => place.address;
     const view = new WebContentsView({ webPreferences: { ...SAFE, ...LESS, session: rules(storageOf(place), base, touch) } });
-    const visit: Visit = { view, place, loaded: false };
+    const visit: Visit = { view, place, loaded: false, touch };
     this.#visits.set(place.id, visit);
     view.setBackgroundColor(this.#color);
     view.setVisible(false);
@@ -224,9 +228,11 @@ export class Window {
   show(view: View): void {
     if (this.it.isDestroyed()) return;
     this.own.send("view", view);
-    const { at, panel } = view.places;
+    const { at, panel, busy, problem } = view.places;
     const visit = this.#visits.get(at);
-    const over = panel ? null : at === HERE ? (view.screen === "page" && this.#loaded ? this.#page : null) : visit?.loaded ? visit.view : null;
+    // The page of a server is seen only after this visit's own check of it, and never over what is wrong.
+    const server = visit?.loaded && !busy && !problem ? visit.view : null;
+    const over = panel ? null : at === HERE ? (view.screen === "page" && this.#loaded ? this.#page : null) : server;
     const [width = 0, height = 0] = this.it.getContentSize();
     // The bar grows with the text size that the person chose.
     const bar = Math.ceil(BAR * this.own.getZoomFactor());
@@ -234,6 +240,7 @@ export class Window {
     if (over === this.#over) return;
     this.#over?.setVisible(false);
     this.#over = over;
+    for (const one of this.#visits.values()) one.touch.seen(one.view === over);
     over?.setVisible(true);
     (over ? over.webContents : this.own).focus();
     if (over === this.#page) this.#note("page-visible");

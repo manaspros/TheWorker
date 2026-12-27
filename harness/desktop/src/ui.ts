@@ -318,22 +318,22 @@ declare const app: import("./view").Bridge;
 
   function update(): void {
     const { version, state, to, why, running } = v.update;
-    const tasks = running === 1 ? "1 task" : `${running} tasks`;
-    const ready = running ? `${tasks} still ${running === 1 ? "runs" : "run"}. The update can wait for that. Or it starts now: what runs is cut off, and starts again after the update.` : "Nothing runs. The app closes, and opens again after about a minute.";
+    const tasks = running === null ? "your work" : running === 1 ? "1 task" : `${running} tasks`;
+    const ready = running === null ? "The background program is just starting, so it is not known yet whether work runs. The update can wait for that. Or it starts now: what runs is cut off, and starts again after the update." : running ? `${tasks} still ${running === 1 ? "runs" : "run"}. The update can wait for that. Or it starts now: what runs is cut off, and starts again after the update.` : "Nothing runs. The app closes, and opens again after about a minute.";
     text("version", `Version ${version}`);
     text("update-says", {
       none: "An update is a file that you got from the people who make this app. It is checked before it is used, and it never cuts off work without asking.",
       checking: "Checking the file…", refused: why ?? "",
       ready: `${to} is proven to be an update of this app. ${ready} Your data stays, and is copied first if its form changes.`,
-      waiting: `${to} starts when ${tasks} ${running === 1 ? "is" : "are"} finished. No new task starts until then.`,
+      waiting: `${to} starts when ${tasks} ${running === null || running === 1 ? "is" : "are"} finished. No new task starts until then.`,
       installing: `${to} is being installed. The app closes now, and opens again.`,
       done: `Updated to ${version}. Your data is where it was.`,
       failed: `The update to ${to} did not work. You still have ${version}, and nothing was lost.`,
     }[state ?? "none"]);
     const go = (words: string, what: "choose" | "install" | "cut" | "cancel", cls = "btn alt") => button(cls, `update-${what}`, words, () => app.update(what));
-    part("update-acts", [state, running > 0], () => {
+    part("update-acts", [state, running !== 0], () => {
       if (state === "checking" || state === "installing") return [];
-      if (state === "ready") return [running ? go("When it is finished", "install", "btn") : go("Update now", "install", "btn"), ...(running ? [go("Now", "cut")] : []), go("Not now", "cancel")];
+      if (state === "ready") return [running !== 0 ? go("When it is finished", "install", "btn") : go("Update now", "install", "btn"), ...(running !== 0 ? [go("Now", "cut")] : []), go("Not now", "cancel")];
       if (state === "waiting") return [go("Don’t wait", "cut"), go("Not now", "cancel")];
       return [go("Choose the file", "choose")];
     });

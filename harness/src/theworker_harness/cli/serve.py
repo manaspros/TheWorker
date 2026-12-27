@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import os
+import re
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -27,6 +30,12 @@ def register(commands: Commands) -> None:
         "--unless-stopped",
         action="store_true",
         help="for a program that starts this by itself: respect an earlier `worker stop`",
+    )
+    up.add_argument(
+        "--token-from-stdin",
+        action="store_true",
+        help="for a program that keeps this output in a file: it gives the token of the link as "
+        "one line of input, and the link is printed without it",
     )
 
     add(commands, "tick", "Run what is due, once (for the OS timer).", "worker tick", "serve:tick")
@@ -101,7 +110,19 @@ def up(args: argparse.Namespace) -> int:
         if work.state(home := open_home(args)) == "stopped":
             say(work.held(home) or "")
             return OK
-    return _serve(args, hosted=False, ticks=True, browser=not args.no_browser)
+    token = _given_token() if args.token_from_stdin else None
+    return _serve(args, hosted=False, ticks=True, browser=not args.no_browser, token=token)
+
+
+def _given_token() -> str:
+    """One line. After it our input is empty, because the programs we start inherit it."""
+    token = sys.stdin.readline(300).strip()
+    if not re.fullmatch(r"[\w-]{32,200}", token, re.ASCII):
+        raise CliError("--token-from-stdin needs a token of 32 or more letters and digits.", USAGE)
+    nothing = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nothing, 0)
+    os.close(nothing)
+    return token
 
 
 def web(args: argparse.Namespace) -> int:
@@ -141,7 +162,14 @@ def _hand_over(args: argparse.Namespace) -> int:
     return OK
 
 
-def _serve(args: argparse.Namespace, *, hosted: bool, ticks: bool, browser: bool) -> int:
+def _serve(
+    args: argparse.Namespace,
+    *,
+    hosted: bool,
+    ticks: bool,
+    browser: bool,
+    token: str | None = None,
+) -> int:
     from ..web import place
 
     home = open_home(args)
@@ -153,7 +181,9 @@ def _serve(args: argparse.Namespace, *, hosted: bool, ticks: bool, browser: bool
     except (OSError, OverflowError) as error:
         raise CliError(f"Cannot listen on {host}, port {args.port}: {error}", USAGE) from error
     try:
-        return _serve_on(sockets, args, home, host, hosted=hosted, ticks=ticks, browser=browser)
+        return _serve_on(
+            sockets, args, home, host, hosted=hosted, ticks=ticks, browser=browser, token=token
+        )
     finally:
         for one in sockets:
             one.close()
@@ -168,6 +198,7 @@ def _serve_on(
     hosted: bool,
     ticks: bool,
     browser: bool,
+    token: str | None,
 ) -> int:
     import threading
 
@@ -215,6 +246,7 @@ def _serve_on(
             ticks=ticks,
             proxies=getattr(args, "proxy", []),
             open_browser=browser,
+            token=token,
             announce=say,
             sockets=sockets,
         )

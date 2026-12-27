@@ -48,11 +48,17 @@ export function maySave(address: string, base: string, name?: string): boolean {
 export class Touch {
   readonly #clock: () => number;
   #at: number | null = null;
+  #seen = true;
   constructor(clock: () => number = Date.now) {
     this.#clock = clock;
   }
   now(): void {
-    this.#at = this.#clock();
+    if (this.#seen) this.#at = this.#clock();
+  }
+  /** Whether the person sees the page. A press is over when they go to another place. */
+  seen(is: boolean): void {
+    this.#seen = is;
+    this.#at = null;
   }
   take(): boolean {
     const fresh = this.#at !== null && this.#clock() - this.#at < 5_000;
@@ -61,10 +67,13 @@ export class Touch {
   }
 }
 
-/** A second policy only makes the first one stricter. It closes ways that `onBeforeRequest` may not see. */
+/**
+ * A second policy only makes the first one stricter. It closes ways that `onBeforeRequest` may not see. No
+ * workers: a service worker would answer for the server also after somebody has repaired it.
+ */
 export function withPolicy(headers: Record<string, string[]> | undefined): Record<string, string[]> {
   const name = Object.keys(headers ?? {}).find((n) => n.toLowerCase() === "content-security-policy") ?? "Content-Security-Policy";
-  return { ...headers, [name]: [...(headers?.[name] ?? []), "connect-src 'self'; frame-src 'self'; object-src 'none'"] };
+  return { ...headers, [name]: [...(headers?.[name] ?? []), "connect-src 'self'; frame-src 'self'; object-src 'none'; worker-src 'none'"] };
 }
 
 /** Copying a link is the only permission that the page uses. */

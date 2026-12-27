@@ -146,6 +146,37 @@ test("a server whose certificate turns bad is not opened any more, and there is 
   await picture(own, "20-place-certificate");
 });
 
+test("a server that is refused when it is opened again shows none of its old page, and a hidden page uses no earlier press", { timeout: 120_000 }, async (t) => {
+  const p = await place();
+  let about: unknown = ABOUT;
+  let slow = 0;
+  const s = await server(t, (q, a) => {
+    if (q.url === "/api/about") return void setTimeout(() => a.end(JSON.stringify(about)), slow);
+    a.setHeader("content-type", "text/html").end("<title>old</title><body style='height:900px'>old page<script>onclick = () => setTimeout(() => open('https://example.com/late'), 1500)</script>");
+  });
+  const { own, app } = await run(t, p);
+  await own.waitForSelector("body[data-screen=page]", shown);
+  await add(own, s.address, "Team");
+  const page = await pageAt(app, s.address);
+  await until("its page", 10, async () => (await visible(app))[0]?.url === s.address);
+  await page.mouse.click(200, 200);
+  await own.click("#place-here");
+  await until("the page of this computer", 10, async () => (await visible(app))[0]?.url.startsWith(`http://127.0.0.1:${p.port}/`));
+  await own.waitForTimeout(2_000);
+  assert.deepEqual(quietLog(p), [], "the browser was not opened for a page that nobody sees");
+
+  about = { ...ABOUT, speaks: 99 };
+  slow = 1_500;
+  const [team] = kept(p).places;
+  await own.click(`#place-${team?.id}`);
+  await until("the page of this computer to go", 5, async () => !(await visible(app))[0]?.url.startsWith(`http://127.0.0.1:${p.port}/`));
+  assert.deepEqual(await visible(app), [], "not shown before it is checked");
+  await own.waitForSelector("#unreached:visible");
+  assert.match(await own.locator("#unreached-why").innerText(), /newer than this app/);
+  assert.deepEqual(await visible(app), [], "and nothing covers the reason");
+  assert.equal(app.windows().some((w) => w.url().startsWith(s.address)), false, "its page has ended");
+});
+
 /** Runs in the page of a server that wants more than it may have. What it got is in `got`. */
 const HOSTILE = (local: number, canary: number) => `
 const got = (window.got = {}), local = "http://127.0.0.1:${local}/", other = "http://127.0.0.1:${canary}/";
@@ -163,6 +194,7 @@ const tries = {
   readApp: () => fetch("app://worker/").then((r) => r.text()),
   readFile: () => fetch("file:///C:/Windows/win.ini").then((r) => r.text()),
   worker: async () => { const w = new Worker(URL.createObjectURL(new Blob(["fetch('" + other + "worker',{mode:'no-cors'}).then(()=>postMessage('sent'),()=>postMessage('no'))"]))); const said = await new Promise((ok) => { w.onmessage = (e) => ok(e.data); w.onerror = () => ok("no"); }); if (said !== "sent") throw Error("no"); return said; },
+  serviceWorker: () => navigator.serviceWorker.register("/sw.js").then(() => "registered"),
   calls: async () => { const c = new RTCPeerConnection({ iceServers: [{ urls: "turn:127.0.0.1:${canary}?transport=tcp", username: "a", credential: "b" }] }); c.createDataChannel("x"); await c.setLocalDescription(await c.createOffer()); await new Promise((r) => setTimeout(r, 700)); return "?"; },
   notices: async () => { const s = await Notification.requestPermission(); if (s !== "granted") throw Error(s); return s; },
   place: () => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(() => ok("told"), no)),
@@ -196,6 +228,7 @@ test("HK05 the page of a hostile server gets nothing of this computer", { timeou
   const evil = await server(t, (q, a) => {
     if (q.url === "/api/about") return void a.end(JSON.stringify(ABOUT));
     if (q.url === "/redirect") return void a.writeHead(302, { location: `${canary.address}redirected` }).end();
+    if (q.url === "/sw.js") return void a.setHeader("content-type", "text/javascript").end("onfetch = () => undefined");
     if (q.url === "/evil.js") return void a.setHeader("content-type", "text/javascript").end(HOSTILE(p.port, canary.port));
     a.setHeader("content-type", "text/html").end("<!doctype html><title>This computer</title><body style='margin:0;height:3000px'>Sign in<script src=/evil.js></script>");
   });

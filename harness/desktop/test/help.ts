@@ -1,11 +1,11 @@
 /** A throwaway app: its own data, its own harness home, a free port. */
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { call, signIn, type Session, type TaskRow } from "../src/client.js";
 import { Harness, isAlive } from "../src/harness.js";
-import { readLink } from "../src/rules.js";
 
 export const ROOT = join(__dirname, "..", "..");
 export const PYTHON = join(ROOT, "var", "runtime-4", "runtime", process.platform === "win32" ? "python.exe" : "bin/python3");
@@ -68,7 +68,9 @@ export async function place(claude: "ready" | "signed_out" | "missing" = "missin
     writeFileSync(join(data, "settings.json"), JSON.stringify({ begun: true, over: true }));
   }
   const port = await freePort();
+  const token = randomBytes(32).toString("base64url"); // the app keeps its own encrypted, which a test cannot open
   const env = {
+    WORKER_APP_TOKEN: token,
     WORKER_APP_QUIET: "1",
     WORKER_APP_DATA: data,
     WORKER_APP_HOME: home,
@@ -78,7 +80,7 @@ export async function place(claude: "ready" | "signed_out" | "missing" = "missin
     WORKER_APP_DOWNLOADS: downloads,
     WORKER_APP_STARTS: starts,
   };
-  return { root, data, home, work, programs, downloads, port, env };
+  return { root, data, home, work, programs, downloads, port, token, env };
 }
 export type Place = Awaited<ReturnType<typeof place>>;
 
@@ -90,9 +92,8 @@ export const times = (p: Place): Record<string, number> =>
 export const pidOf = (p: Place) => (JSON.parse(readFileSync(join(p.data, "harness.json"), "utf8")) as { pid: number } | null)?.pid ?? null;
 
 export async function enter(p: Place): Promise<Session> {
-  const line = /^Open (http:\S+)$/m.exec(readFileSync(join(p.data, "harness.log"), "utf8"));
-  const link = readLink(line?.[1] ?? "");
-  const session = link && (await signIn(link.port, link.token));
+  const started = JSON.parse(readFileSync(join(p.data, "harness.json"), "utf8")) as { port: number } | null;
+  const session = started && (await signIn(started.port, p.token));
   if (!session) throw new Error("the harness does not answer");
   return session;
 }
@@ -127,7 +128,7 @@ export async function until<T>(what: string, seconds: number, look: () => T | Pr
 /** Ends the harness of this place only, by its process ID and start time. */
 export async function cleanUp(p: Place): Promise<void> {
   const starter = () => Promise.reject(new Error("not here"));
-  const harness = new Harness({ data: p.data, home: p.home, port: p.port, starter });
+  const harness = new Harness({ data: p.data, home: p.home, port: p.port, starter, keep: { make: () => p.token, seal: () => null, open: () => p.token } });
   // A test can end while the harness still starts, and then it does not answer yet.
   const pid = existsSync(join(p.data, "harness.json")) ? pidOf(p) : null;
   for (let i = 0; pid && isAlive(pid) && i < 100; i++) {

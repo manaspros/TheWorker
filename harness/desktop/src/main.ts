@@ -1,6 +1,6 @@
 /** The app: one window, a sign beside the clock, and the harness behind both. */
-import { app, ipcMain, Menu, protocol, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
-import { randomUUID } from "node:crypto";
+import { app, ipcMain, Menu, protocol, safeStorage, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
+import { randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
@@ -129,6 +129,19 @@ const harness = new Harness({
   otherHomes: homesInTerminals(process.env, process.platform, quiet ? null : homedir()),
   port: Number(process.env.WORKER_APP_PORT) || kind.port,
   starter: detached(python, startFolder, path),
+  keep: {
+    make: () => (quiet && process.env.WORKER_APP_TOKEN) || randomBytes(32).toString("base64url"),
+    seal: (token) => (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(token).toString("base64") : null),
+    open(sealed) {
+      try {
+        return sealed && safeStorage.decryptString(Buffer.from(sealed, "base64"));
+      } catch {
+        // From another account or computer. Or the app was killed in the first seconds of its very first start,
+        // before Chromium wrote its key. Then the harness is ended and started again, and its work tried again.
+        return null;
+      }
+    },
+  },
 });
 
 let window: Window | null = null;
@@ -158,7 +171,7 @@ const updates = new Updates(
     key: kind.updateKey,
     program: process.execPath,
     quiet,
-    work: { hold: holdWork, goOn: goOnWithWork, running: () => work?.running ?? 0, end: (cut) => inTurn(() => endWork(cut), true) },
+    work: { hold: holdWork, goOn: goOnWithWork, running: runningNow, end: (cut) => inTurn(() => endWork(cut), true) },
     changed: () => draw(),
     remember: (updating) => change({ updating }),
     quit: () => app.quit(),
@@ -167,6 +180,11 @@ const updates = new Updates(
   settings.updating,
 );
 if (settings.updating) change({ updating: null });
+/** null: a harness of ours is there or on its way, and has not said yet what runs. */
+function runningNow(): number | null {
+  if (phase === "starting" || phase === "slow") return null;
+  return harness.session && harness.ours ? (work?.running ?? null) : 0;
+}
 const ready = () => NAMES.filter((n) => found?.some((p) => p.name === n && p.signedIn === "yes"));
 function state(): State {
   if (phase === "starting" || phase === "slow") return { kind: "starting", working: 0, needsYou: 0, text: "Getting ready." };
@@ -315,6 +333,7 @@ function inTurn(work: () => Promise<void>, mine = false): Promise<void> {
 async function startNow(asked: boolean): Promise<void> {
   phase = "starting";
   details = "";
+  work = null; // what the last one said counts no more
   draw();
   const slow = setTimeout(() => ((phase = "slow"), draw()), SLOW_MS);
   // What the app itself held goes on. Only the person's own "Stop everything" stays.
@@ -330,7 +349,7 @@ async function startNow(asked: boolean): Promise<void> {
 async function connected(): Promise<void> {
   const { session } = harness;
   if (session) {
-    if (settings.closing && !leaving) {
+    if (settings.closing && !leaving && !updates.holds) {
       await call(session, "api/work/go-on", {});
       change({ closing: false });
     }
@@ -392,8 +411,9 @@ async function tick(): Promise<void> {
 }
 
 /** No new work starts. The next start of the app ends that, so also a crash leaves nothing held. */
-async function holdWork(): Promise<number> {
+async function holdWork(): Promise<number | null> {
   const { session } = harness;
+  if (phase === "starting" || phase === "slow") return null; // it can have begun with work already
   if (!session || !harness.ours) return 0;
   if ((await call<Work>(session, "api/work")).state === "on") {
     change({ closing: true }); // first, so that a crash right after the pause does not leave it paused
@@ -414,6 +434,7 @@ async function goOnWithWork(): Promise<void> {
 /** `cut`: also what runs. The harness stops it cleanly, and tries it again without counting that. */
 async function endWork(cut: boolean): Promise<void> {
   if (!harness.ours) return;
+  if (!cut && harness.session && (await call<Work>(harness.session, "api/work")).running > 0) throw new Error("work runs again");
   if (cut && harness.session && work?.state !== "stopped") {
     if (work?.state === "on") change({ closing: true });
     if (settings.closing) await harness.stop();
@@ -432,7 +453,7 @@ async function endForSetup(): Promise<void> {
 /** The person chose that work ends with the window. What runs is finished first. */
 async function finish(): Promise<void> {
   if (!harness.session || !harness.ours) return;
-  await holdWork();
+  while (!window && (await holdWork()) === null) await new Promise((r) => setTimeout(r, POLL_MS));
   leaving = !window;
 }
 const leave = () => inTurn(async () => {

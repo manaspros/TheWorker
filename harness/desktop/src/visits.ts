@@ -82,7 +82,9 @@ export class Visits {
     const window = this.#window();
     if (!place || !window) return void this.#now(false);
     const turn = this.#now(true);
-    const problem = (await check(place.address)) ?? (this.#turn === turn ? await window.visit(place) : null);
+    let problem = await check(place.address);
+    if (problem) window.leave(place); // the page that was open before is not of what answers there now
+    else if (this.#turn === turn) problem = await window.visit(place);
     if (this.#turn === turn) this.#now(false, problem);
   }
 
