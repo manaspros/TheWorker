@@ -79,6 +79,8 @@ def choose(
     task = other.task
     if task is None or task.owner != home.owner:
         return "Only agents of this computer's own tasks can be copied."
+    if asker.outside:
+        return "Agents that TheWorker did not start get none."
     if why := _may_do_too_much(task, other.record):
         return why
     run = conn.execute(

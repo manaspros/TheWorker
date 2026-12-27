@@ -127,7 +127,7 @@ worker ask 3f9a "which port has the scanner?" --exact    # a copy at once
   and otherwise only of a conversation of up to 100,000 tokens.
 - **If two copies in a row found their conversation not kept, no more are made** with that version of the engine, and
   you are told. `--copies on` tries again.
-- One copy in a run, and it counts as one of the three questions.
+- One copy in a run, and it counts as one of the three questions. Agents that TheWorker did not start get none.
 - No copy of an agent that may run commands or has full access, that has a bot's accounts or used one, whose model,
   tools or engine version changed, or that belongs to somebody else.
 - **Claude Code agents: built, and not available yet.** The copy would be a fork of the session that keeps no file,

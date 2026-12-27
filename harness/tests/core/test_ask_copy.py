@@ -274,6 +274,19 @@ async def test_what_may_run_commands_or_use_an_account_is_not_copied(
             tasks.cancel(on, "local", task_id)
 
 
+async def test_an_agent_outside_gets_no_copy(on: Home, workspace: Path) -> None:
+    """A copy knows what tools gave back, and nobody knows what that agent may do itself."""
+    engine = Native(on, KNOWS)
+    task_id = await worked(on, workspace, engine)
+    asker = asking.Asker("local", "agent", provider="native big", outside=True, folder=workspace)
+    asks.set_outside(on, "local", 9_000_000)
+    other = asking.open_task(on, asker, task_id)
+    there: dict[str, Engine] = {"native": engine}
+    said = await answering.ask_now(on, asker, other, "Which?", lambda: there, answering.outside)
+    assert "Agents that TheWorker did not start get none" in said
+    assert len(engine.big.requests) == 3
+
+
 async def test_another_model_other_tools_or_another_version_make_no_copy(
     on: Home, workspace: Path
 ) -> None:
