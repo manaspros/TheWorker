@@ -632,6 +632,12 @@ def _entries(repo: git.Repo, root: Path, *, standing: bool) -> Listed:
     return Listed(repo, ours, others)
 
 
+def only(those: Listed, noted: dict[str, list[int]]) -> Listed:
+    """`those`, with nothing as ours that is not the very entry that was noted before."""
+    ours = {name: was for name, was in those.ours.items() if noted.get(name) == was}
+    return Listed(those.repo, ours, those.others + [n for n in those.ours if n not in ours])
+
+
 def _on_our_branch(repo: git.Repo, name: str) -> bool:
     head = (repo.common / "worktrees" / name / "HEAD").read_bytes()
     return head.strip() == f"ref: refs/heads/worker/{name}".encode()

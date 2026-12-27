@@ -334,3 +334,23 @@ def test_after_a_merge_an_entry_that_is_not_ours_stays_too(
     assert names(repo) == ["theirs"]
     assert kept is not None
     assert "theirs" in kept
+
+
+def test_HF12_a_branch_that_the_person_adds_again_there_keeps_its_entry(
+    home: Home, repo: Path, top: str, tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git's entry could not be removed, and then the same branch was checked out there again."""
+
+    def busy(*_: object) -> None:
+        raise OSError("in use")
+
+    with monkeypatch.context() as cut:
+        cut.setattr(orchestrate, "strike", busy)
+        assert forget.forget(home, "task", top).unfinished
+    git_in(repo, "worktree", "add", "-q", "-f", str(tree), f"worker/{tree.name}")
+    (tree / "staged.txt").write_text("mine", "utf-8")
+    git_in(tree, "add", "staged.txt")
+    done = forget.finish(home)
+    assert names(repo) == [tree.name]
+    assert (tree / "staged.txt").exists()
+    assert "git also lists" in str(done.left)  # type: ignore[attr-defined]

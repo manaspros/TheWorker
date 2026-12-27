@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import os
+
 from pathlib import Path
 
 import pytest
@@ -86,3 +89,28 @@ def test_HF12_a_session_of_what_was_forgotten_is_not_listed(
             outside.open_session(home, asker, there, f"claude:{CLAUDE_ID}")
     stored = home.db.read().execute("SELECT hash FROM unlisted_sessions").fetchall()
     assert CLAUDE_ID not in str([r["hash"] for r in stored])
+
+
+def test_HF12_what_a_forget_of_the_version_before_left_to_do_is_done(home: Home) -> None:
+    """Version 10 noted for the logs the ids alone."""
+    log = home.path / "tick.log"
+    log.write_text("started task_old\nother\n", "utf-8")
+    with home.db.tx() as tx:
+        ids = json.dumps(["task_old"])
+        tx.execute("INSERT INTO forget_todo(what, ids) VALUES ('log', ?)", (ids,))
+        tx.execute("INSERT INTO forget_todo(what) VALUES ('database')")
+    assert forget.finish(home) == []
+    assert log.read_text("utf-8") == "other\n"
+
+
+async def test_HF12_a_log_that_stays_to_be_cleaned_is_told_about_once(
+    home: Home, workspace: Path
+) -> None:
+    task_id = tasks.create(home, "local", "Count the herons", workspace)
+    log = home.path / "tick.log"
+    log.write_text(f"started {task_id}\nCount the herons: done\n", "utf-8")
+    os.link(log, home.path / "second.name")
+    forget.forget(home, "task", task_id)
+    for _ in range(3):
+        await tick._tidy(home)
+    assert len(notices.recent(home, "local", about="forget")) <= 1

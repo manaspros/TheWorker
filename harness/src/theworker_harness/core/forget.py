@@ -892,7 +892,12 @@ def _finish(home: Home) -> Unfinished:
         if row["what"] == "file":
             why = _delete_file(home, Path(row["path"]), row["repo"], row, unfinished.left)
         elif row["what"] == "log":
-            why = _clean_logs(home, json.loads(row["ids"]), unfinished.left)
+            note = json.loads(row["ids"])
+            if isinstance(note, list):  # noted by version 10, which had the ids alone
+                note = {"ids": note, "lines": []}
+            why = _clean_logs(home, note, unfinished.left)
+            if why is not None and note["lines"]:  # said once, though the row is tried again
+                _renote(home, row["id"], note | {"lines": []})
         else:
             continue
         if why is None:
@@ -904,6 +909,11 @@ def _finish(home: Home) -> Unfinished:
     if whole and (why := _rewrite(home, whole)):
         unfinished.append(why)
     return unfinished
+
+
+def _renote(home: Home, row: int, note: dict[str, Any]) -> None:
+    with home.db.tx() as tx:
+        tx.execute("UPDATE forget_todo SET ids = ? WHERE id = ?", (json.dumps(note), row))
 
 
 def _strike(home: Home, *done: int) -> None:
@@ -950,12 +960,16 @@ def _delete_file(
         ours = not note.get("gone") and ("was" not in note or deleting.mark(path) == note["was"])
         standing = ours and os.path.lexists(path)
         listed = orchestrate.listed(Path(repo), path, standing=standing)
+        if row and listed:
+            if "entries" in note:  # only what we saw the first time is provably ours
+                listed = orchestrate.only(listed, note["entries"])
+            else:  # noted before anything goes, for the tries after this one
+                note["entries"] = listed.ours
+                _renote(home, row["id"], note)
         delete = deleting.delete if ours else deleting.delete_begun
         deleting.patiently(partial(delete, home.path, path))
-        if row:
-            with home.db.tx() as tx:  # from here on, whatever stands there is not ours
-                gone = json.dumps({"gone": True})
-                tx.execute("UPDATE forget_todo SET ids = ? WHERE id = ?", (gone, row["id"]))
+        if row:  # from here on, whatever stands there is not ours
+            _renote(home, row["id"], note | {"gone": True})
         if listed:
             with held(orchestrate.lock_of(home.path, listed.repo), _WAIT_S):
                 orchestrate.strike(listed, path)
