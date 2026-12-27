@@ -8,7 +8,7 @@ import pytest
 from cli_support import Run
 
 from theworker_harness.connect import person
-from theworker_harness.core import chat, tasks
+from theworker_harness.core import chat, forget, tasks
 from theworker_harness.home import Home
 
 pytest_plugins = ("cli_fixtures",)
@@ -93,3 +93,17 @@ def test_an_agent_cannot_forget(
     assert "Only you can do this" in out
     assert types == ["forget"]
     assert home.db.read().execute("SELECT 1 FROM tasks").fetchone()
+
+
+def test_what_is_not_finished_is_not_said_to_be_forgotten(
+    cli: Run, home: Home, workspace: Path, types: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = tasks.create(home, home.owner, "Feed the heron", workspace)
+    monkeypatch.setattr(forget, "finish", lambda home: ["notes.jsonl: in use"])
+    types.append("forget")
+    code, out = cli("forget", "task", task)
+    assert code != 0
+    assert "Not finished yet" in out
+    assert "notes.jsonl: in use" in out
+    assert "goes on with it by itself" in out
+    assert "It is forgotten" not in out

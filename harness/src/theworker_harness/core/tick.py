@@ -319,9 +319,9 @@ async def _tidy(home: Home) -> None:
     except Exception:
         _log.exception("could not clean up worktrees")
     try:
-        await asyncio.to_thread(forget.finish_files, home)  # of a forget that was cut off
+        await asyncio.to_thread(forget.finish, home)  # what a forget could not do yet
     except Exception:
-        _log.exception("could not delete the files of what was forgotten")
+        _log.exception("could not finish a forget")
 
 
 async def _index(home: Home) -> None:

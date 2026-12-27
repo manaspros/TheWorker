@@ -148,6 +148,15 @@ CREATE TRIGGER wake_delete BEFORE DELETE ON wakes
 WHEN NOT EXISTS (SELECT 1 FROM forgetting WHERE kind = 'task' AND id = OLD.task_id)
 BEGIN SELECT RAISE(ABORT, 'wakes are kept'); END;
 
+-- What a forget still has to do, written with the deleting itself, so that it goes on after a crash.
+CREATE TABLE forget_todo (
+  id INTEGER PRIMARY KEY,
+  what TEXT NOT NULL CHECK (what IN ('file','log','database','journal')),
+  path TEXT,                                -- of the file or folder
+  repo TEXT,                                -- where git knows this folder
+  ids TEXT                                  -- a list of ids whose lines go from the logs
+) STRICT;
+
 -- What a person wrote down with `worker remember`. The record finds it like everything else.
 CREATE TABLE notes (
   id TEXT PRIMARY KEY,

@@ -116,7 +116,7 @@ def forget(args: argparse.Namespace) -> int:
             say("The copies are deleted.")
         else:
             say("The copies stay.")
-    return OK if not (done.left or done.files_left) else ERROR
+    return OK if not (done.left or done.unfinished) else ERROR
 
 
 def _show(plan: Plan) -> None:
@@ -133,14 +133,13 @@ def _show(plan: Plan) -> None:
 
 
 def _tell(done: Done) -> None:
-    say("It is deleted.")
-    if done.files_left:
-        say("These are in use and are deleted as soon as they are free:")
-        for path in done.files_left:
-            say(clean(f"  {path}"))
-    if not done.compacted:
-        say("The database could not be written anew, as another program uses it. Deleted words are")
-        say("overwritten in it all the same.")
+    if done.unfinished:
+        say("Not finished yet. Nobody finds it here any more, but this is still to be deleted:")
+        for one in done.unfinished:
+            say(clean(f"  {one}"))
+        say("TheWorker goes on with it by itself while it runs, also after a restart.")
+    else:
+        say("It is forgotten.")
     if done.left:
         say("Something like it still stands in these places. Look whether it matters:")
         for place in done.left:

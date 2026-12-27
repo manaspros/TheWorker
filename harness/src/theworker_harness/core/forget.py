@@ -1,7 +1,9 @@
 """Forget a task, a chat, a project, a connection, a person or a note, and say what stays.
 
-`plan` changes nothing and says what would go. `forget` takes the rows out in one transaction, then
-the files, then writes the database anew. A crash in between is finished by `finish_files`.
+`plan` changes nothing and says what would go. `forget` takes the rows out in one transaction, which
+also notes what is still to do: the files, the lines in the logs, and writing the database anew.
+`finish` does that and strikes each thing out when it is done. The sweep calls it too, so a forget
+that was cut off, or that met something in use, goes on by itself.
 
 `TABLES` names every table of the database, with what goes or why nothing does. A test walks
 through the schema and fails for a table that is missing there.
@@ -17,7 +19,7 @@ import os
 import re
 import sqlite3
 import subprocess
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -31,12 +33,13 @@ from ..home import LOCAL_OWNER, Home
 from . import choices, clock, deleting, forget_settings, git, leftover, orchestrate, used_up
 from .errors import NotFound, Refused
 from .life import OPEN
+from .locks import held
 
 _log = logging.getLogger(__name__)
 
 Kind = Literal["task", "chat", "project", "connection", "person", "note"]
-FILES = "forget.files"  # the setting that says which files a forget still has to delete
 _ID = re.compile(r"[A-Za-z0-9_-]+")
+_WAIT_S = 120  # for another program that deletes
 _TOLD = 12  # names in a list before it is cut
 
 
@@ -98,6 +101,7 @@ TABLES: dict[str, Table] = {
     "records": Table(stays="triggers delete a record with its text"),
     "records_gone": Table(stays="the index is told in the same transaction: `records.take_out`"),
     "used_service": Table("work IN {task} OR work IN {chat}"),
+    "forget_todo": Table(stays="a row goes when what it says is done: `finish`"),
     "forgetting": Table(stays="it is empty after each forget"),
     "forgotten_use": Table(stays="bare amounts, so that the limits still count them: `used_up`"),
     "engine_pauses": Table(stays="about a provider. No words of a person or of work"),
@@ -136,8 +140,7 @@ class Plan:
 @dataclass(frozen=True)
 class Done:
     left: list[str]  # where the final search still found something
-    files_left: list[str]  # that could not be deleted yet
-    compacted: bool
+    unfinished: list[str]  # what could not be done yet, and why. It goes on by itself
 
 
 @dataclass
@@ -209,18 +212,10 @@ def forget(home: Home, kind: Kind, ident: str) -> Done:
         _keep_amounts(home, tx, found)
         _write(tx, found)
         _delete(home, tx, found)
-        if files:
-            before = _stored(tx)
-            rows.set_setting(tx, FILES, {"files": [*before, *files]})
+        _note_todo(tx, files, found.names())
         tx.execute("DELETE FROM forgetting")
-    left = finish_files(home)
-    _clean_logs(home, leftover.Needles(found.names(), []))
-    try:
-        home.db.compact()
-        compacted = True
-    except sqlite3.OperationalError:  # another program works with it
-        compacted = False
-    return Done(leftover.look(home, found.names(), words), left, compacted)
+    unfinished = finish(home)
+    return Done(leftover.look(home, found.names(), words), unfinished)
 
 
 def delete_copies(home: Home) -> None:
@@ -474,6 +469,12 @@ def _check(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
         row = tx.execute("SELECT sent_at, ended_at FROM calls WHERE id = ?", (call,)).fetchone()
         if row["sent_at"] and not row["ended_at"]:
             raise Refused("A request to a service is on its way. Try again when it has ended.")
+    for place in sorted({Path(file["path"]).parent for file in _files(home, tx, found)}):
+        if _is_link(place):
+            raise Refused(
+                f"{place} is a link to another place, and TheWorker deletes nothing behind a link."
+                " Put the folder itself back there, then forget again. Nothing was forgotten."
+            )
     for task in found.of("task"):
         for row in tx.execute(
             "SELECT t.id FROM task_deps d JOIN tasks t ON t.id = d.task_id"  # noqa: S608
@@ -732,58 +733,120 @@ def _of_files(files: list[dict[str, str]]) -> list[str]:
     return said
 
 
-def _stored(conn: sqlite3.Connection) -> list[dict[str, str]]:
-    row = conn.execute("SELECT value FROM settings WHERE key = ?", (FILES,)).fetchone()
-    return list(json.loads(row["value"])["files"]) if row else []
+def _note_todo(tx: sqlite3.Connection, files: list[dict[str, str]], ids: set[str]) -> None:
+    add = "INSERT INTO forget_todo(what, path, repo, ids) VALUES (?,?,?,?)"
+    tx.executemany(add, [("file", f["path"], f.get("repo"), None) for f in files])
+    tx.execute(add, ("log", None, None, json.dumps(sorted(ids))))
+    tx.execute(add, ("database", None, None, None))
 
 
-def finish_files(home: Home) -> list[str]:
-    """Delete the files of a forget. What is in use now stays noted, and is tried again by the
-    sweep. Returns those."""
-    files = _stored(home.db.read())
-    if not files:
+def finish(home: Home) -> list[str]:
+    """Do what forgets have left to do, also those of others and from before a crash. Returns what
+    could not be done yet. One program at a time, as each of them writes the same files."""
+    if not _todo(home):
         return []
-    left = [f for f in files if not _delete_file(home, f)]
-    with home.db.tx() as tx:
-        if left:
-            rows.set_setting(tx, FILES, {"files": left})
+    try:
+        with held(home.path / "locks" / "forget", _WAIT_S):
+            return _finish(home)
+    except TimeoutError:
+        return ["Another program is still deleting."]
+
+
+def _todo(home: Home) -> list[sqlite3.Row]:
+    return home.db.read().execute("SELECT * FROM forget_todo ORDER BY id").fetchall()
+
+
+def _finish(home: Home) -> list[str]:
+    unfinished = []
+    rows = _todo(home)
+    for row in rows:
+        why = None
+        if row["what"] == "file":
+            why = _delete_file(home, Path(row["path"]), row["repo"])
+        elif row["what"] == "log":
+            why = _clean_logs(home, leftover.Needles(set(json.loads(row["ids"])), []))
         else:
-            tx.execute("DELETE FROM settings WHERE key = ?", (FILES,))
-    return [f["path"] for f in left]
+            continue
+        if why is None:
+            _strike(home, row["id"])
+        else:
+            unfinished.append(why)
+    # Last of all and once for them all: it also takes the paths and ids of what is done.
+    whole = [row for row in rows if row["what"] in ("database", "journal")]
+    if whole and (why := _rewrite(home, whole)):
+        unfinished.append(why)
+    return unfinished
 
 
-def _delete_file(home: Home, file: Mapping[str, str]) -> bool:
-    path = Path(file["path"])
+def _strike(home: Home, *done: int) -> None:
+    with home.db.tx() as tx:
+        tx.executemany("DELETE FROM forget_todo WHERE id = ?", [(one,) for one in done])
+
+
+def _rewrite(home: Home, rows: list[sqlite3.Row]) -> str | None:
+    ids = [row["id"] for row in rows]
+    try:
+        if any(row["what"] == "database" for row in rows):
+            home.db.rewrite()
+            with home.db.tx() as tx:
+                tx.executemany(
+                    "UPDATE forget_todo SET what = 'journal' WHERE id = ?", [(one,) for one in ids]
+                )
+        if home.db.empty_journal():
+            _strike(home, *ids)
+            return None
+    except sqlite3.OperationalError as error:
+        _log.warning("the database could not be written anew yet: %s", error)
+    return (
+        "Another program reads the database, so what was deleted can still be in its bytes. It is"
+        " written anew when that program has ended."
+    )
+
+
+def _delete_file(home: Home, path: Path, repo: str | None) -> str | None:
+    """None when it is gone, else why it is not."""
     try:
         deleting.delete(home.path, path)
     except OSError as error:
         _log.warning("%s could not be deleted yet: %s", path, error)
-        return False
-    if repo := file.get("repo"):
+        return f"{path}: {error.strerror or error}"
+    if repo:
         # Only its entry in git's list. The folder is gone, so git deletes no file.
         with contextlib.suppress(git.Unsafe, OSError, subprocess.SubprocessError):
             if top := git.find(Path(repo)):
                 git.run(top.top, "worktree", "remove", "--force", str(path))
-    return True
+    return None
 
 
 def _is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
-def _clean_logs(home: Home, needles: leftover.Needles) -> None:
+def _clean_logs(home: Home, needles: leftover.Needles) -> str | None:
     """Take out the lines with an id of it. A program that writes at this moment may lose a line. A
     log with another name in another place is somebody's file too, and is not written."""
+    others = []
     for log in home.path.glob("*.log"):
-        with contextlib.suppress(OSError), log.open("r+b") as file:
-            if _is_link(log) or os.fstat(file.fileno()).st_nlink > 1:
-                continue
-            before = file.read()
-            kept = b"".join(x for x in before.splitlines(keepends=True) if not needles.in_bytes(x))
-            if kept != before:
+        try:
+            shared = _is_link(log) or log.stat().st_nlink > 1
+            with log.open("rb" if shared else "r+b") as file:
+                before = file.read()
+                kept = b"".join(
+                    x for x in before.splitlines(keepends=True) if not needles.in_bytes(x)
+                )
+                if kept == before:
+                    continue
+                if shared or os.fstat(file.fileno()).st_nlink > 1:
+                    others.append(f"{log.name} is a link or has another name in another place")
+                    continue
                 file.seek(0)
                 file.write(kept)
                 file.truncate()
+        except OSError as error:
+            others.append(f"{log.name}: {error.strerror or error}")
+    if not others:
+        return None
+    return f"The lines about it in the logs. {'. '.join(others)}."
 
 
 # --- What stays -----------------------------------------------------------------------------------

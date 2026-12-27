@@ -57,6 +57,11 @@ def look(home: Home, ids: set[str], words: list[str]) -> list[str]:
         if place not in places and (hit := needles.in_bytes(raw)):
             places[place] = hit
     said = [f"{place}: {hit!r}" for place, hit in places.items()]
+    said += [
+        f"{path.name}: a link to another place, so nobody looked there"
+        for path in sorted(home.path.iterdir())
+        if path.is_junction() or path.is_symlink()
+    ]
     more = len(said) - _SHOWN
     return said[:_SHOWN] + ([f"and in {more} more places"] if more > 0 else [])
 

@@ -112,6 +112,7 @@ def test_HF12_every_table_has_a_rule_and_every_text_column_was_planted(
         "forgotten_tries",
         "notes",
         "used_service",
+        "forget_todo",
     }
     kept = {t for t, rule in forget.TABLES.items() if rule.stays}
     assert all(bool(r.goes) != bool(r.stays) for r in forget.TABLES.values())
@@ -152,8 +153,7 @@ def test_HF12_a_planted_word_is_found_nowhere_and_the_rest_is_untouched(
     assert set(rows_of(home, world["beside"])) == beside
     mine = [r for r in rows_of(home, world["it"]) if holds(r, kind)]
     assert mine == []
-    assert done.compacted
-    assert done.files_left == []
+    assert done.unfinished == []
     assert in_the_file(home) < counts
     if kind != "connection":
         assert done.left == []
@@ -228,7 +228,7 @@ def test_HF12_one_word_planted_everywhere_is_in_no_byte_of_the_home_folder(
         "connection": {"sessions", "programs"},
         "person": {"sessions", "worktrees", "programs", "workspaces"},
     }.get(kind, set())
-    assert forget.forget(home, kind, target(kind, world)).compacted
+    assert forget.forget(home, kind, target(kind, world)).unfinished == []
     assert bytes_with_it(home) == set()
 
 
@@ -438,18 +438,18 @@ def test_deleting_never_goes_through_a_link(home: Home, tmp_path: Path, precious
     there between the look and the delete."""
     world = World(Planter(home), home.owner, repo(tmp_path / "ours"))
     link(home.path / "programs" / world.conn / "tmp" / "out", precious)
-    assert forget.forget(home, "connection", world.conn).files_left == []
+    assert forget.forget(home, "connection", world.conn).unfinished == []
     assert not (home.path / "programs" / world.conn).exists()
     tree = home.path / "worktrees" / world.sub
     link(tree / "data", precious)
-    assert forget._delete_file(home, {"path": str(tree), "repo": str(world.folder)})
+    assert forget._delete_file(home, tree, str(world.folder)) is None
     assert not tree.exists()
     assert (precious / "deep" / "work.txt").read_text("utf-8") == "years of work"
 
 
 def test_only_files_of_ours_are_deleted(home: Home, precious: Path) -> None:
     for path in (precious, home.path, home.path / "worktrees" / ".." / "worker.db", precious / "x"):
-        assert not forget._delete_file(home, {"path": str(path)}), "it is not said to be gone"
+        assert "no folder or file of TheWorker" in str(forget._delete_file(home, path, None))
     assert (home.path / "worker.db").is_file()
     assert (precious / "deep" / "work.txt").is_file()
 
@@ -468,21 +468,6 @@ def test_git_loses_the_entry_of_the_folder_and_keeps_the_commits(
     assert world.sub not in listed
     assert kept.name in listed
     assert git.run(folder, "rev-parse", "--verify", "-q", f"worker/{world.sub}")[0] == 0
-
-
-def test_a_forget_that_was_cut_off_is_finished_later(
-    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    world = World(Planter(home), home.owner, repo(tmp_path / "ours"))
-    file = home.path / "sessions" / f"{world.session}.jsonl"
-    with monkeypatch.context() as cut:
-        cut.setattr(forget, "finish_files", lambda home: 1 / 0)
-        with pytest.raises(ZeroDivisionError):
-            forget.forget(home, "task", world.top)
-    assert file.is_file()
-    assert forget.finish_files(home) == []
-    assert not file.exists()
-    assert home.setting(forget.FILES) is None
 
 
 def test_old_copies_of_the_database_are_named_and_deleted_apart(

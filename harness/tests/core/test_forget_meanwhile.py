@@ -52,7 +52,7 @@ def test_HF12_a_text_that_is_just_being_stored_is_not_taken_for_a_leftover(
         with pytest.raises(TimeoutError):
             done.result(0.5)  # it waits for the run
         go_on.set()
-        assert done.result(30).compacted
+        assert done.result(30).unfinished == []
         kept = put.result(30)
     conn = home.db.read()
     assert [r["id"] for r in conn.execute("SELECT id FROM blobs")] == [kept]

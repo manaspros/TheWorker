@@ -164,11 +164,15 @@ class Db:
     def read(self) -> sqlite3.Connection:
         return self._connection()
 
-    def compact(self) -> None:
+    def rewrite(self) -> None:
         """Write the file anew without the room of deleted rows. Nobody else can write meanwhile."""
-        conn = self._connection()
-        conn.execute("VACUUM")
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self._connection().execute("VACUUM")
+
+    def empty_journal(self) -> bool:
+        """Bring what is in the write-ahead log into the file and cut the log off. False while
+        somebody still reads the database as it was. Without such a log there is nothing to do."""
+        busy, _, _ = self._connection().execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        return not busy
 
     def old_copies(self) -> list[Path]:
         """The data as it was before an update changed it."""
