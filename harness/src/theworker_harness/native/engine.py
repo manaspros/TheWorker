@@ -29,9 +29,11 @@ from ..store.db import new_id
 from ..toolbox import Controls, control_tools, without_ask, without_change
 from ..types import (
     Capabilities,
+    Copy,
     EngineEvent,
     Finished,
     Note,
+    Past,
     Reader,
     RunRequest,
     Started,
@@ -42,9 +44,10 @@ from ..types import (
     ToolStarted,
 )
 from .config import cheap_first, load_limit, load_model, load_scout
+from .copied import ANSWER_TOKENS, NativeCopy, last_request
 from .files import file_tools
 from .http import ModelError
-from .models import ChatModel, Reply
+from .models import Brief, ChatModel, Reply
 from .reader import NativeReader
 
 Search = Literal["auto", "find", "keep"]
@@ -200,6 +203,34 @@ class NativeEngine:
                 found.append(NativeReader(model, name))
         return found
 
+    def copy_of(self, past: Past) -> Copy | str:
+        """The agent of that run once more, in memory, or why that cannot be."""
+        request = RunRequest(past.run_id, "", past.cwd, past.access, model=past.asked)
+        try:
+            model = self._choose(past.asked)
+            path = session_path(self._home.path / "sessions", past.session_id)
+            session = Session.look(path)
+        except (ModelError, OSError, ValueError):
+            return "Its conversation or its model is not here any more."
+        setup = session.setup
+        if setup.get("owner") != past.owner:
+            return "That conversation belongs to someone else."
+        tools = self._offered(request, self._context(request), model, threading.Event())
+        if any(tool.name == "run_command" for tool in tools):
+            return "It may run commands."
+        if (model.name, _digest(tools)) != (setup.get("model"), setup.get("tools")):
+            return "Its model or its tools have changed since."
+        if (last := last_request(session)) is None:
+            return "Its provider does not have the start of its conversation any more."
+        short = model.capped(ANSWER_TOKENS) if isinstance(model, Brief) else model
+        if short is None:
+            return "Its model is set to think longer than a copy may."
+        if session.open_calls():
+            session.view.pop()  # they have no results yet
+        # The definitions without the code, so that nothing here could run it.
+        named = tuple(replace(tool, handler=_no_tool) for tool in tools)
+        return NativeCopy(short, str(setup.get("system")), tuple(session.view), named, *last)
+
     async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
         stop = threading.Event()
         session: Session | None = None
@@ -259,14 +290,7 @@ class NativeEngine:
         ctx = self._context(request)
         window = getattr(model, "window", None)
         model = self._watch(model)
-        tools = self._tools_for(request, model, stop)
-        if ctx.task_id is None:
-            tools = [tool for tool in tools if tool.name not in _TASK_ONLY]
-        else:
-            if not _in_schedule(self._home, ctx):
-                tools = without_change(tools)
-            if not _somebody_to_ask(self._home, ctx):
-                tools = without_ask(tools)
+        tools = self._offered(request, ctx, model, stop)
         run = _Run(
             request,
             ctx,
@@ -370,6 +394,17 @@ class NativeEngine:
             task_id=row["task_id"] if row else None,
             chat_id=row["chat_id"] if row else None,
         )
+
+    def _offered(
+        self, request: RunRequest, ctx: ToolContext, model: ChatModel, stop: threading.Event
+    ) -> list[ToolSpec]:
+        """The tools that this run has a use for."""
+        tools = self._tools_for(request, model, stop)
+        if ctx.task_id is None:
+            return [tool for tool in tools if tool.name not in _TASK_ONLY]
+        if not _in_schedule(self._home, ctx):
+            tools = without_change(tools)
+        return tools if _somebody_to_ask(self._home, ctx) else without_ask(tools)
 
     def _tools_for(
         self, request: RunRequest, model: ChatModel, stop: threading.Event
@@ -532,6 +567,10 @@ class NativeEngine:
     ) -> Finished:
         spent = run.spent
         return Finished(status, text, spent.usage, spent.cost_microusd, None, error)
+
+
+def _no_tool(_context: ToolContext, _given: object) -> str:
+    raise ToolError("No tool works in a copy.")
 
 
 def _refused(finished: Finished, error: ModelError) -> Finished:

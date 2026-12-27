@@ -30,6 +30,12 @@ CROWDED = "Questions at work may use up what is left of the limit. Ask again lat
 _PAIR = "ask.pair."
 _SERVED = "ask.run."
 _OUTSIDE = "ask.outside_microusd"
+_COPIES = "ask.copies"
+_COPY = "ask.copy."
+_MISSES = 2  # in a row, and no more copies are made
+# A copy may use more than a reader. How much stands in its row from the start.
+_MOST = f"coalesce(json_extract(a.answer, '$.most'), {MOST})"
+_MOST_TOKENS = f"coalesce(json_extract(a.answer, '$.most_tokens'), {MOST_TOKENS})"
 
 
 @dataclass(frozen=True)
@@ -103,9 +109,11 @@ def add(
 def end(
     tx: sqlite3.Connection, ask_id: str, way: Way, status: Status, answer: Mapping[str, Any]
 ) -> None:
+    before = tx.execute("SELECT answer FROM asks WHERE id = ?", (ask_id,)).fetchone()
+    whole = {**json.loads(before["answer"]), **answer}
     tx.execute(
         "UPDATE asks SET way = ?, status = ?, answer = ?, ended_at = ? WHERE id = ?",
-        (way, status, canonical(dict(answer)), clock.stamp(), ask_id),
+        (way, status, canonical(whole), clock.stamp(), ask_id),
     )
 
 
@@ -186,6 +194,58 @@ def _pair(owner: str, of: str, to: str) -> str:
     return _PAIR + canonical([owner, of, to])
 
 
+# --- Copies of an agent ---------------------------------------------------------------------------
+
+
+def copies_on(conn: sqlite3.Connection) -> bool:
+    """Off, until the person says otherwise."""
+    return conn.execute("SELECT 1 FROM settings WHERE key = ?", (_COPIES,)).fetchone() is not None
+
+
+def set_copies(home: Home, owner: str, on: bool) -> None:
+    if owner != home.owner:
+        raise Refused("Only the person who runs this server can do that.")
+    with home.db.tx() as tx:
+        # What was learned about them is forgotten, so that switching them on again tries again.
+        tx.execute("DELETE FROM settings WHERE substr(key, 1, ?) = ?", (len(_COPY), _COPY))
+        tx.execute("DELETE FROM settings WHERE key = ?", (_COPIES,))
+        if on:
+            tx.execute("INSERT INTO settings(key, value) VALUES (?, ?)", (_COPIES, clock.stamp()))
+
+
+def copied_in(conn: sqlite3.Connection, run_id: str | None) -> bool:
+    """Whether this run had its one copy."""
+    query = "SELECT 1 FROM asks WHERE run_id = ? AND way = 'copy' AND engine IS NOT NULL"
+    return conn.execute(query, (run_id,)).fetchone() is not None
+
+
+def copies_stopped(conn: sqlite3.Connection, engine: str, version: str) -> bool:
+    return _misses(conn, engine, version) >= _MISSES
+
+
+def copy_was(tx: sqlite3.Connection, engine: str, version: str, *, kept: bool) -> bool:
+    """Counts whether the provider still had the conversation. True if this stops copies."""
+    count = 0 if kept else _misses(tx, engine, version) + 1
+    stop_copies(tx, engine, version, count)
+    return count == _MISSES
+
+
+def stop_copies(
+    tx: sqlite3.Connection, engine: str, version: str, misses: int = _MISSES + 1
+) -> None:
+    """Until the version changes, or the person switches them off and on."""
+    tx.execute(
+        "INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)",
+        (_COPY + engine, canonical({"version": version, "misses": misses})),
+    )
+
+
+def _misses(conn: sqlite3.Connection, engine: str, version: str) -> int:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (_COPY + engine,)).fetchone()
+    held = json.loads(row["value"]) if row else {}
+    return int(held["misses"]) if held.get("version") == version else 0
+
+
 # --- What a model used ----------------------------------------------------------------------------
 
 
@@ -196,14 +256,15 @@ class Used:
     cost: int | None  # None: unknown
     known: bool  # the tokens were counted
     working: bool
+    most: tuple[int, int] = (MOST_TOKENS, MOST)
 
     @property
     def charged(self) -> tuple[int, int]:
         """The tokens and the money that a limit counts. Of unknown use, it is the most that one
         may use: nothing else is sure, and a cheap run before it says nothing about it."""
         return (
-            self.tokens if self.known else max(self.tokens, MOST_TOKENS),
-            MOST if self.cost is None else self.cost,
+            self.tokens if self.known else max(self.tokens, self.most[0]),
+            self.most[1] if self.cost is None else self.cost,
         )
 
 
@@ -213,12 +274,20 @@ def used(conn: sqlite3.Connection, where: str, values: tuple[object, ...]) -> li
         "SELECT a.engine, coalesce(json_extract(a.usage, '$.input_tokens'), 0)"  # noqa: S608
         " + coalesce(json_extract(a.usage, '$.output_tokens'), 0) AS tokens,"
         " a.cost_microusd AS cost, coalesce(json_extract(a.usage, '$.known'), 0) AS known,"
-        " a.ended_at IS NULL AND a.until > ? AS working"
+        " a.ended_at IS NULL AND a.until > ? AS working,"
+        f" {_MOST_TOKENS} AS most_tokens, {_MOST} AS most"
         f" FROM asks a WHERE a.engine IS NOT NULL AND {where}",
         (clock.stamp(), *values),
     ).fetchall()
     return [
-        Used(r["engine"], r["tokens"], r["cost"], bool(r["known"]), bool(r["working"]))
+        Used(
+            r["engine"],
+            r["tokens"],
+            r["cost"],
+            bool(r["known"]),
+            bool(r["working"]),
+            (r["most_tokens"], r["most"]),
+        )
         for r in rows
     ]
 
@@ -242,11 +311,12 @@ def reserved(
 ) -> tuple[int, int]:
     """The tokens and the money that the questions at work may use at the most. For the next
     question only: a run is not held back by something that is over in two minutes."""
-    count = conn.execute(
-        f"SELECT count(*) FROM asks a WHERE a.status = 'running' AND a.until > ? AND {where}",  # noqa: S608
+    row = conn.execute(
+        f"SELECT coalesce(sum({_MOST_TOKENS}), 0), coalesce(sum({_MOST}), 0) FROM asks a"  # noqa: S608
+        f" WHERE a.status = 'running' AND a.until > ? AND {where}",
         (clock.stamp(), *values),
-    ).fetchone()[0]
-    return count * MOST_TOKENS, count * MOST
+    ).fetchone()
+    return row[0], row[1]
 
 
 def outside_left(conn: sqlite3.Connection) -> int:
@@ -320,13 +390,24 @@ def working(conn: sqlite3.Connection) -> int:
 
 
 def begin(
-    tx: sqlite3.Connection, ask_id: str, engine: str, version: str | None, model: str
+    tx: sqlite3.Connection,
+    ask_id: str,
+    engine: str,
+    version: str | None,
+    model: str,
+    *,
+    way: Way = "reader",
+    most: tuple[int, int] | None = None,
 ) -> None:
-    """A model is about to be started. From now on the question may have cost something."""
+    """A model is about to be started. From now on the question may have cost something: `most` says
+    how many tokens and how much money, if that is more than a reader may use."""
+    limits = {"most_tokens": most[0], "most": most[1]} if most else {}
     tx.execute(
-        "UPDATE asks SET status = 'running', way = 'reader', engine = ?, engine_version = ?,"
+        "UPDATE asks SET status = 'running', way = ?, answer = ?, engine = ?, engine_version = ?,"
         " model = ?, until = ? WHERE id = ?",
         (
+            way,
+            canonical(limits),
             engine,
             version,
             model,

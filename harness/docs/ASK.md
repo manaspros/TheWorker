@@ -1,6 +1,6 @@
 # Ask without disturbing
 
-Built in December 2026 (`core/asking.py`, `core/answering.py`, `core/reading.py`, `core/outside.py`, `sessions/`,
+Built in December 2026 (`core/asking.py`, `core/answering.py`, `core/reading.py`, `core/copying.py`, `core/outside.py`, `sessions/`,
 `ask_server.py`). Tested on Windows with scripted models, stand-in programs and made-up session files, and not yet
 with a real model.
 
@@ -14,6 +14,9 @@ file, its requests to the model, its task, its wakes and its events are those of
    words. And a finding (`find`) that answers the question and whose quotes still hold. This starts no model.
 2. **By a reader.** A cheap model gets the record of the agent and the question. It has no tools. It gives an answer
    and quotes with the number of the step. Code looks up every quote in the record.
+
+3. **By a copy of the agent,** if you switched that on and the reader found that the record does not say it. See
+   below.
 
 The record is what the agent was told, what it said, and which tools it used on what. Results of tools are not in
 it, and neither is its thinking. At most 30,000 tokens of it are read: what it was told, then lines that share words
@@ -100,7 +103,36 @@ your settings, or your yes for the pair. A command engine is no reader either. W
   minutes each. A question ends with the run that asked it, and then the most that one may cost is charged for it.
 - Each question is kept with who asked, how it was answered, the step, its age and its cost.
 
+## A copy of the agent
+
+What a tool gave back is in the agent's conversation and not in its record. So the agent can know what no reader
+finds. A copy starts from the same conversation, gets the question, and answers in its place. The agent goes on with
+its work, and nothing of the copy enters its conversation, its files or its task.
+
+```powershell
+worker ask-rules --copies on                       # off at first, and only you can switch it
+worker ask 3f9a "which port has the scanner?"      # a reader first, then a copy if the reader finds nothing
+worker ask 3f9a "which port has the scanner?" --exact    # a copy at once
+```
+
+- **It can do nothing.** The copy is told which tools the agent has, because the request must begin like the agent's
+  last one. Their code is not there, and every call is refused. After two requests it ends.
+- **It is not the agent.** What it says is a claim, headed as one. Code looks for its quotes in the record. An answer
+  without a quote is shown too, because the copy may know it from a tool, and then code cannot find it.
+- **Only while the provider still keeps the conversation,** which is five minutes after the agent's last request, less
+  one minute. Then reading it again costs a small part of its price. Otherwise there is no copy.
+- **Its likely cost must be at most $0.06.** What it costs at the most, if the provider kept nothing, can be more than
+  ten times that. This much is held back from every limit, and if it does not fit there is no copy. Without a limit
+  in money, nothing but the rule below stops a dear one. Without a known price there is no copy under a money limit,
+  and otherwise only of a conversation of up to 100,000 tokens.
+- **If two copies in a row found their conversation not kept, no more are made** with that version of the engine, and
+  you are told. `--copies on` tries again.
+- One copy in a run, and it counts as one of the three questions.
+- No copy of an agent that may run commands or has full access, that has a bot's accounts or used one, whose model,
+  tools or engine version changed, or that belongs to somebody else.
+- Only agents of the built-in engine are copied. There are no copies of Codex agents, of command engines, of your own
+  sessions, or on a hosted server.
+
 ## Not built
 
-- A copy of the agent that answers in its place.
 - Asking a hosted server's operator about other people's tasks: nothing passes between people.

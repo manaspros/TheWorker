@@ -92,6 +92,7 @@ class Answer:
     dropped: int = 0  # quotes that are not in the record
     changed: list[str] = field(default_factory=list)
     pair: list[str] | None = None  # two providers that need the person's yes for this
+    copy: str | None = None  # the question to a copy that follows this one
 
     def stored(self) -> dict[str, Any]:
         return {
@@ -101,6 +102,7 @@ class Answer:
             "dropped": self.dropped,
             "changed": self.changed,
             "pair": self.pair,
+            **({"copy": self.copy} if self.copy else {}),
         }
 
 
@@ -202,8 +204,9 @@ def prompt(record: Record, question: str) -> str:
     )
 
 
-def checked(record: Record, said: str) -> Answer:
-    """The answer with the quotes that code found. Without one, it did not say this."""
+def checked(record: Record, said: str, *, copy: bool = False) -> Answer:
+    """The answer with the quotes that code found. Without one, it did not say this. A copy knows
+    more than the record holds and no numbers of steps, so it may answer without a quote."""
     reply = _parsed(said)
     text = reply.get("answer")
     text = text if isinstance(text, str) else ("" if reply else said)
@@ -212,15 +215,19 @@ def checked(record: Record, said: str) -> Answer:
     quotes: list[dict[str, Any]] = []
     dropped = 0
     for one in given[: 2 * _QUOTES]:
-        step, words = (one.get("step"), one.get("text")) if isinstance(one, dict) else (None, None)
-        found = record.quoted(step, words) if type(step) is int and isinstance(words, str) else None
+        step, words = (one.get("step"), one.get("text")) if isinstance(one, dict) else (None, one)
+        found = None
+        if copy and isinstance(words, str):
+            found = record.found(words)
+        elif type(step) is int and isinstance(words, str):
+            found = record.quoted(step, words)
         if found is None:
             dropped += 1
         elif len(quotes) < _QUOTES:
             quote = {"step": found.step, "kind": found.kind, "text": found.text[:_QUOTE_CHARS]}
             if quote not in quotes:
                 quotes.append(quote)
-    proven = bool(quotes) and reply.get("status") == "answered"
+    proven = (bool(quotes) or (copy and bool(text.strip()))) and reply.get("status") == "answered"
     return Answer(
         "reader",
         "answered" if proven else "not_said",

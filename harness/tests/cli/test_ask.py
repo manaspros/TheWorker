@@ -11,7 +11,7 @@ from cli_support import Run, only_task
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from theworker_harness.core import asks
+from theworker_harness.core import asks, tasks
 from theworker_harness.home import Home
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "core"))
@@ -141,6 +141,22 @@ def test_the_day_limit_for_outside_is_set_by_a_person(
     terminal.setenv("CLAUDECODE", "1")
     assert cli("ask-rules", "--outside-usd", "9")[0] == 1
     assert asks.outside_limit(home.db.read()) == 1_500_000
+
+
+def test_a_person_switches_copies_on_and_off(
+    cli: Run, home: Home, terminal: pytest.MonkeyPatch
+) -> None:
+    assert "Copies of agents are off" in ok(cli, "ask-rules")
+    assert "A copy of an agent may answer" in ok(cli, "ask-rules", "--copies", "on")
+    assert "Copies of agents are off" in ok(cli, "ask-rules", "--copies", "off")
+    task_id = tasks.create(home, "local", "Do it", home.path)
+    code, out = cli("ask", task_id, "Why?", "--exact")
+    assert (code, "ask-rules --copies on" in out) == (1, True)
+    assert cli("ask", task_id, "--exact")[0] == 2
+    terminal.setenv("CLAUDECODE", "1")
+    assert cli("ask-rules", "--copies", "on")[0] == 1
+    assert cli("ask", task_id, "Why?", "--exact")[0] == 1
+    assert not asks.copies_on(home.db.read())
 
 
 def test_the_server_shows_how_to_add_it_and_changes_nothing(

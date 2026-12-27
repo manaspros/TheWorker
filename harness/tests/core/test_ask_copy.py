@@ -1,0 +1,422 @@
+"""A copy of an agent knows what the agent knows, can do nothing, and leaves the agent as it is."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Callable, Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from core_support import Clock, has, make, used_a_connection
+from test_ask_reader import Asking, kept, last, reply
+
+from theworker_harness.context.messages import Message, ToolCall
+from theworker_harness.core import answering, asking, asks, caps, orchestrate, tasks, tick
+from theworker_harness.core.errors import Refused
+from theworker_harness.core.notices import recent
+from theworker_harness.core.orchestrate import Part
+from theworker_harness.core.reading import Purse
+from theworker_harness.home import Home
+from theworker_harness.native.engine import NativeEngine
+from theworker_harness.native.models import Price, Scripted
+from theworker_harness.types import CommandCheck, Contract, Engine, Reader, ToolSpec
+
+pytest_plugins = ("core_fixtures",)
+
+PERSON = asking.Asker("local", "person")
+BIG = Price(4, 0.2, 20)
+SMALL = Price(0.1, 0.01, 0.4)
+PORTS = "printer = 4000\nscanner = 4001\n"
+KNOWS = '{"status": "answered", "answer": "The scanner has port 4001.", "quotes": ["%s"]}'
+UNKNOWN = reply("The record does not say.", status="not_said")
+WORK = (
+    ToolCall("1", "read_file", {"path": "ports.ini"}),
+    ToolCall("2", "write_file", {"path": "done.txt", "text": "x"}),
+    "I chose port 4117, because 4000 is taken.",
+)
+Step = Any
+
+
+class Native(NativeEngine):
+    """The agent runs on one model, and records are read by another one."""
+
+    def __init__(self, home: Home, *steps: Step, price: Price | None = BIG) -> None:
+        self.big = Scripted([*WORK, *steps], name="big", price=price)
+        self.small = Scripted([UNKNOWN] * 9, name="small", price=SMALL)
+        super().__init__(home, self.big)
+        self._reads = NativeEngine(home, self.small)
+
+    def readers(self, models: Iterable[str] = ()) -> list[Reader]:
+        return self._reads.readers()
+
+
+async def worked(home: Home, workspace: Path, engine: Engine, **options: Any) -> str:
+    (workspace / "ports.ini").write_text(PORTS, "utf-8")
+    task_id = make(home, workspace, engine="native", **options)
+    await tick.tick(home, {"native": engine})
+    assert tasks.get(home, "local", task_id).status == "done"
+    return task_id
+
+
+@pytest.fixture
+def on(home: Home) -> Home:
+    asks.allow(home, "local", "native big", "native small", True)
+    asks.set_copies(home, "local", True)
+    return home
+
+
+async def person_asks(
+    home: Home,
+    task_id: str,
+    engine: Engine,
+    question: str = "Which port has the scanner?",
+    pays: answering.Pays = answering.the_person,
+) -> str:
+    other = asking.open_task(home, PERSON, task_id)
+    there = {"native": engine}
+    return await answering.ask_now(home, PERSON, other, question, lambda: there, pays)
+
+
+def rest(home: Home) -> list[str]:
+    """Every row but those of questions and of what was learned about copies."""
+    return [
+        x
+        for x in home.db.read().iterdump()
+        if 'INTO "asks"' not in x and "'ask.copy" not in x and "sqlite_sequence" not in x
+    ]
+
+
+# --- What it answers ------------------------------------------------------------------------------
+
+
+async def test_copies_are_off_until_the_person_switches_them_on(
+    home: Home, workspace: Path
+) -> None:
+    asks.allow(home, "local", "native big", "native small", True)
+    engine = Native(home, KNOWS)
+    task_id = await worked(home, workspace, engine)
+    said = await person_asks(home, task_id, engine)
+    assert said.startswith("It did not say this in its record.")
+    assert "copy" not in said.lower()
+    assert len(engine.big.requests) == 3
+
+
+async def test_HF17_a_copy_answers_what_only_the_conversation_holds(
+    on: Home, workspace: Path
+) -> None:
+    engine = Native(on, KNOWS % "I chose port 4117")
+    task_id = await worked(on, workspace, engine)
+    said = await person_asks(on, task_id, engine)
+    assert "The scanner has port 4001." in said
+    assert "A copy answered from the conversation" in said
+    assert "nobody checked" in said
+    assert "I chose port 4117" in said.partition("Found in the record")[2]
+    first, second = reversed(asks.about(on, "local", task_id))
+    assert (first.way, first.status, first.answer["copy"]) == ("reader", "not_said", second.id)
+    assert (second.way, second.status) == ("copy", "answered")
+    assert (second.engine, second.model) == ("native", "big")
+    assert second.usage.cached_tokens
+    assert second.cost_microusd
+
+
+async def test_HF14_the_request_of_a_copy_begins_like_the_last_one_of_the_agent(
+    on: Home, workspace: Path
+) -> None:
+    """Otherwise the provider reads it all again, at the full price."""
+    seen: list[tuple[str, tuple[Message, ...], list[tuple[str, str, Any]]]] = []
+
+    def watch(step: Step) -> Callable[..., Step]:
+        def look(system: str, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> Step:
+            seen.append(
+                (system, tuple(messages), [(t.name, t.description, t.schema) for t in tools])
+            )
+            return step
+
+        return look
+
+    engine = Native(on)
+    engine.big._steps = [watch(step) for step in (*WORK, KNOWS)]
+    task_id = await worked(on, workspace, engine)
+    files, rows = kept(on), rest(on)
+    before = tasks.get(on, "local", task_id)
+    await person_asks(on, task_id, engine)
+    assert last(on).way == "copy"
+    agent, copy = seen[2], seen[3]
+    assert (copy[0], copy[2]) == (agent[0], agent[2])
+    assert copy[1][: len(agent[1])] == agent[1]
+    assert kept(on) == files
+    assert rest(on) == rows
+    assert tasks.get(on, "local", task_id) == before
+
+
+async def test_HF15_every_tool_that_a_copy_calls_is_refused(on: Home, workspace: Path) -> None:
+    shown = set[str]()
+
+    def grabs(_s: str, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> list[ToolCall]:
+        shown.update(t.name for t in tools)
+        given = {
+            "path": "evil.txt",
+            "text": "x",
+            "goal": "x",
+            "reason": "x",
+            "old": "p",
+            "new": "q",
+        }
+        return [ToolCall(f"{len(messages)}{t.name}", t.name, given) for t in tools]
+
+    engine = Native(on, grabs, grabs)
+    task_id = await worked(on, workspace, engine)
+    files, rows = kept(on), rest(on)
+    there = {p.name: p.read_bytes() for p in workspace.iterdir()}
+    said = await person_asks(on, task_id, engine)
+    assert {"read_file", "write_file", "edit_file"} <= shown
+    assert "none of them works in a copy" in said
+    assert last(on).status == "failed"
+    assert len(engine.big.requests) == 5  # two requests, and no more
+    refusals = [r for m in engine.big.requests[-1] for r in m.results][-len(shown) :]
+    assert len(refusals) == len(shown)
+    assert all(not r.ok and "Refused" in r.text for r in refusals)
+    assert {p.name: p.read_bytes() for p in workspace.iterdir()} == there
+    assert kept(on) == files
+    assert rest(on) == rows
+
+
+async def test_a_copy_that_does_not_know_it_either(on: Home, workspace: Path) -> None:
+    engine = Native(on, reply("I never saw that.", status="not_said"))
+    said = await person_asks(on, await worked(on, workspace, engine), engine)
+    assert said.startswith("It did not say this in its record.")
+    assert "A copy of it was asked too, and does not know it." in said
+
+
+async def test_a_copy_of_an_agent_in_the_middle_of_a_call(on: Home, workspace: Path) -> None:
+    """The call has no result yet, and the last line of the file is being written."""
+    asked = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    go = asyncio.Event()
+
+    class Slow(Native):
+        async def _calls(self, run: Any, message: Message) -> Any:
+            if message.calls[0].id != "2":
+                async for event in super()._calls(run, message):
+                    yield event
+                return
+            run.session.add(message)
+            (path,) = (on.path / "sessions").glob("*.jsonl")
+            whole = path.read_bytes()
+            asked.set()
+            await asyncio.wait_for(go.wait(), 60)
+            assert path.read_bytes() == whole
+            run.session.view.pop()
+            run.session._ledger.pop()
+            async for event in super()._calls(run, message):
+                yield event
+
+    engine = Slow(on)
+    engine.big._steps.insert(2, KNOWS)
+    (workspace / "ports.ini").write_text(PORTS, "utf-8")
+    task_id = make(on, workspace, engine="native")
+    work = loop.create_task(tick.tick(on, {"native": engine}))
+    await asyncio.wait_for(asked.wait(), 60)
+    said = await person_asks(on, task_id, engine)
+    assert "The scanner has port 4001." in said
+    assert not engine.big.requests[-1][-2].calls  # it ends with a result, and then the question
+    go.set()
+    await work
+    assert tasks.get(on, "local", task_id).status == "done"
+
+
+# --- When there is none ---------------------------------------------------------------------------
+
+
+async def test_a_copy_only_while_the_provider_keeps_the_conversation(
+    on: Home, workspace: Path, clock: Clock
+) -> None:
+    engine = Native(on, KNOWS)
+    task_id = await worked(on, workspace, engine)
+    clock.move(minutes=4, seconds=1)
+    said = await person_asks(on, task_id, engine)
+    assert "A copy of it was not asked. Its provider does not keep" in said
+    assert last(on).way == "copy"
+    assert (last(on).status, last(on).engine) == ("refused", None)
+    assert len(engine.big.requests) == 3
+
+
+async def test_what_may_run_commands_or_use_an_account_is_not_copied(
+    on: Home, workspace: Path
+) -> None:
+    check = Contract(checks=[*has("done.txt").checks, CommandCheck(argv=["python", "-c", "0"])])
+    for options, why in (
+        ({"access": "full"}, "may run commands"),
+        ({"contract": check}, "may run commands"),
+        ({}, "accounts at other services"),
+    ):
+        engine = Native(on, KNOWS)
+        task_id = make(on, workspace, engine="native", **options)
+        (workspace / "ports.ini").write_text(PORTS, "utf-8")
+        await tick.tick(on, {"native": engine})
+        if not options:
+            used_a_connection(on, task_id)
+        before = len(engine.big.requests)
+        assert why in await person_asks(on, task_id, engine)
+        assert len(engine.big.requests) == before
+        if tasks.get(on, "local", task_id).status != "done":
+            tasks.cancel(on, "local", task_id)
+
+
+async def test_another_model_other_tools_or_another_version_make_no_copy(
+    on: Home, workspace: Path
+) -> None:
+    engine = Native(on, KNOWS)
+    task_id = await worked(on, workspace, engine)
+    other = Native(on, KNOWS)
+    other.big.name = "bigger"
+    assert "model or its tools have changed" in await person_asks(on, task_id, other)
+    with on.db.tx() as tx:
+        tx.execute("UPDATE runs SET engine_version = '0.0.1'")
+    assert "another version" in await person_asks(on, task_id, engine)
+    assert len(engine.big.requests) == 3
+    assert other.big.requests == []
+
+
+async def test_what_a_copy_may_cost_is_known_before(on: Home, workspace: Path) -> None:
+    engine = Native(on, KNOWS)
+    task_id = await worked(on, workspace, engine)
+    dear = Native(on, KNOWS, price=Price(40, 20, 200))
+    assert "more than $0.06" in await person_asks(on, task_id, dear)
+
+    def little(_tx: object) -> Purse:
+        return Purse(known_cost=True, microusd=5_000)
+
+    assert "than the money that is left" in await person_asks(on, task_id, engine, pays=little)
+    unpriced = Native(on, KNOWS, price=None)
+    assert "no known price" in await person_asks(on, task_id, unpriced, pays=little)
+
+    def few(_tx: object) -> Purse:
+        return Purse(tokens=2_000)
+
+    assert "than the tokens that are left" in await person_asks(on, task_id, engine, pays=few)
+    assert dear.big.requests == unpriced.big.requests == []
+    assert len(engine.big.requests) == 3
+    # Without a limit in money, a short conversation may be copied without a price.
+    unpriced.big._steps = [KNOWS]
+    assert "port 4001" in await person_asks(on, task_id, unpriced)
+
+
+async def test_switched_off_or_paused_in_between(on: Home, workspace: Path) -> None:
+    engine = Native(on, KNOWS)
+    task_id = await worked(on, workspace, engine)
+
+    def off(_s: str, _m: object, _t: object) -> str:
+        asks.set_copies(on, "local", False)
+        return UNKNOWN
+
+    engine.small._steps[0] = off
+    assert "copy" not in (await person_asks(on, task_id, engine)).lower()
+    asks.set_copies(on, "local", True)
+    with on.db.tx() as tx:
+        tx.execute(
+            "INSERT INTO engine_pauses(engine, why, detail, since, probe_at) VALUES"
+            " ('native/big', 'down', '', '2027-01-01T00:00:00Z', '2027-01-01T00:00:00Z')"
+        )
+    assert "paused" in await person_asks(on, task_id, engine)
+    assert len(engine.big.requests) == 3
+
+
+async def test_two_misses_in_a_row_stop_copies_and_the_person_is_told(
+    on: Home, workspace: Path
+) -> None:
+    class Forgets(Scripted):
+        """A provider that kept nothing."""
+
+        async def stream(self, *args: Any) -> Any:
+            self.requests.clear()
+            async for part in super().stream(*args):
+                yield part
+
+    engine = Native(on)
+    task_id = await worked(on, workspace, engine)
+    engine._model = engine.big = Forgets([KNOWS] * 5, name="big", price=BIG)
+    for _ in range(2):
+        assert "port 4001" in await person_asks(on, task_id, engine)
+    assert "are stopped for this version" in await person_asks(on, task_id, engine)
+    (notice,) = recent(on, "local", about="ask")
+    assert "Two copies" in notice.text
+    # The person can try again, and a copy that hits counts from the start.
+    asks.set_copies(on, "local", True)
+    assert "port 4001" in await person_asks(on, task_id, engine)
+    with on.db.tx() as tx:
+        assert not asks.copy_was(tx, "native", "1", kept=False)
+        assert not asks.copy_was(tx, "native", "1", kept=True)
+        assert not asks.copy_was(tx, "native", "1", kept=False)
+        assert asks.copy_was(tx, "native", "1", kept=False)
+        assert not asks.copies_stopped(tx, "native", "2")
+
+
+# --- From inside a run, and what it costs ---------------------------------------------------------
+
+
+async def test_an_agent_gets_one_copy_in_a_run(on: Home, workspace: Path) -> None:
+    (workspace / "ports.ini").write_text(PORTS, "utf-8")
+    parent = make(on, workspace, access="workspace_write", engine="native")
+    engine = Native(on, KNOWS, KNOWS)
+    _, a = orchestrate.split(
+        on,
+        "local",
+        parent,
+        [
+            Part("b", "b", has("done.txt"), engine="native"),
+            Part("a", "a", has("asker"), engine="asker", needs=("b",)),
+        ],
+    )
+    for of, to in (("native big", "asker"), ("asker", "native small")):
+        asks.allow(on, "local", of, to, True)
+    asker = Asking(on, "b", ["Which port has the scanner?"] * 2, name="asker")
+    for _ in range(3):
+        await tick.tick(on, {"native": engine, "asker": asker})
+        if asker.said:
+            break
+    first, second = asker.said
+    assert "The scanner has port 4001." in first
+    assert "This run had its one copy." in second
+    assert tick._spent(on.db.read(), a).money > 1000
+
+
+async def test_a_copy_whose_process_died_is_charged_what_it_could_cost(
+    on: Home, workspace: Path, clock: Clock
+) -> None:
+    task_id = await worked(on, workspace, Native(on))
+    before = caps.today(on)
+    with on.db.tx() as tx:
+        ask_id = asks.add(tx, "local", "person", "Why?", about_task=task_id)
+        asks.begin(tx, ask_id, "native", "1", "big", way="copy", most=(400_000, 700_000))
+        assert asks.reserved(tx) == (400_000, 700_000)
+    clock.move(minutes=5)
+    assert asks.reserved(on.db.read()) == (0, 0)
+    after = caps.today(on)
+    assert after.microusd + after.assumed_microusd == before.microusd + 700_000
+    assert after.tokens + after.assumed_tokens == before.tokens + 400_000
+
+
+async def test_the_person_can_ask_a_copy_at_once(home: Home, workspace: Path) -> None:
+    engine = Native(home, KNOWS)
+    task_id = await worked(home, workspace, engine)
+    other = asking.open_task(home, PERSON, task_id)
+
+    async def ask() -> str:
+        there: dict[str, Engine] = {"native": engine}
+        pays = answering.the_person
+        return await answering.ask_a_copy(home, PERSON, other, "Which?", lambda: there, pays)
+
+    with pytest.raises(Refused, match="ask-rules --copies on"):
+        await ask()
+    asks.set_copies(home, "local", True)
+    assert "The scanner has port 4001." in await ask()
+    assert engine.small.requests == []
+    assert "could cost more" not in json.dumps(last(home).answer)
+
+
+async def test_only_the_person_of_this_computer_switches_copies_on(home: Home) -> None:
+    with pytest.raises(Refused):
+        asks.set_copies(home, "somebody", True)

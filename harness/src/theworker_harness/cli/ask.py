@@ -51,6 +51,11 @@ def register(commands: Commands) -> None:
         help="list your own Claude Code and Codex sessions of this folder or repository",
     )
     ask.add_argument("--session", metavar="ID", help="ask about one of these, not about a task")
+    ask.add_argument(
+        "--exact",
+        action="store_true",
+        help="ask a copy of the agent at once, without a reader first (see ask-rules --copies)",
+    )
     ask.add_argument("--agent", metavar="ID", help="an agent that this session started")
     add(
         commands,
@@ -80,6 +85,11 @@ def register(commands: Commands) -> None:
         metavar="N",
         help="for one day: questions about, or from, agents that TheWorker did not start",
     )
+    how.add_argument(
+        "--copies",
+        choices=("on", "off"),
+        help="whether a copy of an agent may answer what its record does not say. Off at first",
+    )
 
 
 def _asker(home: Home, *, person_here: bool) -> Asker:
@@ -106,6 +116,10 @@ def ask(args: argparse.Namespace) -> int:
     words: list[str] = args.words
     if args.agent and not args.session:
         raise CliError("Name the session too, with --session.", USAGE)
+    if args.exact and (args.session or len(words) != 2):
+        raise CliError("--exact needs a task and a question.", USAGE)
+    if args.exact and not person.at_a_terminal():
+        raise CliError("Only a person at a terminal can ask a copy at once.")
     if len(words) > (1 if args.session else 2) or (args.sessions and (words or args.session)):
         raise CliError("Put the question in quotes.", USAGE)
     home = open_home(args)
@@ -126,9 +140,8 @@ def ask(args: argparse.Namespace) -> int:
 
             question = "".join(words if args.session else words[1:])
             pays = answering.purse_of(asker, other)
-            said = asyncio.run(
-                answering.ask_now(home, asker, other, question, answering.usable(home), pays)
-            )
+            how = answering.ask_a_copy if args.exact else answering.ask_now
+            said = asyncio.run(how(home, asker, other, question, answering.usable(home), pays))
         say(clean(said))
         return OK
 
@@ -156,11 +169,13 @@ def rules(args: argparse.Namespace) -> int:
     home = open_home(args)
 
     def work() -> int:
-        if args.allow or args.forbid or args.outside_usd is not None:
+        if args.allow or args.forbid or args.copies or args.outside_usd is not None:
             if person.is_a_run() or not person.at_a_terminal():
                 raise CliError("Only a person at a terminal can change this.")
             if args.outside_usd is not None:
                 asks.set_outside(home, home.owner, round(args.outside_usd * 1_000_000))
+            elif args.copies:
+                asks.set_copies(home, home.owner, args.copies == "on")
             else:
                 of, to = args.allow or args.forbid
                 asks.allow(home, home.owner, of, to, bool(args.allow))
@@ -178,6 +193,10 @@ def rules(args: argparse.Namespace) -> int:
             )
         else:
             say("Questions about, or from, agents outside TheWorker may cost nothing.")
+        if asks.copies_on(home.db.read()):
+            say("A copy of an agent may answer what its record does not say.")
+        else:
+            say("Copies of agents are off. An answer comes from the record, or there is none.")
         return OK
 
     return guarded(work)

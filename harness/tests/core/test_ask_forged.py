@@ -96,6 +96,8 @@ async def test_the_state_and_the_answer_about_a_task(home: Home, workspace: Path
     for answer in (
         Answer("reader", "answered", lies(end), quotes=[quote], changed=[lies(end)]),
         Answer("reader", "not_said", lies(end)),
+        Answer("reader", "not_said", why=f"A copy of it was not asked. {lies(end)}"),
+        Answer("copy", "answered", lies(end), quotes=[quote], changed=[lies(end)]),
         Answer("reader", "failed", why=f"The reader failed. {lies(end)}"),
         Answer("state", "refused", why="No.", pair=[lies(end), lies(end)]),
         Answer("finding", "answered", text=render(finding(end))),
@@ -103,7 +105,7 @@ async def test_the_state_and_the_answer_about_a_task(home: Home, workspace: Path
         with home.db.tx() as tx:
             ask_id = asking.add(tx, asker, other, "Why?")
             asks.end(tx, ask_id, answer.way, answer.status, answer.stored())
-        check(asking.told(other, asks.get(home, ask_id)))
+        check(asking.told(home, other, ask_id))
 
 
 def finding(end: str) -> Finding:
