@@ -609,6 +609,7 @@ async def test_HF02_a_usual_model_that_never_tells_its_cost_is_not_waited_for(
     assert "every second task" not in " ".join(choices.in_words(seen))
     said = " ".join(choices.how_it_goes(now(home, choice), account(home, choice)))
     assert "codex does not say what it costs, so all that failed tries cost counts as lost." in said
+    assert "Whether it saves money cannot be said" in said
 
 
 @pytest.mark.usefixtures("undrawn")
@@ -744,11 +745,12 @@ async def test_one_unknown_cost_is_said_and_not_taken_for_too_few_tasks(
     monkeypatch.setattr(choices, "drawn", lambda task_id, every: task_id in drawn)
     cast = opus_and_haiku()
     choice = yes(home, workspace)
-    for number in range(1, 7):
+    for number in range(1, 9):
+        clock.move(seconds=1)
         task_id = give(home, workspace, number)
-        if number > 4:
+        if number in (1, 2, 7, 8):
             drawn.add(task_id)
-        if number == 1:  # its process is killed, and the task goes on after that
+        if number == 3:  # its process is killed, and the task goes on after that
             claim = await claim_run(home, cast, "w")
             assert claim is not None
             clock.move(seconds=tick.LEASE_S + 1)
@@ -768,18 +770,29 @@ async def test_one_unknown_cost_is_said_and_not_taken_for_too_few_tasks(
 async def test_the_verdict_counts_what_each_task_took_in_all(
     home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Without the tasks of the start, where the draw is more frequent: if those were larger, more
+    of the large ones would be among the drawn."""
     monkeypatch.setattr(cheaper, "ENOUGH", 4)
     monkeypatch.setattr(cheaper, "PRICED", 2)
     drawn: set[str] = set()
     monkeypatch.setattr(choices, "drawn", lambda task_id, every: task_id in drawn)
-    cast = opus_and_haiku(does=lambda n: n != 1)
+    cast = opus_and_haiku(does=lambda n: n != 5, cost=30_000)
+    cast.parts["opus"].cost = 300_000
     choice = yes(home, workspace)
-    for number in range(1, 7):
+    for number in range(1, 11):
         assert account(home, choice).verdict is None
+        clock.move(seconds=1)
+        if number == 5:  # the cost of two drawn tasks is known, so the start is over
+            assert account(home, choice).tally.usual == 300_000
+            cast.parts["haiku"].cost, cast.parts["opus"].cost = 10_000, 100_000
         task_id = give(home, workspace, number)
-        if number > 4:
+        if number in (2, 4, 6, 10):
             drawn.add(task_id)
         await each(home, cast, clock, task_id)
+        if number == 6:
+            said = " ".join(choices.how_it_goes(now(home, choice), account(home, choice)))
+            assert "4 first tries of claude/haiku (1 so far)" in said
+            assert "2 of claude/opus that were drawn (1 so far), after the tasks of the" in said
     found = account(home, choice).verdict
     assert found is not None
     assert found.tasks == 4

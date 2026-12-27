@@ -398,7 +398,8 @@ full access. With a limit in money it is every second task at the start, until 5
 It ends by itself when it has lost what you allowed, or when a model, an address or a version is another than you
 said yes to. At most one run goes over the limit. What was lost is an estimate: nobody knows what the usual model
 would have cost for the same task, so its average at the tasks that it began in this trial is used. Until 5 of
-these are known, all that failed tries cost counts as lost.
+these are known, all that failed tries cost counts as lost. Whether it saves is said only from the tasks after
+that start.
 
 - Your yes covers how the engine gets to the model: its address, a cloud such as Bedrock or Vertex, another
   `command`, and the variables in `pass_env`. It does not see what Claude Code's or Codex's own settings files say.

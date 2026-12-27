@@ -30,7 +30,7 @@ def running(home: Home, workspace: Path) -> Iterator[Running]:
     home.config_file.write_text('[engines.claude]\nmodel = "opus"\n', "utf-8")
     # Enough that the suggestion holds: the clockwork takes one back that is out of date.
     models.add(home, "claude", "haiku", models.Price(1, 0.1, 5))
-    for passed in (True, True, True, True, True, False):
+    for passed in (*[True] * 7, False):
         did(home, workspace, "claude-opus-5-6", passed, 300_000)
     did(home, workspace, "claude-sonnet-5-6", True, None)
     seen = choices.terms(
@@ -57,7 +57,7 @@ def test_HF03_the_page_asks_first_and_leads_back(
         page.goto(page.url.split("#")[0] + "#/models")
     expect(page.get_by_role("heading", level=1, name="Models")).to_be_visible()
     row = page.get_by_role("row", name="claude/claude-opus-5-6")
-    expect(row).to_contain_text("5 of 6")
+    expect(row).to_contain_text("7 of 8")
     expect(row).to_contain_text("not enough yet")
     expect(page.get_by_role("row", name="claude/claude-sonnet-5-6")).to_contain_text("unknown")
     # Every column fits, on a phone too.

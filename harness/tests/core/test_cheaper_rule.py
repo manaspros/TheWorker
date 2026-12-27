@@ -113,6 +113,32 @@ def test_the_verdict_is_seldom_wrong_and_finds_a_good_cheap_model() -> None:
     assert spoken(0.1, 0.9) >= 0.6
 
 
+@pytest.mark.parametrize("larger", [1, 3])
+def test_larger_tasks_at_the_start_seldom_make_it_say_that_it_saves(larger: int) -> None:
+    """At the start every second task is drawn, so more of the large ones are. Those tasks are left
+    out. This model saves nothing."""
+    found = 0
+    for n in range(400):
+        rng = random.Random(f"start {larger} {n}")
+        drawn = 0
+        tried: list[float] = []
+        usual: list[float] = []
+        for number in range(100):
+            one = size(rng) * (larger if number < 10 else 1)
+            start = drawn < cheaper.PRICED
+            if rng.random() < 1 / (cheaper.DRAWN_AT_FIRST if start else cheaper.DRAWN_EVERY):
+                drawn += 1
+                if not start:
+                    usual.append(whole(rng, one))
+            elif not start:
+                tried.append(0.5 * one + (0 if rng.random() < 0.41 else whole(rng, one)))
+            if len(tried) == cheaper.ENOUGH and len(usual) >= cheaper.PRICED:
+                verdict = cheaper.verdict(tried, usual)
+                found += verdict is not None and verdict.saves
+                break
+    assert found / 400 <= 0.02
+
+
 def test_below_20_first_tries_or_5_drawn_ones_there_is_no_verdict() -> None:
     assert cheaper.verdict([1.0] * 19, [100.0] * 5) is None
     assert cheaper.verdict([1.0] * 20, [100.0] * 4) is None
