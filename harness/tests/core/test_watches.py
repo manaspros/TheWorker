@@ -14,7 +14,18 @@ from typing import Any
 import pytest
 from core_support import DONE, PERSON, Clock, Fake, check_rules, due, make, python, writes
 
-from theworker_harness.core import clock, life, notices, schedule, schedules, tasks, tick, watches
+from theworker_harness.core import (
+    caps,
+    clock,
+    life,
+    notices,
+    schedule,
+    schedules,
+    tasks,
+    tick,
+    watches,
+    work,
+)
 from theworker_harness.core.controls import EngineControls
 from theworker_harness.core.errors import NotFound, Refused
 from theworker_harness.home import Home
@@ -616,4 +627,105 @@ async def test_HT08_a_watched_run_that_had_nothing_to_write_holds_up_nothing(
     history = [e.text for e in schedules.history(home, "local", desk.id)]
     (why,) = [text for text in history if "cancelled" in text.lower()]
     assert "did not write it" in why
+    (told,) = [n.text for n in notices.recent(home, "local", about="schedule")]
+    assert "did not write it" in told
+    check_rules(home)
+
+
+def _seen(home: Home, task_id: str) -> str:
+    query = "SELECT seen FROM watches WHERE task_id = ?"
+    return str(home.db.read().execute(query, (task_id,)).fetchone()[0])
+
+
+async def _changed(home: Home, workspace: Path, clock: Clock) -> tuple[Desk, str]:
+    (workspace / "status.txt").write_text("one", "utf-8")
+    desk = Desk(home, workspace, clock, FilesLook(patterns=["status.txt"]))
+    assert await desk.pass_time(20) == 1
+    before = _seen(home, desk.id)
+    (workspace / "status.txt").write_text("two", "utf-8")
+    return desk, before
+
+
+def _the_run(home: Home, desk: Desk) -> Any:
+    return tasks.list_(home, "local", parent_id=desk.id)[0]
+
+
+@pytest.mark.parametrize("minutes", [30, 120])
+async def test_HT08_a_run_that_goes_on_later_keeps_its_event(
+    home: Home, workspace: Path, clock: Clock, minutes: int
+) -> None:
+    desk, before = await _changed(home, workspace, clock)
+    began = clock.now
+
+    def act(request: RunRequest) -> str:
+        if clock.now < began + timedelta(minutes=minutes):
+            return str(waits_for(home, hours=minutes / 60)(request))
+        (request.cwd / "done.txt").write_text("report on two", "utf-8")
+        return "done"
+
+    desk.engine.act = act
+    await desk.pass_time(10)
+    assert (_the_run(home, desk).status, _seen(home, desk.id)) == ("waiting_wake", before)
+    await desk.pass_time(minutes * 3)
+    assert (workspace / "done.txt").read_text("utf-8") == "report on two"
+    assert _the_run(home, desk).status == "done"
+    assert _seen(home, desk.id) != before
+
+
+DOWN = Finished("error", "", error="Could not connect.", stopped="down")
+CUT = Finished("timeout", "", error="It took too long and was stopped.")
+BROKE = Finished("error", "", error="connection reset")
+
+
+@pytest.mark.parametrize(
+    "ending", ["asks", "down", "cut off", "broke", "cap", "work paused", "work stopped", "paused"]
+)
+async def test_HT08_however_a_first_try_ends_the_event_is_kept(
+    home: Home, workspace: Path, clock: Clock, ending: str
+) -> None:
+    """Then a run that ends well and writes nothing is told once, and the next one writes. So what
+    went wrong before did not count as telling it, and nothing was marked as seen meanwhile."""
+    desk, before = await _changed(home, workspace, clock)
+    tries: list[str] = []
+
+    def act(request: RunRequest) -> str | Finished:
+        tries.append(ending)
+        if len(tries) == 1:
+            if ending == "asks":
+                tasks.ask_person(home, request.task_id or "", "Which one?", run_id=request.run_id)
+            if ending == "cap":
+                caps.set_caps(home, "local", tokens=1, microusd=None)
+            if ending == "work paused":
+                work.pause(home, "local")
+            if ending == "work stopped":
+                work.stop(home, "local")
+            if ending == "paused":
+                schedules.pause(home, "local", desk.id)
+            return {"down": DOWN, "cut off": CUT, "broke": BROKE}.get(ending, "I am done.")
+        if len(tries) == 2 and ending in ("asks", "down", "cut off", "broke"):
+            return "I am done."
+        (request.cwd / "done.txt").write_text("report on two", "utf-8")
+        return "done"
+
+    desk.engine.act = act
+    await desk.pass_time(10)
+    assert _seen(home, desk.id) == before
+    if ending == "asks":
+        tasks.answer(home, "local", _the_run(home, desk).id, "The second.")
+    if ending == "cap":
+        assert await desk.pass_time(60) == 0
+        assert _seen(home, desk.id) == before
+        caps.set_caps(home, "local", tokens=None, microusd=None)
+    if ending.startswith("work"):
+        clock.move(hours=1)  # nobody ticks while all work is held
+        assert len(tries) == 1
+        assert _seen(home, desk.id) == before
+        work.go_on(home, "local")
+    await desk.pass_time(6 * 60)
+    assert (workspace / "done.txt").read_text("utf-8") == "report on two"
+    assert _the_run(home, desk).status == "done"
+    if ending == "paused":
+        schedules.resume(home, "local", desk.id)  # its next look takes note of the run
+        await desk.pass_time(20)
+    assert _seen(home, desk.id) != before
     check_rules(home)

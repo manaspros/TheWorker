@@ -45,6 +45,7 @@ _UNREPORTED = (
     f" OR ({_TOKENS} = 0 AND cost_microusd IS NULL))"
 )
 _PAUSED, _RESUMED, _EDITED = "schedule.paused", "schedule.resumed", "schedule.edited"
+_UNWRITTEN = "schedule.unwritten"  # on a run that was told once to write its result again
 _QUIET, _MISSED, _SKIPPED = "schedule.quiet", "schedule.missed", "occurrence_skipped"
 _QUIET_END = "schedule.quiet_end"  # how many looks a quiet stretch had, once it is over
 NOT_JUDGED = "schedule.not_judged"  # on a run that a newer one replaced
@@ -1044,10 +1045,11 @@ def replace_unjudged(tx: sqlite3.Connection, schedule: Task) -> None:
 
 
 def nothing_new_to_write(tx: sqlite3.Connection, run: Task, proof: contracts.Proof) -> bool:
-    """What a watched run that only did not write its result again leads to. A change may need
-    nothing to be written, and then no number of tries writes it. So it is told the reason once,
-    and if it still does not write, it closes unproven and the looking goes on. False when this
-    is not such a run."""
+    """What a watched run that only did not write its result again leads to. Only for a run that
+    ended well and asked for nothing: the caller sees to that. A change may need nothing to be
+    written, and then no number of tries writes it. So it is told the reason once, and if it then
+    still does not write, it closes unproven and the looking goes on. False when this is not such
+    a run."""
     left = [r for r in proof.results if r.status != "pass"]
     if run.parent_id is None or not left:
         return False
@@ -1056,20 +1058,23 @@ def nothing_new_to_write(tx: sqlite3.Connection, run: Task, proof: contracts.Pro
     watched = tx.execute("SELECT 1 FROM watches WHERE task_id = ?", (run.parent_id,)).fetchone()
     if watched is None:
         return False
-    # This run's proof is stored already, so one more means that it was told before.
-    stored = tx.execute("SELECT results FROM proofs WHERE task_id = ?", (run.id,)).fetchall()
-    tries = sum(any("why" in r for r in json.loads(row["results"])) for row in stored)
-    if tries < 2:
+    told = tx.execute(
+        "SELECT 1 FROM events WHERE task_id = ? AND type = ?", (run.id, _UNWRITTEN)
+    ).fetchone()
+    if told is None:
+        _note(tx, run.owner, run.id, _UNWRITTEN, {})
         life.wake(tx, run, "The checks did not pass yet. Trying again.")
-    else:
-        life.close(
-            tx,
-            run,
-            "cancelled",
-            "Not checked: it was told that the result is still the one from an earlier run, and"
-            " did not write it. There may have been nothing to write. The schedule goes on.",
-        )
-        watches.accept(tx, run.parent_id)
+        return True
+    why = (
+        "Not checked: it was told that the result is still the one from an earlier run, and did"
+        " not write it. There may have been nothing to write. What it was started for counts as"
+        " seen, and the schedule goes on."
+    )
+    life.close(tx, run, "cancelled", why)
+    watches.accept(tx, run.parent_id)
+    text = f"{run.title!r}: {why} `worker show {short(run.id)}`"
+    day = clock.now().date().isoformat()  # once a day is enough to look into it
+    notices.tell_once(tx, run.owner, "schedule", run.parent_id, day, text, run.id)
     return True
 
 
