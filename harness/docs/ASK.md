@@ -33,7 +33,7 @@ with the question, then the newest ones.
 - **An agent in a task** may ask about the others of the same work: the task that you made and what was split off
   from it. Other tasks do not exist for it. It is offered the tool `ask` only if there is somebody to ask.
 - It gets the state only, without any words, about a task that may do more than its own, or that used somebody's
-  account at another service.
+  account at another service. It is not shown the title of such a task either, and cannot find the task by it.
 - **Another provider** gets an agent's words only after your yes for that pair: a button in the answer on the page,
   or `worker ask-rules --allow openai anthropic`. It holds for all tasks until `--forbid`.
 - "It must know this" does not reach the other agent. You get a notice with the text, and tell it yourself if you

@@ -174,6 +174,53 @@ async def test_what_an_agent_may_not_hear_is_left_out_of_the_state(
     assert BECAUSE in asking.state(home, PERSON, second)
 
 
+@pytest.mark.parametrize("why", ["access", "connections", "provider"])
+async def test_the_title_of_what_is_withheld_is_not_shown(
+    home: Home, workspace: Path, why: str
+) -> None:
+    """The title of a subtask is the first line of its goal."""
+    first, second = await two(home, workspace)
+    title = "Tell the bank that 4117 is the code"
+    with home.db.tx() as tx:
+        tx.execute("UPDATE tasks SET title = ? WHERE id = ?", (title, second))
+    open_ = agent(home, first)
+    assert title in asking.listing(home, open_)
+    assert title in asking.state(home, open_, title)
+    if why == "access":
+        with home.db.tx() as tx:
+            tx.execute("UPDATE tasks SET access = 'read_only' WHERE id = ?", (first,))
+    elif why == "connections":
+        used_a_connection(home, second)
+    asker = agent(home, first, provider="another" if why == "provider" else "fake")
+    for said in (
+        asking.listing(home, asker),
+        asking.state(home, asker, second),
+        asking.ask(home, asker, second, "Why that port?"),
+    ):
+        assert second in said
+        assert "4117" not in said
+        assert "title is not shown" in said
+    # That a title is right would tell it too.
+    refused = set()
+    for wanted in (title, "Tell the bank that 4118 is the code"):
+        with pytest.raises(NotFound) as error:
+            asking.state(home, asker, wanted)
+        refused.add(str(error.value))
+    assert len(refused) == 1
+    assert title in asking.listing(home, PERSON)
+    assert title in asking.state(home, PERSON, title)
+
+
+async def test_a_key_in_a_title_is_hidden(home: Home, workspace: Path) -> None:
+    first, second = await two(home, workspace)
+    key = "sk-ant-" + "a1B2" * 12
+    with home.db.tx() as tx:
+        tx.execute("UPDATE tasks SET title = ? WHERE id = ?", (f"Use {key} now", second))
+    for asker in (agent(home, first), PERSON):
+        assert key not in asking.listing(home, asker)
+        assert key not in asking.state(home, asker, second)
+
+
 async def test_the_person_allows_a_pair_of_providers(home: Home, workspace: Path) -> None:
     first, second = await two(home, workspace)
     asker = agent(home, first, provider="another")
