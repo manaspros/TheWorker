@@ -1,6 +1,7 @@
 """The same tasks with and without code mode (docs/CODE-MODE.md, HM08).
 
     uv run python -m bench.codemode              a scripted stand-in model: free, sizes only
+    uv run python -m bench.codemode --save       the same, stored and printed as it is published
     uv run python -m bench.codemode --live MODEL  a real model, with --base-url and a key
 
 The scripted model makes the calls a capable model would make. Its table shows how big the requests
@@ -94,7 +95,7 @@ def _tasks() -> list[Task]:
         total = sum(n * 3 for n in range(10))
         tasks.append(
             Task(
-                f"10 records of {detail} characters, then a sum",
+                f"10 records of {detail:,} characters, then a sum",
                 "Read invoices 0 to 9 one by one and write one note 'total: N' with their sum.",
                 10,
                 detail,
@@ -282,9 +283,54 @@ def table(found: list[tuple[str, str, str, Measured]], live: bool) -> str:
     return "\n".join(lines)
 
 
+STORED = Path(__file__).parent / "results" / "codemode.json"
+
+
+def as_stored(found: list[tuple[str, str, str, Measured]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "task": task.replace("filter a list of", "filter").removesuffix(", then a sum"),
+            "tools": int(many.split()[0]),
+            "arm": arm,
+            "requests": len(m.requests),
+            "input": sum(a for a, _ in m.requests),
+            "cached": sum(c for _, c in m.requests),
+            "output": m.output,
+            "seconds": round(m.seconds, 1),
+            "right": m.right,
+        }
+        for task, many, arm, m in found
+    ]
+
+
+def shown(column: str, value: float) -> str:
+    return f"{value:.1f}" if column == "seconds" else f"{value:,}"
+
+
+def line(direct: dict[str, Any], code: dict[str, Any]) -> str:
+    """One row of the published table. Bold: where code mode is worse."""
+
+    def cell(column: str) -> str:
+        said = shown(column, code[column])
+        worse = column != "cached" and code[column] > direct[column]
+        return f"{shown(column, direct[column])} / " + (f"**{said}**" if worse else said)
+
+    columns = ("requests", "input", "cached", "output", "seconds")
+    cells = [code["task"], str(code["tools"]), *map(cell, columns)]
+    return f"| {' | '.join(cells)} |"
+
+
+def published(rows: list[dict[str, Any]]) -> str:
+    """The table of docs/CODE-MODE.md: each cell is direct / code mode."""
+    head = "| Task | Tools | Requests | Input tokens | of them cached | Output tokens | Seconds |"
+    pairs = zip(rows[::2], rows[1::2], strict=True)
+    return "\n".join([head, "|---|---|---|---|---|---|---|", *(line(*pair) for pair in pairs)])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--live", metavar="MODEL", help="a real model. It costs money.")
+    parser.add_argument("--save", action="store_true", help="store the scripted measurement")
     parser.add_argument("--base-url", default="https://api.sarvam.ai/v1")
     parser.add_argument("--key-env", default="SARVAM_API_KEY")
     given = parser.parse_args()
@@ -294,7 +340,13 @@ def main() -> None:
             raise SystemExit(f"Set {given.key_env} to the key of the model's provider.")
         live = OpenAICompatible(given.live, given.base_url, key_env=given.key_env)
         print("A real model. Every arm of every task is one paid conversation.")
-    print(table(asyncio.run(measure(live)), live is not None))
+    found = asyncio.run(measure(live))
+    if given.save and live is None:
+        rows = as_stored(found)
+        STORED.write_text(json.dumps({"rows": rows}, indent=1) + "\n", "utf-8", newline="\n")
+        print(published(rows))
+        return
+    print(table(found, live is not None))
     if live is None:
         print("\nScripted model: sizes and request counts. It says nothing about success.")
 

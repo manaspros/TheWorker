@@ -1,0 +1,224 @@
+{
+ "rows": [
+  {
+   "task": "one short call",
+   "tools": 4,
+   "arm": "direct",
+   "requests": 2,
+   "input": 1841,
+   "cached": 901,
+   "output": 15,
+   "seconds": 0.2,
+   "right": true
+  },
+  {
+   "task": "one short call",
+   "tools": 4,
+   "arm": "code",
+   "requests": 3,
+   "input": 3042,
+   "cached": 1947,
+   "output": 36,
+   "seconds": 0.6,
+   "right": true
+  },
+  {
+   "task": "one short call",
+   "tools": 59,
+   "arm": "direct",
+   "requests": 2,
+   "input": 12841,
+   "cached": 6401,
+   "output": 15,
+   "seconds": 0.3,
+   "right": true
+  },
+  {
+   "task": "one short call",
+   "tools": 59,
+   "arm": "code",
+   "requests": 3,
+   "input": 3825,
+   "cached": 2330,
+   "output": 36,
+   "seconds": 0.7,
+   "right": true
+  },
+  {
+   "task": "filter 20 rows",
+   "tools": 4,
+   "arm": "direct",
+   "requests": 3,
+   "input": 3336,
+   "cached": 2100,
+   "output": 31,
+   "seconds": 0.4,
+   "right": true
+  },
+  {
+   "task": "filter 20 rows",
+   "tools": 4,
+   "arm": "code",
+   "requests": 3,
+   "input": 3111,
+   "cached": 1963,
+   "output": 78,
+   "seconds": 0.8,
+   "right": true
+  },
+  {
+   "task": "filter 20 rows",
+   "tools": 59,
+   "arm": "direct",
+   "requests": 3,
+   "input": 19836,
+   "cached": 13100,
+   "output": 31,
+   "seconds": 0.4,
+   "right": true
+  },
+  {
+   "task": "filter 20 rows",
+   "tools": 59,
+   "arm": "code",
+   "requests": 3,
+   "input": 3894,
+   "cached": 2346,
+   "output": 78,
+   "seconds": 0.7,
+   "right": true
+  },
+  {
+   "task": "filter 400 rows",
+   "tools": 4,
+   "arm": "direct",
+   "requests": 3,
+   "input": 10889,
+   "cached": 5868,
+   "output": 48,
+   "seconds": 0.3,
+   "right": true
+  },
+  {
+   "task": "filter 400 rows",
+   "tools": 4,
+   "arm": "code",
+   "requests": 3,
+   "input": 3111,
+   "cached": 1963,
+   "output": 78,
+   "seconds": 0.7,
+   "right": true
+  },
+  {
+   "task": "filter 400 rows",
+   "tools": 59,
+   "arm": "direct",
+   "requests": 3,
+   "input": 27389,
+   "cached": 16868,
+   "output": 48,
+   "seconds": 0.3,
+   "right": true
+  },
+  {
+   "task": "filter 400 rows",
+   "tools": 59,
+   "arm": "code",
+   "requests": 3,
+   "input": 3894,
+   "cached": 2346,
+   "output": 78,
+   "seconds": 0.7,
+   "right": true
+  },
+  {
+   "task": "10 records of 200 characters",
+   "tools": 4,
+   "arm": "direct",
+   "requests": 3,
+   "input": 4693,
+   "cached": 2780,
+   "output": 114,
+   "seconds": 1.3,
+   "right": true
+  },
+  {
+   "task": "10 records of 200 characters",
+   "tools": 4,
+   "arm": "code",
+   "requests": 3,
+   "input": 3101,
+   "cached": 1967,
+   "output": 66,
+   "seconds": 1.8,
+   "right": true
+  },
+  {
+   "task": "10 records of 200 characters",
+   "tools": 59,
+   "arm": "direct",
+   "requests": 3,
+   "input": 21193,
+   "cached": 13780,
+   "output": 114,
+   "seconds": 1.5,
+   "right": true
+  },
+  {
+   "task": "10 records of 200 characters",
+   "tools": 59,
+   "arm": "code",
+   "requests": 3,
+   "input": 3884,
+   "cached": 2350,
+   "output": 66,
+   "seconds": 1.8,
+   "right": true
+  },
+  {
+   "task": "10 records of 4,000 characters",
+   "tools": 4,
+   "arm": "direct",
+   "requests": 3,
+   "input": 23693,
+   "cached": 12280,
+   "output": 114,
+   "seconds": 1.3,
+   "right": true
+  },
+  {
+   "task": "10 records of 4,000 characters",
+   "tools": 4,
+   "arm": "code",
+   "requests": 3,
+   "input": 3101,
+   "cached": 1967,
+   "output": 66,
+   "seconds": 1.6,
+   "right": true
+  },
+  {
+   "task": "10 records of 4,000 characters",
+   "tools": 59,
+   "arm": "direct",
+   "requests": 3,
+   "input": 40193,
+   "cached": 23280,
+   "output": 114,
+   "seconds": 1.4,
+   "right": true
+  },
+  {
+   "task": "10 records of 4,000 characters",
+   "tools": 59,
+   "arm": "code",
+   "requests": 3,
+   "input": 3884,
+   "cached": 2350,
+   "output": 66,
+   "seconds": 1.9,
+   "right": true
+  }
+ ]
+}

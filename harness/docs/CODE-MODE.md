@@ -95,24 +95,24 @@ The page shows numbers only from a bot's own tasks or from this benchmark, and s
 
 ### From the benchmark (HM08)
 
-`uv run python -m bench.codemode`, 25 December 2026, Windows 11. **Estimated sizes with a scripted stand-in
+`uv run python -m bench.codemode --save`, 27 December 2026, Windows 11. **Estimated sizes with a scripted stand-in
 model**: they say how much is sent and how often, not whether a real model finds the tools or writes a program
-that works. Real engine, broker and sandbox, a local stand-in service. Every run made the right writes. Each
+that works. The numbers are stored in `bench/results/codemode.json`. Real engine, broker and sandbox, a local stand-in service. Every run made the right writes. Each
 cell is direct / code mode. Input tokens are the sum over all requests; "cached" is the part of them that
 repeats the request before.
 
 | Task | Tools | Requests | Input tokens | of them cached | Output tokens | Seconds |
 |---|---|---|---|---|---|---|
-| one short call | 4 | 2 / **3** | 1,719 / **2,859** | 840 / 1,825 | 15 / **36** | 0.2 / **0.8** |
-| one short call | 59 | 2 / **3** | 12,719 / 3,642 | 6,340 / 2,208 | 15 / **36** | 0.2 / **0.6** |
-| filter 20 rows | 4 | 3 / 3 | 3,153 / 2,928 | 1,978 / 1,841 | 31 / **78** | 0.3 / **0.9** |
-| filter 20 rows | 59 | 3 / 3 | 19,653 / 3,711 | 12,978 / 2,224 | 31 / **78** | 0.4 / **0.8** |
-| filter 400 rows | 4 | 3 / 3 | 10,706 / 2,928 | 5,746 / 1,841 | 48 / **78** | 0.4 / **0.8** |
-| filter 400 rows | 59 | 3 / 3 | 27,206 / 3,711 | 16,746 / 2,224 | 48 / **78** | 0.3 / **0.7** |
-| 10 records of 200 characters | 4 | 3 / 3 | 4,510 / 2,918 | 2,658 / 1,845 | 114 / 66 | 1.6 / **1.9** |
-| 10 records of 200 characters | 59 | 3 / 3 | 21,010 / 3,701 | 13,658 / 2,228 | 114 / 66 | 1.7 / **2.0** |
-| 10 records of 4,000 characters | 4 | 3 / 3 | 23,510 / 2,918 | 12,158 / 1,845 | 114 / 66 | 1.6 / **2.6** |
-| 10 records of 4,000 characters | 59 | 3 / 3 | 40,010 / 3,701 | 23,158 / 2,228 | 114 / 66 | 1.6 / **2.1** |
+| one short call | 4 | 2 / **3** | 1,841 / **3,042** | 901 / 1,947 | 15 / **36** | 0.2 / **0.6** |
+| one short call | 59 | 2 / **3** | 12,841 / 3,825 | 6,401 / 2,330 | 15 / **36** | 0.3 / **0.7** |
+| filter 20 rows | 4 | 3 / 3 | 3,336 / 3,111 | 2,100 / 1,963 | 31 / **78** | 0.4 / **0.8** |
+| filter 20 rows | 59 | 3 / 3 | 19,836 / 3,894 | 13,100 / 2,346 | 31 / **78** | 0.4 / **0.7** |
+| filter 400 rows | 4 | 3 / 3 | 10,889 / 3,111 | 5,868 / 1,963 | 48 / **78** | 0.3 / **0.7** |
+| filter 400 rows | 59 | 3 / 3 | 27,389 / 3,894 | 16,868 / 2,346 | 48 / **78** | 0.3 / **0.7** |
+| 10 records of 200 characters | 4 | 3 / 3 | 4,693 / 3,101 | 2,780 / 1,967 | 114 / 66 | 1.3 / **1.8** |
+| 10 records of 200 characters | 59 | 3 / 3 | 21,193 / 3,884 | 13,780 / 2,350 | 114 / 66 | 1.5 / **1.8** |
+| 10 records of 4,000 characters | 4 | 3 / 3 | 23,693 / 3,101 | 12,280 / 1,967 | 114 / 66 | 1.3 / **1.6** |
+| 10 records of 4,000 characters | 59 | 3 / 3 | 40,193 / 3,884 | 23,280 / 2,350 | 114 / 66 | 1.4 / **1.9** |
 
 **Where code mode is worse** (bold): a single short call needs one request more and, with few tools, sends two
 thirds more. It is slower in every task, because the interpreter has to start. Writing the program costs more
