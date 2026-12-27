@@ -237,7 +237,8 @@ def _results(conn: sqlite3.Connection, task_id: str) -> str:
         "   AND r.status = 'ok' ORDER BY r.rowid DESC LIMIT 1) AS result FROM tasks t"
         " WHERE t.status = 'done' AND (t.parent_id = ?"
         "   OR t.id IN (SELECT needs_id FROM task_deps WHERE task_id = ?))"
-        " AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.task_id = t.id) ORDER BY t.rowid DESC",
+        " AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.task_id = t.id)"
+        " AND t.id NOT IN (SELECT work FROM used_service) ORDER BY t.rowid DESC",
         (task_id, task_id),
     ).fetchall()
     shown: list[str] = []

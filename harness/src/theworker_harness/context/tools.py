@@ -17,6 +17,9 @@ from .blobs import Blobs, short
 from .findings import READING, RECALLED, Findings, render
 from .look import int_arg, schema, text_arg
 from .messages import tokens
+from .place import reach_of
+from .records import Records
+from .records import render as render_records
 
 if TYPE_CHECKING:
     from ..native.models import ChatModel
@@ -35,7 +38,7 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
     `model` runs the search for `find`. Left out, it is the scout named in config.toml, looked
     up at each call. With neither, `find` ranks lines by words and says so.
     """
-    findings, blobs = Findings(home.db), Blobs(home.db)
+    findings, blobs, records = Findings(home.db), Blobs(home.db), Records(home.db)
 
     def find(ctx: ToolContext, args: Mapping[str, Any]) -> str:
         question = text_arg(args, "question").strip()
@@ -51,7 +54,11 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
         return render(found)
 
     def recall(ctx: ToolContext, args: Mapping[str, Any]) -> str:
-        wanted = text_arg(args, "id", "").strip()
+        wanted, words = text_arg(args, "id", "").strip(), text_arg(args, "query", "").strip()
+        if words:
+            if wanted:
+                raise ToolError("Give `id` or `query`, one of the two.")
+            return render_records(records.search(ctx.owner, words, reach_of(home.db, ctx)))
         if not wanted:
             return _known(ctx, findings, blobs)
         if wanted.startswith("f_"):
@@ -94,10 +101,13 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
         ),
         ToolSpec(
             "recall",
-            "Read something stored outside this conversation: a finding, a note, or the full"
-            " text of an earlier search. Without an id, list the notes and current findings.",
+            "Read something stored outside this conversation. `query`: words of what the person"
+            " or an agent said in earlier work on this folder, with dates. `id`: a finding, a note,"
+            " or the full text of an earlier search. Without either, list the notes and current"
+            " findings.",
             schema(
                 [],
+                query={"type": "string"},
                 id={"type": "string"},
                 start={"type": "integer", "description": "Character to continue from"},
             ),

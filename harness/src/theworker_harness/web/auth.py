@@ -166,13 +166,24 @@ def create_invite(home: Home, days: float = INVITE_DAYS) -> str:
 
 
 def server_admin(home: Home) -> str | None:
-    """Who manages accounts on a hosted server: the first account, made with the operator's first
-    invite."""
-    row = home.db.read().execute(
-        "SELECT id FROM people WHERE id <> ? ORDER BY created_at, rowid LIMIT 1", (LOCAL_OWNER,)
-    )
-    found = row.fetchone()
+    """Who manages accounts on a hosted server. The first account is made with the operator's first
+    invite and becomes it. After that only the operator gives it to another one."""
+    found = home.db.read().execute("SELECT id FROM people WHERE server_admin = 1").fetchone()
     return str(found["id"]) if found else None
+
+
+def make_admin(home: Home, name: str) -> str:
+    """Give it to this account, and take it from the one that has it. Returns the name."""
+    with home.db.tx() as tx:
+        person = person_named(home, name)
+        if person is None:
+            raise AuthError(f"There is no account called {name!r}.")
+        if disabled(home, person):
+            raise AuthError("That account was disabled, so nobody can sign in to it.")
+        tx.execute("UPDATE people SET server_admin = 0 WHERE server_admin = 1")
+        tx.execute("UPDATE people SET server_admin = 1 WHERE id = ?", (person,))
+        found = tx.execute("SELECT name FROM people WHERE id = ?", (person,)).fetchone()
+        return str(found["name"])
 
 
 def accounts(home: Home) -> list[tuple[str, str, bool]]:
@@ -228,8 +239,9 @@ def signup(home: Home, invite: str, name: str, password: str) -> str:
             raise AuthError("That invite code is not valid. Ask for a new one.", 403)
         tx.execute("DELETE FROM settings WHERE key = ?", (key,))
         tx.execute(
-            "INSERT INTO people(id, name, password_hash, created_at) VALUES (?,?,?,?)",
-            (owner, name, hashed, now()),
+            "INSERT INTO people(id, name, password_hash, created_at, server_admin)"
+            " SELECT ?,?,?,?, NOT EXISTS (SELECT 1 FROM people WHERE id <> ?)",
+            (owner, name, hashed, now(), LOCAL_OWNER),
         )
         try:
             tx.execute("INSERT INTO settings(key, value) VALUES (?,?)", (_login_key(name), owner))

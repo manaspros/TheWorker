@@ -320,6 +320,12 @@ def _use(
         f" FROM runs r WHERE r.started_at >= ? AND r.started_at < ?{below}",
         (stamp(start), stamp(end), *([schedule_id] if schedule_id else [])),
     ).fetchall()
+    if schedule_id is None:  # a schedule is only forgotten with all its runs
+        rows += conn.execute(
+            "SELECT engine, 0 AS working, tokens, known, cost_microusd AS cost FROM forgotten_use"
+            " WHERE what = 'run' AND at >= ? AND at < ?",
+            (stamp(start), stamp(end)),
+        ).fetchall()
     asked = asks.used(
         conn,
         "a.created_at >= ? AND a.created_at < ?" + (_ASKED_IN_TREE if schedule_id else ""),
@@ -356,8 +362,10 @@ def _use(
 def _largest(conn: sqlite3.Connection) -> dict[str, tuple[int, int]]:
     """The most tokens and money that one run used, for each engine and, as "", for all."""
     rows = conn.execute(
-        f"SELECT r.engine, max({_TOKENS}) AS tokens, coalesce(max(r.cost_microusd), 0) AS cost"  # noqa: S608
-        " FROM runs r GROUP BY r.engine"
+        "SELECT engine, max(tokens) AS tokens, coalesce(max(cost), 0) AS cost FROM ("  # noqa: S608
+        f"SELECT r.engine, {_TOKENS} AS tokens, r.cost_microusd AS cost FROM runs r UNION ALL"
+        " SELECT engine, tokens, cost_microusd FROM forgotten_use WHERE what = 'run')"
+        " GROUP BY engine"
     ).fetchall()
     found = {r["engine"]: (r["tokens"], r["cost"]) for r in rows}
     found[""] = (
@@ -367,9 +375,9 @@ def _largest(conn: sqlite3.Connection) -> dict[str, tuple[int, int]]:
     return found
 
 
-def day() -> tuple[datetime, datetime]:
+def day(at: datetime | None = None) -> tuple[datetime, datetime]:
     """The midnights around this moment, on this computer."""
-    return _day(clock.now(), None)
+    return _day(at or clock.now(), None)
 
 
 def _day(now: datetime, where: tzinfo | None) -> tuple[datetime, datetime]:

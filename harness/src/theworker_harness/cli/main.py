@@ -7,7 +7,21 @@ import os
 import sys
 from pathlib import Path
 
-from . import ask, bots, chat, demo, init, models, schedule, serve, signin, skills, system, tasks
+from . import (
+    ask,
+    bots,
+    chat,
+    demo,
+    init,
+    memory,
+    models,
+    schedule,
+    serve,
+    signin,
+    skills,
+    system,
+    tasks,
+)
 from .output import ERROR, USAGE, CliError, complain, setup
 from .parse import Parser
 
@@ -35,6 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
         init,
         tasks,
         ask,
+        memory,
         schedule,
         models,
         chat,

@@ -48,6 +48,11 @@ def at_a_terminal() -> bool:
     return _terminal() and not os.environ.get(_OF_ANY) and not _agents()
 
 
+def an_agent() -> bool:
+    """Whether an agent started this, ours or another one, as far as its variables say so."""
+    return is_a_run() or agent_of() != "another program" or bool(os.environ.get("AI_AGENT"))
+
+
 def agent_of() -> str:
     """Whose agent started this program, if its variables say so: the provider that reads what the
     program prints. If they name two, one started the other, and which one reads is not known."""

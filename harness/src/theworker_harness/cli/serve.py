@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from .context import load_engines, open_home
-from .output import OK, USAGE, CliError, say
+from .output import OK, USAGE, CliError, clean, say
 from .parse import Commands, add
 
 if TYPE_CHECKING:
@@ -55,6 +55,11 @@ def register(commands: Commands) -> None:
         "A proxy on this machine is trusted already.",
     )
     web.add_argument("--invite", action="store_true", help="hosted only: print one signup code")
+    web.add_argument(
+        "--admin",
+        metavar="NAME",
+        help="hosted only: let this account manage the accounts, instead of the one that does now",
+    )
 
     add(commands, "mcp", "The tools of TheWorker for one run, over MCP.", "worker mcp", "serve:mcp")
 
@@ -107,6 +112,8 @@ def web(args: argparse.Namespace) -> int:
 
         say(auth.create_invite(open_home(args)))
         return OK
+    if args.admin:
+        return _hand_over(args)
     if not args.hosted and (args.host != "127.0.0.1" or args.allow_host):
         raise CliError("The local page is only for this computer. Use --hosted to share.", USAGE)
     if not args.hosted and args.proxy:
@@ -116,6 +123,22 @@ def web(args: argparse.Namespace) -> int:
     if not args.hosted:
         say("This serves the page only. `worker up` also runs due tasks.")
     return _serve(args, hosted=args.hosted, ticks=args.hosted, browser=False)
+
+
+def _hand_over(args: argparse.Namespace) -> int:
+    from ..connect import person
+    from ..web import auth
+
+    if not args.hosted:
+        raise CliError("Accounts are for `worker web --hosted`.", USAGE)
+    if person.an_agent():
+        raise CliError("Only you can do this. An agent cannot.")
+    try:
+        name = auth.make_admin(open_home(args), args.admin)
+    except auth.AuthError as error:
+        raise CliError(str(error)) from error
+    say(clean(f"{name} manages the accounts of this server now, and nobody else does."))
+    return OK
 
 
 def _serve(args: argparse.Namespace, *, hosted: bool, ticks: bool, browser: bool) -> int:

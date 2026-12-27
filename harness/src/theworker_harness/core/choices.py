@@ -22,7 +22,7 @@ import json
 import logging
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -700,18 +700,14 @@ def account(conn: sqlite3.Connection, home: Home, choice: Choice) -> Account:
     # Only the draw says what the tasks of this trial cost. Older ones may have been larger, and
     # each proven try would then seem to save too much.
     drawn = [t for t in here if t.choice_id == choice.id and t.pick == "drawn"]
-    priced = [
-        (t, used)
-        for t in drawn
-        if t.counts
-        and _is(t, found.usual, choice.usual_version)
-        and (used := _used(t, limit.unit)) is not None
-    ]
-    usual = [used for _, used in priced]
+    forgotten = _forgotten(conn, choice)
+    priced = [t for t in drawn if (part := _part(choice, t)).judged and part.used is not None]
+    drawn_parts = [_part(choice, t) for t in drawn] + forgotten["drawn"]
+    usual = [p.used for p in drawn_parts if p.judged and p.used is not None]
     usual_mean = sum(usual) / len(usual) if len(usual) >= cheaper.PRICED else 0
     mine = [t for t in here if t.choice_id == choice.id and t.pick == "first"]
-    ended = [t for t in mine if not t.running]
-    known = [used for t in ended if (used := _used(t, limit.unit)) is not None]
+    ended = [_part(choice, t) for t in mine if not t.running] + forgotten["first"]
+    known = [p.used for p in ended if p.used is not None]
     # Nobody knows what a run used whose process was killed. It counts as a whole task, because a
     # cheaper model hardly uses more.
     guess = max(usual_mean, *known, limit.value / cheaper.TASKS_AT_RISK)
@@ -719,18 +715,17 @@ def account(conn: sqlite3.Connection, home: Home, choice: Choice) -> Account:
         guess = 1
     spent = on_failed = 0.0
     proven = 0
-    for t in ended:
-        used = _used(t, limit.unit)
-        cost = guess if used is None else used
+    for part in ended:
+        cost = guess if part.used is None else part.used
         spent += cost
-        if t.counts and t.passed and _is(t, found.first, choice.first_version):
+        if part.proven:
             proven += 1
         else:
             on_failed += cost
     credit = usual if limit.unit == "money" else []  # tokens and tries are not saved, only money
-    silent = [t for t in ended if _used(t, limit.unit) is None]
+    silent = [p for p in ended if p.used is None]
     rescued = _rescues(here, mine)
-    known_at = sorted(t.judged for t, _ in priced if t.judged)
+    known_at = sorted(t.judged for t in priced if t.judged)
     began, unpriced = _began(
         here,
         choice,
@@ -740,17 +735,69 @@ def account(conn: sqlite3.Connection, home: Home, choice: Choice) -> Account:
     return Account(
         limit=limit,
         tally=Tally(len(ended), proven, spent, on_failed, len(credit), sum(credit)),
-        tried=sum(t.counts and _is(t, found.first, choice.first_version) for t in ended),
-        running=len(mine) - len(ended),
+        tried=sum(p.judged for p in ended),
+        running=sum(t.running for t in mine),
         assumed=len(silent),
-        unknown=sum(not t.cut_off for t in silent),
-        drawn=len({t.task_id for t in drawn}),
+        unknown=sum(not p.cut_off for p in silent),
+        drawn=len({t.task_id for t in drawn}) + sum(p.judged for p in forgotten["drawn"]),
         rescues=len(rescued),
         rescue_cost=_average(rescued),
         verdict=None if unpriced else cheaper.verdict(*began),
         unpriced=unpriced,
         compared=(len(began[0]), len(began[1])),
     )
+
+
+@dataclass(frozen=True)
+class _Part:
+    """What one ended try adds to the loss, with nothing about its task."""
+
+    used: int | None  # in the unit of the limit; None: unknown
+    judged: bool  # its checks were run, and the model that was meant answered
+    proven: bool
+    cut_off: bool
+
+
+def _part(choice: Choice, one: Try) -> _Part:
+    model, version = (
+        (choice.terms.first, choice.first_version)
+        if one.pick == "first"
+        else (choice.terms.usual, choice.usual_version)
+    )
+    judged = one.counts and _is(one, model, version)
+    used = _used(one, choice.terms.limit.unit)
+    return _Part(used, judged, judged and one.passed is True, one.cut_off)
+
+
+def _forgotten(conn: sqlite3.Connection, choice: Choice) -> dict[str, list[_Part]]:
+    parts: dict[str, list[_Part]] = {"first": [], "drawn": []}
+    for r in conn.execute("SELECT * FROM forgotten_tries WHERE choice_id = ?", (choice.id,)):
+        part = _Part(r["used"], bool(r["judged"]), bool(r["proven"]), bool(r["cut_off"]))
+        parts[r["pick"]].append(part)
+    return parts
+
+
+def keep_what_was_used(
+    tx: sqlite3.Connection, home: Home, owner: str, runs: Collection[str], going: Collection[str]
+) -> None:
+    """These runs are about to be forgotten. Their trials go on, unless they are among `going`, and
+    what they lost so far must still count for them."""
+    for choice in all_(tx, owner):
+        if choice.id in going:
+            continue
+        for one in tries(tx, home, owner, choice.terms.task_class):
+            if (
+                one.run_id not in runs
+                or one.choice_id != choice.id
+                or one.pick not in ("first", "drawn")
+                or place(one.folder) != place(choice.terms.folder)
+            ):
+                continue
+            part = _part(choice, one)
+            tx.execute(
+                "INSERT INTO forgotten_tries VALUES (?,?,?,?,?,?)",
+                (choice.id, one.pick, part.used, part.judged, part.proven, part.cut_off),
+            )
 
 
 def _is(one: Try, model: Known, version: str | None) -> bool:

@@ -22,7 +22,7 @@ from typing import Any
 import rfc8785
 
 OLDEST = 5  # what schema.sql makes, and the oldest data that can be brought along
-SCHEMA_VERSION = 9  # the newest file in steps/
+SCHEMA_VERSION = 10  # the newest file in steps/
 BUSY_MS = 15_000
 # How much of the file a connection keeps in memory: 2 MB by default. A server has dozens of helping
 # threads with a connection each, and would grow by that much for each while its data grows.
@@ -75,6 +75,8 @@ class Db:
             found.execute("PRAGMA foreign_keys=ON")
             found.execute("PRAGMA recursive_triggers=ON")
             found.execute("PRAGMA synchronous=FULL")
+            # What is deleted is overwritten, so that it can be forgotten and not only not be found.
+            found.execute("PRAGMA secure_delete=ON")
             if threading.current_thread() is not threading.main_thread():
                 found.execute(f"PRAGMA cache_size=-{_HELPER_KIB}")
             self._local.conn = found
@@ -161,6 +163,20 @@ class Db:
 
     def read(self) -> sqlite3.Connection:
         return self._connection()
+
+    def rewrite(self) -> None:
+        """Write the file anew without the room of deleted rows. Nobody else can write meanwhile."""
+        self._connection().execute("VACUUM")
+
+    def empty_journal(self) -> bool:
+        """Bring what is in the write-ahead log into the file and cut the log off. False while
+        somebody still reads the database as it was. Without such a log there is nothing to do."""
+        busy, _, _ = self._connection().execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        return not busy
+
+    def old_copies(self) -> list[Path]:
+        """The data as it was before an update changed it."""
+        return sorted(self.path.parent.glob(f"{self.path.name}.version-*"))
 
     def close(self) -> None:
         """Closes this thread's connection."""

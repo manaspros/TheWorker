@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from ..connect import bots
 from ..connect import rows as connect_rows
+from ..context import records
 from ..home import Home
 from ..store.db import canonical, new_id, parse_time, stamp
 from ..store.events import emit
@@ -409,7 +410,7 @@ def reschedule(home: Home, owner: str, task_id: str, at: datetime) -> datetime:
     return at
 
 
-def answer(home: Home, owner: str, task_id: str, text: str) -> None:
+def answer(home: Home, owner: str, task_id: str, text: str, *, by_program: bool = False) -> None:
     """Tell the task something. It continues now, and its attempts are counted from zero again.
     Money and token limits stay as they are: use `raise_limits`."""
     text = text.strip()
@@ -421,13 +422,23 @@ def answer(home: Home, owner: str, task_id: str, text: str) -> None:
         task = _open(tx, owner, task_id)
         if task.repeats:
             raise Refused("This is a schedule. Answer the task it created instead.")
-        life.say(tx, owner, "person", text, task_id=task_id)
+        said = life.say(tx, owner, "person", text, task_id=task_id)
+        if by_program:
+            records.by_program(tx, said)
         if task.status != "running":  # a running one looks for answers when its run ends
             new_round(tx, task_id)
             life.wake(tx, task, "You answered.")
 
 
-def confirm_done(home: Home, owner: str, task_id: str, yes: bool, note: str = "") -> TaskStatus:
+def confirm_done(
+    home: Home,
+    owner: str,
+    task_id: str,
+    yes: bool,
+    note: str = "",
+    *,
+    by_program: bool = False,
+) -> TaskStatus:
     """The person's own check. Returns the task's new status.
 
     It is also the answer when files that steer a check have changed (see steering.py), or when a
@@ -454,7 +465,9 @@ def confirm_done(home: Home, owner: str, task_id: str, yes: bool, note: str = ""
             task_id=task_id,
         )
         if note.strip():
-            life.say(tx, owner, "person", note.strip()[:MAX_TEXT], task_id=task_id)
+            said_ = life.say(tx, owner, "person", note.strip()[:MAX_TEXT], task_id=task_id)
+            if by_program:
+                records.by_program(tx, said_)
         if yes and not _only_person(home, task):
             life.wake(tx, task, "You confirmed it. The other checks run now.", "manual")
             return "waiting_wake"

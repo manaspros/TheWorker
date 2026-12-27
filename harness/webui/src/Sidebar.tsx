@@ -36,6 +36,7 @@ function section(task: TaskRow): Section {
 }
 
 const PAGES = [
+  ["/search", "Search"],
   ["/bots", "Bots"],
   ["/schedules", "Schedules"],
   ["/settings", "Settings"],

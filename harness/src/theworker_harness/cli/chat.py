@@ -175,7 +175,7 @@ def _task(session: Session, goal: str) -> None:
     from ..core import tasks
     from ..core.errors import CoreError
     from . import render
-    from .tasks import build_contract, run_now, say_rights
+    from .tasks import build_contract, by_program, run_now, say_rights
 
     goal = goal or input("What should be true when it is done? ").strip()
     if not goal:
@@ -206,6 +206,7 @@ def _task(session: Session, goal: str) -> None:
             goal,
             access=access,
             contract=contract,
+            by_program=by_program(),
         )
         task = tasks.get(session.home, session.home.owner, task_id)
     except CoreError as error:
@@ -224,13 +225,16 @@ def _reply(session: Session, text: str | None) -> None:
     from ..core import chat as chats
     from ..core import work
     from ..core.errors import CoreError
+    from .tasks import by_program
 
     async def stream() -> None:
         assert session.chat_id is not None  # noqa: S101
         who = (session.home, session.engines, session.home.owner, session.chat_id)
         printer = Printer()
         events = (
-            chats.go_on(*who) if text is None else chats.send(*who, text, access=session.access)
+            chats.go_on(*who)
+            if text is None
+            else chats.send(*who, text, access=session.access, by_program=by_program())
         )
         try:
             async for event in events:

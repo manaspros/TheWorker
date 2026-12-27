@@ -37,8 +37,8 @@ _MISSES = 2  # among the last few copies, and no more are made
 _WINDOW = 5
 _IS_COPY = "a.way = 'copy'"
 # A copy may use more than a reader. How much stands in its row from the start.
-_MOST = f"coalesce(json_extract(a.answer, '$.most'), {MOST})"
-_MOST_TOKENS = f"coalesce(json_extract(a.answer, '$.most_tokens'), {MOST_TOKENS})"
+MOST_OF = f"coalesce(json_extract(a.answer, '$.most'), {MOST})"
+MOST_TOKENS_OF = f"coalesce(json_extract(a.answer, '$.most_tokens'), {MOST_TOKENS})"
 
 
 @dataclass(frozen=True)
@@ -113,6 +113,8 @@ def end(
     tx: sqlite3.Connection, ask_id: str, way: Way, status: Status, answer: Mapping[str, Any]
 ) -> None:
     before = tx.execute("SELECT answer FROM asks WHERE id = ?", (ask_id,)).fetchone()
+    if before is None:
+        return  # forgotten, after its time was over
     whole = {**json.loads(before["answer"]), **answer}
     tx.execute(
         "UPDATE asks SET way = ?, status = ?, answer = ?, ended_at = ? WHERE id = ?",
@@ -302,15 +304,20 @@ class Used:
 
 
 def used(conn: sqlite3.Connection, where: str, values: tuple[object, ...]) -> list[Used]:
-    """What the questions that started a model used. If its process died, that is not known."""
+    """What the questions that started a model used, forgotten ones too. If its process died, that
+    is not known. `where` may name the owner, `task_id`, `created_at`, `outside` and `way`."""
     rows = conn.execute(
         "SELECT a.engine, coalesce(json_extract(a.usage, '$.input_tokens'), 0)"  # noqa: S608
         " + coalesce(json_extract(a.usage, '$.output_tokens'), 0) AS tokens,"
         " a.cost_microusd AS cost, coalesce(json_extract(a.usage, '$.known'), 0) AS known,"
         " a.ended_at IS NULL AND a.until > ? AS working,"
-        f" {_MOST_TOKENS} AS most_tokens, {_MOST} AS most"
-        f" FROM asks a WHERE a.engine IS NOT NULL AND {where}",
-        (clock.stamp(), *values),
+        f" {MOST_TOKENS_OF} AS most_tokens, {MOST_OF} AS most"
+        f" FROM asks a WHERE a.engine IS NOT NULL AND {where}"
+        " UNION ALL SELECT a.engine, a.tokens, a.cost_microusd, a.known, 0, a.most_tokens, a.most"
+        " FROM (SELECT *, at AS created_at, CASE WHEN copy THEN 'copy' ELSE 'reader' END AS way"
+        " FROM forgotten_use WHERE what = 'ask') a"
+        f" WHERE {where}",
+        (clock.stamp(), *values, *values),
     ).fetchall()
     return [
         Used(
@@ -345,7 +352,7 @@ def reserved(
     """The tokens and the money that the questions at work may use at the most. For the next
     question only: a run is not held back by something that is over in two minutes."""
     row = conn.execute(
-        f"SELECT coalesce(sum({_MOST_TOKENS}), 0), coalesce(sum({_MOST}), 0) FROM asks a"  # noqa: S608
+        f"SELECT coalesce(sum({MOST_TOKENS_OF}), 0), coalesce(sum({MOST_OF}), 0) FROM asks a"  # noqa: S608
         f" WHERE a.status = 'running' AND a.until > ? AND {where}",
         (clock.stamp(), *values),
     ).fetchone()

@@ -1,0 +1,115 @@
+# What was said before: find it, add to it, forget it
+
+Built in December 2026 (`context/records.py`, `core/notes.py`, `core/forget.py`, `core/leftover.py`). Tested on
+Windows with scripted models and made-up texts, and not yet with a real model.
+
+This is a search over what was said, and no memory that thinks. Nothing is summed up, merged or learned, and
+nothing is put into a prompt by itself. No model is asked, so it costs nothing until an agent reads what it found.
+
+## Find
+
+```powershell
+worker recall "billing port"            # in all your work
+worker recall "billing port" --here     # only about this folder
+```
+
+The page has the same under **Search**. An agent that TheWorker runs has the tool `recall`: with words it searches,
+with an id it returns a stored text.
+
+Found are the goals of your tasks, what you wrote, what agents answered, their last words in a run, their notes, what
+`find` found, and your own notes. Each line says who said it, when, and in which task or chat. The good matches come
+first, the newest at the top. Keys and passwords are hidden. Of a question, the first 1,000 characters are looked for.
+
+What an agent or a script gives with `worker do`, `answer` or `chat` is shown as "a program gave the task", and not as
+yours. So is a task that an agent proposed. No agent of another engine finds it. An agent that hides its variables and
+has a terminal cannot be told from you.
+
+- **It looks for words, not for meaning.** Who asks for "invoices" does not find "billing". In our test the search had the
+  value that holds now for 208 of 210 questions that used the same name, a year later, and for only 77 of 210 that used
+  another one ([numbers](../bench/RESULTS-MEMORY.md)).
+- **It shows what was said, and not what is true.** If something changed and nobody said so, the old text is what it finds.
+  Nobody checked what an agent said.
+- Questions about agents (`worker ask`) and their answers are not searched. They repeat what is in the record already, and
+  who may read an answer depends on who asked.
+- What an agent wrote after it used a connected service is left out, because it may repeat what the service showed.
+- With a million texts it found 199 of 200 planted lines and answered in 92 ms or less for 95 of 100 questions, on one
+  busy Windows computer. The index of an old store is built little by little; until then it says how many texts are missing.
+
+### Who finds what
+
+- **You** find everything of yours, and nothing of anybody else.
+- **An agent** finds only what belongs to the folder it works on. Of what agents said it finds only the words of its own
+  engine, and for the built-in engine of its own model, because another provider must not get the others. It is told how
+  many it did not get.
+- **A bot that others use too** finds only what was said through that bot. A bot that only you use finds your own work
+  as well. That ends when a second person is added.
+- `worker recall` refuses to run for an agent, as it would show it everything. That is a hurdle and not a wall, because an
+  agent with a shell has your own rights.
+
+## Write a note
+
+```powershell
+worker remember "the billing port is 4117"
+```
+
+The note belongs to this folder and has today's date. Use the name that you will ask for. A new note does not
+replace an old one: the search shows both, the newer first. Each note causes a notice, so that one that you did not write does
+not stay unseen, and `worker forget note ID` takes it back. An agent is refused here too.
+
+We also built a notebook of single facts, each with one present value, that went into prompts. It had to
+find at least 5 points more than the search and found 3.8. It also often put an old value first, when a change was not
+written down. So it was taken out ([the test](../bench/RESULTS-MEMORY.md)).
+
+## Forget
+
+```powershell
+worker forget task 3f9a
+worker forget chat 77c1
+worker forget project                    # everything about this folder; or give a folder
+worker forget connection notes           # a service, and what was fetched from it
+worker forget person asha                # or `me`
+worker forget note note_5d
+```
+
+It first lists what goes and what stays. Then you type `forget`. Only a person at a terminal can do it. There
+is no button for it on the page.
+
+What goes: the rows in the database, with subtasks, runs, proofs, notices and the words in the index; and the files
+that TheWorker made for it, such as its own worktrees and session files. Then the database is written anew, so that the old
+bytes are gone from the file, and a search looks through the database, the index and the files for what is left. If it finds something, it
+names the place.
+
+It goes by ids. Another task with the same title or the same words stays as it is, and a text elsewhere that only repeats
+the words is named and not deleted. A log that has a second name somewhere else is not written.
+
+It says "It is forgotten" only when all of it is done. If a file is in use or another program reads the database, it says
+"Not finished yet". What is left is stored and goes on by itself, also after a crash.
+
+What stays, and is listed each time:
+
+- Files in your own folders, and branches and commits in your repository, also what a failed model left there under
+  `refs/worker/failed/`.
+- Session files of Claude Code and Codex, which are theirs, and what a program that was cut off left in the computer's folder
+  for temporary files.
+- What was sent to a provider or a service. Only they can delete it.
+- Backups, synced copies, and what the disk itself keeps of old files.
+- `worker.db.version-N`, a copy of everything from before an update. You are asked about these apart.
+
+It refuses, and changes nothing, while something of it is running, while a question about it is being answered, while an agent
+that read it through a question or a service is at work, while another open task waits for it, for a single subtask,
+and when a folder of ours is a link or holds one to somewhere else. Deleting never follows a link. The admin of a
+hosted server cannot be forgotten before another one is named with `worker web --hosted --admin NAME`.
+
+- "Project" is exactly that folder. Work about folders inside it is counted and stays.
+- After `forget connection`, what agents wrote in the tasks that used it stays. Forget those tasks too if it must go. Each
+  of them keeps a bare mark that it used some service, without its name, so that its words are still kept from other
+  providers and out of the search.
+- **Forgetting gives no money back.** What the forgotten runs and questions used is kept as bare amounts: tokens, cost,
+  the engine, the day, and whose limit pays. No text and no id of what was forgotten. So the caps of a day, the limit for
+  questions from outside, the daily limit of a person on a shared server, and the limit on what a trial of a cheaper
+  model may lose hold as before. A schedule and a task take their own limits with them. If the project of a trial is forgotten,
+  the trial goes too, and a new one needs your yes. Whether a trial saves money is then judged by the tasks that are left.
+- A question about another task goes too when its answer quotes what you forget. The task that asked stays, but the
+  built-in engine then starts it without its earlier conversation. An answer that repeats something in other words is not
+  noticed, and what an agent wrote after it had asked stays.
+- "Not found" means not found by these searches, and no more.

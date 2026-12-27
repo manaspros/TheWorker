@@ -12,6 +12,8 @@ from .output import NEEDS_YOU, OK, USAGE, CliError, clean, one_line, print_json,
 from .parse import Commands, add
 
 if TYPE_CHECKING:
+    import sqlite3
+    from collections.abc import Callable
     from datetime import datetime
 
     from ..core.tasks import Task
@@ -370,6 +372,19 @@ def _full_every(args: argparse.Namespace) -> dict[str, Any]:
     return {"full_every": None} if getattr(args, "only_on_change", False) else {}
 
 
+def by_program() -> bool:
+    """Whether an agent or a script started this command, and not the person. The record says so."""
+    from ..connect import person
+
+    return person.is_a_run() or not person.at_a_terminal()
+
+
+def _who_gave_it() -> Callable[[sqlite3.Connection, str], None] | None:
+    from ..context import records
+
+    return records.by_program if by_program() else None
+
+
 def do(args: argparse.Namespace) -> int:
     def work() -> int:
         from ..core import tasks, watches
@@ -411,6 +426,7 @@ def do(args: argparse.Namespace) -> int:
             start_at=start,
             rule=rule,
             tz=tz,
+            also=_who_gave_it(),
         )
         if look:
             try:
@@ -504,6 +520,7 @@ def _do_job(args: argparse.Namespace, home: Home, engines: dict[str, Any], works
         start_at=start,
         rule=rule,
         tz=tz,
+        also=_who_gave_it(),
     )
     if look:
         try:
@@ -873,7 +890,7 @@ def answer(args: argparse.Namespace) -> int:
         from . import render
 
         home, task = _find(args)
-        tasks.answer(home, home.owner, task.id, args.text)
+        tasks.answer(home, home.owner, task.id, args.text, by_program=by_program())
         render.say_continues(home, task.id, "Answer stored.")
         return OK
 
@@ -886,7 +903,9 @@ def confirm(args: argparse.Namespace) -> int:
         from . import render
 
         home, task = _find(args)
-        status = tasks.confirm_done(home, home.owner, task.id, args.yes, args.note)
+        status = tasks.confirm_done(
+            home, home.owner, task.id, args.yes, args.note, by_program=by_program()
+        )
         after = tasks.get(home, home.owner, task.id)
         if status == "done":
             return render.report(home, after)

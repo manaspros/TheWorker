@@ -27,7 +27,10 @@ def of_task(conn: sqlite3.Connection, task_id: str) -> Record:
     ).fetchone()
     made = Builder()
     made.told(task["goal"], parse_time(task["created_at"]))
-    if conn.execute("SELECT 1 FROM calls WHERE task_id = ?", (task_id,)).fetchone():
+    used = (
+        "SELECT 1 FROM calls WHERE task_id = ? UNION ALL SELECT 1 FROM used_service WHERE work = ?"
+    )
+    if conn.execute(used, (task_id, task_id)).fetchone():
         made.uses_connections()
     for row in conn.execute(_EVENTS, (task_id,)):
         at, data = parse_time(row["at"]), json.loads(row["data"])

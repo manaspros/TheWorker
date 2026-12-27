@@ -97,6 +97,11 @@ start, and each row is one measurement. Most of the growth comes in the first 60
 This was measured on one Windows computer that was busy with other work, and without the page open. It says
 nothing about the memory of real engines, for which there is the limit in config.toml.
 
+## Does a notebook of facts find more than a search?
+
+No, not enough: [the rule](PROTOCOL-MEMORY.md) and [the result](RESULTS-MEMORY.md). `uv run python -m bench.memory --seeds 1 2 3`
+repeats the part that stayed, at no cost. [`record.py`](record.py) measures the search with a million texts.
+
 ## Running it
 
 `uv run python -m bench.round4` plays round 4 offline with a scripted model, at no cost. These print the recorded

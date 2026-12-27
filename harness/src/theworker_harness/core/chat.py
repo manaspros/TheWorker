@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from ..connect import broker
+from ..context import records
 from ..context.tools import with_searches
 from ..home import Home
 from ..store.db import canonical, new_id, parse_time, stamp
@@ -151,6 +152,7 @@ def to_task(
     access: Access = "read_only",
     contract: Contract | None = None,
     limits: Limits | None = None,
+    by_program: bool = False,
 ) -> str:
     """A task with the short goal the person wrote. The chat's transcript is not copied."""
     chat = get_chat(home, owner, chat_id)
@@ -168,6 +170,7 @@ def to_task(
         contract=contract,
         limits=limits,
         bot_id=chat.bot_id,
+        also=records.by_program if by_program else None,
     )
     with home.db.tx() as tx:
         emit(tx, owner, "chat.task", {"task": task_id}, chat_id=chat_id)
@@ -201,6 +204,7 @@ def withdraw(home: Home, owner: str, chat_id: str, message_id: str | None = None
             _close(tx, kept.run)
         for one in gone:
             tx.execute("DELETE FROM messages WHERE id = ? AND chat_id = ?", (one, chat_id))
+        records.take_out(tx, owner)
         left = {m: at for m, at in kept.messages.items() if m not in gone}
         unanswered.write(tx, chat_id, replace(kept, messages=left, run=None))
         tx.execute("UPDATE chats SET engine_session = NULL WHERE id = ?", (chat_id,))
@@ -262,6 +266,7 @@ async def send(
     text: str,
     *,
     access: Access = "read_only",
+    by_program: bool = False,
 ) -> AsyncGenerator[EngineEvent]:
     """Store the message, run the engine, store and yield its events. Ends with one `Finished`.
 
@@ -278,7 +283,9 @@ async def send(
         raise Refused(f"The message is longer than {tasks.MAX_TEXT} characters.")
     if access == "full":
         raise Refused("Full access needs a task, because you approve it there.")
-    async with aclosing(_reply(home, engines, owner, chat_id, text, access)) as events:
+    async with aclosing(
+        _reply(home, engines, owner, chat_id, text, access, by_program=by_program)
+    ) as events:
         async for event in events:
             yield event
 
@@ -304,6 +311,8 @@ async def _reply(
     text: str | None,
     access: Access,
     stop: Callable[[], None] | None = None,
+    *,
+    by_program: bool = False,
 ) -> AsyncGenerator[EngineEvent]:
     """`text` is None if the person wrote nothing now. With `stop` it is the background answer to
     what waits, and `stop` is called when someone else closes the run."""
@@ -320,7 +329,9 @@ async def _reply(
     name, ability = await _engine(home, engines, chat, owner)
     chat = {**dict(chat), "engine": name}
     pause = pauses.find(conn, pauses.name_of(name, chat["model"]))
-    run_id, prompt, message = _begin(home, chat, text, ability, again=stop is not None)
+    run_id, prompt, message = _begin(
+        home, chat, text, ability, again=stop is not None, by_program=by_program
+    )
 
     def guard(tx: sqlite3.Connection) -> None:
         open_ = tx.execute("SELECT 1 FROM runs WHERE id = ? AND status = 'running'", (run_id,))
@@ -423,7 +434,13 @@ async def _engine(
 
 
 def _begin(
-    home: Home, chat: Row, text: str | None, ability: Capabilities, *, again: bool
+    home: Home,
+    chat: Row,
+    text: str | None,
+    ability: Capabilities,
+    *,
+    again: bool,
+    by_program: bool,
 ) -> tuple[str, str, str | None]:
     """The run, what the engine is asked, and the id of the new message. `again`: nobody wrote, and
     what waits is answered."""
@@ -453,6 +470,8 @@ def _begin(
         message = None
         if text is not None:
             message = life.say(tx, chat["owner"], "person", text, chat_id=chat["id"])
+            if by_program:
+                records.by_program(tx, message)
         tx.execute(
             "INSERT INTO runs(id, chat_id, engine, engine_version, model, status, started_at)"
             " VALUES (?,?,?,?,?,'running',?)",

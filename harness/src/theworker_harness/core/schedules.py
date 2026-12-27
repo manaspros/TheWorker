@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from pydantic import TypeAdapter
 
+from ..context import records
 from ..home import Home
 from ..store.db import parse_time, stamp
 from ..store.events import emit
@@ -668,6 +669,7 @@ def propose(
             tz=tz,
             bot_id=run.bot_id,
         )
+        records.by_program(tx, task_id)  # an agent wrote the goal, also when the person says yes
         if steers is not None:
             steering.remember(tx, run.owner, task_id, steers)
         if commands:
