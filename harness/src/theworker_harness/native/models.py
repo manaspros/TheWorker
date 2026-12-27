@@ -6,10 +6,12 @@ the same bytes, which is what keeps a provider's cache valid.
 
 from __future__ import annotations
 
+import copy
 import json
+import re
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
 from urllib.parse import urlsplit
 
 import httpx
@@ -64,6 +66,17 @@ class ChatModel(Protocol):
         ...
 
 
+@runtime_checkable
+class Brief(Protocol):
+    def brief(self, max_tokens: int) -> ChatModel:
+        """The same model for one short answer. The limit holds for its thinking too, which is off
+        where the provider allows that. The settings of the agent's own requests do not raise it."""
+        ...
+
+
+_LIMITS = {"max_tokens", "max_completion_tokens", "max_output_tokens", "n", "best_of"}
+
+
 class OpenAICompatible:
     """Chat Completions, as spoken by OpenAI, Sarvam, OpenRouter, Ollama, vLLM and others.
 
@@ -95,6 +108,14 @@ class OpenAICompatible:
     @property
     def priced(self) -> bool:
         return self.price is not None
+
+    def brief(self, max_tokens: int) -> OpenAICompatible:
+        short = copy.copy(self)
+        short._limit = {name: min(max_tokens, own) for name, own in self._limit.items()}
+        short._extra = {k: v for k, v in self._extra.items() if k not in _LIMITS}
+        if short._extra.get("reasoning_effort") not in (None, "none", "minimal"):
+            short._extra["reasoning_effort"] = "low"
+        return short
 
     def body(
         self, system: str, messages: Sequence[Message], tools: Sequence[ToolSpec]
@@ -280,10 +301,23 @@ class Anthropic:
         self._max_tokens = max_tokens
         self._extra = dict(extra or {})
         self._transport = transport
+        # Caches up to the last block, so the next request finds all before it in the cache.
+        self._cache: dict[str, Any] = {"cache_control": {"type": "ephemeral"}}
 
     @property
     def priced(self) -> bool:
         return self.price is not None
+
+    def brief(self, max_tokens: int) -> Anthropic:
+        short = copy.copy(self)
+        short._max_tokens = min(max_tokens, self._max_tokens)
+        dropped = {*_LIMITS, "thinking", "cache_control", "output_config"}
+        short._extra = {k: v for k, v in self._extra.items() if k not in dropped}
+        config = {k: v for k, v in dict(self._extra.get("output_config") or {}).items()}
+        config.pop("effort", None)
+        short._extra |= _still(self.name, config)
+        short._cache = {}  # to write to it costs more, and nobody asks the same again
+        return short
 
     def body(
         self, system: str, messages: Sequence[Message], tools: Sequence[ToolSpec]
@@ -292,13 +326,10 @@ class Anthropic:
             "model": self.name,
             "max_tokens": self._max_tokens,
             "stream": True,
-            # Caches up to the last block, so the next request finds all before it in the cache.
-            "cache_control": {"type": "ephemeral"},
+            **self._cache,
         }
         if system:
-            body["system"] = [
-                {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
-            ]
+            body["system"] = [{"type": "text", "text": system, **self._cache}]
         if tools:
             body["tools"] = [
                 {"name": t.name, "description": t.description, "input_schema": dict(t.schema)}
@@ -410,6 +441,23 @@ class Anthropic:
         )
 
 
+_ALWAYS_THINKS = re.compile(r"fable|mythos|opus-5-[56]|sonnet-5-6")
+_CAN_BE_STILL = re.compile(r"haiku-5-5|(opus|sonnet)-5(-\d{8})?$")
+
+
+def _still(model: str, config: dict[str, Any]) -> dict[str, Any]:
+    """The settings with the least thinking that this model takes. Seen in Anthropic's documentation
+    in December 2026. A name that is not known gets none, because a wrong one is refused."""
+    added: dict[str, Any] = {}
+    if _ALWAYS_THINKS.search(model):
+        config = {**config, "effort": "low"}
+    elif "sonnet-5-5" in model:
+        added["thinking"] = {"type": "between_tools"}  # there are no tools, so it is off
+    elif _CAN_BE_STILL.search(model):
+        added["thinking"] = {"type": "disabled"}
+    return added | ({"output_config": config} if config else {})
+
+
 def _count(into: dict[str, int], usage: Mapping[str, Any] | None) -> None:
     """Counts in later events are running totals, so the newest one stands."""
     for name, value in (usage or {}).items():
@@ -441,6 +489,9 @@ class Scripted:
         self.requests: list[tuple[Message, ...]] = []
         self._steps = list(steps)
         self._at = 0
+
+    def brief(self, max_tokens: int) -> Scripted:
+        return self
 
     @property
     def priced(self) -> bool:

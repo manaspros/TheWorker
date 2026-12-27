@@ -84,8 +84,14 @@ your settings, or your yes for the pair. A command engine is no reader either. W
 - While a question is at work it holds back $0.05 and 35,000 tokens of every limit that it counts for, so that
   questions at the same moment cannot pass a limit together. One that this leaves no room for waits up to a minute.
   Runs are not held back by it. A question of unknown use counts for 35,000 tokens of a hosted person's day.
-- The $0.05 is reckoned from the price in your settings, or kept by Claude Code itself. A provider that bills more
-  than its price can pass a limit by that one question.
+- What it can cost at the most is reckoned before it starts: a high count of the tokens that are sent, and the
+  longest answer of 2,000 tokens with its thinking, each at its price. If that is more than $0.05, or more than what
+  is left, it is not started. The request says the longest answer, and it switches thinking off where Anthropic's
+  models allow that. The prices are those in your settings. A server that bills more than its price, or does not keep
+  to the longest answer, can pass a limit by that one question.
+- Claude Code gets an answer of 4,000 tokens at the most, because its smallest model always thinks. It can ask again
+  by itself for the rest of an answer that was cut off, so it is started only if two requests fit. Its price is that
+  of Claude Haiku 5.5 in December 2026. If you pass it variables that lead to another provider, its price is not known.
 - If there is a money limit and the reader's cost could not be known, it is not started.
 - A run may ask three questions that start a model. Two are answered at once on this computer, for at most two
   minutes each. A question ends with the run that asked it, and then the most that one may cost is charged for it.
