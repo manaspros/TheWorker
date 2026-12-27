@@ -314,18 +314,101 @@ declare const app: import("./view").Bridge;
     text("link-problem", v.problem ?? "");
   }
 
+  // --- An update -----------------------------------------------------------------------------------
+
+  function update(): void {
+    const { version, state, to, why, running } = v.update;
+    const tasks = running === null ? "your work" : running === 1 ? "1 task" : `${running} tasks`;
+    const ready = running === null ? "The background program is just starting, so it is not known yet whether work runs. The update can wait for that. Or it starts now: what runs is cut off, and starts again after the update." : running ? `${tasks} still ${running === 1 ? "runs" : "run"}. The update can wait for that. Or it starts now: what runs is cut off, and starts again after the update.` : "Nothing runs. The app closes, and opens again after about a minute.";
+    text("version", `Version ${version}`);
+    text("update-says", {
+      none: "An update is a file that you got from the people who make this app. It is checked before it is used, and it never cuts off work without asking.",
+      checking: "Checking the file…", refused: why ?? "",
+      ready: `${to} is proven to be an update of this app. ${ready} Your data stays, and is copied first if its form changes.`,
+      waiting: `${to} starts when ${tasks} ${running === null || running === 1 ? "is" : "are"} finished. No new task starts until then.`,
+      installing: `${to} is being installed. The app closes now, and opens again.`,
+      done: `Updated to ${version}. Your data is where it was.`,
+      failed: `The update to ${to} did not work. You still have ${version}, and nothing was lost.`,
+    }[state ?? "none"]);
+    const go = (words: string, what: "choose" | "install" | "cut" | "cancel", cls = "btn alt") => button(cls, `update-${what}`, words, () => app.update(what));
+    part("update-acts", [state, running !== 0], () => {
+      if (state === "checking" || state === "installing") return [];
+      if (state === "ready") return [running !== 0 ? go("When it is finished", "install", "btn") : go("Update now", "install", "btn"), ...(running !== 0 ? [go("Now", "cut")] : []), go("Not now", "cancel")];
+      if (state === "waiting") return [go("Don’t wait", "cut"), go("Not now", "cancel")];
+      return [go("Choose the file", "choose")];
+    });
+    const note = { ready: `Update to ${to} is ready`, waiting: `Update to ${to} waits for ${tasks}`, done: `Updated to ${version}`, failed: "The update did not work" } as Partial<Record<string, string>>;
+    const says = note[state ?? ""] ?? "";
+    $("update-note").hidden = !says;
+    text("update-note", says);
+  }
+
+  // --- Places --------------------------------------------------------------------------------------
+
+  const present = () => v.places.list.find((p) => p.id === v.places.at);
+  let asking = false; // whether to remove it
+
+  function places(): void {
+    const { list, at, panel, busy, problem } = v.places;
+    const here = present();
+    const remote = !!here?.address;
+    part("places", [list, at, panel], () =>
+      list.map((p) => {
+        const now = p.id === at;
+        // The present server leads to its name and to "Remove". Any other one is opened.
+        const made = button("", `place-${p.id}`, "", () => (now && !panel ? app.panel("manage") : app.place(p.id)));
+        made.append(make("span", "", p.name), ...(p.address && (now || p.address !== p.name) ? [make("small", "", p.address)] : []));
+        if (now) made.setAttribute("aria-current", "true");
+        if (now && remote && !panel) made.title = "Its name, and how to remove it";
+        return made;
+      }));
+    $("add-place").hidden = panel === "add";
+    $("adding").hidden = panel !== "add";
+    $("managing").hidden = panel !== "manage";
+    $("elsewhere").hidden = !!panel || !remote;
+    $("reaching").hidden = !busy;
+    text("reaching", busy ? `Opening ${here?.name ?? ""}…` : "");
+    $("unreached").hidden = busy || !problem;
+    text("unreached-name", `${here?.name ?? ""} does not open.`);
+    text("unreached-why", problem ?? "");
+    text("add-problem", panel === "add" ? (problem ?? "") : "");
+    text("add-go", busy ? "Asking…" : "Add it");
+    $<HTMLButtonElement>("add-go").disabled = busy;
+    text("managing-title", here?.name ?? "");
+    text("managing-address", here?.address ?? "");
+    if (panel !== "manage") asking = false;
+    $("remove").hidden = asking;
+    $("remove-ask").hidden = !asking;
+    text("remove-what", `Remove ${here?.name ?? ""}? To use it again you add its address and sign in again.`);
+    const was = before?.places;
+    if (was?.panel === panel && was.at === at) return;
+    if (panel === "add") {
+      $<HTMLFormElement>("add-form").reset();
+      $("address").focus();
+    }
+    if (panel === "manage") {
+      $<HTMLInputElement>("new-name").value = here?.name ?? "";
+      $("managing-title").focus();
+    }
+  }
+
   // -------------------------------------------------------------------------------------------------
 
   let before: View | null = null;
   function draw(): void {
+    places();
+    update();
+    // Everything below is of this computer. It goes on, and is not shown while the person is elsewhere.
+    const here = v.places.at === "here" && !v.places.panel;
     const own = v.screen === "first" || v.screen === "task";
+    document.body.dataset.at = v.places.panel ?? (here ? "here" : "server");
     document.body.dataset.screen = v.screen;
     document.body.dataset.stage = v.screen === "task" ? (v.task?.stage ?? "") : "";
     const from = !$("ask").hidden && before?.screen === "first" ? task.getBoundingClientRect() : null;
-    $("first").hidden = !own;
+    $("first").hidden = !own || !here;
     $("first").classList.toggle("bare", v.screen === "first" || v.task?.stage === "need");
     $("ask").hidden = $("skip").hidden = v.screen !== "first";
-    for (const id of ["starting", "settings"]) $(id).hidden = v.screen !== id;
+    for (const id of ["starting", "settings"]) $(id).hidden = v.screen !== id || !here;
     $("failed").hidden = v.phase !== "failed";
     $("off").hidden = v.phase !== "off";
     $("getting").hidden = v.phase === "failed" || v.phase === "off";
@@ -335,7 +418,7 @@ declare const app: import("./view").Bridge;
     if (v.screen === "task" && v.task) taskPage(v.task);
     settings();
 
-    if (v.screen !== before?.screen) {
+    if (v.screen !== before?.screen && here) {
       if (v.screen === "first") task.focus({ preventScroll: true });
       if (v.screen === "settings") $("settings-title").focus();
       if (v.screen === "task") {
@@ -406,6 +489,36 @@ declare const app: import("./view").Bridge;
   addEventListener("keydown", (e) => {
     if (e.key === "Escape" && before?.screen === "settings") void (v.stopping ? app.act("stop-no") : $("back").click());
   });
+
+  click("add-place", () => app.panel("add"));
+  click("update-note", async () => {
+    await app.go("settings");
+    $("update-row").scrollIntoView({ block: "center" });
+  });
+  click("add-no", () => app.panel(null));
+  click("manage-back", () => app.panel(null));
+  click("to-manage", () => app.panel("manage"));
+  click("reach-again", () => app.place(v.places.at));
+  const ask = (yes: boolean) => {
+    asking = yes;
+    draw();
+    $(yes ? "remove-no" : "remove").focus();
+  };
+  click("remove", () => ask(true));
+  click("remove-no", () => ask(false));
+  click("remove-yes", () => app.removePlace(v.places.at));
+  $("add-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    void app.addPlace($<HTMLInputElement>("address").value, $<HTMLInputElement>("place-name").value);
+  });
+  $("rename-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    void app.renamePlace(v.places.at, $<HTMLInputElement>("new-name").value);
+  });
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && v.places.panel) void app.panel(null);
+  });
+  app.onBar(() => document.querySelector<HTMLElement>("#places [aria-current]")?.focus());
 
   app.onView(show);
   void app.ready();

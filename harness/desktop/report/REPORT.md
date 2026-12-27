@@ -1,5 +1,7 @@
 # Desktop app trial: what works, what was measured, what is missing
 
+This is the report of the trial. Servers, the setup file and updates came later: see `docs/DESKTOP.md`.
+
 26 December 2026, Windows 11, Core Ultra 9 185H, 32 GB. This is the third trial, first with the harness of commit eba45c4 (`package-3`), then built again as `package-4` with commit 36edee5. Times and memory were measured on `package-3` and not again. The computer was busy (CPU 70 to 100 %), so all times are slow ones. Only fake agents, demo tasks and stand-in registries ran. No real Claude Code or Codex run was started.
 
 ## Try it

@@ -12,11 +12,12 @@
   --tm: 4.125rem; --gt: 1.875rem; --ctl: 2.125rem;
   --g1: .25rem; --g2: .5rem; --g3: .75rem; --g4: 1rem; --g5: 1.375rem; --r: .375rem; --rl: .875rem;
   --side: 15.5rem; --desk: clamp(20rem, 34vw, 38rem); --col: 44rem;
+  --bar: 34px; /* the same number is in window.ts */
 }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 html { scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
-body { background: var(--bg); color: var(--body); font: 400 var(--t)/1.6 "Hanken Grotesk", system-ui, sans-serif; font-variant-numeric: tabular-nums; overflow-wrap: break-word; -webkit-font-smoothing: antialiased; }
+body { padding-top: var(--bar); background: var(--bg); color: var(--body); font: 400 var(--t)/1.6 "Hanken Grotesk", system-ui, sans-serif; font-variant-numeric: tabular-nums; overflow-wrap: break-word; -webkit-font-smoothing: antialiased; }
 h1, h2, p, pre, ul, dl, dd { margin: 0; padding: 0; }
 ul { list-style: none; }
 h1, h2, b { color: var(--ink); }
@@ -34,8 +35,25 @@ button { cursor: pointer; background: none; border: 0; padding: 0; text-align: i
 .ok::before { content: "\2713\00a0"; color: var(--pass); }
 .pi { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; flex: none; vertical-align: -.2em; margin-right: .3rem; }
 
+/* Where the person is. The page of a server lies under this bar and can never cover it. */
+.bar { position: fixed; inset: 0 0 auto; z-index: 2; height: var(--bar); display: flex; align-items: center; gap: var(--g2); padding: 0 var(--g3); background: var(--bg); border-bottom: 1px solid var(--line); font-size: var(--xs); }
+.bar .link { flex: none; min-height: 1.625rem; font-size: var(--xs); }
+.tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tabs button { flex: none; display: flex; align-items: center; gap: .4rem; max-width: 24rem; min-height: 1.625rem; padding: 0 var(--g2); border-radius: var(--r); color: var(--soft); white-space: nowrap; background: var(--bg); }
+.tabs button:hover { color: var(--ink); }
+.tabs button > * { overflow: hidden; text-overflow: ellipsis; }
+.tabs small { font-family: "Geist Mono", Consolas, monospace; font-size: .6875rem; direction: rtl; unicode-bidi: plaintext; }
+.tabs [aria-current] { position: sticky; inset-inline: 0; color: var(--ink); background: var(--up); font-weight: 550; }
+.tabs [aria-current]::before { content: ""; flex: none; width: .4375rem; height: .4375rem; border-radius: 50%; background: var(--mark); box-shadow: var(--ring); }
+.tabs [aria-current] small { font-weight: 400; color: var(--soft); }
+.lab { display: block; margin: var(--g4) 0 var(--g1); font-size: var(--s); color: var(--ink); }
+#add-problem { margin-top: var(--g3); }
+.note { margin-top: var(--g5); }
+.gone { margin-top: 1.75rem; }
+#remove-ask { flex-basis: 100%; color: var(--ink); }
+
 /* The page. On the first screen only the parts around the task are missing, so nothing moves when they come. */
-.app { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); height: 100dvh; }
+.app { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); height: calc(100dvh - var(--bar)); }
 .side { display: flex; flex-direction: column; min-height: 0; }
 .brand { display: flex; justify-content: space-between; align-items: center; padding: var(--g3) var(--g3) var(--g2) var(--g4); }
 .place { font-weight: 600; color: var(--ink); white-space: nowrap; }
@@ -47,7 +65,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; text-align: i
 .row.need span::before { content: ""; display: inline-block; width: .4375rem; height: .4375rem; border-radius: 50%; background: var(--mark); box-shadow: var(--ring); margin-right: .4rem; vertical-align: .06em; }
 .row.pass span { color: var(--pass); }
 .foot { padding: var(--g1) var(--g4) var(--g2); }
-.view { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) var(--desk); grid-template-areas: "head desk" "flow desk" "comp desk"; min-width: 0; min-height: 0; height: 100dvh; }
+.view { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) var(--desk); grid-template-areas: "head desk" "flow desk" "comp desk"; min-width: 0; min-height: 0; height: calc(100dvh - var(--bar)); }
 .head { grid-area: head; padding: var(--g3) var(--g5) var(--g2); font-size: var(--xs); color: var(--soft); }
 .head > * { width: 100%; max-width: var(--col); margin-inline: auto; padding-left: calc(var(--tm) + var(--gt)); }
 .ttl { font-size: var(--t); font-weight: 550; color: var(--ink); line-height: 1.45; min-height: 1.45em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -186,7 +204,7 @@ details[open] > summary::after { transform: rotate(45deg); }
 .settings { max-width: 41rem; margin: 0 auto; padding: 3rem 1rem 2rem; }
 .settings h1 { font-size: 1.875rem; font-weight: 450; letter-spacing: -.035em; line-height: 1.1; }
 .lead { margin: .5rem 0 2rem; font-size: var(--t); }
-.starting { display: grid; place-content: center; height: 100%; max-width: 32rem; margin: 0 auto; }
+.starting { display: grid; place-content: center; height: calc(100dvh - var(--bar)); padding: 0 1rem; max-width: 32rem; margin: 0 auto; }
 .starting h1 { font-size: var(--big); font-weight: 500; }
 .ag { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; min-height: 2.6rem; padding: .3rem 0; font-size: var(--s); border-top: 1px solid var(--line); }
 .b > h2 + .ag { margin-top: .5rem; }
@@ -203,6 +221,9 @@ details[open] > summary::after { transform: rotate(45deg); }
 .set { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.375rem; border-top: 1px solid var(--line); padding: .55rem 0; min-height: 3rem; font-size: var(--s); color: var(--soft); }
 .set > span { flex: 1; min-width: 14rem; }
 .set b { display: block; font-weight: 500; font-size: var(--t); }
+#update-row > span { flex-basis: 100%; }
+#update-row .act { margin: 0; }
+#update-note { margin-left: auto; }
 #stop-ask { flex-basis: 100%; color: var(--ink); }
 .sw { flex: none; width: 2.5rem; height: var(--ctl); position: relative; }
 .sw::before { content: ""; position: absolute; inset: 50% 0 auto; height: 1.375rem; translate: 0 -50%; border-radius: 99px; box-shadow: inset 0 0 0 1.5px var(--edge); }

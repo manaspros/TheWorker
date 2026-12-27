@@ -1,8 +1,9 @@
 /**
  * The harness as a background program that outlives the app.
  *
- * `starter.ts` starts it. The start token is read from its output, and sent only to a server that
- * has proven to be ours (`proof.ts`). It is worth nothing after that run ends.
+ * `starter.ts` starts it. The app makes the token that signs in to it, and hands it over on its input. The
+ * token is sent only to a server that has proven to be ours (`proof.ts`), and is worth nothing after that run
+ * ends. It is kept encrypted by the system, because an engine can read the files of this person.
  */
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -11,12 +12,21 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { call, signIn, type Session } from "./client.js";
 import { HOST, provenPid } from "./proof.js";
-import { readLink } from "./rules.js";
+import { readLink, type Link } from "./rules.js";
 import type { Starter } from "./starter.js";
 
 interface Record {
   pid: number;
   startedAt: number;
+  port: number;
+  /** Encrypted. null: this system has no way to do that. */
+  token: string | null;
+}
+/** How the token is made and kept. */
+export interface Keep {
+  make(): string;
+  seal(token: string): string | null;
+  open(sealed: string | null): string | null;
 }
 
 export interface Options {
@@ -26,6 +36,7 @@ export interface Options {
   otherHomes?: string[];
   port: number;
   starter: Starter;
+  keep: Keep;
 }
 
 const START_MS = 60_000;
@@ -118,15 +129,20 @@ export class Harness {
     writeFileSync(this.#file, JSON.stringify(record), { mode: 0o600 });
   }
 
-  /** The link in the output of the run that we started last. */
-  #link(): string {
-    if (!existsSync(this.#log)) return "";
-    return /^Open (http:\S+)$/m.exec(readFileSync(this.#log, "utf8"))?.[1] ?? "";
+  /** Whether exactly that process still runs. */
+  async #runs({ pid, startedAt }: Record): Promise<boolean> {
+    const started = isAlive(pid) ? await startTimeOf(pid) : null;
+    return started !== null && Math.abs(started - startedAt) < 5_000;
   }
 
-  /** Signs in with a link, after the server behind it has proven that it is ours. */
-  async #enter(text: string, homes: string[]): Promise<boolean> {
-    const link = readLink(text);
+  /** The way in to the run that we started last. */
+  #link(record: Record): Link | null {
+    const token = this.#o.keep.open(record.token ?? null);
+    return token && record.port ? { port: record.port, token } : null;
+  }
+
+  /** Signs in, after the server behind it has proven that it is ours. */
+  async #enter(link: Link | null, homes: string[]): Promise<boolean> {
     if (!link) return false;
     for (const home of homes) {
       const pid = await provenPid(home, link.port);
@@ -142,14 +158,14 @@ export class Harness {
   /** Connects to the harness that this app left running, if it still runs. */
   async attach(): Promise<boolean> {
     const record = this.#read();
-    if (!record || !isAlive(record.pid) || !(await this.#enter(this.#link(), [this.#o.home]))) return false;
+    if (!record || !isAlive(record.pid) || !(await this.#enter(this.#link(record), [this.#o.home]))) return false;
     this.#record = record;
     return true;
   }
 
   /** Connects to a harness that somebody started in a terminal, with the link that it printed. */
   async connect(text: string): Promise<boolean> {
-    if (!(await this.#enter(text, [this.#o.home, ...(this.#o.otherHomes ?? [])]))) return false;
+    if (!(await this.#enter(readLink(text), [this.#o.home, ...(this.#o.otherHomes ?? [])]))) return false;
     this.#record = null;
     return true;
   }
@@ -161,18 +177,27 @@ export class Harness {
     const left = this.#read();
     const since = Date.now();
     // The app can end while the harness starts. That one is waited for, and no second one is started.
-    if (left && isAlive(left.pid) && !this.#link()) this.#write(left);
+    let link = left && (await this.#runs(left)) ? this.#link(left) : null;
+    if (link) this.#write(left);
     else {
+      // One that still runs, and whose token this computer cannot read any more. Two on one folder would be worse.
+      this.#record = left;
+      await this.end();
       const port = await freePort(this.#o.port);
       if (existsSync(this.#log)) renameSync(this.#log, join(this.#o.data, "harness.old.log"));
       const child = await this.#o.starter({ home: this.#o.home, port, log: this.#log, asked });
       child.once("error", (error) => (ended = error.message));
       child.once("exit", (code) => (ended ??= code === 0 ? "" : `It ended with code ${code}.`));
-      if (child.pid !== undefined) this.#write({ pid: child.pid, startedAt: since });
+      child.stdin?.on("error", () => undefined); // it ended before it read
+      const token = this.#o.keep.make();
+      // Written first. If the app dies between the two, the harness gets no token and ends by itself.
+      if (child.pid !== undefined) this.#write({ pid: child.pid, startedAt: Date.now(), port, token: this.#o.keep.seal(token) });
+      child.stdin?.end(`${token}\n`);
+      link = { port, token };
     }
-    const waited = this.#record === left; // it is not our child, so nobody tells us its end
+    const waited = left !== null && this.#record === left; // it is not our child, so nobody tells us its end
     while (Date.now() - since < START_MS && ended === null) {
-      if (await this.#enter(this.#link(), [this.#o.home])) {
+      if (await this.#enter(link, [this.#o.home])) {
         if (this.#record && this.#pid !== this.#record.pid) this.#write({ ...this.#record, pid: this.#pid! });
         return "ready";
       }
@@ -198,10 +223,7 @@ export class Harness {
    */
   async end(): Promise<void> {
     const record = this.#record;
-    if (record && isAlive(record.pid)) {
-      const started = await startTimeOf(record.pid);
-      if (started !== null && Math.abs(started - record.startedAt) < 5_000) await this.#kill(record.pid);
-    }
+    if (record && (await this.#runs(record))) await this.#kill(record.pid);
     this.#session = null;
     this.#pid = null;
     if (record) this.#write(null); // one from a terminal is not in our file
@@ -219,10 +241,9 @@ export class Harness {
     return this.#pid !== null && !isAlive(this.#pid);
   }
 
-  /** The end of what it wrote, for "Show details". The link in it is left out. */
+  /** The end of what it wrote, for "Show details". */
   lastWords(): string {
     if (!existsSync(this.#log)) return "";
-    const lines = readFileSync(this.#log, "utf8").trim().split("\n").slice(-20);
-    return lines.map((l) => l.replace(/#token=\S+/, "#…")).join("\n");
+    return readFileSync(this.#log, "utf8").trim().split("\n").slice(-20).join("\n");
   }
 }

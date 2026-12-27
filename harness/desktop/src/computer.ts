@@ -30,6 +30,12 @@ export async function askFolder(over: BrowserWindow): Promise<string | null> {
   return done.filePaths[0] ?? null;
 }
 
+export async function askUpdate(over: BrowserWindow): Promise<string | null> {
+  if (quiet) return process.env.WORKER_APP_UPDATE ?? null;
+  const filters = [{ name: "Setup of the app", extensions: ["exe"] }];
+  return (await dialog.showOpenDialog(over, { properties: ["openFile"], filters })).filePaths[0] ?? null;
+}
+
 /** Quiet mode sees only the programs in one folder, so that a test never reaches the real ones. */
 export async function readMachine(saved: Machine["saved"]): Promise<Machine> {
   const only = quiet ? process.env.WORKER_APP_PROGRAMS : undefined;

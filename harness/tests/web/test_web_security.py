@@ -277,7 +277,7 @@ CHECKED_POSTS = {
     # Stores two names for oneself, in one's own folder (test_web_record.py, HF20).
     "/api/names",
 }
-OPEN_TO_ALL = {"/api/me", "/api/login", "/api/logout", "/api/signup"}
+OPEN_TO_ALL = {"/api/about", "/api/me", "/api/login", "/api/logout", "/api/signup"}
 # What concerns the computer itself. A hosted server does not have these routes at all.
 LOCAL_ONLY = {
     ("POST", "/api/ask-pairs"),

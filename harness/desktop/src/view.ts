@@ -60,7 +60,42 @@ export interface TaskView {
   confirm: boolean;
 }
 
+/** A server that the person added, or this computer. */
+export interface PlaceView {
+  id: string;
+  name: string;
+  /** Host and port. Empty for this computer. */
+  address: string;
+}
+
+export interface PlacesView {
+  list: PlaceView[];
+  /** Where the person is now. */
+  at: string;
+  /** What the app shows instead of a page: a form for a new server, or the settings of this one. */
+  panel: "add" | "manage" | null;
+  /** The app asks the server that is being added, or opens the present one. */
+  busy: boolean;
+  /** Why the present server does not open, or why one cannot be added. */
+  problem: string | null;
+}
+
+export interface UpdateView {
+  /** Of the app that runs now. */
+  version: string;
+  /**
+   * ready: it is proven, and waits for a yes. waiting: work still runs. done, failed: what the last one came to.
+   */
+  state: "checking" | "refused" | "ready" | "waiting" | "installing" | "done" | "failed" | null;
+  to: string | null;
+  why: string | null;
+  /** null: the harness is just starting, so nobody knows yet. */
+  running: number | null;
+}
+
 export interface View {
+  places: PlacesView;
+  update: UpdateView;
   /** `task`: the first task, from its start to its result. `page`: the page of the harness. */
   screen: "first" | "task" | "starting" | "settings" | "page";
   phase: "starting" | "slow" | "ready" | "failed" | "off";
@@ -90,6 +125,7 @@ export interface Draft {
 
 export const ACTIONS = ["start", "stop", "stop-yes", "stop-no", "pause", "resume", "cancel", "confirm"] as const;
 export type Action = (typeof ACTIONS)[number];
+export const UPDATE = ["choose", "install", "cut", "cancel"] as const;
 export const SCREENS = ["first", "settings", "page", "task"] as const;
 
 export interface Bridge {
@@ -107,4 +143,13 @@ export interface Bridge {
   go(screen: (typeof SCREENS)[number]): Promise<void>;
   set(name: "keepAwake" | "startAtLogin" | "keepRunning", on: boolean): Promise<void>;
   connect(link: string): Promise<void>;
+  /** The list of places takes the keyboard. */
+  onBar(focus: () => void): void;
+  place(id: string): Promise<void>;
+  panel(which: "add" | "manage" | null): Promise<void>;
+  addPlace(address: string, name: string): Promise<void>;
+  renamePlace(id: string, name: string): Promise<void>;
+  removePlace(id: string): Promise<void>;
+  /** choose: the person picks a file. install: as soon as nothing runs. cut: now, also when work runs. */
+  update(what: (typeof UPDATE)[number]): Promise<void>;
 }
