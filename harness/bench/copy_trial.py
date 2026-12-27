@@ -518,6 +518,11 @@ def main() -> int:
     if person.is_a_run() or not person.at_a_terminal():
         print("Nothing was run. Only a person at a terminal can start this.")
         return 1
+    try:
+        persons = Home.open()  # before anything is paid: the result is noted there
+    except RuntimeError as why:
+        print(f"Nothing was run. {why}")
+        return 1
     os.environ["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(_ANSWER)
     purse = Purse(SPENT, HIGHEST)  # as printed, whatever larger amount was named
     with tempfile.TemporaryDirectory(prefix="worker-trial-", ignore_cleanup_errors=True) as folder:
@@ -531,7 +536,7 @@ def main() -> int:
             return 1
         finally:
             home.db.close()
-    return report(version, checks, purse, Home.open(), FOUND)
+    return report(version, checks, purse, persons, FOUND)
 
 
 def report(version: str, checks: Sequence[Check], purse: Purse, home: Home, file: Path) -> int:

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -143,6 +145,29 @@ def test_only_a_trial_that_ran_whole_notes_the_version(
     assert copy_trial.main() == (0 if missing == "nothing" else 1)
     assert claude_copy.shown(persons) == ("2.1.358" if missing == "nothing" else None)
     assert caps == [HIGHEST]  # as printed, whatever larger amount was named
+
+
+def test_nothing_is_paid_if_the_result_could_not_be_noted(
+    persons: Home,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The first real trial was paid, and its result was lost to a database of an early version."""
+    folder = tmp_path / "early"
+    folder.mkdir()
+    with closing(sqlite3.connect(folder / "worker.db")) as early:
+        early.execute("PRAGMA user_version=1")
+    monkeypatch.setenv("WORKER_HOME", str(folder))
+
+    async def never(*_: object) -> None:
+        raise AssertionError("it was started")
+
+    monkeypatch.setattr(copy_trial, "trial", never)
+    assert copy_trial.main() == 1
+    said = capsys.readouterr().out
+    assert "Nothing was run" in said
+    assert "early version" in said
 
 
 def test_it_stays_under_half_a_dollar() -> None:
