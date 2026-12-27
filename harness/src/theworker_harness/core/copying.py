@@ -27,8 +27,8 @@ from .life import Task
 from .reading import Answer, Purse, checked
 
 OFF = "Copies are switched off."
+SWITCH_ON = "worker ask-rules --copies on --copies-usd 2"
 LIKELY = 60_000  # microdollars that one may cost if the provider kept the conversation
-_UNPRICED = 100_000  # tokens of the last request, if no price is known
 _SPARE_S = 60.0  # before the provider forgets it
 _KEPT_SHARE = 0.9  # of the last request; less than this is a miss
 
@@ -113,7 +113,7 @@ def choose(
     text = prompt(question)
     size = most_tokens(text) + 100
     cost = copy.cost(size)
-    likely, most = cost or (None, LIKELY)
+    likely, most = cost or (None, LIKELY)  # without a price it is not started
     tokens = copy.most_tokens(size)
     since = _last_request(other.record, parse_time(run["started_at"]))
     return Chosen(copy, asker, other, task, since, version, text, likely, most, tokens)
@@ -140,7 +140,7 @@ def refuses(conn: sqlite3.Connection, chosen: Chosen, purse: Purse) -> str | Non
         return f"{copy.engine} is paused, because its provider does not answer."
     if (clock.now() - chosen.since).total_seconds() >= copy.kept_s - _SPARE_S:
         return "Its provider does not keep its conversation any more."
-    return _too_dear(chosen, purse)
+    return _too_dear(conn, chosen, purse)
 
 
 def _may_do_too_much(task: Task, record: Record) -> str | None:
@@ -159,18 +159,34 @@ def _last_request(record: Record, started_at: datetime) -> datetime:
     return next(did, started_at)
 
 
-def _too_dear(chosen: Chosen, purse: Purse) -> str | None:
-    if chosen.likely is None and purse.known_cost:
-        return "Its model has no known price, and there is a money limit."
-    if chosen.likely is None and chosen.copy.kept > _UNPRICED:
-        return "Its conversation is long, and its model has no known price."
-    if chosen.likely is not None and chosen.likely > LIKELY:
-        return f"It would cost more than ${LIKELY / 1_000_000:.2f}."
+def _too_dear(conn: sqlite3.Connection, chosen: Chosen, purse: Purse) -> str | None:
+    if chosen.likely is None:
+        return "Its model has no known price."
+    if chosen.likely > LIKELY:
+        return f"It would cost more than {_usd(LIKELY)}."
+    if chosen.microusd > (left := asks.copies_left(conn)):
+        limit = asks.copies_limit(conn)
+        return (
+            f"It could cost {_usd(chosen.microusd)} at the most, and {_usd(left)} of the"
+            f" {_usd(limit)} a day that you set for copies is left."
+        )
     if purse.microusd is not None and chosen.microusd > purse.microusd:
         return "It could cost more than the money that is left."
     if purse.tokens is not None and chosen.tokens > purse.tokens:
         return "It could use more than the tokens that are left."
     return None
+
+
+def highest(chosen: Chosen) -> str:
+    """For the person, before it starts."""
+    return (
+        f"A copy is asked now. It costs at the most {_usd(chosen.microusd)}, and about"
+        f" {_usd(chosen.likely or 0)} if the provider still has the conversation."
+    )
+
+
+def _usd(microusd: int) -> str:
+    return f"${microusd / 1_000_000:.2f}"
 
 
 async def ask(chosen: Chosen) -> tuple[Copied, Answer]:
@@ -186,10 +202,11 @@ async def ask(chosen: Chosen) -> tuple[Copied, Answer]:
     return copied, replace(checked(chosen.other.record, said, copy=True), way="copy")
 
 
-def note(tx: sqlite3.Connection, chosen: Chosen, copied: Copied) -> None:
-    """What this copy says about those to come."""
+def note(tx: sqlite3.Connection, chosen: Chosen, copied: Copied | None) -> None:
+    """What this copy says about those to come. None: it broke. Only one that shows what it used,
+    and that the provider had the conversation, is no miss."""
     engine, owner, task_id = chosen.copy.engine, chosen.task.owner, chosen.task.id
-    if copied.ran:
+    if copied is not None and copied.ran:
         asks.copy_ran_a_tool(tx, engine, chosen.version)
         text = (
             f"A copy of an agent of {engine} could use a tool: {', '.join(copied.ran)[:200]}. That"
@@ -197,12 +214,17 @@ def note(tx: sqlite3.Connection, chosen: Chosen, copied: Copied) -> None:
             f" made with version {chosen.version}."
         )
         notices.tell(tx, owner, "ask", text, task_id)
-    elif copied.cached is not None:
-        kept = copied.cached >= _KEPT_SHARE * chosen.copy.kept
-        if asks.copy_was(tx, engine, chosen.version, kept=kept):
-            text = (
-                f"Two copies of agents of {engine} in a row cost more than they should, because the"
-                " provider had not kept the conversation. No more are made with version"
-                f" {chosen.version}. To try again: worker ask-rules --copies on"
-            )
-            notices.tell(tx, owner, "ask", text)
+        return
+    kept = (
+        copied is not None
+        and copied.finished.usage.known
+        and copied.cached is not None
+        and copied.cached >= _KEPT_SHARE * chosen.copy.kept
+    )
+    if asks.copy_was(tx, engine, chosen.version, kept=kept):
+        text = (
+            f"Two of the last five copies of agents of {engine} may have cost more than they"
+            " should: the provider had not kept the conversation, or they did not come to an end."
+            f" No more are made with version {chosen.version}. To try again: {SWITCH_ON}"
+        )
+        notices.tell(tx, owner, "ask", text)

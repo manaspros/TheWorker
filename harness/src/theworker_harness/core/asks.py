@@ -33,7 +33,9 @@ _OUTSIDE = "ask.outside_microusd"
 _COPIES = "ask.copies"
 _COPY = "ask.copy."
 _SHOWN = "ask.shown."  # the version with which it was shown that no tool of a copy runs
-_MISSES = 2  # in a row, and no more copies are made
+_MISSES = 2  # among the last few copies, and no more are made
+_WINDOW = 5
+_IS_COPY = "a.way = 'copy'"
 # A copy may use more than a reader. How much stands in its row from the start.
 _MOST = f"coalesce(json_extract(a.answer, '$.most'), {MOST})"
 _MOST_TOKENS = f"coalesce(json_extract(a.answer, '$.most_tokens'), {MOST_TOKENS})"
@@ -198,20 +200,33 @@ def _pair(owner: str, of: str, to: str) -> str:
 # --- Copies of an agent ---------------------------------------------------------------------------
 
 
+def copies_limit(conn: sqlite3.Connection) -> int:
+    """What copies may cost in one day, in microdollars. 0: they are off, as they are at first."""
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (_COPIES,)).fetchone()
+    return int(row["value"]) if row else 0
+
+
 def copies_on(conn: sqlite3.Connection) -> bool:
-    """Off, until the person says otherwise."""
-    return conn.execute("SELECT 1 FROM settings WHERE key = ?", (_COPIES,)).fetchone() is not None
+    return copies_limit(conn) > 0
 
 
-def set_copies(home: Home, owner: str, on: bool) -> None:
+def copies_left(conn: sqlite3.Connection) -> int:
+    """What is left of it today. One at work, and one of unknown use, takes its highest cost."""
+    return _left_today(conn, copies_limit(conn) - reserved(conn, _IS_COPY)[1], _IS_COPY)
+
+
+def set_copies(home: Home, owner: str, microusd: int) -> None:
+    """For one day. 0 switches them off."""
     if owner != home.owner:
         raise Refused("Only the person who runs this server can do that.")
+    if microusd < 0:
+        raise Refused("A limit cannot be less than 0.")
     with home.db.tx() as tx:
         # What was learned about them is forgotten, so that switching them on again tries again.
         tx.execute("DELETE FROM settings WHERE substr(key, 1, ?) = ?", (len(_COPY), _COPY))
         tx.execute("DELETE FROM settings WHERE key = ?", (_COPIES,))
-        if on:
-            tx.execute("INSERT INTO settings(key, value) VALUES (?, ?)", (_COPIES, clock.stamp()))
+        if microusd:
+            tx.execute("INSERT INTO settings(key, value) VALUES (?, ?)", (_COPIES, str(microusd)))
 
 
 def copied_in(conn: sqlite3.Connection, run_id: str | None) -> bool:
@@ -221,36 +236,40 @@ def copied_in(conn: sqlite3.Connection, run_id: str | None) -> bool:
 
 
 def copies_stopped(conn: sqlite3.Connection, engine: str, version: str) -> bool:
-    return _misses(conn, engine, version) >= _MISSES
+    """Until the version changes, or the person switches them off and on."""
+    return bool(_seen(conn, engine, version)["stopped"])
 
 
 def copy_was(tx: sqlite3.Connection, engine: str, version: str, *, kept: bool) -> bool:
     """Counts whether the provider still had the conversation. True if this stops copies."""
-    count = 0 if kept else _misses(tx, engine, version) + 1
-    stop_copies(tx, engine, version, count)
-    return count == _MISSES
-
-
-def stop_copies(
-    tx: sqlite3.Connection, engine: str, version: str, misses: int = _MISSES + 1
-) -> None:
-    """Until the version changes, or the person switches them off and on."""
-    tx.execute(
-        "INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)",
-        (_COPY + engine, canonical({"version": version, "misses": misses})),
-    )
+    seen = _seen(tx, engine, version)
+    newest = [*seen["missed"], not kept][-_WINDOW:]
+    # One that was at work can end later and well. That does not start copies again.
+    stopped = seen["stopped"] or sum(newest) >= _MISSES
+    _see(tx, engine, version, newest, stopped=stopped)
+    return stopped and not seen["stopped"]
 
 
 def copy_ran_a_tool(tx: sqlite3.Connection, engine: str, version: str) -> None:
     """What was shown about this version is not true."""
-    stop_copies(tx, engine, version)
+    _see(tx, engine, version, [], stopped=True)
     tx.execute("DELETE FROM settings WHERE key = ?", (_SHOWN + engine,))
 
 
-def _misses(conn: sqlite3.Connection, engine: str, version: str) -> int:
+def _seen(conn: sqlite3.Connection, engine: str, version: str) -> dict[str, Any]:
     row = conn.execute("SELECT value FROM settings WHERE key = ?", (_COPY + engine,)).fetchone()
-    held = json.loads(row["value"]) if row else {}
-    return int(held["misses"]) if held.get("version") == version else 0
+    held: dict[str, Any] = json.loads(row["value"]) if row else {}
+    return held if held.get("version") == version else {"missed": [], "stopped": False}
+
+
+def _see(
+    tx: sqlite3.Connection, engine: str, version: str, missed: list[bool], *, stopped: bool
+) -> None:
+    held = {"version": version, "missed": missed, "stopped": stopped}
+    tx.execute(
+        "INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)",
+        (_COPY + engine, canonical(held)),
+    )
 
 
 # --- What a model used ----------------------------------------------------------------------------
@@ -328,16 +347,16 @@ def reserved(
 
 def outside_left(conn: sqlite3.Connection) -> int:
     """What those that have ended leave of it. See `reserved` for those at work."""
+    return _left_today(conn, outside_limit(conn), "a.outside = 1")
+
+
+def _left_today(conn: sqlite3.Connection, limit: int, where: str) -> int:
     from . import caps  # which counts questions too
 
     start, end = caps.day()
-    left = outside_limit(conn)
-    for one in used(
-        conn, "a.outside = 1 AND a.created_at >= ? AND a.created_at < ?", (stamp(start), stamp(end))
-    ):
-        if not one.working:
-            left -= one.charged[1]
-    return max(0, left)
+    today = f"{where} AND a.created_at >= ? AND a.created_at < ?"
+    over = (one for one in used(conn, today, (stamp(start), stamp(end))) if not one.working)
+    return max(0, limit - sum(one.charged[1] for one in over))
 
 
 def serve(tx: sqlite3.Connection, run_id: str) -> None:

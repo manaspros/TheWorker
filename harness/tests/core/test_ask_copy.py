@@ -6,6 +6,7 @@ import asyncio
 import json
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ from core_support import Clock, has, make, used_a_connection
 from test_ask_reader import Asking, kept, last, reply
 
 from theworker_harness.context.messages import Message, ToolCall
-from theworker_harness.core import answering, asking, asks, caps, orchestrate, tasks, tick
+from theworker_harness.core import answering, asking, asks, caps, copying, orchestrate, tasks, tick
 from theworker_harness.core.errors import Refused
 from theworker_harness.core.notices import recent
 from theworker_harness.core.orchestrate import Part
@@ -30,6 +31,7 @@ from theworker_harness.types import (
     Finished,
     Reader,
     ToolSpec,
+    Usage,
 )
 
 pytest_plugins = ("core_fixtures",)
@@ -46,6 +48,7 @@ WORK = (
     "I chose port 4117, because 4000 is taken.",
 )
 Step = Any
+A_DAY = 5_000_000  # microdollars for copies
 
 
 class Native(NativeEngine):
@@ -72,7 +75,7 @@ async def worked(home: Home, workspace: Path, engine: Engine, **options: Any) ->
 @pytest.fixture
 def on(home: Home) -> Home:
     asks.allow(home, "local", "native big", "native small", True)
-    asks.set_copies(home, "local", True)
+    asks.set_copies(home, "local", A_DAY)
     return home
 
 
@@ -243,13 +246,16 @@ async def test_a_copy_only_while_the_provider_keeps_the_conversation(
     on: Home, workspace: Path, clock: Clock
 ) -> None:
     engine = Native(on, KNOWS)
+    clock.now = datetime.now(UTC)  # what an agent does is stored with the real time
     task_id = await worked(on, workspace, engine)
-    clock.move(minutes=4, seconds=1)
+    clock.move(minutes=3, seconds=30)
+    assert "port 4001" in await person_asks(on, task_id, engine)
+    clock.move(seconds=31)
     said = await person_asks(on, task_id, engine)
     assert "A copy of it was not asked. Its provider does not keep" in said
     assert last(on).way == "copy"
     assert (last(on).status, last(on).engine) == ("refused", None)
-    assert len(engine.big.requests) == 3
+    assert len(engine.big.requests) == 4
 
 
 async def test_what_may_run_commands_or_use_an_account_is_not_copied(
@@ -321,9 +327,53 @@ async def test_what_a_copy_may_cost_is_known_before(on: Home, workspace: Path) -
     assert "than the tokens that are left" in await person_asks(on, task_id, engine, pays=few)
     assert dear.big.requests == unpriced.big.requests == []
     assert len(engine.big.requests) == 3
-    # Without a limit in money, a short conversation may be copied without a price.
-    unpriced.big._steps = [KNOWS]
-    assert "port 4001" in await person_asks(on, task_id, unpriced)
+    # Copies have a limit in money of their own, so none is made without a price.
+    assert "no known price" in await person_asks(on, task_id, unpriced)
+    assert unpriced.big.requests == []
+
+
+async def test_copies_have_an_amount_of_their_own_for_a_day(
+    on: Home, workspace: Path, clock: Clock
+) -> None:
+    engine = Native(on, KNOWS, KNOWS)
+    clock.now = datetime.now(UTC)  # what an agent does is stored with the real time
+    task_id = await worked(on, workspace, engine)
+    asks.set_copies(on, "local", 1_000)
+    said = await person_asks(on, task_id, engine)
+    assert "and $0.00 of the $0.00 a day that you set for copies is left" in said
+    assert len(engine.big.requests) == 3
+    # What it could cost without the provider's help has to fit, and not what it will likely cost.
+    other = asking.open_task(on, PERSON, task_id)
+    chosen = copying.choose(on, {"native": engine}, PERSON, other, "Which port has the scanner?")
+    assert not isinstance(chosen, str)
+    assert chosen.likely is not None
+    assert chosen.likely < chosen.microusd // 2
+    asks.set_copies(on, "local", chosen.microusd - 1_000)
+    assert "you set for copies is left" in await person_asks(on, task_id, engine)
+    asks.set_copies(on, "local", chosen.microusd + 1_000)
+    assert "port 4001" in await person_asks(on, task_id, engine)
+    cost = last(on).cost_microusd
+    assert cost
+    assert asks.copies_left(on.db.read()) == chosen.microusd + 1_000 - cost
+    # Switching them on again does not give back what was used.
+    asks.set_copies(on, "local", chosen.microusd + 1_000)
+    assert "you set for copies is left" in await person_asks(on, task_id, engine)
+    clock.move(hours=24)
+    assert asks.copies_left(on.db.read()) == chosen.microusd + 1_000
+
+
+async def test_a_copy_at_work_or_without_a_count_takes_its_highest_cost_from_the_day(
+    on: Home, clock: Clock
+) -> None:
+    with on.db.tx() as tx:
+        ask_id = asks.add(tx, "local", "person", "Why?", about="x")
+        asks.begin(tx, ask_id, "native", "1", "big", way="copy", most=(400_000, 700_000))
+        assert asks.copies_left(tx) == A_DAY - 700_000
+        reader = asks.add(tx, "local", "person", "Why?", about="x")
+        asks.begin(tx, reader, "native", None, "small")
+        assert asks.copies_left(tx) == A_DAY - 700_000
+    clock.move(minutes=5)  # its process is gone
+    assert asks.copies_left(on.db.read()) == A_DAY - 700_000
 
 
 async def test_switched_off_or_paused_in_between(on: Home, workspace: Path) -> None:
@@ -331,12 +381,12 @@ async def test_switched_off_or_paused_in_between(on: Home, workspace: Path) -> N
     task_id = await worked(on, workspace, engine)
 
     def off(_s: str, _m: object, _t: object) -> str:
-        asks.set_copies(on, "local", False)
+        asks.set_copies(on, "local", 0)
         return UNKNOWN
 
     engine.small._steps[0] = off
     assert "copy" not in (await person_asks(on, task_id, engine)).lower()
-    asks.set_copies(on, "local", True)
+    asks.set_copies(on, "local", A_DAY)
     with on.db.tx() as tx:
         tx.execute(
             "INSERT INTO engine_pauses(engine, why, detail, since, probe_at) VALUES"
@@ -346,17 +396,16 @@ async def test_switched_off_or_paused_in_between(on: Home, workspace: Path) -> N
     assert len(engine.big.requests) == 3
 
 
-async def test_two_misses_in_a_row_stop_copies_and_the_person_is_told(
-    on: Home, workspace: Path
-) -> None:
-    class Forgets(Scripted):
-        """A provider that kept nothing."""
+class Forgets(Scripted):
+    """A provider that kept nothing."""
 
-        async def stream(self, *args: Any) -> Any:
-            self.requests.clear()
-            async for part in super().stream(*args):
-                yield part
+    async def stream(self, *args: Any) -> Any:
+        self.requests.clear()
+        async for part in super().stream(*args):
+            yield part
 
+
+async def test_two_misses_stop_copies_and_the_person_is_told(on: Home, workspace: Path) -> None:
     engine = Native(on)
     task_id = await worked(on, workspace, engine)
     engine._model = engine.big = Forgets([KNOWS] * 5, name="big", price=BIG)
@@ -364,15 +413,31 @@ async def test_two_misses_in_a_row_stop_copies_and_the_person_is_told(
         assert "port 4001" in await person_asks(on, task_id, engine)
     assert "are stopped for this version" in await person_asks(on, task_id, engine)
     (notice,) = recent(on, "local", about="ask")
-    assert "Two copies" in notice.text
-    # The person can try again, and a copy that hits counts from the start.
-    asks.set_copies(on, "local", True)
+    assert "Two of the last five copies" in notice.text
+    assert "worker ask-rules --copies on --copies-usd" in notice.text
+    # The person can try again.
+    asks.set_copies(on, "local", A_DAY)
     assert "port 4001" in await person_asks(on, task_id, engine)
+
+
+@pytest.mark.parametrize(
+    ("seen", "stops_at"),
+    [
+        ("mm", 2),
+        ("mhm", 3),  # not only in a row
+        ("mhhhm", 5),
+        ("mhhhhmhhhhmhhhh", None),  # one in five is no reason
+        ("mhhhhmm", 7),
+        ("mmhhhhhh", 2),  # what was at work and ends later does not undo it
+    ],
+)
+def test_misses_are_counted_among_the_last_five(on: Home, seen: str, stops_at: int | None) -> None:
     with on.db.tx() as tx:
-        assert not asks.copy_was(tx, "native", "1", kept=False)
-        assert not asks.copy_was(tx, "native", "1", kept=True)
-        assert not asks.copy_was(tx, "native", "1", kept=False)
-        assert asks.copy_was(tx, "native", "1", kept=False)
+        for number, one in enumerate(seen, 1):
+            stops = asks.copy_was(tx, "native", "1", kept=one == "h")
+            assert stops == (number == stops_at), number
+            stopped = stops_at is not None and number >= stops_at
+            assert asks.copies_stopped(tx, "native", "1") == stopped
         assert not asks.copies_stopped(tx, "native", "2")
 
 
@@ -393,6 +458,29 @@ class Loose:
 
     async def ask(self, prompt: str, *, timeout_s: float, max_microusd: int) -> Copied:
         return Copied(Finished("ok", KNOWS), 1_000, ("Write",))
+
+
+class Late(Loose):
+    async def ask(self, prompt: str, *, timeout_s: float, max_microusd: int) -> Copied:
+        ended = Finished("error", "", Usage(known=False), error="It took too long.")
+        return Copied(ended, self.kept)
+
+
+class Breaks(Loose):
+    async def ask(self, prompt: str, *, timeout_s: float, max_microusd: int) -> Copied:
+        raise OSError("gone")
+
+
+@pytest.mark.parametrize("kind", [Late, Breaks])
+async def test_a_copy_whose_use_is_not_known_is_a_miss(
+    on: Home, workspace: Path, kind: type[Loose]
+) -> None:
+    engine: Any = Native(on)
+    task_id = await worked(on, workspace, engine)
+    engine.copy_of = lambda _past: kind()
+    for _ in range(2):
+        assert "are stopped" not in await person_asks(on, task_id, engine)
+    assert "are stopped for this version" in await person_asks(on, task_id, engine)
 
 
 async def test_a_tool_that_ran_in_a_copy_is_an_alarm(on: Home, workspace: Path) -> None:
@@ -459,20 +547,32 @@ async def test_the_person_can_ask_a_copy_at_once(home: Home, workspace: Path) ->
     engine = Native(home, KNOWS)
     task_id = await worked(home, workspace, engine)
     other = asking.open_task(home, PERSON, task_id)
+    told: list[tuple[str, int]] = []
+
+    def first(text: str) -> None:
+        told.append((text, len(engine.big.requests)))
 
     async def ask() -> str:
         there: dict[str, Engine] = {"native": engine}
         pays = answering.the_person
-        return await answering.ask_a_copy(home, PERSON, other, "Which?", lambda: there, pays)
+        return await answering.ask_a_copy(
+            home, PERSON, other, "Which?", lambda: there, pays, first=first
+        )
 
-    with pytest.raises(Refused, match="ask-rules --copies on"):
+    with pytest.raises(Refused, match="ask-rules --copies on --copies-usd"):
         await ask()
-    asks.set_copies(home, "local", True)
+    asks.set_copies(home, "local", A_DAY)
     assert "The scanner has port 4001." in await ask()
+    ((said, before),) = told
+    assert before == 3  # said before the request of the copy was sent
+    most = last(home).answer["most"]
+    assert f"at the most ${most / 1_000_000:.2f}" in said
     assert engine.small.requests == []
     assert "could cost more" not in json.dumps(last(home).answer)
 
 
 async def test_only_the_person_of_this_computer_switches_copies_on(home: Home) -> None:
     with pytest.raises(Refused):
-        asks.set_copies(home, "somebody", True)
+        asks.set_copies(home, "somebody", A_DAY)
+    with pytest.raises(Refused):
+        asks.set_copies(home, "local", -1)

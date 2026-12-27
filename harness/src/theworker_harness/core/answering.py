@@ -158,14 +158,21 @@ async def answer(
 
 
 async def ask_a_copy(
-    home: Home, asker: Asker, other: Other, question: str, engines: Engines, pays: Pays
+    home: Home,
+    asker: Asker,
+    other: Other,
+    question: str,
+    engines: Engines,
+    pays: Pays,
+    *,
+    first: Callable[[str], None] = lambda _text: None,
 ) -> str:
-    """For the person, who wants no reader first."""
+    """For the person, who wants no reader first. `first` gets what it may cost, before it does."""
     question = asking.plain(question)
     if not question:
         raise Refused("Write a question.")
     if not asks.copies_on(home.db.read()):
-        raise Refused(f"{copying.OFF} To switch them on: worker ask-rules --copies on")
+        raise Refused(f"{copying.OFF} To switch them on: {copying.SWITCH_ON}")
     found = await _copy(home, asker, other, question, engines)
     with home.db.tx() as tx:
         ask_id = asking.add(tx, asker, other, question)
@@ -174,6 +181,7 @@ async def ask_a_copy(
         elif not _starts(tx, ask_id, found, pays):
             found = ""
     if not isinstance(found, str):
+        first(copying.highest(found))
         await _ask_copy(home, ask_id, found)
     return asking.told(home, other, ask_id)
 
@@ -213,8 +221,7 @@ async def _ask_copy(home: Home, ask_id: str, chosen: copying.Chosen) -> None:
     finally:
         with home.db.tx() as tx:
             _end(tx, ask_id, result, copied.finished if copied else None)
-            if copied is not None:
-                copying.note(tx, chosen, copied)
+            copying.note(tx, chosen, copied)
 
 
 async def _begin(

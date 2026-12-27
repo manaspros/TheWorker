@@ -221,7 +221,7 @@ async def ask(
     def engines() -> dict[str, Engine]:
         return {"native": engine}
 
-    asks.set_copies(home, home.owner, arm == "copy")
+    asks.set_copies(home, home.owner, purse.cap if arm == "copy" else 0)
     if arm == "copy":
         chosen = copying.choose(home, engines(), PERSON, other, question.text)
         most = asks.MOST if isinstance(chosen, str) else chosen.microusd

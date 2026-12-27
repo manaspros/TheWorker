@@ -167,8 +167,9 @@ class ClaudeCopy:
         price = None if sold_elsewhere(self.env) else _PRICES.get(self.model)
         if price is None:
             return None
-        write = price[0] * (2 if self.kept_s > 300 else 1.25)
-        return math.ceil(self._sent(tokens) * write + _ANSWER_TOKENS * price[2])
+        # As if it were all written for an hour. That the last request did not do so proves nothing:
+        # it can have written nothing at all.
+        return math.ceil(self._sent(tokens) * price[0] * 2 + _ANSWER_TOKENS * price[2])
 
     def cost(self, tokens: int) -> tuple[int, int] | None:
         if (once := self._once(tokens)) is None:

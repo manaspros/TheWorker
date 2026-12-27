@@ -279,6 +279,9 @@ def test_what_a_copy_costs_is_reckoned_from_the_request(fake: Fake, session: Pat
     assert likely == 40_000 * 0.2 * 2 + 1_000 * 20
     assert most > 2 * (40_000 * 8 + 2_000 * 20)  # written to the cache for an hour, twice
     assert copy.most_tokens(1_000) > 2 * 41_000
+    # A last request that wrote nothing for an hour does not show that the next one will not.
+    written(session, said(hour=False), came("4001"))
+    assert made(fake).cost(1_000) == cost
     elsewhere = made(fake, pass_env=["ANTHROPIC_BASE_URL"])
     assert elsewhere.cost(1_000) == cost
 

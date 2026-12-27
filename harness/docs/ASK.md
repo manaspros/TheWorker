@@ -110,7 +110,7 @@ finds. A copy starts from the same conversation, gets the question, and answers 
 its work, and nothing of the copy enters its conversation, its files or its task.
 
 ```powershell
-worker ask-rules --copies on                       # off at first, and only you can switch it
+worker ask-rules --copies on --copies-usd 2        # off at first. Only you can switch it, and name its amount for a day
 worker ask 3f9a "which port has the scanner?"      # a reader first, then a copy if the reader finds nothing
 worker ask 3f9a "which port has the scanner?" --exact    # a copy at once
 ```
@@ -121,12 +121,16 @@ worker ask 3f9a "which port has the scanner?" --exact    # a copy at once
   without a quote is shown too, because the copy may know it from a tool, and then code cannot find it.
 - **Only while the provider still keeps the conversation,** which is five minutes after the agent's last request, less
   one minute. For Claude Code it can be an hour, if its session file says so. Then reading it again costs a small part of its price. Otherwise there is no copy.
-- **Its likely cost must be at most $0.06.** What it costs at the most, if the provider kept nothing, can be more than
-  ten times that. This much is held back from every limit, and if it does not fit there is no copy. Without a limit
-  in money, nothing but the rule below stops a dear one. Without a known price there is no copy under a money limit,
-  and otherwise only of a conversation of up to 100,000 tokens.
-- **If two copies in a row found their conversation not kept, no more are made** with that version of the engine, and
-  you are told. `--copies on` tries again.
+- **Its likely cost must be at most $0.06.** That is if the provider still has the conversation. If it has not, the
+  copy costs much more: with Claude Opus and a conversation of 100,000 tokens up to about $1.80.
+- **Copies have an amount of their own for one day,** which you name when you switch them on. The highest cost of a
+  copy has to fit into what is left of it, and into every other limit, or it is not made. One at work, and one whose
+  use is not known, takes its highest cost. Without a known price there is no copy. To switch them on again does not
+  give back what was used today. `--exact` says the highest cost before it starts. With a subscription the same
+  numbers are used, although it counts for its limits instead.
+- **Two misses among the last five stop copies** with that version of the engine, and you are told. A miss is a copy
+  that did not show that the provider had the conversation: also one that took too long, or broke. To try again,
+  switch them on once more.
 - One copy in a run, and it counts as one of the three questions. Agents that TheWorker did not start get none.
 - No copy of an agent that may run commands or has full access, that has a bot's accounts or used one, whose model,
   tools or engine version changed, or that belongs to somebody else.
