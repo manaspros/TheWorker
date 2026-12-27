@@ -26,7 +26,7 @@ first, the newest at the top. Keys and passwords are hidden.
 - **It shows what was said, and not what is true.** If something changed and nobody said so, the old text is what it finds.
   Nobody checked what an agent said.
 - What an agent wrote after it used a connected service is left out, because it may repeat what the service showed.
-- With a million texts it found 199 of 200 planted lines and answered in 91 ms or less for 95 of 100 questions, on one
+- With a million texts it found 199 of 200 planted lines and answered in 92 ms or less for 95 of 100 questions, on one
   busy Windows computer. The index of an old store is built little by little; until then it says how many texts are missing.
 
 ### Who finds what
