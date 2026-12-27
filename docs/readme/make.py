@@ -227,14 +227,14 @@ def card(name, theme):
 
 
 def evidence(theme):
-    p = Picture(880, 196, "121 acceptance tests: 116 passed, 1 failed, 4 were not run.", theme)
-    p.text(32, 62, "116 of 121", 38, weight=650)
+    p = Picture(880, 196, "126 acceptance tests: 121 passed, 1 failed, 4 were not run.", theme)
+    p.text(32, 62, "121 of 126", 38, weight=650)
     p.block(33, 92, "points of the specification have passed, each with its test named", 14.5, 250)
-    for i in range(121):
-        x, y = 324 + i % 31 * 16.9, 34 + i // 31 * 19.4
-        if i < 116:
+    for i in range(126):
+        x, y = 324 + i % 32 * 16.4, 34 + i // 32 * 19.4
+        if i < 121:
             p.box(x, y, 12, 12, 3, p.c["ink"])
-        elif i == 116:
+        elif i == 121:
             p.box(x, y, 12, 12, 3, p.c["bad"])
         else:
             p.box(x + 0.75, y + 0.75, 10.5, 10.5, 3, "none", p.c["soft"])
