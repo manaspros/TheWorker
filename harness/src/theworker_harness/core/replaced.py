@@ -52,7 +52,10 @@ def note(home: Home, job_id: str, agent_id: str) -> None:
         seen = renewed._look(job.workspace, names)
         left = _as_left(conn, runs)
         for name in names:
-            if name in left and seen.get(name) != left[name]:
+            if name not in left:
+                why = f"it is not known how the agent's last run left {name}"
+                break
+            if seen.get(name) != left[name]:
                 why = f"{name} was changed since the agent's last run that wrote it"
                 break
             digest = _digest(job, name)
@@ -69,12 +72,8 @@ def _as_left(conn: sqlite3.Connection, runs: list[str]) -> dict[str, str]:
     """Size and time of each file, as the newest of these runs left it."""
     left: dict[str, str] = {}
     for run in runs:  # the newest first
-        for row in conn.execute(
-            "SELECT data FROM events WHERE task_id = ? AND type = ? ORDER BY seq DESC",
-            (run, renewed.MADE),
-        ):
-            for name, seen in json.loads(row["data"]).get("seen", {}).items():
-                left.setdefault(name, seen)
+        for name, seen in renewed.noted_as(conn, run).items():
+            left.setdefault(name, seen)
     return left
 
 
@@ -159,7 +158,8 @@ def store(tx: sqlite3.Connection, task: Task, run_id: str | None, found: dict[st
     if tell:
         title = f"The job {task.title!r} replaced an agent schedule."
         said = {
-            "same": f"Its first {RUNS} runs match what the agent left: {found['named']}.",
+            "same": f"Its first {RUNS} runs match what the agent left, in the files that the checks"
+            f" name: {found['named']}.",
             "differs": f"Compared with what the agent left, {found['detail']}",
             "cannot": f"Its runs cannot be compared with what the agent left: {found['detail']}",
         }[found["found"]]

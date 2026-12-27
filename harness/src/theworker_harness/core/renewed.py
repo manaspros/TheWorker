@@ -79,9 +79,9 @@ def _note_written(home: Home, task: Task) -> tuple[dict[int, list[str]], Seen, s
     named = _named(task.workspace, task.contract.checks, earlier)
     before = _look(task.workspace, _all(named))
     written = _written(conn, task, before)
-    if written - made(conn, task.id):
+    seen = {name: before[name] for name in sorted(written)}
+    if any(noted_as(conn, task.id).get(name) != now for name, now in seen.items()):
         with home.db.tx() as tx:
-            seen = {name: before[name] for name in sorted(written)}
             emit(tx, task.owner, MADE, {"files": sorted(written), "seen": seen}, task_id=task.id)
     old = {at: _old(names, before.keys() & earlier, written) for at, names in named.items()}
     return {at: names for at, names in old.items() if names}, before, written
@@ -163,6 +163,14 @@ def made(conn: sqlite3.Connection, task_id: str) -> set[str]:
     """The files named by its checks that its runs wrote."""
     rows = conn.execute("SELECT data FROM events WHERE task_id = ? AND type = ?", (task_id, MADE))
     return {name for row in rows for name in json.loads(row["data"])["files"]}
+
+
+def noted_as(conn: sqlite3.Connection, task_id: str) -> Seen:
+    """Size and time of the files that its runs wrote, as they were last noted."""
+    rows = conn.execute(
+        "SELECT data FROM events WHERE task_id = ? AND type = ? ORDER BY seq", (task_id, MADE)
+    )
+    return {k: v for row in rows for k, v in json.loads(row["data"]).get("seen", {}).items()}
 
 
 def _earlier(conn: sqlite3.Connection, task: Task) -> set[str]:

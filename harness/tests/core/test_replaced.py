@@ -5,13 +5,14 @@ from __future__ import annotations
 import sys
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from core_support import Clock, Fake, check_rules, make, python, writes
 
-from theworker_harness.core import jobs, notices, replaced, schedules, tasks, tick
+from theworker_harness.core import jobs, notices, renewed, replaced, schedules, tasks, tick
 from theworker_harness.home import Home
-from theworker_harness.types import Contract, FileCheck
+from theworker_harness.types import Contract, FileCheck, RunRequest
 
 pytest_plugins = ("core_fixtures",)
 
@@ -70,6 +71,7 @@ async def test_HP14_a_job_that_leaves_what_the_agent_left_is_said_to_match(
     (notice,) = compared(home)
     assert "match" in notice
     assert "done.txt" in notice
+    assert "in the files that the checks name" in notice
 
 
 @pytest.mark.parametrize(
@@ -115,3 +117,46 @@ async def test_HP14_a_file_changed_since_the_agents_last_run_cannot_be_compared(
     await hours(home, clock, 1)
     assert "cannot be compared" in lines(home, task_id)[0]
     assert "changed since" in lines(home, task_id)[0]
+
+
+async def test_HP14_agent_runs_that_noted_no_state_of_their_files_cannot_be_compared(
+    home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As the runs from before this was noted. A file edited since must not count as a match."""
+    really = renewed.emit
+
+    def as_before(tx: Any, owner: str, kind: str, data: dict[str, Any], **ids: Any) -> None:
+        really(tx, owner, kind, {k: v for k, v in data.items() if k != "seen"}, **ids)
+
+    with monkeypatch.context() as old:
+        old.setattr(renewed, "emit", as_before)
+        agent = await agent_schedule(home, workspace, clock)
+    (workspace / "done.txt").write_text("edited by the person", "utf-8")
+    script = "open('done.txt', 'w').write('edited by the person')"
+    task_id = replacing(home, workspace, agent, script)
+    await hours(home, clock, 1)
+    assert "cannot be compared" in lines(home, task_id)[0]
+
+
+async def test_HP14_a_second_try_that_writes_again_is_what_the_agent_left(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    contract = Contract(checks=[FileCheck(path="done.txt", contains="good")])
+    agent = make(home, workspace, rule="FREQ=DAILY;BYHOUR=9", contract=contract)
+    tries: list[int] = []
+
+    def act(request: RunRequest) -> str:
+        tries.append(1)
+        (request.cwd / "done.txt").write_text("bad thing" if len(tries) % 2 else "good", "utf-8")
+        return "done"
+
+    engine = Fake(act)
+    for _ in range(3):
+        clock.now = clock.now.replace(hour=9, minute=1) + timedelta(days=1)
+        await tick.tick(home, {"fake": engine})
+        clock.move(hours=1)
+        await tick.tick(home, {"fake": engine})
+    schedules.pause(home, "local", agent)
+    task_id = replacing(home, workspace, agent, "open('done.txt', 'w').write('good')")
+    await hours(home, clock, 1)
+    assert "the same files" in lines(home, task_id)[0]
