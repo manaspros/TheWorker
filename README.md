@@ -181,8 +181,8 @@ claims with a simulated office. There the harness stays on a claim until the off
 - Codex and command engines report no cost, so a money limit cannot work for them. A task with one stops and waits.
 - What a data-fetching shell command such as `gh` brought into a session is not recognised as a connected service when agents
   ask about it. A server that ignores the longest allowed answer can pass a money limit by one question.
-- On Windows, a program that places a folder link at the exact moment when a work folder is cleaned could make a file of the
-  same name elsewhere change.
+- On Windows, a program that places a folder link in a work folder at the exact moment when git writes there, such as in a
+  merge, could make a file of the same name elsewhere change or go. When TheWorker itself deletes, it follows no link.
 - A sleeping or switched-off computer does nothing.
 - A check proves what it checks and no more. The list of files that can steer one cannot be complete, so protect what matters.
 - It has run on Windows only. Support for macOS and Linux is written and was not tried there.

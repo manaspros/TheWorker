@@ -5,12 +5,13 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from core_support import Clock, check_rules, git_in, has, start_repo
 from model_support import CONFIG, Cast, give, opus_and_haiku, work
 
-from theworker_harness.core import choices, git, orchestrate, tasks
+from theworker_harness.core import choices, deleting, git, orchestrate, tasks
 from theworker_harness.core.choices import Limit
 from theworker_harness.core.orchestrate import Part
 from theworker_harness.home import Home
@@ -188,14 +189,14 @@ def test_a_file_that_is_in_use_leaves_the_failed_work_as_it_was(
     root = own(home, repo)
     for name in ("a.txt", "b.txt"):
         (root / name).write_text(name, "utf-8")
-    real = Path.unlink
+    real = deleting._delete_file
 
-    def busy(path: Path, missing_ok: bool = False) -> None:
-        if path.name == "b.txt":
+    def busy(folder: Any, name: str) -> None:
+        if name == "b.txt":
             raise PermissionError("in use")
-        real(path, missing_ok)
+        real(folder, name)
 
-    monkeypatch.setattr(Path, "unlink", busy)
+    monkeypatch.setattr(deleting, "_delete_file", busy)
     before = everything(root)
     assert not orchestrate._put_aside(home, root, repo, "run_1")
     assert everything(root) == before

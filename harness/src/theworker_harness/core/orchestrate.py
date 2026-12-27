@@ -16,11 +16,11 @@ known, so a command that passes only because of an ignored file is not noticed.
 
 On Windows git goes through a junction and changes or deletes what is behind it. So work is put
 aside and worktrees are removed without a git command that deletes: we do that by our own walk,
-which never enters a link, and git then writes only files that are missing. Links to folders
-outside are looked for right before each step, and after `add`. What stays is a moment, on
-Windows: a process that puts a junction in place of a folder after our look at it and before the
-next call of the system (for a merge: before git is done) could lose a file of the same name
-elsewhere, or get one written there.
+which never enters a link and holds every folder on its way (deleting.py), and git then writes only
+files that are missing. Links to folders outside are looked for right before each step, and after
+`add`. What stays is a moment, on Windows: when a process puts a junction in place of a folder after
+our look at it and while git writes the files of a merge or of a new work folder, git could write
+one of the same name elsewhere, and a merge could change or delete one there.
 
 Subtasks in a folder that is not a git repository share it. `tick` runs only one writer per folder
 at a time.
@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 import sqlite3
 import stat
 import subprocess
@@ -44,7 +43,7 @@ from ..home import Home
 from ..store.db import new_id
 from ..store.events import emit
 from ..types import Access, Contract, FileCheck, Limits, PersonCheck, ReceiptCheck
-from . import git, life, tasks
+from . import deleting, git, life, tasks
 from .errors import Refused
 from .life import OPEN, Task
 from .locks import held
@@ -424,7 +423,7 @@ def _go_to(root: Path, base: str) -> bool:
         return False
     try:
         for name in ours:
-            _delete(root, name)
+            deleting.delete_inside(root.parent.parent, root, name)
     except (OSError, git.Unsafe):  # in use, for example: put back what is gone already
         _no_links(root)
         git.run(root, "checkout-index", "--all", "--quiet")
@@ -440,26 +439,6 @@ def _go_to(root: Path, base: str) -> bool:
 def _no_links(root: Path) -> None:
     if out := leads_out(root):
         raise git.Unsafe(f"{out[0]} leads to another place.")
-
-
-def _delete(root: Path, name: str) -> None:
-    """One file, and the folders that are empty then. Never through a link."""
-    path = root / name
-    folders = [p for p in path.parents if p != root and p.is_relative_to(root)]
-    if any(_is_link(folder) for folder in folders):
-        raise git.Unsafe(f"{name} is behind a link.")
-    if not os.path.lexists(path):
-        return
-    if _shared(path):
-        raise git.Unsafe(f"{name} is read-only and has another name in another place.")
-    if not _is_link(path) and not path.stat().st_mode & stat.S_IWRITE:
-        path.chmod(stat.S_IWRITE | stat.S_IREAD)
-    path.unlink()
-    for folder in folders:  # the innermost first
-        try:
-            folder.rmdir()
-        except OSError:
-            break  # not empty
 
 
 def _shared(path: Path) -> bool:
@@ -482,20 +461,6 @@ def protected(root: Path) -> str | None:
             if _shared(path := Path(name, file)):
                 return f"{path} is read-only and has another name in another place."
     return None
-
-
-def delete_all(root: Path) -> None:
-    """A whole work folder. A link in it goes, and what it leads to stays."""
-
-    def writable(_: Callable[..., object], name: str, error: BaseException) -> None:
-        path = Path(name)
-        kept = _is_link(path) or path.is_dir() or _shared(path)
-        if not isinstance(error, PermissionError) or kept:
-            raise error
-        path.chmod(stat.S_IWRITE | stat.S_IREAD)
-        path.unlink()
-
-    shutil.rmtree(root, onexc=writable)
 
 
 def _conflicts(root: Path) -> str:
@@ -577,6 +542,7 @@ async def tidy(home: Home) -> None:
         if kept:
             with home.db.tx() as tx:
                 emit(tx, row["owner"], _KEPT, {"path": str(root), "why": kept}, task_id=root.name)
+    await asyncio.to_thread(deleting.finish, home.path, "worktrees")
 
 
 def _remove(root: Path, folder: Path, branch: str) -> str | None:
@@ -606,11 +572,9 @@ def _remove(root: Path, folder: Path, branch: str) -> str | None:
     try:
         if why := protected(root):
             return why
-        delete_all(root)
+        deleting.delete(root.parent.parent, root)
     except OSError as error_:
-        return (
-            f"Something in it is in use or protected, so perhaps only a part is deleted: {error_}"
-        )
+        return f"Something in it is in use or protected: {error_}"
     # The files are gone, so git only forgets the worktree.
     code, _, error = git.run(repo.top, "worktree", "remove", "--force", str(root))
     if code != 0:

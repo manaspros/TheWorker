@@ -27,7 +27,7 @@ from ..connect.model import ConnectError
 from ..context import records
 from ..context.ledger import session_path
 from ..home import LOCAL_OWNER, Home
-from . import choices, clock, git, leftover, orchestrate, used_up
+from . import choices, clock, deleting, git, leftover, orchestrate, used_up
 from .errors import NotFound, Refused
 from .life import OPEN
 
@@ -481,7 +481,7 @@ def _check(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
 
 
 def _check_tree(home: Home, root: Path) -> None:
-    """A folder of ours that we may delete. `delete_all` would not go through a link either, but
+    """A folder of ours that we may delete. Deleting would not go through a link either, but
     somebody who put one there should hear of it."""
     try:
         out = _is_link(root) or root.resolve() != home.path.resolve() / "worktrees" / root.name
@@ -769,19 +769,8 @@ def finish_files(home: Home) -> list[str]:
 
 def _delete_file(home: Home, file: Mapping[str, str]) -> bool:
     path = Path(file["path"])
-    places = {
-        home.path.resolve() / name for name in ("sessions", "worktrees", "programs", "workspaces")
-    }
     try:
-        if path.parent.resolve() not in places:
-            _log.warning("%s is not a file of TheWorker and stays", path)
-            return True
-        if _is_link(path):
-            _unlink(path)
-        elif path.is_dir():
-            orchestrate.delete_all(path)
-        else:
-            path.unlink(missing_ok=True)
+        deleting.delete(home.path, path)
     except OSError as error:
         _log.warning("%s could not be deleted yet: %s", path, error)
         return False
@@ -795,14 +784,6 @@ def _delete_file(home: Home, file: Mapping[str, str]) -> bool:
 
 def _is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
-
-
-def _unlink(path: Path) -> None:
-    """The link itself, never what it leads to."""
-    if path.is_junction() or (os.name == "nt" and path.is_dir()):
-        path.rmdir()
-    else:
-        path.unlink()
 
 
 def _clean_logs(home: Home, needles: leftover.Needles) -> None:

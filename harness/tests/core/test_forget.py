@@ -458,7 +458,7 @@ def test_deleting_never_goes_through_a_link(home: Home, tmp_path: Path, precious
 
 def test_only_files_of_ours_are_deleted(home: Home, precious: Path) -> None:
     for path in (precious, home.path, home.path / "worktrees" / ".." / "worker.db", precious / "x"):
-        assert forget._delete_file(home, {"path": str(path)})
+        assert not forget._delete_file(home, {"path": str(path)}), "it is not said to be gone"
     assert (home.path / "worker.db").is_file()
     assert (precious / "deep" / "work.txt").is_file()
 
