@@ -212,7 +212,7 @@ def the_person(tx: sqlite3.Connection) -> Purse:
     """A question of the person about a task counts for the day, like a message to a chat."""
     held = caps.held(tx, by_person=True)
     purse = Purse(held, asks.CROWDED if caps.crowded(tx, None) else None)
-    return purse.within(caps.money(tx, None))
+    return purse.within(caps.left(tx, None))
 
 
 def outside(tx: sqlite3.Connection) -> Purse:
@@ -222,9 +222,7 @@ def outside(tx: sqlite3.Connection) -> Purse:
         if asks.outside_limit(tx) == 0:
             why = "No money is set for questions about, or from, agents outside TheWorker."
         return Purse(f"{why} The person sets it: worker ask-rules --outside-usd 1")
-    most = min(asks.MOST, left)
-    crowded = left - asks.reserved(tx, "a.outside = 1")[1] < most
-    crowded = crowded or caps.crowded(tx, None, by_person=False)
     held = caps.held(tx, by_person=False)
-    purse = Purse(held, asks.CROWDED if crowded else None, known_cost=True, most=most)
-    return purse.within(caps.money(tx, None, by_person=False))
+    purse = Purse(held, asks.CROWDED if caps.crowded(tx, None, by_person=False) else None)
+    own = caps.Left(None, left, asks.reserved(tx, "a.outside = 1"))
+    return purse.within([own, *caps.left(tx, None, by_person=False)])

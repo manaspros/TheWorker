@@ -201,4 +201,5 @@ async def test_a_cap_in_money_starts_no_reader_without_a_known_price(
     caps.set_caps(home, "local", tokens=None, microusd=70_000)  # 50,000 are charged
     with home.db.tx() as tx:
         assert answering.the_person(tx).most == 20_000
-        assert caps.money(tx, None, by_person=False) == (6_000, False)
+        (left,) = caps.left(tx, None, by_person=False)
+        assert left == (None, 6_000, (0, 0))

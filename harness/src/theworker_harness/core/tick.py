@@ -931,28 +931,25 @@ def _purse(tx: sqlite3.Connection, task: Task) -> Purse:
     its own run costs is known when that has ended, so questions can pass a money limit by a little:
     three of them, at the most that one may cost. The questions alone cannot pass it."""
     below = f"a.task_id IN ({_TREE} SELECT id FROM tree)"  # noqa: S608
-    known_cost, crowded, most = False, caps.crowded(tx, task), asks.MOST
+    crowded, left = caps.crowded(tx, task), caps.left(tx, task)
     for spender in _budgets(tx, task):
         limits, spent = spender.limits, _spent(tx, spender.id)
-        tokens, money = asks.reserved(tx, below, (spender.id,))
-        if limits.max_microusd is not None:
-            known_cost = True
-            free = limits.max_microusd - spent.money
-            if free <= 0:
-                return Purse("The money limit is used up.")
-            most = min(most, free)
-            crowded = crowded or free - money < min(asks.MOST, free)
+        held = asks.reserved(tx, below, (spender.id,))
+        money = tokens = None
+        if limits.max_microusd is not None and (money := limits.max_microusd - spent.money) <= 0:
+            return Purse("The money limit is used up.")
         if limits.max_tokens is not None:
-            if spent.tokens >= limits.max_tokens:
+            if (tokens := limits.max_tokens - spent.tokens) <= 0:
                 return Purse("The token limit is used up.")
-            crowded = crowded or spent.tokens + tokens >= limits.max_tokens
-    if held := caps.reached(tx, task):
-        return Purse(held.on.text)
-    if (left := _tokens_left(tx, task)) is not None and left <= 1:
-        return Purse("The token limit is used up.")
-    later = asks.CROWDED if crowded else None
-    purse = Purse(later=later, known_cost=known_cost, most=most)
-    return purse.within(caps.money(tx, task))
+            crowded = crowded or tokens <= held[0]
+        left.append(caps.Left(tokens, money, held))
+    if reached := caps.reached(tx, task):
+        return Purse(reached.on.text)
+    if (tokens_left := _tokens_left(tx, task)) is not None:
+        if tokens_left <= 1:
+            return Purse("The token limit is used up.")
+        left.append(caps.Left(tokens_left, None, asks.reserved(tx, below, (task.id,))))
+    return Purse(later=asks.CROWDED if crowded else None).within(left)
 
 
 # --- Working --------------------------------------------------------------------------------------

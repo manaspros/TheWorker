@@ -19,6 +19,7 @@ import json
 import sqlite3
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, tzinfo
+from typing import NamedTuple
 
 from ..home import LOCAL_OWNER, Home
 from ..store.db import canonical, stamp
@@ -153,28 +154,38 @@ def crowded(tx: sqlite3.Connection, task: Task | None, *, by_person: bool = True
     return _of_all(tx, by_person=by_person, reserve=True) is not None
 
 
-def money(
-    tx: sqlite3.Connection, task: Task | None, *, by_person: bool = True
-) -> tuple[int, bool] | None:
-    """What the caps in money leave for one question, and whether those at work may need so much of
-    it that one more has to wait. None: there is no such cap."""
+class Left(NamedTuple):
+    """What one limit leaves for a question, and what of that the questions at work may use."""
+
+    tokens: int | None  # None: this limit is not in tokens
+    microusd: int | None
+    held: tuple[int, int]  # tokens and money
+
+
+def left(tx: sqlite3.Connection, task: Task | None, *, by_person: bool = True) -> list[Left]:
+    """What the caps that hold for this task, or for a question of nobody's task, leave."""
     found = []
     if task is not None:
         by_person = _by_person(tx, task)
-        if (schedule := _schedule_above(tx, task)) and (cap := schedule.limits.day_microusd):
-            day_ = _day(clock.now(), zone(life.zone_of(tx, schedule.id)))
-            used = _use(tx, *day_, schedule.id)
-            held_ = asks.reserved(tx, "1" + _ASKED_IN_TREE, (schedule.id,))[1]
-            found.append((cap - used.microusd - used.assumed_microusd, held_))
-    caps = _read(tx)
-    if caps.microusd is not None:
-        part = caps.microusd * (100 if by_person else 100 - caps.reserve_percent) // 100
-        used = _use(tx, *_day(clock.now(), None))
-        found.append((part - used.microusd - used.assumed_microusd, asks.reserved(tx)[1]))
-    if not found:
-        return None
-    crowded = any(left - held_ < min(asks.MOST, left) for left, held_ in found)
-    return max(0, min(left for left, _ in found)), crowded
+        if (schedule := _schedule_above(tx, task)) is not None:
+            own = Caps(schedule.limits.day_tokens, schedule.limits.day_microusd, 0)
+            use = _use(tx, *_day(clock.now(), zone(life.zone_of(tx, schedule.id))), schedule.id)
+            found.append((own, use, asks.reserved(tx, "1" + _ASKED_IN_TREE, (schedule.id,))))
+    found.append((_read(tx), _use(tx, *_day(clock.now(), None)), asks.reserved(tx)))
+    return [_left(*one, by_person=by_person) for one in found]
+
+
+def _left(caps: Caps, use: Use, held: tuple[int, int], *, by_person: bool) -> Left:
+    part = 100 if by_person else 100 - caps.reserve_percent
+    return Left(
+        None
+        if caps.tokens is None
+        else caps.tokens * part // 100 - use.tokens - use.assumed_tokens,
+        None
+        if caps.microusd is None
+        else caps.microusd * part // 100 - use.microusd - use.assumed_microusd,
+        held,
+    )
 
 
 def _of_schedule(

@@ -20,6 +20,7 @@ from ..native.config import provider_of
 from ..types import Engine, Finished, Reader
 from . import asks, pauses
 from .asks import MOST, SECONDS, Status, Way
+from .caps import Left
 
 USED_UP = "Today's token limit is used up."
 _QUOTES = 4
@@ -52,14 +53,33 @@ class Purse:
     later: str | None = None  # questions at work may use up what is left, so wait for them
     known_cost: bool = False  # there is a money limit, so what it cost has to be known
     most: int = MOST
+    # What every limit leaves for sure, also if the questions at work use all that they may. None:
+    # there is no limit.
+    tokens: int | None = None
+    microusd: int | None = None
 
-    def within(self, cap: tuple[int, bool] | None) -> Purse:
-        """The same under a cap in money: what it leaves, and whether others may need that."""
-        if cap is None:
-            return self
-        left, crowded = cap
-        later = self.later or (asks.CROWDED if crowded else None)
-        return replace(self, later=later, known_cost=True, most=min(self.most, left))
+    def within(self, limits: Iterable[Left]) -> Purse:
+        """The same under these limits too."""
+        purse = self
+        for limit in limits:
+            if limit.tokens is not None:
+                purse = replace(purse, tokens=_least(purse.tokens, limit.tokens - limit.held[0]))
+            if (free := limit.microusd) is None:
+                continue
+            sure = free - limit.held[1]
+            crowded = asks.CROWDED if sure < min(MOST, free) else None
+            purse = replace(
+                purse,
+                later=purse.later or crowded,
+                known_cost=True,
+                most=max(0, min(purse.most, free)),
+                microusd=_least(purse.microusd, sure),
+            )
+        return purse
+
+
+def _least(one: int | None, other: int) -> int:
+    return max(0, other if one is None else min(one, other))
 
 
 @dataclass(frozen=True)
