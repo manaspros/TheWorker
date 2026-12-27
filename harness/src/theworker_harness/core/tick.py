@@ -328,10 +328,15 @@ async def _index(home: Home) -> None:
     """After an update there may be years of texts. A search waits for a few seconds only."""
     try:
         records = Records(home.db)
-        for owner in records.owners_behind():
-            await asyncio.to_thread(records.catch_up, owner)
+        owners = records.owners_behind()
     except Exception:
         _log.exception("could not index what was said")
+        return
+    for owner in owners:
+        try:
+            await asyncio.to_thread(records.catch_up, owner)
+        except Exception:
+            _log.exception("could not index what one person's work said")
 
 
 def _withdraw_skills(home: Home) -> None:

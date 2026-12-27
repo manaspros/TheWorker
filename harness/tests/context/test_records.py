@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import ast
 import re
+import sqlite3
+import time
 from pathlib import Path
 
 import pytest
 
 from theworker_harness.connect import bots
 from theworker_harness.context.messages import tokens
-from theworker_harness.context.place import Reach, reach_of
+from theworker_harness.context.place import Reach, project_of, reach_of
 from theworker_harness.context.records import Found, Records, line, render
 from theworker_harness.context.tools import context_tools
 from theworker_harness.core import chat, life, tasks
 from theworker_harness.home import Home
-from theworker_harness.store.db import canonical
+from theworker_harness.store.db import Db, canonical
 from theworker_harness.types import ToolContext, ToolError
 
 DAY = "2027-01-{:02}T09:00:00.000000Z"
@@ -408,3 +410,72 @@ def test_a_weaker_match_with_the_rare_word_comes_before_newer_ones_with_the_comm
     assert "Is the port of heron" in found[0], "it has both words"
     assert ["heron" in text for text in found] == [True] * 12 + [False] * (len(found) - 12)
     assert len(found) > 12
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "UPDATE tasks SET goal = '  '",
+        "UPDATE tasks SET goal = CAST(x'ff66' AS TEXT)",
+        "UPDATE tasks SET workspace = ''",
+        "UPDATE tasks SET workspace = 'C:' || char(92) || 'x' || char(0) || 'y'",
+        "DELETE FROM tasks",
+    ],
+)
+@pytest.mark.parametrize("indexed", [False, True])
+def test_HF12_a_broken_row_does_not_stop_the_others(
+    home: Home, workspace: Path, broken: str, indexed: bool
+) -> None:
+    tasks.create(home, home.owner, "Feed the heron", workspace)
+    bad = tasks.create(home, home.owner, "Weigh the heron", workspace)
+    tasks.create(home, home.owner, "Count the heron", workspace)
+    if indexed:
+        assert len(find(home, "heron").hits) == 3
+    db = sqlite3.connect(home.db.path)
+    db.execute("PRAGMA foreign_keys=OFF")
+    db.execute(f"{broken} WHERE id = ?", (bad,))
+    db.commit()
+    db.close()
+    found = find(home, "heron")
+    assert {"Feed the heron", "Count the heron"} <= {h.text for h in found.hits}
+    assert found.behind == 0
+
+
+def test_HF12_a_goal_without_words_is_found_by_its_title(home: Home, workspace: Path) -> None:
+    task_id = tasks.create(home, home.owner, "Feed it", workspace, title="The heron")
+    with home.db.tx() as tx:
+        tx.execute("UPDATE tasks SET goal = ' ' WHERE id = ?", (task_id,))
+    assert [h.work for h in find(home, "heron").hits] == [task_id]
+
+
+def test_HF12_looking_up_a_folder_does_not_keep_others_from_writing(
+    home: Home, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder on a network that does not answer takes many seconds."""
+    tasks.create(home, home.owner, "Feed the heron", workspace)
+    wrote = []
+
+    def slow(db: Db, owner: str, folder: Path) -> str:
+        other = sqlite3.connect(db.path, timeout=0.1)
+        other.execute("INSERT INTO settings(key, value) VALUES ('test', '1')")
+        other.commit()
+        other.close()
+        wrote.append(True)
+        return project_of(db, owner, folder)
+
+    monkeypatch.setattr("theworker_harness.context.records.project_of", slow)
+    assert texts(find(home, "heron")) == ["Feed the heron"]
+    assert wrote == [True]
+
+
+def test_HF12_only_the_beginning_of_a_long_question_is_looked_for(
+    home: Home, workspace: Path
+) -> None:
+    tasks.create(home, home.owner, "Feed the heron", workspace)
+    began = time.monotonic()
+    found = find(home, "heron " + "AbCd" * 100_000)
+    assert time.monotonic() - began < 2
+    assert texts(found) == ["Feed the heron"]
+    assert "Only the first 1,000 characters" in render(found)
+    assert "Only the first" in render(find(home, "stork " * 1_000))
+    assert "Only the first" not in render(find(home, "heron"))

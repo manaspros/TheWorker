@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import sqlite3
 import time
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -29,11 +30,14 @@ from .messages import tokens
 from .place import Reach, project_of
 from .search import TOKENS, pieces, word_parts, words
 
+_log = logging.getLogger(__name__)
+QUESTION = 1_000  # characters of a question that are looked at
 PROGRAM = "program"  # as `said_by`: it came from a program at this computer, not from the person
 TOLD_TOKENS = 2_000
 PAGE_TOKENS = 6_000  # for a person, who reads it without paying
 _BATCH = 500
 _AT_ONCE_S = 5.0  # how long a search waits for words that are not in the index yet
+_PAGES = 500  # of an index that are written in one step
 _COMMON = 20_000  # a word in more texts than this is left out
 _READ = 30_000  # places in the index that are read for one search
 _GOOD = 0.6  # of the best match: these come first, the newest at the top
@@ -69,6 +73,7 @@ class Found:
     general: list[str]  # words left out because they are nearly everywhere
     withheld: int  # said by agents of other engines
     behind: int  # texts whose words are not in the index yet
+    cut: bool = False  # the question was longer than QUESTION
 
 
 class Records:
@@ -83,12 +88,23 @@ class Records:
         until = time.monotonic() + seconds
         if self._db.read().in_transaction:
             return self._behind(owner)
+        projects: dict[str, str] = {}
         while self._is_behind(owner):
             if time.monotonic() >= until:
                 return self._behind(owner)
+            self._look_up(owner, projects)
             with self._db.tx() as tx:
-                self._some(tx, owner)
+                self._some(tx, owner, projects)
         return 0
+
+    def _look_up(self, owner: str, projects: dict[str, str]) -> None:
+        """The projects of the next texts. Not while we hold the lock of the database: a folder on
+        a network can take long to answer, and nobody else could write."""
+        conn = self._db.read()
+        for row in _next(conn, owner):
+            folder = _folder(conn, row)
+            if folder is not None and folder not in projects:
+                projects[folder] = _project(self._db, owner, folder)
 
     def _is_behind(self, owner: str) -> bool:
         query = (
@@ -117,24 +133,18 @@ class Records:
         )
         return int(row[0])
 
-    def _some(self, tx: sqlite3.Connection, owner: str) -> None:
+    def _some(self, tx: sqlite3.Connection, owner: str, projects: Mapping[str, str]) -> None:
         index = _index_of(tx, owner, make=True)
         take_out(tx, owner)
-        rows = tx.execute(
-            "SELECT * FROM records INDEXED BY records_new"
-            " WHERE owner = ? AND project IS NULL ORDER BY seq LIMIT ?",
-            (owner, _BATCH),
-        ).fetchall()
-        projects: dict[str, str] = {}
         keys = clean.redactor()
-        for row in rows:
-            text = None if _repeats_a_service(tx, row) else _words_of(tx, row)
+        for row in _next(tx, owner):
             folder = _folder(tx, row)
+            if folder is not None and folder not in projects:
+                continue  # it came just now: the next time
+            text = None if _repeats_a_service(tx, row) else _read(tx, row)
             if text is None or folder is None:
                 tx.execute("DELETE FROM records WHERE seq = ? AND owner = ?", (row["seq"], owner))
                 continue
-            if folder not in projects:
-                projects[folder] = project_of(self._db, owner, Path(folder))
             text = unicodedata.normalize("NFC", keys.text(text))
             tx.execute(
                 f"INSERT INTO {index}(rowid, body, parts) VALUES (?,?,?)",  # noqa: S608
@@ -148,16 +158,17 @@ class Records:
 
     def search(self, owner: str, query: str, reach: Reach, *, limit: int = TOLD_TOKENS) -> Found:
         """The newest first among the good matches, then the weaker ones, inside `limit` tokens."""
+        query, cut = query[:QUESTION], len(query) > QUESTION
         behind = self.catch_up(owner)
         conn = self._db.read()
         index = _index_of(conn, owner)
         terms, general = _terms(conn, index, query) if index else ([], [])
         if index is None or not terms:
-            return Found([], 0, general, 0, behind)
+            return Found([], 0, general, 0, behind, cut)
         rows, withheld = _best(conn, index, owner, terms, reach)
         shown = self._fitting(owner, rows, terms, limit - _AROUND)
         more = len(rows) - sum(h.times for h in shown)
-        return Found(shown, max(0, more), general, withheld, behind)
+        return Found(shown, max(0, more), general, withheld, behind, cut)
 
     def _fitting(
         self, owner: str, rows: Sequence[sqlite3.Row], terms: Sequence[Term], room: int
@@ -166,7 +177,7 @@ class Records:
         hits: dict[tuple[bool, str], Hit] = {}  # by the whole text, apart when a program gave it
         used = 0
         for row in rows:
-            text = _words_of(conn, row)
+            text = _read(conn, row)
             if text is None:
                 continue
             text = keys.text(text)
@@ -229,6 +240,32 @@ def take_out(tx: sqlite3.Connection, owner: str | None = None) -> None:
         tx.execute("DELETE FROM records_gone WHERE owner = ?", (one,))
 
 
+def pack(db: Db) -> None:
+    """Write every index anew, in short steps between which others can write. An index keeps the
+    beginnings of some words to find its pages, and deleting a word leaves those."""
+    names = [
+        row["name"]
+        for row in db.read().execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+            " AND name GLOB 'words_*' AND sql LIKE 'CREATE VIRTUAL TABLE%'"
+        )
+    ]
+    for name in names:
+        step = -_PAGES  # the first step says that all parts become one
+        while True:
+            with db.tx() as tx:
+                if step < 0:
+                    # An index in one part would be left as it is. With this row it has two.
+                    tx.execute(f"DELETE FROM {name} WHERE rowid = 0")  # noqa: S608
+                    tx.execute(f"INSERT INTO {name}(rowid, body, parts) VALUES (0,'x','')")  # noqa: S608
+                before = tx.total_changes
+                tx.execute(f"INSERT INTO {name}({name}, rank) VALUES ('merge', ?)", (step,))  # noqa: S608
+                if tx.total_changes - before < 2:  # as SQLite says that nothing is left to do
+                    tx.execute(f"DELETE FROM {name} WHERE rowid = 0")  # noqa: S608
+                    break
+            step = _PAGES
+
+
 def forget_owner(tx: sqlite3.Connection, owner: str) -> None:
     tx.execute("DELETE FROM records WHERE owner = ?", (owner,))
     tx.execute("DELETE FROM records_gone WHERE owner = ?", (owner,))
@@ -253,6 +290,35 @@ def _index_of(conn: sqlite3.Connection, owner: str, *, make: bool = False) -> st
 # --- What a row stands for ------------------------------------------------------------------------
 
 
+def _next(conn: sqlite3.Connection, owner: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM records INDEXED BY records_new"
+        " WHERE owner = ? AND project IS NULL ORDER BY seq LIMIT ?",
+        (owner, _BATCH),
+    ).fetchall()
+
+
+def _project(db: Db, owner: str, folder: str) -> str:
+    """A folder that cannot be one stays as it is stored, so that its texts are found by the
+    person, and by no run."""
+    try:
+        return project_of(db, owner, Path(folder)) if folder else ""
+    except (OSError, ValueError, RuntimeError) as error:
+        _log.warning("a folder in the record cannot be looked up: %s", error)
+        return folder
+
+
+def _read(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
+    """Like `_words_of`, but a text that cannot be read counts as gone. The rest goes on."""
+    try:
+        return _words_of(conn, row)
+    except Exception as error:
+        if getattr(error, "sqlite_errorcode", None) is not None:
+            raise  # it is the database, not this row
+        _log.warning("%s %s cannot be searched: %s", row["kind"], row["ref"], type(error).__name__)
+        return None
+
+
 def _words_of(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
     """The text itself, read where it is kept. None: it is not there any more."""
     kind, ref = row["kind"], (row["ref"],)
@@ -260,7 +326,7 @@ def _words_of(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
         found = conn.execute("SELECT title, goal FROM tasks WHERE id = ?", ref).fetchone()
         if found is None:
             return None
-        first = found["goal"].strip().splitlines()[0][:120]
+        first = (found["goal"].strip().splitlines() or [""])[0][:120]
         same = found["title"] == first.strip()
         return str(found["goal"] if same else f"{found['title']}\n{found['goal']}")
     if kind in ("person", "agent"):
@@ -491,6 +557,8 @@ def render(found: Found, *, you: bool = False) -> str:
         parts.append(f"At least {found.more} more match. Use more or rarer words.")
     if found.withheld:
         parts.append(f"{found.withheld} more were said by agents of other engines or by a program.")
+    if found.cut:
+        parts.append(f"Only the first {QUESTION:,} characters of the question were looked for.")
     if found.behind:
         parts.append(f"{found.behind} texts are not searchable yet. Try again later.")
     return "\n".join(parts)
