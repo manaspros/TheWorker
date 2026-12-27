@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from theworker_harness.core import choices, tasks, tick
+from theworker_harness.core import choices, contracts, tasks, tick
 from theworker_harness.core.choices import Limit
 from theworker_harness.home import Home
-from theworker_harness.types import Capabilities, Finished, Started, Usage
+from theworker_harness.types import (
+    Capabilities,
+    Contract,
+    FileCheck,
+    Finished,
+    Started,
+    Usage,
+)
 
 from .conftest import CHANGE, PORT, FakeEngine, make_local
 
@@ -27,12 +37,20 @@ def page(home: Home, workspace: Path) -> Iterator[TestClient]:
 
 
 def did(home: Home, folder: Path, model: str, passed: bool, cost: int | None) -> None:
-    task_id = tasks.create(home, home.owner, "Do it", folder, task_class="code")
+    """One task that a file alone decides, as a cheaper model could have begun it."""
+    file = f"{uuid4().hex}.txt"
+    contract = Contract(checks=[FileCheck(path=file)])
+    task_id = tasks.create(home, home.owner, "Do it", folder, task_class="code", contract=contract)
     claim = tick.claim_next(home, {"claude": Capabilities("claude", True)}, "w", set())
     assert claim is not None
     tick._note_start(home, claim, Started("s", model))
-    tick.finish(home, claim, Finished("ok", "", Usage(1000, 0, 100), cost), None)
-    tasks.confirm_done(home, home.owner, task_id, passed)
+    if passed:
+        (folder / file).write_text("x", "utf-8")
+    with ThreadPoolExecutor(1) as pool:  # a browser test has a loop in this thread
+        proof = pool.submit(
+            lambda: asyncio.run(contracts.prove(home, claim.task, claim.run_id))
+        ).result()
+    tick.finish(home, claim, Finished("ok", "", Usage(1000, 0, 100), cost), proof)
     if not passed:
         tasks.cancel(home, home.owner, task_id)
 
