@@ -137,7 +137,7 @@ worker ask 3f9a "which port has the scanner?" --exact    # a copy at once
 - **Claude Code agents: built, and not available yet.** The copy would be a fork of the session that keeps no file,
   with a hook that refuses every tool call, no permission for any tool, and a server of ours that only says no. That
   the real program keeps to this has not been shown. The trial is written and has not been run, because it costs a
-  little (`bench/PROTOCOL-5.md`). It has to pass for the installed version, and again after an update. Until then the
+  little (`bench/PROTOCOL-5.md`). It has to pass for the installed version, which must be 2.1.295 or newer, and again after an update. Until then the
   answer says that Claude Code has not been tried for this. A session with a goal of Claude Code is never copied.
 - If a tool ran in a copy in spite of all this, its answer is thrown away, copies of that engine stop, and you are
   told where to look. Only you can end that, by switching them on again. Every call of a Claude Code copy that did not end with our own refusal counts as one that ran,

@@ -51,7 +51,7 @@ from ..types import (
     ToolStarted,
     Usage,
 )
-from .claude_copy import NOT_SHOWN, ClaudeCopy, last_request, session_file, shown
+from .claude_copy import NOT_SHOWN, ClaudeCopy, last_request, session_file, shown, too_old
 from .claude_reader import ClaudeReader
 from .process import clean_env, output_of, resolve_program
 from .refusal import Why, by_status, by_words
@@ -183,6 +183,8 @@ class ClaudeEngine:
 
     def copy_of(self, past: Past) -> Copy | str:
         """The agent of that run once more, or why that cannot be."""
+        if why := too_old(past.version):
+            return why
         if self._home is None or shown(self._home) != past.version:
             return NOT_SHOWN.format(version=past.version)
         env = self._env()

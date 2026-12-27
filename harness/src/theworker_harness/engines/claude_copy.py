@@ -46,6 +46,7 @@ _PRICES = {
     "claude-sonnet-5-6": (2.0, 0.1, 10.0),
     "claude-sonnet-5-5": (2.0, 0.1, 10.0),
 }
+_OLDEST = (2, 1, 295)  # the first that knows `onFailure`, by its notes. An older one passes over it
 NOT_SHOWN = (
     "Claude Code {version} has not been tried for this. It has to be shown first that no tool of a"
     " copy runs, and that costs a little: see bench/PROTOCOL-5.md."
@@ -59,6 +60,16 @@ def shown(home: Home) -> str | None:
 
 def show(home: Home, version: str) -> None:
     home.set_setting(_SHOWN, version)
+
+
+def too_old(version: str) -> str | None:
+    """Why this version cannot be trusted with a copy, if it cannot."""
+    parts = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
+    if parts and tuple(map(int, parts.groups())) >= _OLDEST:
+        return None
+    return (
+        f"A copy needs Claude Code {'.'.join(map(str, _OLDEST))} or newer, and this is {version}."
+    )
 
 
 @dataclass(frozen=True)

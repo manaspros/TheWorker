@@ -100,6 +100,19 @@ def test_there_is_no_copy_until_the_trial_passed_with_this_version(
     assert isinstance(engine.copy_of(past(fake)), ClaudeCopy)
 
 
+@pytest.mark.parametrize("version", ["2.1.294", "2.0.999", "1.9.300", "new"])
+def test_a_program_that_does_not_know_our_lock_is_not_copied(
+    fake: Fake, session: Path, version: str
+) -> None:
+    """An older one passes over `onFailure`, and then a hook that cannot start refuses nothing."""
+    claude_copy.show(fake.home, version)
+    engine: Any = fake.engine("claude")
+    assert "2.1.295 or newer" in engine.copy_of(past(fake, version=version))
+    for good in ("2.1.295", "2.2.0", "3.0.1"):
+        claude_copy.show(fake.home, good)
+        assert isinstance(engine.copy_of(past(fake, version=good)), ClaudeCopy)
+
+
 def test_what_may_run_commands_or_has_no_session_here_is_not_copied(
     fake: Fake, session: Path
 ) -> None:
