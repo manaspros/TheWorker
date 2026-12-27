@@ -60,6 +60,22 @@ export interface RecordHit {
   mark: string;
   /** A program at the computer gave it with a command, not the person. */
   by_program: boolean;
+  /** The other name that found it. Empty for the words that were typed. */
+  found_as: string;
+}
+/** Two names for one thing. A person said so, or an agent proposes it. */
+export interface NamePair {
+  id: string;
+  name: string;
+  other: string;
+  waits: boolean;
+  at: string;
+  folder: string | null;
+}
+export interface StoredNames {
+  pairs: NamePair[];
+  /** For which one can be stored. None on a hosted server, where each person has one folder. */
+  folders: string[];
 }
 export interface Found {
   hits: RecordHit[];
@@ -68,6 +84,10 @@ export interface Found {
   general: string[];
   /** Texts that are not in the index yet. */
   behind: number;
+  /** Words that nothing found has. */
+  nowhere: string[];
+  /** Other names that were too many. */
+  names_left: number;
 }
 export interface StoredEvent {
   seq: number;

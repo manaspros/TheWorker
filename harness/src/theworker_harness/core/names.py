@@ -87,7 +87,6 @@ def _not_everywhere(home: Home, owner: str, *both: str) -> None:
 
 
 def _tell(tx: sqlite3.Connection, owner: str, pair: str) -> None:
-    told = (
-        f"Two names count as the same now, as you said. To take it back: worker names undo {pair}"
-    )
+    undo = f"To take it back: `worker names undo {pair}`."
+    told = f"Two names count as the same now, as you said. {undo}"
     notices.tell(tx, owner, "name", told)

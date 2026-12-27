@@ -117,8 +117,8 @@ class Names:
             bot = (row["bot_id"] if row else None) or ""
             pair = put(tx, ctx.owner, folder, bot, name, other, "proposed", ctx.scope)
             told = (
-                "An agent proposes that two names mean the same. It counts only if you say yes:"
-                f" worker names yes {pair}. To see it: worker names, or the Search page."
+                "An agent proposes that two names mean the same. It counts only after your yes:"
+                f" `worker names yes {pair}`. To see them: `worker names`."
             )
             data = {"about": "name", "text": told}
             emit(tx, ctx.owner, "notice", data, task_id=ctx.task_id)
