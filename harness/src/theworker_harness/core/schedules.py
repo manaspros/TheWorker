@@ -51,6 +51,7 @@ _QUIET_END = "schedule.quiet_end"  # how many looks a quiet stretch had, once it
 NOT_JUDGED = "schedule.not_judged"  # on a run that a newer one replaced
 _NOT_JUDGED_WHY = "Not judged: a newer run replaced it before anybody said whether it was done."
 _NEEDS_PERSON = ("person", "approval", "connection")
+_LONG_OPEN = timedelta(hours=23)  # a daily schedule then says it at its next time
 _HISTORY = (_PAUSED, _RESUMED, _EDITED, _QUIET, _MISSED, _SKIPPED)
 _LOOKS: TypeAdapter[Look] = TypeAdapter(Look)
 
@@ -1028,6 +1029,15 @@ def blocking(tx: sqlite3.Connection, schedule: Task) -> str | None:
         text = (
             f"The schedule {schedule.title!r} stands still: its run {short(run.id)} waits on you:"
             f" {run.waiting_on} (`worker show {short(run.id)}`)"
+        )
+        subject = f"still.{schedule.id}"
+        notices.tell_once(tx, schedule.owner, "schedule", subject, run.id, text, run.id)
+    elif clock.now() - run.created_at >= _LONG_OPEN:
+        why = run.wake.reason if run.wake else "It is still running."
+        text = (
+            f"The schedule {schedule.title!r} stands still: its run {short(run.id)} has been open"
+            f" for a day and is not done. {why} (`worker show {short(run.id)}`, or"
+            f" `worker cancel {short(run.id)}`)"
         )
         subject = f"still.{schedule.id}"
         notices.tell_once(tx, schedule.owner, "schedule", subject, run.id, text, run.id)
