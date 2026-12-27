@@ -115,9 +115,9 @@ def arms(home: Home, folder: Path, world: World, seed: int) -> Iterator[tuple[st
             names.undo(home, home.owner, pair.id)
 
 
-def run(seed: int, folder: Path) -> list[Answer]:
+def run(seed: int, folder: Path, month: int = MONTHS) -> list[Answer]:
     world = make(seed)
-    home = fill(folder / f"{seed}", world, month_end(MONTHS))
+    home = fill(folder / f"{seed}", world, month_end(month))
     found = []
     try:
         for arm, others in arms(home, folder / f"{seed}", world, seed):
@@ -125,7 +125,7 @@ def run(seed: int, folder: Path) -> list[Answer]:
                 if not _asked(question):
                     continue
                 fact = world.facts[question.fact]
-                present = fact.present(month_end(MONTHS))
+                present = fact.present(month_end(month))
                 asked = Records(home.db).search(
                     home.owner, question.text, Reach(), others=others(number)
                 )

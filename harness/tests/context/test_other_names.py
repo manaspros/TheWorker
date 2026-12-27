@@ -87,6 +87,19 @@ def test_HF19_all_names_stay_inside_the_limit(home: Home, talk: str) -> None:
         assert tokens(render(found)) <= limit
 
 
+def test_HF19_a_name_with_many_texts_does_not_crowd_out_the_others(home: Home, talk: str) -> None:
+    for n in range(90):
+        message(home, talk, f"The port of payments was looked at {n} times, all is well there", 20)
+        message(home, talk, f"The port of accounts was looked at {n} times, all is well there", 5)
+    # The right one has one old text, and it is there.
+    found = find(home, "port of invoices", "payments", "billing")
+    assert ("The port of billing is 4117.", "billing") in said(found)
+    # A name that fits well by itself keeps most of the room beside a wrong one with newer texts.
+    names = [h.found_as for h in find(home, "port of accounts", "payments").hits]
+    assert names.count("") >= 0.75 * len(names)
+    assert names == sorted(names), "what was asked for stands first"
+
+
 def test_HF19_names_that_say_nothing_change_nothing(home: Home, talk: str) -> None:
     before = render(find(home, "port of billing"))
     for useless in ("", "  ", "the of", '"', "NEAR( OR *", "billing", "Billing port", "walrus"):

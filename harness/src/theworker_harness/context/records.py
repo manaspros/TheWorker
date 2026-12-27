@@ -47,6 +47,7 @@ _LOOKED = 300  # of the best that are put in order
 _EVERYWHERE = 0.1  # of the texts: a word in more of them is no name
 _ENOUGH = 500  # texts, to tell that
 _OWN_WELL = 0.8  # of the room, for the words that were asked for when they fit well themselves
+_OWN_UNSURE = 0.3  # when one of them is nowhere: it may be the name
 _OWN_WEAK = 0.2  # when another name fits better
 _FEW = 3  # hits. With fewer it says that another name may help
 _WHOLE = 320  # characters. Of a longer text the part around the words is shown
@@ -552,27 +553,28 @@ def _best(
                 worth = min(math.log(1 + size / count), missing)
                 named[seq] = scores.get(seq, 0.0) + worth
         lists[other.name] = _reachable(conn, owner, named, reach)
-    taken, by, place = _in_turn(lists)
+    held = [w for w in words(" ".join(weights)) if w not in asked.general]
+    own = lists[""].scores.keys()
+    unknown = any(not any(has.get(p, set()) & own for p in (w, *pieces(w))) for w in held)
+    taken, by, place = _in_turn(lists, unknown)
     rows = {row["seq"]: row for one in lists.values() for row in one.rows}
     theirs = {seq for one in lists.values() for seq in one.theirs}
     nowhere = tuple(
-        w
-        for w in words(" ".join(weights))
-        if w not in asked.general
-        and not any(has.get(p, set()) & rows.keys() for p in (w, *pieces(w)))
+        w for w in held if not any(has.get(p, set()) & rows.keys() for p in (w, *pieces(w)))
     )
     return _Best(taken, by, place, general, len(theirs), nowhere)
 
 
 def _in_turn(
-    lists: Mapping[str, _List],
+    lists: Mapping[str, _List], unknown: bool
 ) -> tuple[list[sqlite3.Row], dict[int, str], dict[int, int]]:
     """In which order the rows take the room, the other name that found each, and its place in what
     is shown.
 
     The names take turns, so that one of them with many texts does not crowd out the right one. The
     words that were asked for have most of the turns when they fit well by themselves, and few when
-    the best of another name fits better. What is shown is in the order of how good it is."""
+    the best of another name fits better, or when a word of them stands nowhere. What is shown is
+    in the order of how good it is."""
     own = lists[""]
     top = max(one.best for one in lists.values())
     fits = own.best >= _GOOD * top
@@ -596,13 +598,19 @@ def _in_turn(
         for name, one in lists.items()
     }
     waiting = {name: rows[::-1] for name, rows in waiting.items() if rows}
-    share = _OWN_WELL if fits else _OWN_WEAK
+    share = (_OWN_UNSURE if unknown else _OWN_WELL) if fits else _OWN_WEAK
     names_ = max(1, len(waiting) - ("" in waiting))
     turns = {name: (1 - share) / names_ if name else share for name in waiting}
     had = dict.fromkeys(waiting, 0)
+
+    def turn(name: str) -> tuple[bool, float]:
+        """The weaker matches of another name wait until every name has shown its good ones."""
+        weak = name != "" and worth[waiting[name][-1]["seq"]] < _GOOD * top
+        return weak, (had[name] + 1) / turns[name]
+
     taken = []
     while waiting:
-        name = min(waiting, key=lambda n: (had[n] + 1) / turns[n])
+        name = min(waiting, key=turn)
         had[name] += 1
         taken.append(waiting[name].pop())
         if not waiting[name]:
