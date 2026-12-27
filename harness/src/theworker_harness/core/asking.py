@@ -40,6 +40,7 @@ _LISTED = 20
 _RANK = {"read_only": 0, "workspace_write": 1, "full": 2}
 _KINDS = {"told": "it was told", "said": "it said", "did": "it did"}
 _POLL_S = 0.2
+UNTITLED = "(its title is not shown)"
 _WAITS = {
     "person": "the person",
     "approval": "a yes of the person",
@@ -115,8 +116,9 @@ def anyone(home: Home, context: ToolContext) -> bool:
     return bool(_family(conn, life.load(conn, context.task_id, context.owner)))
 
 
-def _find(conn: sqlite3.Connection, asker: Asker, wanted: str) -> Task:
-    """By the start of its id, or its whole title. What is not theirs is not there."""
+def _find(home: Home, conn: sqlite3.Connection, asker: Asker, wanted: str) -> Task:
+    """By the start of its id, or its whole title. What is not theirs is not there, and a title
+    that they may not see finds nothing."""
     wanted = wanted.strip()
     if asker.task is not None:
         those = _family(conn, asker.task)
@@ -125,7 +127,7 @@ def _find(conn: sqlite3.Connection, asker: Asker, wanted: str) -> Task:
     for match in (
         [t for t in those if t.id == wanted],
         [t for t in those if len(wanted) >= 4 and _starts(t.id, wanted)],
-        [t for t in those if t.title == wanted],
+        [t for t in those if t.title == wanted and _titled(home, asker, t)],
     ):
         if len(match) == 1:
             return match[0]
@@ -163,6 +165,27 @@ def _withheld(
     return crossing(home, asker, providers)
 
 
+def _with_words(
+    home: Home, asker: Asker, task: Task
+) -> tuple[Record, list[sqlite3.Row], str | None]:
+    """Its record, what it ran on, and why this asker gets no words of it."""
+    conn = home.db.read()
+    record = of_task(conn, task.id)
+    rows = conn.execute(
+        "SELECT DISTINCT engine, model FROM runs WHERE task_id = ?", (task.id,)
+    ).fetchall()
+    return record, rows, _withheld(home, asker, task, record, _providers(home, rows))
+
+
+def _providers(home: Home, rows: Sequence[sqlite3.Row]) -> tuple[str, ...]:
+    return tuple(sorted({provider(home, r["engine"], r["model"]) for r in rows}))
+
+
+def _titled(home: Home, asker: Asker, task: Task) -> bool:
+    """Whether this asker may see the title. It can be the first line of the goal."""
+    return asker.by == "person" or _with_words(home, asker, task)[2] is None
+
+
 def crossing(home: Home, asker: Asker, providers: Iterable[str]) -> str | None:
     """Words that an agent is told are read by its own provider."""
     conn = home.db.read()
@@ -186,7 +209,10 @@ def listing(home: Home, asker: Asker) -> str:
     else:
         order = f"t.owner = ? ORDER BY t.status IN {life.OPEN} DESC, t.updated_at DESC"
         those = _near(asker, life.select(conn, order, (asker.owner,)))
-    lines = [f"{t.id} {one_line(t.title, 80)}: {_status(t)}" for t in those[:_LISTED]]
+    lines = [
+        f"{t.id} {named(t.title, 80) if _titled(home, asker, t) else UNTITLED}: {_status(t)}"
+        for t in those[:_LISTED]
+    ]
     if len(those) > _LISTED:
         lines.append("There are more. Name one by its id.")
     return "\n".join(lines) or "There is no other task to ask about."
@@ -194,19 +220,14 @@ def listing(home: Home, asker: Asker) -> str:
 
 def open_task(home: Home, asker: Asker, wanted: str) -> Other:
     conn = home.db.read()
-    task = _find(conn, asker, wanted)
-    record = of_task(conn, task.id)
-    rows = conn.execute(
-        "SELECT DISTINCT engine, model FROM runs WHERE task_id = ?", (task.id,)
-    ).fetchall()
-    providers = tuple(sorted({provider(home, r["engine"], r["model"]) for r in rows}))
+    task = _find(home, conn, asker, wanted)
+    record, rows, withheld = _with_words(home, asker, task)
     models = tuple(r["model"] for r in rows if r["engine"] == "native" and r["model"])
-    withheld = _withheld(home, asker, task, record, providers)
     return Other(
-        title=task.title,
+        title=named(task.title, 80),
         record=record,
         folder=task.workspace,
-        providers=providers,
+        providers=_providers(home, rows),
         models=models,
         withheld=withheld,
         stands=lambda full: _state(home, task, record, full),
@@ -230,8 +251,9 @@ def _state(home: Home, task: Task, record: Record, full: bool) -> str:
         "SELECT engine, model FROM runs WHERE task_id = ? ORDER BY rowid DESC LIMIT 1", (task.id,)
     ).fetchone()
     by = f", by {run['engine']}" + (f" ({run['model']})" if run["model"] else "") if run else ""
+    by = one_line(by, 120)
     lines = [
-        f"{task.id} {one_line(task.title, 100)}: {_status(task)}{by}.",
+        f"{task.id} {named(task.title, 100) if full else UNTITLED}: {_status(task)}{by}.",
         *where_it_is(record, full),
     ]
     if full:
@@ -356,6 +378,7 @@ def told(other: Other, ask: Ask) -> str:
         of, to = (f'"{name}"' if " " in name else name for name in pair)
         why += f" They can, with: worker ask-rules --allow {of} {to}"
     full = other.withheld is None
+    why = one_line(why, 600)  # it can hold what a program printed
     return _short(
         f"Your question was not answered: {why} This is its state instead.\n{other.stands(full)}"
     )
@@ -368,7 +391,7 @@ def _read(other: Other, ask: Ask) -> str:
     if ask.status == "not_said":
         lines.append("It did not say this in its record.")
     lines += [
-        f"A cheap model read the record of {one_line(other.title, 80)!r} up to {at}. That agent"
+        f"A cheap model read the record of {other.title!r} up to {at}. That agent"
         " was not asked, and does not know of it.",
         "What the model says, which nobody checked:",
         apart(answer["text"] or "nothing"),
@@ -376,7 +399,8 @@ def _read(other: Other, ask: Ask) -> str:
     if answer["quotes"]:
         lines.append("Found in the record by TheWorker:")
         lines += [
-            f"  step {q['step']}, {_KINDS[q['kind']]}: {json.dumps(q['text'], ensure_ascii=False)}"
+            f"  step {q['step']}, {_KINDS[q['kind']]}:"
+            f" {json.dumps(one_line(q['text'], MAX_CHARS), ensure_ascii=False)}"
             for q in answer["quotes"]
         ]
     if answer["dropped"]:
@@ -399,7 +423,7 @@ def must_know(home: Home, asker: Asker, wanted: str, text: str) -> str:
     if asker.task is None:
         raise Refused("Only an agent inside a task can do this. Use `worker answer`.")
     with home.db.tx() as tx:
-        task = _find(tx, asker, wanted)
+        task = _find(home, tx, asker, wanted)
         if not task.open:
             raise Refused("That task has ended.")
         told = tx.execute(
@@ -414,8 +438,8 @@ def must_know(home: Home, asker: Asker, wanted: str, text: str) -> str:
             tx,
             asker.owner,
             "ask",
-            f"The agent of {one_line(asker.task.title, 100)!r} says that"
-            f" {one_line(task.title, 100)!r} must know this:\n{words}\n"
+            f"The agent of {named(asker.task.title, 100)!r} says that"
+            f" {named(task.title, 100)!r} must know this:\n{words}\n"
             "Nothing was sent to it. If you agree, tell it yourself:"
             f' `worker answer {task.id} "your words"`',
             asker.task.id,
@@ -444,6 +468,10 @@ def apart(text: str) -> str:
 def one_line(text: str, most: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= most else text[: most - 1] + "…"
+
+
+def named(title: str, most: int) -> str:
+    return one_line(clean.text(title), most)
 
 
 def _short(text: str) -> str:

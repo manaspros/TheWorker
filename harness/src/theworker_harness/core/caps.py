@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, tzinfo
 
 from ..home import LOCAL_OWNER, Home
@@ -137,16 +137,38 @@ def of_schedule(home: Home, owner: str, task_id: str) -> Use:
 
 def reached(tx: sqlite3.Connection, task: Task) -> Held | None:
     """Whether a cap forbids a run of this task now. The person is told once a day."""
-    if schedule := _schedule_above(tx, task):
-        limits = schedule.limits
-        if limits.day_tokens is not None or limits.day_microusd is not None:
-            start, end = _day(clock.now(), zone(life.zone_of(tx, schedule.id)))
-            caps = Caps(limits.day_tokens, limits.day_microusd, 0)
-            whose = f"the schedule {schedule.title!r}"
-            use = _use(tx, start, end, schedule.id)
-            if said := _over(caps, use, whose, by_person=True):
-                return _hold(tx, schedule.owner, schedule.id, said, start, end)
+    if (schedule := _schedule_above(tx, task)) and (found := _of_schedule(tx, schedule)):
+        return _hold(tx, schedule.owner, schedule.id, *found)
     return _reached_by_all(tx, by_person=_by_person(tx, task))
+
+
+def crowded(tx: sqlite3.Connection, task: Task | None, *, by_person: bool = True) -> bool:
+    """Whether the questions at work may use up what a cap leaves, so that one more has to wait for
+    them. Nothing is over yet, so nobody is told."""
+    if task is not None:
+        if (schedule := _schedule_above(tx, task)) and _of_schedule(tx, schedule, reserve=True):
+            return True
+        by_person = _by_person(tx, task)
+    return _of_all(tx, by_person=by_person, reserve=True) is not None
+
+
+def _of_schedule(
+    tx: sqlite3.Connection, schedule: Task, *, reserve: bool = False
+) -> tuple[str, datetime, datetime] | None:
+    limits = schedule.limits
+    if limits.day_tokens is None and limits.day_microusd is None:
+        return None
+    start, end = _day(clock.now(), zone(life.zone_of(tx, schedule.id)))
+    caps = Caps(limits.day_tokens, limits.day_microusd, 0)
+    use = _use(tx, start, end, schedule.id)
+    if reserve:
+        use = _reserve(use, asks.reserved(tx, "1" + _ASKED_IN_TREE, (schedule.id,)))
+    said = _over(caps, use, f"the schedule {schedule.title!r}", by_person=True)
+    return (said, start, end) if said else None
+
+
+def _reserve(use: Use, more: tuple[int, int]) -> Use:
+    return replace(use, tokens=use.tokens + more[0], microusd=use.microusd + more[1])
 
 
 def held(tx: sqlite3.Connection, *, by_person: bool) -> str | None:
@@ -163,13 +185,22 @@ def check_chat(home: Home, *, by_person: bool) -> None:
 
 
 def _reached_by_all(tx: sqlite3.Connection, *, by_person: bool) -> Held | None:
+    found = _of_all(tx, by_person=by_person)
+    return _hold(tx, LOCAL_OWNER, "all", *found) if found else None
+
+
+def _of_all(
+    tx: sqlite3.Connection, *, by_person: bool, reserve: bool = False
+) -> tuple[str, datetime, datetime] | None:
     caps = _read(tx)
     if caps.tokens is None and caps.microusd is None:
         return None
     start, end = _day(clock.now(), None)
     use = _use(tx, start, end)
+    if reserve:
+        use = _reserve(use, asks.reserved(tx))
     said = _over(caps, use, "this computer", by_person=by_person)
-    return _hold(tx, LOCAL_OWNER, "all", said, start, end) if said else None
+    return (said, start, end) if said else None
 
 
 def _hold(

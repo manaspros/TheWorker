@@ -70,6 +70,7 @@ async def test_a_question_whose_process_died_costs_the_guess(
     before = caps.today(home)
     used(home, task_id, task_id, None, None, end=False)
     assert caps.today(home).assumed_microusd == before.assumed_microusd  # it is at work
+    assert asks.reserved(home.db.read()) == (asks.MOST_TOKENS, asks.MOST)
     clock.move(seconds=asks.SECONDS + 60)
     after = caps.today(home)
     assert (after.assumed_tokens, after.assumed_microusd) == (110, 1000)  # its largest run

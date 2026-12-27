@@ -75,6 +75,24 @@ _SETTINGS_ENV = {
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
 }
 _SETTINGS = {"crossSessionInbound": "refuse"}
+
+
+def closed(folder: Path) -> list[str]:
+    """What every start of Claude Code gets, so that nothing of the person's own set-up and other
+    sessions reaches it. The folder is ours and lasts as long as the process."""
+    settings = folder / "settings.json"
+    settings.write_text(json.dumps(_SETTINGS), "utf-8")
+    return [
+        "--setting-sources",
+        "",
+        "--settings",
+        str(settings),
+        "--strict-mcp-config",
+        "--permission-prompts",
+        "none",
+    ]
+
+
 _REFUSED: dict[str, Why] = {
     "authentication_failed": "key",
     "oauth_org_not_allowed": "key",
@@ -165,8 +183,6 @@ class ClaudeEngine:
         return clean_env((*_ENV, *self._pass_env), {**_SETTINGS_ENV, **run})
 
     def _argv(self, request: RunRequest, folder: Path) -> list[str]:
-        settings = folder / "settings.json"
-        settings.write_text(json.dumps(_SETTINGS), "utf-8")
         argv = [
             *self._command,
             "-p",
@@ -174,13 +190,7 @@ class ClaudeEngine:
             "stream-json",
             "--verbose",
             "--include-partial-messages",
-            "--setting-sources",
-            "",
-            "--settings",
-            str(settings),
-            "--strict-mcp-config",
-            "--permission-prompts",
-            "none",
+            *closed(folder),
             "--max-turns",
             str(request.max_turns),
         ]

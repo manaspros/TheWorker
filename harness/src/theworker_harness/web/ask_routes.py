@@ -89,11 +89,11 @@ def add_routes(app: FastAPI) -> None:
         question = asking.plain(body.question)
         if not question:
             raise Refused("Write a question.")
-        if asks.open_of(state.home.db.read(), owner) >= asks.AT_ONCE:
-            raise Refused("Wait for the answers to your last questions.")
         asker = Asker(owner, "person")
         other = await asyncio.to_thread(asking.open_task, state.home, asker, task_id)
-        ask_id, known = await asyncio.to_thread(answering.put, state.home, asker, other, question)
+        ask_id, known = await asyncio.to_thread(
+            answering.put, state.home, asker, other, question, asks.AT_ONCE
+        )
         if not known:
 
             def engines() -> dict[str, Engine]:

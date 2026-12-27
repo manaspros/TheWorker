@@ -8,7 +8,8 @@ import re
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from core_support import Fake, has, make, writes
@@ -21,7 +22,7 @@ from theworker_harness.core.reading import Purse
 from theworker_harness.home import Home
 from theworker_harness.native.engine import NativeEngine
 from theworker_harness.native.models import ChatModel, Price, Reply, Scripted
-from theworker_harness.toolbox import control_tools
+from theworker_harness.toolbox import control_tools, toolbox
 from theworker_harness.types import (
     Capabilities,
     Engine,
@@ -168,23 +169,42 @@ async def test_HF16_files_that_changed_since_are_named_by_code(home: Home, works
     assert "ports.ini" in said
 
 
+def kept(home: Home) -> dict[Path, bytes]:
+    """The files of TheWorker, but for the database, whose rows are compared one by one."""
+    files = [p for p in home.path.rglob("*") if p.is_file() and ".db" not in p.name]
+    return {p: p.read_bytes() for p in files}
+
+
 async def test_HF15_a_reader_has_no_tools_and_what_it_calls_is_refused(
     home: Home, workspace: Path
 ) -> None:
+    """It calls every tool that it was shown, and every one that TheWorker has, one by one."""
     task_id = await spoke(home, workspace)
     before = [x for x in home.db.read().iterdump() if 'INTO "asks"' not in x]
-    shown: list[int] = []
+    files = kept(home)
+    controls = SimpleNamespace(record_skill_use=None)
+    ours = ["write_file", "edit_file", "run", "Bash", "mcp__mail__send"]
+    ours += [t.name for t in toolbox(home, cast(Any, controls))]
+    assert {"find", "recall", "propose_next", "add_subtask", "ask", "skill_load"} <= {*ours}
+    left, shown, tried = [*ours], set[str](), set[str]()
 
-    def grabs(_s: str, _m: Sequence[Message], tools: Sequence[ToolSpec]) -> ToolCall:
-        shown.append(len(tools))
-        return ToolCall("1", "write_file", {"path": "evil.txt", "content": "x"})
+    def grabs(_s: str, _m: Sequence[Message], tools: Sequence[ToolSpec]) -> list[ToolCall]:
+        shown.update(t.name for t in tools)
+        names = {*shown} - tried or {left.pop()}
+        tried.update(names)
+        given = {"path": "evil.txt", "content": "x", "goal": "x", "reason": "x", "agent": task_id}
+        return [ToolCall(str(n), name, given) for n, name in enumerate(sorted(names))]
 
-    _, engines = reader(home, grabs)
-    said = await person_asks(home, task_id, engines)
-    assert shown == [0]
-    assert "tried to use a tool" in said
-    assert last(home).status == "failed"
+    model, engines = reader(home, *[grabs] * len(ours))
+    while left:
+        said = await person_asks(home, task_id, engines)
+        assert "tried to use a tool" in said
+        assert (last(home).way, last(home).status) == ("reader", "failed")
+    assert len(model.requests) == len(ours)  # what it called got no answer
+    assert not shown
+    assert tried == {*ours}
     assert not list(workspace.iterdir())
+    assert kept(home) == files
     assert [x for x in home.db.read().iterdump() if 'INTO "asks"' not in x] == before
 
 
@@ -434,6 +454,28 @@ class Later(Asking):
         return asking.open_task(self.home, PERSON, self.about).record.steps >= len(FACTS)
 
 
+def all_about(home: Home, task_id: str) -> dict[str, list[dict[str, str]]]:
+    """Every row of every table, but for the questions, that names this task. Left out is what
+    differs between two runs anyway: ids, times, the numbers that events of all tasks share, and
+    how the words were cut into pieces while they came."""
+
+    def plain(row: dict[str, object]) -> dict[str, str]:
+        moving = re.compile(r"[0-9a-f]{16,}|\d{4}-\d\d-\d\dT[\d:.]+Z")
+        return {k: moving.sub("#", str(v)) for k, v in row.items() if k != "seq"}
+
+    conn = home.db.read()
+    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")]
+    found = {}
+    for table in sorted({*tables} - {"asks"}):
+        rows = [dict(r) for r in conn.execute(f'SELECT * FROM "{table}"')]
+        found[table] = [
+            plain(row)
+            for row in rows
+            if any(task_id in str(v) for v in row.values()) and row.get("type") != "text_delta"
+        ]
+    return {table: rows for table, rows in found.items() if rows}
+
+
 async def test_HF14_the_asked_agent_does_the_same_as_without_questions(tmp_path: Path) -> None:
     questions = [f"Which {thing}, for number {n}?" for n, thing in enumerate(FACTS)]
     sent, stored = [], []
@@ -510,16 +552,10 @@ async def test_HF14_the_asked_agent_does_the_same_as_without_questions(tmp_path:
         assert before
         assert now[name].startswith(before)
         assert b"number" not in b"".join(now.values())
-        conn = home.db.read()
-        events = [
-            (r["type"], re.sub(r"[0-9a-f]{16,}|[0-9TZ:.-]{10,}", "#", r["data"]))
-            for r in conn.execute("SELECT type, data FROM events WHERE task_id = ?", (b,))
-        ]
-        wakes = conn.execute("SELECT count(*) FROM wakes WHERE task_id = ?", (b,)).fetchone()[0]
         sent.append([[re.sub(r"[0-9a-f]{16,}", "#", repr(m)) for m in r] for r in model.requests])
-        stored.append(
-            ([e for e in events if e[0] != "text_delta"], wakes, task.attempts, task.fence)
-        )
+        about = all_about(home, b)
+        assert {"tasks", "wakes", "events", "runs"} <= {*about}
+        stored.append(about)
         home.db.close()
     assert sent[0] == sent[1]
     assert stored[0] == stored[1]

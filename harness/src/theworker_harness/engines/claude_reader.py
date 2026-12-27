@@ -1,12 +1,13 @@
 """One question to Claude Code, which gets no tools, no settings of the person and no server.
 
-It starts in an empty folder and keeps no session file. The person's sign-in is used, as in a run.
+It refuses messages from the person's other sessions, as a run does. It starts in an empty folder
+and keeps no session file. The person's sign-in is used, as in a run.
 """
 
 from __future__ import annotations
 
 import tempfile
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -33,7 +34,7 @@ class ClaudeReader:
     async def read(
         self, system: str, prompt: str, *, timeout_s: float, max_microusd: int
     ) -> Finished:
-        from .claude import _Translator  # which offers this reader
+        from .claude import _Translator, closed  # which offers this reader
 
         translator = _Translator(resumed=False, previous_cost=None)
         with tempfile.TemporaryDirectory(prefix="worker-ask-") as folder:
@@ -42,7 +43,7 @@ class ClaudeReader:
             empty = Path(folder) / "empty"
             empty.mkdir()
             events = run_process(
-                self._argv(text, max_microusd),
+                self._argv(closed(Path(folder)), text, max_microusd),
                 cwd=empty,
                 env=self.env,
                 prompt=prompt.replace(_AT, _NOT_AT),
@@ -58,18 +59,14 @@ class ClaudeReader:
                         return replace(event, text=event.text.replace(_NOT_AT, _AT))
         return Finished("error", "", Usage(known=False), error="It gave no answer.")
 
-    def _argv(self, system: Path, max_microusd: int) -> list[str]:
+    def _argv(self, closed: Sequence[str], system: Path, max_microusd: int) -> list[str]:
         return [
             *self.command,
             "-p",
             "--output-format",
             "stream-json",
             "--verbose",
-            "--setting-sources",
-            "",
-            "--strict-mcp-config",
-            "--permission-prompts",
-            "none",
+            *closed,
             "--restricted",
             "--permission-mode",
             "dontAsk",

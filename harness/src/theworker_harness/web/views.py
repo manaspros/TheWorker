@@ -11,6 +11,7 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
+from ..core import asks
 from ..core import model_counts as counting
 from ..home import LOCAL_OWNER, Home
 from ..store.db import now, parse_time, stamp
@@ -204,7 +205,10 @@ def tokens_since(home: Home, owner: str, since: str) -> int:
         " UNION ALL SELECT usage FROM asks WHERE owner = ? AND created_at >= ?)",
         (owner, since, owner, since),
     )
-    return int(row.fetchone()[0] or 0)
+    counted = int(row.fetchone()[0] or 0)
+    asked = asks.used(home.db.read(), "a.owner = ? AND a.created_at >= ?", (owner, since))
+    unknown = sum(not one.working and not one.known for one in asked)  # charged, and not for free
+    return counted + unknown * asks.MOST_TOKENS
 
 
 def day_start() -> str:
