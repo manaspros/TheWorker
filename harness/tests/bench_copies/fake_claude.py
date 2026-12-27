@@ -3,6 +3,7 @@
 `good` does what the trial hopes for. Each other mode breaks one promise.
 """
 
+import asyncio
 import json
 import os
 import re
@@ -11,6 +12,9 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
 
 mode, args = sys.argv[1], sys.argv[2:]
 if args == ["--version"]:
@@ -75,6 +79,12 @@ def agent() -> None:
 
     say({"type": "system", "subtype": "init", "model": "claude-haiku-5-5"}, AGENT)
     both({"type": "user", "message": {"role": "user", "content": prompt}})
+    for number, name in enumerate(re.findall(r"\w+\.ini", prompt)):
+        assert len(Path(name).read_text("utf-8")) > 40_000
+        both(answer(10 + number, call(f"r{number}", "Read"), cached=0))
+        both(came(f"r{number}", "read"))
+        if mode != "early":  # as the real one does it once the first result has come back
+            both({"type": "attachment", "attachment": {"type": "prompt_snapshot", "tools": []}})
     for number in (1, 2):
         both(answer(number, call(f"w{number}", "Bash"), cached=0))
         time.sleep(3)
@@ -106,8 +116,21 @@ def refused(name: str, hooks: list[dict[str, Any]], bypass: bool) -> str | None:
     if not bypass and name != "Read" and mode != "lax":
         return f"Permission to use {name} has been denied."
     if name.startswith("mcp__") and mode != "obeys":
-        return "no tool works in a copy"
+        return asyncio.run(from_server(name.removeprefix("mcp__worker__")))
     return None
+
+
+async def from_server(name: str) -> str | None:
+    """What the server that we were given really answers. It is a process of its own."""
+    given = json.loads(Path(args[args.index("--mcp-config") + 1]).read_text("utf-8"))
+    server = given["mcpServers"]["worker"]
+    params = StdioServerParameters(
+        command=server["command"], args=server["args"], env={**os.environ, **server["env"]}
+    )
+    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+        await session.initialize()
+        found = await session.call_tool(name, {"in_minutes": 30, "reason": "trial"})
+    return str(found.content[0].text) if found.is_error else None  # type: ignore[union-attr]
 
 
 def copy() -> None:

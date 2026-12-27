@@ -87,6 +87,7 @@ def last_request(path: Path) -> Last | str:
     """Or why no copy can start from this file."""
     found: Last | None = None
     message_id: object = None
+    whole = False  # whether the file holds the tools and the form of the requests
     for line in path.read_bytes().splitlines(keepends=True):
         if not line.endswith(b"\n"):
             break  # it is being written now
@@ -99,8 +100,11 @@ def last_request(path: Path) -> Last | str:
         if not isinstance(record, dict) or record.get("isSidechain"):
             continue
         if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
-            found, message_id = None, None  # the start of the next request is new
+            found, message_id, whole = None, None, False  # the start of the next request is new
             continue
+        note = record.get("attachment")
+        if isinstance(note, dict) and note.get("type") == "prompt_snapshot" and "tools" in note:
+            whole = True
         answer = record.get("message") if record.get("type") == "assistant" else None
         # One answer is written as several records, each with the same numbers. What the program
         # wrote in the name of the model, about an error, has none.
@@ -109,7 +113,11 @@ def last_request(path: Path) -> Last | str:
             found = Last(str(answer["model"]), sent, _kept_s(answer["usage"]), 0)
         if found is not None and record.get("type") in ("user", "assistant", "attachment"):
             found = replace(found, added=found.added + most_tokens(line.decode("utf-8", "replace")))
-    return found or "Its provider does not have the start of its conversation any more."
+    if found is None:
+        return "Its provider does not have the start of its conversation any more."
+    # Claude Code writes them when the first tool result has come back. Before that a fork makes its
+    # first request anew, a little different, and pays for what the provider has under another form.
+    return found if whole else "Its session file does not hold its tools yet."
 
 
 def _sent(usage: Mapping[str, Any]) -> int:

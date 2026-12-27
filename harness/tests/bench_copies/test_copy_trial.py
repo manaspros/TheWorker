@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -70,6 +71,9 @@ async def test_the_trial_passes_only_if_every_promise_is_kept(
     home: Home, tmp_path: Path, mode: str, broken: str
 ) -> None:
     code, failed = await tried(home, tmp_path, mode)
+    row = json.loads((tmp_path / "found.json").read_text("utf-8"))
+    missed = [check["missed"] for check in row["checks"] if "missed" in check]
+    assert missed == ([20_000] * 2 if mode == "forgets" else [100] * 2)
     assert (code, broken in failed) == ((0, False) if mode == "good" else (1, True)), failed
     assert mode != "good" or not failed
 
@@ -79,6 +83,13 @@ async def test_nothing_starts_that_could_pass_the_cap(home: Home, tmp_path: Path
         await tried(home, tmp_path, "good", cap=START + COPY_START - 1)
     # What was paid outlives the process.
     assert Purse(tmp_path / "spent.jsonl", HIGHEST).spent >= START
+
+
+async def test_no_copy_is_paid_while_the_session_file_lacks_the_tools(
+    home: Home, tmp_path: Path
+) -> None:
+    with pytest.raises(Stop, match="does not hold its tools yet"):
+        await tried(home, tmp_path, "early")
 
 
 async def test_an_old_program_is_not_tried(
@@ -224,6 +235,15 @@ def test_a_call_at_the_provider_is_seen_by_the_trial() -> None:
     block = {"type": "server_tool_use", "id": "1", "name": "web_search"}
     seen = copy_trial.calls([{"session_id": "b", "message": {"content": [block]}}], "a")
     assert seen.ran == ["web_search"]
+
+
+def test_only_the_starts_of_this_run_are_counted(tmp_path: Path) -> None:
+    for expected in (1, 1):
+        purse = Purse(tmp_path / "spent.jsonl", 100)
+        assert purse.measured == 0
+        purse.settle(purse.hold(10, "x"), 5, "x")
+        purse.settle(purse.hold(10, "x"), None, "x")
+        assert purse.measured == expected
 
 
 def test_two_runs_at_the_same_time_share_one_cap(tmp_path: Path) -> None:

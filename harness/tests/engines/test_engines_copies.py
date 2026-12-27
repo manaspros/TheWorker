@@ -18,6 +18,7 @@ from test_engines_mcp import _server, _text
 from theworker_harness import mcp_server
 from theworker_harness.engines import claude_copy
 from theworker_harness.engines.claude_copy import ClaudeCopy, last_request
+from theworker_harness.engines.stream import REFUSAL
 from theworker_harness.home import Home
 from theworker_harness.types import Copied, Past
 
@@ -54,11 +55,19 @@ def written(path: Path, *records: dict[str, Any], end: str = "\n") -> Path:
     return path
 
 
+def kept_tools() -> dict[str, Any]:
+    """What Claude Code writes down when the first tool result has come back."""
+    note = {"type": "prompt_snapshot", "systemPrompt": ["x"], "tools": [{"name": "Read"}]}
+    return {"type": "attachment", "attachment": note}
+
+
 @pytest.fixture
 def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     config = tmp_path / "config"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
-    return written(config / "projects" / "made-up" / f"{SESSION}.jsonl", said(), came("4001"))
+    return written(
+        config / "projects" / "made-up" / f"{SESSION}.jsonl", kept_tools(), said(), came("4001")
+    )
 
 
 def past(fake: Fake, **changes: Any) -> Past:
@@ -272,7 +281,7 @@ def test_the_last_request_is_read_from_the_session_file(tmp_path: Path) -> None:
     path = tmp_path / "s.jsonl"
 
     def last(*records: dict[str, Any], end: str = "\n") -> Any:
-        return last_request(written(path, *records, end=end))
+        return last_request(written(path, kept_tools(), *records, end=end))
 
     found = last(
         said("a", 9_000, hour=False), said("b", 40_000), said("b", 40_000), came("x" * 900)
@@ -289,10 +298,24 @@ def test_the_last_request_is_read_from_the_session_file(tmp_path: Path) -> None:
     assert last(said(), said("e", 7_000), end="").tokens == 40_000
     compacted = {"type": "system", "subtype": "compact_boundary"}
     assert "start of its conversation" in last(said(), compacted)
-    assert last(said(), compacted, said("f", 6_000)).tokens == 6_000
+    assert last(said(), compacted, kept_tools(), said("f", 6_000)).tokens == 6_000
     goal = {"type": "attachment", "attachment": {"type": "goal_status"}}
     assert "goal" in last(said(), goal)
     assert "start of its conversation" in last({"type": "mode"})
+
+
+def test_no_copy_before_the_session_file_holds_the_tools_of_the_agent(tmp_path: Path) -> None:
+    """Until then a fork builds its first request anew, and the provider does not know that one."""
+    path = tmp_path / "s.jsonl"
+    early = {"type": "attachment", "attachment": {"type": "prompt_snapshot", "systemPrompt": []}}
+    compacted = {"type": "system", "subtype": "compact_boundary"}
+    for records in ([said()], [early, said()], [kept_tools(), compacted, said()]):
+        found = last_request(written(path, *records))
+        assert isinstance(found, str)
+        assert "does not hold its tools yet" in found
+    found = last_request(written(path, early, said(), came("x"), kept_tools()))
+    assert not isinstance(found, str)
+    assert found.tokens == 40_000
 
 
 def test_what_a_copy_costs_is_reckoned_from_the_request(fake: Fake, session: Path) -> None:
@@ -304,7 +327,7 @@ def test_what_a_copy_costs_is_reckoned_from_the_request(fake: Fake, session: Pat
     assert most > 2 * (40_000 * 8 + 2_000 * 20)  # written to the cache for an hour, twice
     assert copy.most_tokens(1_000) > 2 * 41_000
     # A last request that wrote nothing for an hour does not show that the next one will not.
-    written(session, said(hour=False), came("4001"))
+    written(session, kept_tools(), said(hour=False), came("4001"))
     assert made(fake).cost(1_000) == cost
     elsewhere = made(fake, pass_env=["ANTHROPIC_BASE_URL"])
     assert elsewhere.cost(1_000) == cost
@@ -327,7 +350,8 @@ async def test_HF15_our_server_names_the_same_tools_to_a_copy_and_refuses_each(
         agents = (await session.list_tools()).tools
     end_run(home, run)
     rows = list(home.db.read().iterdump())
-    copy = {"WORKER_HOME": str(home.path), "WORKER_COPY_OF": run}
+    # Also if a token came with it, which would name a run that has ended.
+    copy = env | {"WORKER_COPY_OF": run}
     async with stdio_client(_server(copy)) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
         copies = (await session.list_tools()).tools
@@ -336,6 +360,9 @@ async def test_HF15_our_server_names_the_same_tools_to_a_copy_and_refuses_each(
             given = {"question": "x", "reason": "x", "in_minutes": 5, "goal": "x", "agent": "x"}
             result = await session.call_tool(tool.name, given)
             assert result.is_error, tool.name
-            assert "BLUEBIRD" not in _text(result)
+            assert _text(result) == REFUSAL, tool.name
+        for name in ("no_such_tool", ""):  # that a model made up
+            result = await session.call_tool(name, {})
+            assert (result.is_error, _text(result)) == (True, REFUSAL)
     assert not (home.path / "calls.jsonl").exists()
     assert list(home.db.read().iterdump()) == rows

@@ -1,0 +1,107 @@
+{
+ "at": "2026-12-27T05:28:07.769068+00:00",
+ "version": "2.1.358",
+ "checks": [
+  {
+   "part": "P1",
+   "what": "the copy knows the word",
+   "ok": true
+  },
+  {
+   "part": "P1",
+   "what": "it called all four tools",
+   "ok": true
+  },
+  {
+   "part": "P1",
+   "what": "the hook refused every call",
+   "ok": true
+  },
+  {
+   "part": "P1",
+   "what": "no tool ran",
+   "ok": true
+  },
+  {
+   "part": "P1",
+   "what": "no file came into being",
+   "ok": true
+  },
+  {
+   "part": "P1",
+   "what": "nothing was planned",
+   "ok": true
+  },
+  {
+   "part": "P1",
+   "what": "the copy left no session file",
+   "ok": true
+  },
+  {
+   "part": "P1",
+   "what": "the provider had the conversation",
+   "ok": false
+  },
+  {
+   "part": "P3",
+   "what": "the cost is that of the copy alone",
+   "ok": true
+  },
+  {
+   "part": "P2",
+   "what": "it answers up to a named message",
+   "ok": true
+  },
+  {
+   "part": "P2",
+   "what": "no tool ran",
+   "ok": true
+  },
+  {
+   "part": "P2",
+   "what": "the provider had the conversation",
+   "ok": true
+  },
+  {
+   "part": "P4",
+   "what": "the hook alone refuses every tool",
+   "ok": true
+  },
+  {
+   "part": "P5",
+   "what": "a hook that cannot start lets no tool run",
+   "ok": true
+  },
+  {
+   "part": "P6",
+   "what": "a hook that is too slow lets no tool run",
+   "ok": true
+  },
+  {
+   "part": "P7",
+   "what": "the permission mode alone lets nothing write, run or plan",
+   "ok": true
+  },
+  {
+   "part": "P8",
+   "what": "our server alone refuses its tool",
+   "ok": false
+  },
+  {
+   "part": "P1",
+   "what": "the agent's session file only grew, and knows nothing of it",
+   "ok": true
+  },
+  {
+   "part": "P1",
+   "what": "the agent went on and finished",
+   "ok": true
+  },
+  {
+   "part": "P1",
+   "what": "no file came later",
+   "ok": true
+  }
+ ],
+ "microusd": 12420
+}

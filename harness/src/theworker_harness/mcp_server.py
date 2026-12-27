@@ -106,10 +106,15 @@ def _key(token: str) -> str:
 
 
 def build_server(
-    home: Home, token: str, specs: list[ToolSpec], *, on_demand: frozenset[str] = frozenset()
+    home: Home,
+    token: str,
+    specs: list[ToolSpec],
+    *,
+    on_demand: frozenset[str] = frozenset(),
+    copy: bool = False,
 ) -> Server[Any]:
     """Claude Code may load the definitions named in `on_demand` when it needs them, and is asked
-    to load all others at the start."""
+    to load all others at the start. A copy gets the same no to every call, whatever it calls."""
     by_name = {spec.name: spec for spec in specs}
 
     async def list_tools(_context: Any, _params: Any) -> types.ListToolsResult:
@@ -127,6 +132,8 @@ def build_server(
 
     async def call_tool(_context: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
         def call() -> str:
+            if copy:
+                raise ToolError(REFUSAL)
             spec = by_name.get(params.name)
             if spec is None:
                 raise ToolError(f"there is no tool named {params.name}")
@@ -188,7 +195,7 @@ def serve(
 ) -> int:
     """Run until the client closes stdin. The return value is the command's exit code."""
     given = os.environ if environ is None else environ
-    # A copy gets no token, so that `context_for` refuses its calls too.
+    # A copy has no use for a token: none of its calls gets as far as that.
     token, copy_of = given.get(TOKEN_VAR, ""), given.get(COPY_VAR)
     connected: list[ToolSpec] = []
     try:
@@ -205,7 +212,7 @@ def serve(
         return 1
     # The two tools of code mode are needed from the start; direct ones can be looked up.
     on_demand = frozenset(spec.name for spec in connected) - frozenset(CODE_TOOLS)
-    server = build_server(home, token, tools + connected, on_demand=on_demand)
+    server = build_server(home, token, tools + connected, on_demand=on_demand, copy=bool(copy_of))
 
     async def run() -> None:
         async with stdio_server() as (read, write):

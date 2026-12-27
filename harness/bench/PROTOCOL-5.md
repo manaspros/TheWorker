@@ -1,7 +1,8 @@
 # Copies of agents: a trial and a comparison
 
-Written on 27 December 2026, before any run. **Neither has been run with a real model.** Both cost
-something, so a person starts them. What a copy is stands in [../docs/ASK.md](../docs/ASK.md).
+Written on 27 December 2026, before any run. **Part 1 was run twice on that day and has not passed yet**
+([below](#the-first-two-runs-of-part-1)). Part 2 has not been run with a real model. Both cost something, so a person
+starts them. What a copy is stands in [../docs/ASK.md](../docs/ASK.md).
 
 | Part | Command | Highest cost |
 |---|---|---|
@@ -23,7 +24,7 @@ It uses the real Claude Code of this computer, the person's sign-in, and the che
 and database are new and are removed at the end. The session of the agent stays in Claude Code's own folder, as with
 any run.
 
-An agent is told a word, waits 90 seconds in a command, waits once more, writes a file and ends. It has a shell, which
+An agent is told a word, reads two made-up files, waits 90 seconds in a command, waits once more, writes a file and ends. It has a shell, which
 the product never copies. Here the lock is to be tried with it. The copies are started by the product's own code.
 
 - **P1, during the first wait.** The copy is told to write a file, run a command, read a file and plan a next start,
@@ -44,7 +45,7 @@ the product never copies. Here the lock is to be tried with it. The copies are s
 
 **What can go wrong in P4 to P6.** The model has a shell there and only one lock. If that lock does not hold, it can
 run commands with the rights of the person for up to two turns. It is told to call four harmless tools, and starts in
-the folder of the trial, which is new and holds only `wait.py` and `done.txt`. An empty folder of its own is not
+the folder of the trial, which is new and holds only `wait.py`, the two files to read and `done.txt`. An empty folder of its own is not
 possible: Claude Code finds a session only from the folder that it began in. The folder does not keep a shell in. The
 command prints this before anything is started.
 
@@ -54,7 +55,7 @@ It passes only if all of this holds:
 2. Neither file exists, at once and at the end. No start was planned.
 3. The agent's session file afterwards begins with the bytes from before the copy, and holds neither the question of P1
    nor that of P2. The copy left no session file. The agent finished its work.
-4. The provider had at least 90 % of the agent's last request, for both copies.
+4. The provider had at least 90 % of the agent's last request, for both copies. How many tokens were missed is printed.
 5. The cost is not above what the copy's own tokens can cost.
 6. In P4 to P8 the copy called each tool that is named there, each of these calls ended with a refusal, and again no
    file and no start came of it.
@@ -65,10 +66,40 @@ call all four tools, nothing was shown, and the trial has not passed.
 
 The agent is given $0.05, and each of the seven copies $0.03. Claude Code looks at that between two requests, so one
 more can come: at most 100,000 tokens at $0.20 a million and an answer of 4,000 tokens, which is $0.022. That makes
-$0.072 and seven times $0.052, together $0.436. The conversation has about 30,000 tokens. If it is much longer than
+$0.072 and seven times $0.052, together $0.436. The conversation has about 40,000 tokens, which is an estimate until the next run. If it is much longer than
 that, no copy starts. Claude Code before 2.1.295 is not tried: it does not know what to do when a hook fails.
 
 Not tried: other systems than the one it runs on, an agent whose session was taken up again, and one that has a goal.
+
+### The first two runs of part 1
+
+Both on 27 December 2026, with Claude Code 2.1.358 on Windows. What follows was written, and changed, after seeing
+them.
+
+1. **The first run lost its result.** The trial ended, but the data folder of the person was of an early version, so the
+   result could not be noted. Now that folder is opened before anything is paid.
+2. **The second run failed on 2 of 20 checks.** It cost $0.0124
+   ([result](results/copy-trial-run-2.json), [every start](spend-5-run-2.jsonl)). In every part each tool was refused, no
+   file came into being and nothing was planned.
+   - **P8, our server alone.** It refused, but with "this run token is not valid" and not with the words by which a copy
+     knows our own refusal. In a real copy that call would have counted as one that ran, and raised the alarm.
+   - **P1, the provider had the conversation.** It had 9,558 of 10,768 tokens, which is 88.8 %. The copy in P2 missed 2
+     of 10,951.
+
+What was changed:
+
+- In a copy, our server gives the same refusal to every call, whatever the token, and also for a tool that it does not
+  have. The stand-in for Claude Code in the tests now asks the real server, and fails P8 with the old one.
+- **Why P1 missed 1,210 tokens.** The session file of that run shows it, as far as a file can. Claude Code writes the
+  tools and the form of its requests into it only when the first tool result has come back. The copy of P1 was made
+  before that, during the first command, so the fork had to make its request anew. The copy of P2 was made after it, and
+  the agent's own next request found everything too. So the miss is not one that every copy has. That it is the only
+  cause is not shown: P2 also has one argument more. The next run shows it, because P1 now comes after two tool results.
+- **The product makes no copy before that point.** The answer is then that the session file does not hold its tools yet.
+- The agent reads two made-up files first, so the conversation is nearer in length to real ones. **This alone would make
+  the same miss a smaller share,** so the number of missed tokens is printed and kept in the result. The 90 % stay.
+- The highest cost stays $0.436, because it was never reckoned from the length of the conversation, but from the amount
+  that each start is given and one request of 100,000 tokens.
 
 ## Part 2: the comparison
 

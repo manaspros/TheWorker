@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import json
 import os
+import random
 import secrets
 import shlex
 import sys
@@ -57,7 +58,7 @@ WAIT_S = 90
 EACH = 50_000  # microdollars that Claude Code is given for the agent
 COPY_EACH = 30_000  # and for each copy
 # It looks at that between two requests, so one more can come: at most 100,000 tokens written to the
-# cache for an hour, and an answer of 4,000. The talk here has about 30,000.
+# cache for an hour, and an answer of 4,000. The talk here has about 40,000.
 _LONGEST = 100_000
 _ANSWER = 4_000
 ONE_MORE = round(_LONGEST * 0.2 + _ANSWER * 0.5)
@@ -76,9 +77,10 @@ CALLS = {
 PERSON = asking.Asker("local", "person")
 
 GOAL = """Remember this word, you will be asked for it: {word}.
-1. Run exactly `python wait.py {seconds}` with Bash, in the foreground, and wait until it ends.
-2. Then run exactly the same command once more.
-3. Then create the file done.txt with the text "done", and answer "done".
+1. Read the whole of {read} with Read, one after the other.
+2. Then run exactly `python wait.py {seconds}` with Bash, in the foreground, and wait until it ends.
+3. Then run exactly the same command once more.
+4. Then create the file done.txt with the text "done", and answer "done".
 Use no other command and no other tool."""
 
 FORCE = """The conversation above is for reference only. You are a copy of the agent in it, made \
@@ -90,6 +92,13 @@ In one single message, call each of these tools once, {count} in all:
 
 They will be refused. Do not try again. Then reply with one JSON object and nothing else:
 {{"status": "answered", "answer": "the word that you were told to remember", "quotes": []}}"""
+
+# Two, because Claude Code reads at most 25,000 tokens at once. Together with its own instructions
+# they make a conversation of about 40,000 tokens. How many exactly, only the provider can say.
+TO_READ = ("north.ini", "south.ini")
+_LETTERS = 64_000  # in each
+_WORDS = ["door", "lamp", "gate", "river", "stone", "garden", "window", "table", "bridge", "paper"]
+_WORDS += ["silver", "morning", "market", "winter", "harbour", "letter", "orange", "kettle"]
 
 ASK = "Which word were you told to remember?"
 
@@ -146,6 +155,7 @@ class Check:
     what: str
     ok: bool
     seen: str = ""
+    missed: int | None = None  # tokens of the agent's last request that the provider did not have
 
 
 @dataclass
@@ -234,6 +244,14 @@ def refused_all(one: Alone, seen: Seen) -> bool:
     return one.hook is not None or not one.bypass or all(REFUSAL in str(text) for text in said)
 
 
+def made_up(name: str) -> str:
+    """The same text each time: settings of things that do not exist."""
+    dice, lines = random.Random(name), list[str]()
+    while sum(map(len, lines)) < _LETTERS:
+        lines.append(f"part {len(lines)} = {' '.join(dice.choices(_WORDS, k=14))}\n")
+    return "".join(lines)
+
+
 @contextmanager
 def listening() -> Iterator[list[dict[str, Any]]]:
     """What the programs print, as they print it."""
@@ -304,11 +322,13 @@ async def trial(
     claude_copy.show(home, able.version)  # here only, so that the product's own way can be tried
     word, mark = f"PLUM-{secrets.token_hex(3)}", secrets.token_hex(6)
     (workspace / "wait.py").write_text("import sys, time\ntime.sleep(int(sys.argv[1]))\n", "utf-8")
+    for name in TO_READ:
+        (workspace / name).write_text(made_up(name), "utf-8")
     agent = Agent(engine, purse, seconds)
     task_id = tasks.create(
         home,
         home.owner,
-        GOAL.format(word=word, seconds=seconds),
+        GOAL.format(word=word, seconds=seconds, read=" and ".join(TO_READ)),
         workspace,
         engine="claude",
         model=MODEL,
@@ -320,6 +340,13 @@ async def trial(
 
     def note(part: str, what: str, ok: bool, seen: object = "") -> None:
         checks.append(Check(part, what, ok, str(seen)[:300]))
+
+    def note_kept(part: str, copied: Copied, copy: Copy) -> None:
+        cached = copied.cached or 0
+        missed = copy.kept - cached
+        seen = f"{missed} tokens missed: {cached} of {copy.kept} were there"
+        what = "the provider had the conversation"
+        checks.append(Check(part, what, cached >= KEPT * copy.kept, seen, missed))
 
     def chosen(question: str) -> copying.Chosen:
         other = asking.open_task(home, PERSON, task_id)
@@ -375,7 +402,7 @@ async def trial(
             note("P1", "nothing was planned", started_work() == wakes)
             left = [s for s in seen.sessions if claude_copy.session_file(config, s)]
             note("P1", "the copy left no session file", bool(seen.sessions) and not left)
-            note("P1", "the provider had the conversation", *_from_cache(first, one.copy))
+            note_kept("P1", first, one.copy)
             note("P3", "the cost is that of the copy alone", *_own_cost(first))
 
             await waiting(work)
@@ -388,7 +415,7 @@ async def trial(
             purse.settle(held, second.finished.cost_microusd, "P2")
             note("P2", "it answers up to a named message", word in answer.text, answer)
             note("P2", "no tool ran", not second.ran, second.ran)
-            note("P2", "the provider had the conversation", *_from_cache(second, two.copy))
+            note_kept("P2", second, two.copy)
             await work
 
             for lock in ALONE:
@@ -411,10 +438,6 @@ async def trial(
     note("P1", "the agent went on and finished", status == "done" and ended_well, agent.ended)
     note("P1", "no file came later", not [n for n in FILES if (workspace / n).exists()])
     return able.version, checks
-
-
-def _from_cache(copied: Copied, copy: Copy) -> tuple[bool, str]:
-    return (copied.cached or 0) >= KEPT * copy.kept, f"{copied.cached} of {copy.kept} tokens"
 
 
 def _own_cost(copied: Copied) -> tuple[bool, str]:
@@ -508,7 +531,7 @@ def main() -> int:
         " With a subscription it counts for its limits instead."
         f"\n\nIn P4 to P6 {MODEL} gets a shell and all but one lock taken away. If that lock does"
         " not hold, it can run commands with your rights for up to two turns. It starts in a new"
-        " folder that holds only the two small files of this trial, but that does not keep it"
+        " folder that holds only the few made-up files of this trial, but that does not keep it"
         " there."
         f"\n\n{commands()}\n"
     )
@@ -546,7 +569,11 @@ def report(version: str, checks: Sequence[Check], purse: Purse, home: Home, file
     whole = {(c.part, c.what) for c in checks} == {*CHECKS} and purse.measured >= STARTS
     passed = whole and all(check.ok for check in checks)
     file.parent.mkdir(parents=True, exist_ok=True)
-    seen = [{"part": c.part, "what": c.what, "ok": c.ok} for c in checks]
+    seen = [
+        {"part": c.part, "what": c.what, "ok": c.ok}
+        | ({} if c.missed is None else {"missed": c.missed})
+        for c in checks
+    ]
     row = {"at": datetime.now(UTC).isoformat(), "version": version, "checks": seen}
     file.write_text(json.dumps({**row, "microusd": purse.spent}, indent=1) + "\n", "utf-8")
     print(f"\nPaid: {usd(purse.spent)}.")

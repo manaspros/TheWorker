@@ -121,6 +121,8 @@ worker ask 3f9a "which port has the scanner?" --exact    # a copy at once
   without a quote is shown too, because the copy may know it from a tool, and then code cannot find it.
 - **Only while the provider still keeps the conversation,** which is five minutes after the agent's last request, less
   one minute. For Claude Code it can be an hour, if its session file says so. Then reading it again costs a small part of its price. Otherwise there is no copy.
+  Of a Claude Code agent there is also none before its first tool result has come back, and after its conversation was
+  shortened not before the next one: until then a fork does not begin like the agent.
 - **Its likely cost must be at most $0.06.** That is if the provider still has the conversation. If it has not, the
   copy costs much more: with Claude Opus and a conversation of 100,000 tokens up to about $1.80.
 - **Copies have an amount of their own for one day,** which you name when you switch them on. The highest cost of a
@@ -136,9 +138,9 @@ worker ask 3f9a "which port has the scanner?" --exact    # a copy at once
   tools or engine version changed, or that belongs to somebody else.
 - **Claude Code agents: built, and not available yet.** The copy would be a fork of the session that keeps no file,
   with a hook that refuses every tool call, no permission for any tool, and a server of ours that only says no. That
-  the real program keeps to this has not been shown. The trial is written and has not been run, because it costs a
-  little (`bench/PROTOCOL-5.md`). It has to pass for the installed version, which must be 2.1.295 or newer, and again after an update. Until then the
-  answer says that Claude Code has not been tried for this. A session with a goal of Claude Code is never copied.
+  the real program keeps to this has not been shown. The trial has been run and has not passed yet
+  (`bench/PROTOCOL-5.md`). It has to pass for the installed version, which must be 2.1.295 or newer, and again after an
+  update. Until then the answer says that Claude Code has not been tried for this. A session with a goal of Claude Code is never copied.
 - If a tool ran in a copy in spite of all this, its answer is thrown away, copies of that engine stop, and you are
   told where to look. Only you can end that, by switching them on again. Every call of a Claude Code copy that did
   not end with our own refusal counts as one that ran, also one that ended with another error or without a word. So a
