@@ -100,10 +100,11 @@ def build(
     room = NOTES_TOKENS - tokens(data(label, ""))
     if noted := told_notes(home, task.owner, task.id, room, recall=tools):
         parts.append(data(label, noted))
-    if found := findings.Findings(home.db).current(task.owner, task.workspace):
+    found, more = findings.Findings(home.db).current_and_more(task.owner, task.workspace)
+    if found:
         label = "Already found out about this folder"
         room = findings.TOLD_TOKENS - tokens(data(label, ""))
-        parts.append(data(label, findings.told(found, room, recall=tools)))
+        parts.append(data(label, findings.told(found, more, room, recall=tools)))
     if tools and (known := _skills(home, task.bot_id)):
         parts.append(data("Skills you can load with skill_load", known))
     if done := broker.made(conn, task.id):

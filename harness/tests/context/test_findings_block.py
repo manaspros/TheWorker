@@ -7,9 +7,11 @@ from pathlib import Path
 
 import pytest
 
+from theworker_harness.context import findings
 from theworker_harness.context import workspace as files
-from theworker_harness.context.findings import Findings
+from theworker_harness.context.findings import RECALLED, Findings
 from theworker_harness.context.messages import tokens
+from theworker_harness.context.tools import context_tools
 from theworker_harness.core import life, prompts, tasks
 from theworker_harness.home import Home
 from theworker_harness.types import Finding, ToolContext
@@ -80,6 +82,32 @@ def test_one_long_answer_cannot_break_the_limit(home: Home, workspace: Path, tex
     assert "answer of short" in block, "a smaller one after it still fits"
     assert "answer of asked" in block, "a long question is cut"
     assert "1 more did not fit" in block
+
+
+def test_findings_beyond_the_newest_ones_are_counted(home: Home, workspace: Path) -> None:
+    for n in range(45):
+        keep(home, workspace, f"f{n}")
+    keep(home, workspace, "f44")  # the same question once more is not one more
+    (workspace / "f0.txt").write_text("changed\n", "utf-8")  # no longer true
+    block = told(home, workspace)
+    shown = block.count("Answer: answer of f")
+    assert 0 < shown <= 10
+    assert f"{44 - shown} more did not fit. recall without an id lists the newest" in block
+
+    ctx = ToolContext("r2", home.owner, workspace, "read_only", task_id="t2")
+    (recall,) = (t for t in context_tools(home) if t.name == "recall")
+    listed = str(recall.handler(ctx, {}))
+    assert listed.count(" -> answer of f") == RECALLED
+    assert f"{44 - RECALLED} more not listed here." in listed
+
+
+def test_the_count_says_when_it_is_not_the_whole(
+    home: Home, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for n in range(14):
+        keep(home, workspace, f"f{n}")
+    monkeypatch.setattr(findings, "_MOST_ROWS", 12)
+    assert re.search(r"At least \d+ more did not fit", told(home, workspace))
 
 
 def test_an_engine_without_tools_is_not_sent_to_recall(home: Home, workspace: Path) -> None:

@@ -12,6 +12,7 @@ import re
 import sqlite3
 import unicodedata
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,8 @@ _MOST_ROWS = 500  # how many of the newest are looked at for ones that are still
 
 # In the prompt of a new run (`told`).
 TOLD_TOKENS = 1_200
+TOLD = 10
+RECALLED = 30  # in the list of the tool `recall`
 _TOLD_QUOTES = 2
 _TOLD_CHARS = 200  # of a question and of a quoted line
 
@@ -56,6 +59,19 @@ CLAIM: dict[str, Any] = {
         },
     },
 }
+
+
+@dataclass(frozen=True)
+class More:
+    """How many current findings are not in a list, and whether all were looked at."""
+
+    count: int = 0
+    exact: bool = True
+
+    def and_(self, others: int) -> str:
+        """The number in words, with `others`. "" for none."""
+        count = self.count + others
+        return "" if not count else f"{'' if self.exact else 'At least '}{count} more"
 
 
 class Findings:
@@ -162,18 +178,24 @@ class Findings:
                 return f
         return None
 
-    def current(self, owner: str, workspace: Path, limit: int = 10) -> list[Finding]:
-        """For a new run's prompt: what is already known about this folder and still true, newest
-        first. Stale ones do not count towards the limit."""
+    def current(self, owner: str, workspace: Path, limit: int = TOLD) -> list[Finding]:
+        """What is already known about this folder and still true, newest first. Stale ones do not
+        count towards the limit."""
+        return self.current_and_more(owner, workspace, limit)[0]
+
+    def current_and_more(
+        self, owner: str, workspace: Path, limit: int = TOLD
+    ) -> tuple[list[Finding], More]:
+        """`current`, and how many others there are."""
         found: dict[str, Finding] = {}
         files = _Files(workspace)
-        for row in self._newest(owner, workspace, _MOST_ROWS):
-            if len(found) == limit:
-                break
+        rows = self._newest(owner, workspace, _MOST_ROWS)
+        for row in rows:
             asked = _words(row["question"])
             if asked not in found and is_current(finding := _read(row, files)):
                 found[asked] = finding
-        return list(found.values())
+        more = More(max(0, len(found) - limit), len(rows) < _MOST_ROWS)
+        return list(found.values())[:limit], more
 
     def _project(self, owner: str, workspace: Path) -> str:
         """The folder that a subtask's worktree was made from, or the folder itself."""
@@ -276,16 +298,18 @@ def render(finding: Finding) -> str:
     return "\n".join(lines)
 
 
-def told(found: Sequence[Finding], limit: int, *, recall: bool) -> str:
+def told(found: Sequence[Finding], more: More, limit: int, *, recall: bool) -> str:
     """Current findings for a new run, inside `limit` tokens: the answers, each with two short
-    quotes and its id. One that does not fit is left out whole and counted. `recall` is whether the
-    engine has that tool."""
+    quotes and its id. One that does not fit is left out whole and counted with `more`. `recall` is
+    whether the engine has that tool."""
     head = f"The quoted lines are in the files; {READING}."
     if recall:
         head += " recall with an id shows all of a finding."
-    left = "{} more did not fit." + (" recall without an id lists them." if recall else "")
+    left = "{} did not fit."
+    if recall:
+        left += f" recall without an id lists the newest {RECALLED}."
     parts, out = [head], 0
-    room = limit - tokens(head) - tokens(left) - 2  # two for the count and the line around it
+    room = limit - tokens(head) - tokens(left) - 8  # for the count and the line around it
     for finding in found:
         part = _brief(finding)
         size = tokens(part) + 1
@@ -294,8 +318,8 @@ def told(found: Sequence[Finding], limit: int, *, recall: bool) -> str:
             room -= size
         else:
             out += 1
-    if out:
-        parts.append(left.format(out))
+    if count := more.and_(out):
+        parts.append(left.format(count))
     return "\n\n".join(parts)
 
 
