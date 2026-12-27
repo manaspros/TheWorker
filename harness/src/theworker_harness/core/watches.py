@@ -375,7 +375,7 @@ def _begin(tx: sqlite3.Connection, task: Task) -> Looking | None:
             "SELECT id, status FROM tasks WHERE parent_id = ? ORDER BY rowid DESC LIMIT 1",
             (task.id,),
         ).fetchone()
-        if (busy := schedules.blocking(tx, task)) and not schedules.slowed(tx, task, busy):
+        if busy := schedules.blocking(tx, task):
             schedules.note_busy(tx, task, busy)
             _plan_next(tx, task)
             return None
@@ -434,11 +434,6 @@ async def look(home: Home, looking: Looking) -> None:
 
 def _after_schedule(tx: sqlite3.Connection, task: Task, watch: Watch, found: _Found | None) -> None:
     now, why = clock.now(), ""
-    busy = life.open_occurrence(tx, task.id)
-    if busy and schedules.slowed(tx, task, busy):
-        _wake_on_change(tx, task, life.load(tx, busy), found)
-        _plan_next(tx, task)
-        return
     if watch.started_at is None and found and not found.changed and _says_itself(watch.look):
         # Checks that pass say that there is no work. The day without a start counts from here.
         _set(tx, task.id, started_at=stamp(now))
@@ -455,29 +450,11 @@ def _after_schedule(tx: sqlite3.Connection, task: Task, watch: Watch, found: _Fo
             schedules.end_quiet(tx, task.id)
         _plan_next(tx, task)
         return
-    state = canonical(found.state) if found and found.state else None
-    if found and schedules.too_soon(tx, task, state):
-        _plan_next(tx, task)
-        return
     schedules.end_quiet(tx, task.id)
     schedules.replace_unjudged(tx, task)  # first: it keeps what the older run was started for
+    state = canonical(found.state) if found and found.state else None
     _set(tx, task.id, taken=state, started_at=stamp(now))
     life.fire_schedule(tx, task, why)
-
-
-def _wake_on_change(
-    tx: sqlite3.Connection, schedule: Task, run: Task, found: _Found | None
-) -> None:
-    """A run that waits longer than usual is woken by a real change: another state, or for its
-    checks, that they pass now."""
-    row = _row(tx, schedule.id)
-    if found is None or row is None:
-        return
-    state = canonical(found.state) if found.state else None
-    if (state == row["taken"]) if state else found.changed:
-        return
-    _set(tx, schedule.id, taken=state)
-    life.wake(tx, run, f"Something new while it waited. {found.what}")
 
 
 def _says_itself(look: Look) -> bool:

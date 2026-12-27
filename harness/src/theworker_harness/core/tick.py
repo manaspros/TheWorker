@@ -1397,9 +1397,6 @@ def finish(
                 (progress, count, task.id),
             )
             task = life.load(tx, task.id)
-        ran = claim.run_id is not None and finished is not None and finished.stopped is None
-        if ran and not outdated and proof is not None and not proof.passed:
-            schedules.note_unmet(tx, task)
         if outdated:
             life.wake(tx, task, "You changed what done means.")
         else:
@@ -1554,10 +1551,9 @@ def _next(
         reason = f"The engine did not finish: {told or finished.status}"
     first = claim.picked is not None and claim.picked.pick == "first"
     at = clock.now() if first and planned.kind == "retry" and not broke else planned.at
-    at = schedules.held_back(tx, task, at)
     life.wait(tx, task, at=at, kind=planned.kind, reason=reason)
     if planned.kind == "proposed":
-        watches.follow(tx, task, claim.run_id, max(at, planned.at))
+        watches.follow(tx, task, claim.run_id, planned.at)
 
 
 def _engine_wants(tx: sqlite3.Connection, claim: Claim, task: Task) -> On | None:
