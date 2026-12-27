@@ -608,7 +608,9 @@ def _remove(root: Path, folder: Path, branch: str) -> str | None:
             return why
         _delete_all(root)
     except OSError as error_:
-        return f"Something in it is in use or protected, so it is only partly deleted: {error_}"
+        return (
+            f"Something in it is in use or protected, so perhaps only a part is deleted: {error_}"
+        )
     # The files are gone, so git only forgets the worktree.
     code, _, error = git.run(repo.top, "worktree", "remove", "--force", str(root))
     if code != 0:
