@@ -1,4 +1,4 @@
-"""Forget a task, a chat, a project, a connection or a person, and say what stays.
+"""Forget a task, a chat, a project, a connection, a person or a note, and say what stays.
 
 `plan` changes nothing and says what would go. `forget` takes the rows out in one transaction, then
 the files, then writes the database anew. A crash in between is finished by `finish_files`.
@@ -25,7 +25,7 @@ from typing import Any, Literal
 
 from ..connect import bots, connections, rows
 from ..connect.model import ConnectError
-from ..context import facts, records
+from ..context import records
 from ..context.ledger import session_path
 from ..home import LOCAL_OWNER, Home
 from . import git, leftover, orchestrate
@@ -34,7 +34,7 @@ from .life import OPEN
 
 _log = logging.getLogger(__name__)
 
-Kind = Literal["task", "chat", "project", "connection", "person"]
+Kind = Literal["task", "chat", "project", "connection", "person", "note"]
 FILES = "forget.files"  # the setting that says which files a forget still has to delete
 _ID = re.compile(r"[A-Za-z0-9_-]+")
 _TITLE = 8  # characters. A shorter title may be any word
@@ -96,7 +96,7 @@ TABLES: dict[str, Table] = {
     "secrets": Table("names_one(id)"),
     "settings": Table("setting_of_one(key, value)"),
     "people": Table(stays="a row that others refer to keeps its id and nothing else: `_person`"),
-    "facts": Table("owner IN {person} OR id IN {fact}"),  # a trigger follows what it was said in
+    "notes": Table("id IN {note} OR owner IN {person}"),
     "records": Table(stays="triggers delete a record with its text"),
     "records_gone": Table(stays="the index is told in the same transaction: `records.take_out`"),
     "forgetting": Table(stays="it is empty after each forget"),
@@ -114,8 +114,8 @@ _CALLED = {
     "runs": "runs, with what they cost",
     "proofs": "proofs",
     "findings": "findings",
-    "facts": "lines of the notebook",
-    "blob_refs": "notes and stored texts",
+    "notes": "notes that you wrote down",
+    "blob_refs": "notes of agents and stored texts",
     "calls": "requests to connected services, the record of what was sent with them",
     "asks": "questions about them",
     "connections": "connections",
@@ -269,17 +269,20 @@ def _collect(
             ("chat", "SELECT id, workspace AS folder FROM chats WHERE owner = ?"),
             ("finding", "SELECT id, workspace AS folder FROM findings WHERE owner = ?"),
             ("choice", "SELECT id, folder FROM model_choices WHERE owner = ?"),
+            ("note", "SELECT id, folder FROM notes WHERE owner = ?"),
         ):
             rows_ = tx.execute(query, (owner,)).fetchall()
             found.add(name, (r["id"] for r in rows_ if _same_folder(r["folder"], ident)))
-        noted = facts.projects(tx, owner)
-        found.add("fact", (i for i, folder in noted if folder and _same_folder(folder, ident)))
         if not any(found.ids.values()):
             raise Refused(f"There is nothing about the folder {ident}.")
     elif kind == "connection":
         if not ids("SELECT id FROM connections WHERE id = ?", ident):
             raise NotFound("connection")
         found.add("connection", [ident])
+    elif kind == "note":
+        if not ids("SELECT id FROM notes WHERE id = ?", ident):
+            raise NotFound("note")
+        found.add("note", [ident])
     else:
         if not ids("SELECT id FROM people WHERE id = ?", ident):
             raise NotFound("person")
@@ -287,6 +290,7 @@ def _collect(
         found.add("task", ids("SELECT id FROM tasks WHERE owner = ?", ident))
         found.add("chat", ids("SELECT id FROM chats WHERE owner = ?", ident))
         found.add("choice", ids("SELECT id FROM model_choices WHERE owner = ?", ident))
+        found.add("note", ids("SELECT id FROM notes WHERE owner = ?", ident))
         found.add("bot", (b for b in {*lone, *_lone(tx, ident)} if _only_theirs(tx, b, ident)))
         for bot in found.of("bot"):
             found.add("connection", ids("SELECT id FROM connections WHERE bot_id = ?", bot))
@@ -583,6 +587,7 @@ def _texts(tx: sqlite3.Connection, found: _Set) -> list[str]:
         ("ask", "SELECT question FROM asks WHERE id = ?"),
         ("finding", "SELECT answer FROM findings WHERE id = ?"),
         ("call", "SELECT args_shown FROM calls WHERE id = ?"),
+        ("note", "SELECT text FROM notes WHERE id = ?"),
     )
     texts = [
         r[0] for kind, q in queries for one in sorted(found.of(kind)) for r in tx.execute(q, (one,))

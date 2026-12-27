@@ -54,12 +54,6 @@ def alone_with(conn: sqlite3.Connection, owner: str) -> tuple[str, ...]:
     return tuple(r["bot_id"] for r in rows)
 
 
-def bot_scope(conn: sqlite3.Connection, owner: str, bot_id: str | None) -> str:
-    """Under which bot something is written down: '' is one's own work, also through a bot that
-    nobody else uses, so that a correction reaches both."""
-    return "" if bot_id is None or bot_id in alone_with(conn, owner) else bot_id
-
-
 def reach_of(db: Db, ctx: ToolContext) -> Reach:
     """A run reads its own project. Through a bot that others use too, only what this person did
     with this bot."""

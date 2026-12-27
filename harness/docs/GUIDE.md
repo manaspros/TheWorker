@@ -589,6 +589,17 @@ The page of a task has the same under "Proof and limits". A cheap model reads wh
 did. What it answers is a claim; the quotes under it were looked up by TheWorker. [ASK.md](ASK.md) says who may
 ask about whom, what it costs, and what it does not see. Not yet run with a real model.
 
+## Find what was said, and forget it
+
+```powershell
+worker recall "billing port"                # what you and the agents said, with the day
+worker remember "the billing port is 4117"  # a note about this folder
+worker forget task 3f9a                     # also chat, project, connection, person, note
+```
+
+The search looks for words and not for meaning, and no model is asked. The page has it under "Search". `forget`
+lists what goes and what stays, then asks. [MEMORY.md](MEMORY.md) says who finds what, and what cannot be deleted.
+
 ## Limits and budgets
 
 A task stops and asks you when it reaches a limit: 12 attempts, or 3 runs in a row with no progress.

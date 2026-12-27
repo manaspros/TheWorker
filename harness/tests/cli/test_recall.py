@@ -61,3 +61,17 @@ def test_an_agent_is_refused(cli: Run, monkeypatch: pytest.MonkeyPatch) -> None:
     code, out = cli("recall", "heron")
     assert code != 0
     assert "only you can use it" in out
+
+
+def test_a_note_is_written_down_and_found(
+    cli: Run, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(workspace)
+    code, out = cli("remember", "the", "heron", "sleeps at noon")
+    assert code == 0
+    assert "worker forget note note_" in out
+    assert "you wrote down: the heron sleeps at noon" in cli("recall", "--here", "heron")[1]
+    monkeypatch.setenv("AI_AGENT", "1")
+    code, out = cli("remember", "the heron flew off")
+    assert code != 0
+    assert "an agent cannot write one" in out

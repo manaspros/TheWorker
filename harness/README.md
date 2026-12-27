@@ -21,6 +21,8 @@ worker do "make the tests pass" --check "python -m pytest -q" --protect "tests/*
 - A task is done only when its checks pass.
 - A task that is not finished has a stored next time. `worker up` or `worker autostart on` runs it.
 - `worker ask` answers questions about an agent at work, without disturbing it ([how](docs/ASK.md)).
+- `worker recall` finds what you and the agents said before, by its words, and `worker forget` deletes it
+  ([how](docs/MEMORY.md)).
 - `worker up` also serves a web chat on this computer.
 
 An engine that may run commands has your own rights, including the right to approve. Tested on

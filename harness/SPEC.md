@@ -114,12 +114,25 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HX08** The benchmark reports tokens and correct answers for each arm as raw counts, including where we lose.
 
 ### Findings and memory
-- **HF10** A false answer with a true quote never appears as checked: not in a prompt, by `recall`, at the command line or on the page.
+- **HF07** The present value is in the returned text, within its 2,000 tokens, for at least 95% of the questions in month 1 that share
+  a word with the record, and month 12 is not worse: the lower bound is above -3 points, over 600 questions. For other wordings and
+  implied changes the counts are published. A notebook of facts was tried by the same questions, and did not pass
+  (`bench/RESULTS-MEMORY.md`).
+- **HF08** With 1,000,000 rows and the same token budget the search finds at most 2 points less than with 1,000, and the 95th percentile
+  is under 250 ms. An empty store adds 0 bytes to a prompt, and so does a full one.
+- **HF09** After a change that was written down with `worker remember`, the old value stands before the new one in 0 of 1,000 answers.
+  Every hit carries its date.
+- **HF10** A false answer with a true quote never appears as checked: not in a prompt, by `recall`, at the command line or on the page. A search hit whose source is deleted is gone.
 - **HF11** Memory does not grow, and it has a limit. (a) Over 1,000 scripted runs with outputs of 1 MB,
   failures and tool calls, the private memory of TheWorker itself stays within 10%: the median of runs 950 to
   1,000 against runs 50 to 100. Programs and handles are back to the start. (b) A child of a child passes the
   limit: the whole tree is gone, files, events and usage are kept, a fresh run is started, and there is no
   endless loop. A program that ended for its memory is never a good run, whatever it said.
+- **HF12** Forget a person, a project, a chat, a task, a connection or a note: a unique word planted in every text column and file of theirs
+  is found nowhere in the home folder by a search that reads each format. The other rows are unchanged, and no done task is without a proof.
+  Nothing behind a link is deleted.
+- **HF13** One module reads the record, and every query names an owner; a test forbids other SQL on it. Every way in gives one owner byte for
+  byte the same with and without the rows of another.
 
 ### Engines
 - **HE01** Claude Code completes a task end to end (live).

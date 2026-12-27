@@ -30,7 +30,6 @@ FIXED = re.compile(
     r"|decided_by|approved_by|created_by|added_by|made_by|set_by|asked_by|probe_by|digest|.*_hash"
     r"|scope|work|ref|about_task|way|until|key_id|nonce|limit_unit|pick|engine_session|bot_id"
     r"|fence|tz|project|said_by|principal|action|type|arm_kind|approved|args_secret|waiting_on"
-    r"|relation|source_ref|true_from|true_to|closed_why|closed_by"
     r"|waiting_kind|lease_.*|workspace|folder|step_at|hash|occurrence_key"
 )
 JSON = {
@@ -88,6 +87,7 @@ class World:
         for one in (
             "top", "sub", "chat", "bot", "conn", "run", "subrun", "chatrun", "call", "chatcall",
             "msg", "chatmsg", "proof", "wake", "sign", "prog", "choice", "test", "ask", "appr", "f",
+            "note",
         ):  # fmt: skip
             prefix = {"top": "task", "sub": "task", "subrun": "run", "chatrun": "run"}.get(one, one)
             setattr(self, one, ident(prefix, one, *made))
@@ -368,22 +368,11 @@ class World:
                     status="found",
                     **own,
                 )
-            noted: tuple[tuple[str, tuple[str, ...], dict[str, str]], ...] = (
-                ("said", chat, {"source_ref": ident("msg", self.chat, "person")}),
-                ("asked", task, {"source_ref": self.top}),
-                ("folder", both, {"project": str(self.folder)}),
-                ("own", ("person",), {}),
-            )
-            for which, goes, given in noted:
-                p.row(
-                    "facts",
-                    goes,
-                    id=ident("fact", which, self.owner, self.name),
-                    owner=self.owner,
-                    relation="is",
-                    learned_at="x",
-                    **given,
-                )
+            wrote = {"owner": self.owner, "folder": str(self.folder), **own}
+            p.row("notes", ("note", *both), id=self.note, **wrote)
+            p.row("notes", both, id=ident("note", "other", self.owner, self.name), **wrote)
+            told = json.dumps({"about": "note", "text": f"To take it back: {self.note}"})
+            p.row("events", (), owner=self.owner, type="notice", data=told, at="x")
             title = tx.execute("SELECT title FROM tasks WHERE id = ?", (self.top,)).fetchone()[0]
             told = json.dumps({"about": "watch", "text": f"Look at {title}"})
             p.row("events", (), owner=self.owner, type="notice", data=told, at="x")

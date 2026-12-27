@@ -1,4 +1,4 @@
-"""What was said before: find it again, or forget it."""
+"""What was said before: find it again, add a note to it, or forget it."""
 
 from __future__ import annotations
 
@@ -26,15 +26,24 @@ def register(commands: Commands) -> None:
     recall.add_argument("words", nargs="+", help="rare words find more than common ones")
     recall.add_argument("--here", action="store_true", help="only work on this folder")
 
+    remember = add(
+        commands,
+        "remember",
+        "Write a note about this folder. You and your agents find it with `recall`, by its words.",
+        'worker remember "the billing port is 4117"',
+        "memory:remember",
+    )
+    remember.add_argument("text", nargs="+", help="one thing in one note, with its name in it")
+
     forget = add(
         commands,
         "forget",
-        "Delete a task, a chat, a project, a connection or a person, with all that belongs to it."
-        " Shows first what goes and what stays, then asks.",
+        "Delete a task, a chat, a project, a connection, a person or a note, with all that belongs"
+        " to it. Shows first what goes and what stays, then asks.",
         "worker forget task 3f9a",
         "memory:forget",
     )
-    forget.add_argument("what", choices=("task", "chat", "project", "connection", "person"))
+    forget.add_argument("what", choices=("task", "chat", "project", "connection", "person", "note"))
     forget.add_argument(
         "which",
         nargs="?",
@@ -57,6 +66,24 @@ def recall(args: argparse.Namespace) -> int:
     reach = Reach(project_of(home.db, home.owner, Path.cwd())) if args.here else Reach()
     found = Records(home.db).search(home.owner, " ".join(args.words), reach)
     say(clean(render(found, you=True)))
+    return OK
+
+
+def remember(args: argparse.Namespace) -> int:
+    from ..connect import person
+    from ..core import notes
+    from ..core.errors import CoreError
+
+    if person.an_agent():
+        raise CliError("A note is what you say yourself, so an agent cannot write one here.")
+    home = open_home(args)
+    try:
+        note = notes.remember(home, home.owner, Path.cwd(), " ".join(args.text))
+    except CoreError as error:
+        raise CliError(str(error)) from error
+    say(f"Written down for this folder, with today's date: {note}")
+    say("It is not put into any prompt. You and your agents find it by its words, with `recall`.")
+    say(f"To take it back: worker forget note {note}")
     return OK
 
 
@@ -143,6 +170,9 @@ def _which(home: Home, what: str, which: str | None) -> str:
     conn = home.db.read()
     if what == "chat":
         rows = conn.execute("SELECT id FROM chats WHERE owner = ?", (home.owner,))
+        return match(which, [r["id"] for r in rows], what)
+    if what == "note":
+        rows = conn.execute("SELECT id FROM notes WHERE owner = ?", (home.owner,))
         return match(which, [r["id"] for r in rows], what)
     if what == "person" and which == "me":
         return home.owner

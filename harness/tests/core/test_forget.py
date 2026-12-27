@@ -54,6 +54,7 @@ def target(kind: forget.Kind, world: World) -> str:
         "project": str(world.folder),
         "connection": world.conn,
         "person": world.owner,
+        "note": world.note,
     }[kind]
 
 
@@ -115,7 +116,7 @@ def test_HF12_every_table_has_a_rule_and_every_text_column_was_planted(
         "records",
         "records_gone",
         "forgetting",
-        "facts",
+        "notes",
     }
     kept = {t for t, rule in forget.TABLES.items() if rule.stays}
     assert all(bool(r.goes) != bool(r.stays) for r in forget.TABLES.values())
@@ -135,7 +136,7 @@ def test_HF12_every_table_has_a_rule_and_every_text_column_was_planted(
                 assert given or column["name"] in planter.filled[table], (table, column["name"])
 
 
-@pytest.mark.parametrize("kind", ["task", "chat", "project", "connection", "person"])
+@pytest.mark.parametrize("kind", ["task", "chat", "project", "connection", "person", "note"])
 def test_HF12_a_planted_word_is_found_nowhere_and_the_rest_is_untouched(
     home: Home, tmp_path: Path, kind: forget.Kind
 ) -> None:

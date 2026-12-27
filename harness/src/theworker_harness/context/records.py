@@ -48,7 +48,7 @@ Term = tuple[str, int]  # a word, and how many texts have it
 @dataclass(frozen=True)
 class Hit:
     at: str
-    kind: str  # goal, person, agent, run, note or finding
+    kind: str  # goal, person, agent, run, note, finding or kept
     text: str  # a part of it, if it is long
     work: str  # the task or chat
     title: str
@@ -258,7 +258,11 @@ def _words_of(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
     if kind == "finding":
         found = conn.execute("SELECT question, answer FROM findings WHERE id = ?", ref).fetchone()
         return f"{found['question']}\n{found['answer']}" if found else None
-    table, column = {"run": ("runs", "summary"), "note": ("blobs", "text")}[kind]
+    table, column = {
+        "run": ("runs", "summary"),
+        "note": ("blobs", "text"),
+        "kept": ("notes", "text"),
+    }[kind]
     query = f"SELECT {column} AS text FROM {table} WHERE id = ?"  # noqa: S608
     found = conn.execute(query, ref).fetchone()
     return str(found["text"]) if found and found["text"] else None
@@ -302,8 +306,9 @@ def _folder(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
     else:
         found = conn.execute(
             "SELECT workspace FROM tasks WHERE id = ? UNION ALL"
-            " SELECT workspace FROM chats WHERE id = ?",
-            (row["work"], row["work"]),
+            " SELECT workspace FROM chats WHERE id = ? UNION ALL"
+            " SELECT folder FROM notes WHERE id = ?",
+            (row["work"], row["work"], row["work"]),
         ).fetchone()
     return str(found["workspace"]) if found else None
 
@@ -439,6 +444,7 @@ _WHO = {
     "run": "an agent said at the end of a run of",
     "note": "an agent noted in",
     "finding": "an agent found in",
+    "kept": "the person wrote down",
 }
 HEAD = (
     "From the record of what was said, the newest first among the good matches. Each line says when"

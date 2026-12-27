@@ -6,8 +6,8 @@
 CREATE TABLE records (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,    -- never given twice
   owner TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('goal','person','agent','run','note','finding')),
-  ref TEXT NOT NULL,                        -- of the task, message, run, blob or finding
+  kind TEXT NOT NULL CHECK (kind IN ('goal','person','agent','run','note','finding','kept')),
+  ref TEXT NOT NULL,                        -- of the task, message, run, blob, finding or note
   work TEXT NOT NULL,                       -- the task or chat it belongs to
   said_by TEXT NOT NULL DEFAULT '',         -- the engine whose words these are; '': the person's
   at TEXT NOT NULL,
@@ -148,40 +148,18 @@ CREATE TRIGGER wake_delete BEFORE DELETE ON wakes
 WHEN NOT EXISTS (SELECT 1 FROM forgetting WHERE kind = 'task' AND id = OLD.task_id)
 BEGIN SELECT RAISE(ABORT, 'wakes are kept'); END;
 
--- A notebook of decisions: single values that a person said, with what replaced them.
-CREATE TABLE facts (
+-- What a person wrote down with `worker remember`. The record finds it like everything else.
+CREATE TABLE notes (
   id TEXT PRIMARY KEY,
   owner TEXT NOT NULL,
-  project TEXT NOT NULL DEFAULT '',         -- a folder; '': everywhere. Never NULL, as two NULLs differ
-  bot_id TEXT NOT NULL DEFAULT '',          -- a bot that others use too; '': the person's own work
-  name TEXT NOT NULL,                       -- as the person wrote it
-  key TEXT NOT NULL,                        -- the same in one spelling
-  relation TEXT NOT NULL CHECK (relation IN ('is','decided','depends_on')),
-  value TEXT NOT NULL,
-  source_ref TEXT NOT NULL DEFAULT '',      -- the message or task that it was said in, if any
-  true_from TEXT,
-  true_to TEXT,                             -- it has an end, so it is past
-  learned_at TEXT NOT NULL,
-  closed_at TEXT,
-  closed_why TEXT CHECK (closed_why IN ('replaced','wrong')),
-  closed_by TEXT REFERENCES facts(id) DEFERRABLE INITIALLY DEFERRED, -- NULL: that one was forgotten
-  CHECK ((closed_at IS NULL) = (closed_why IS NULL)),
-  CHECK (closed_at IS NOT NULL OR closed_by IS NULL)
+  folder TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
 ) STRICT;
-CREATE UNIQUE INDEX facts_present ON facts(owner, project, bot_id, key, relation)
-  WHERE closed_at IS NULL AND true_to IS NULL;
-CREATE INDEX facts_source ON facts(source_ref) WHERE source_ref <> '';
-CREATE TRIGGER facts_fixed BEFORE UPDATE ON facts
-WHEN NEW.id <> OLD.id OR NEW.owner <> OLD.owner OR NEW.project <> OLD.project
-  OR NEW.bot_id <> OLD.bot_id OR NEW.name <> OLD.name OR NEW.key <> OLD.key
-  OR NEW.relation <> OLD.relation OR NEW.value <> OLD.value OR NEW.source_ref <> OLD.source_ref
-  OR NEW.true_from IS NOT OLD.true_from OR NEW.true_to IS NOT OLD.true_to
-  OR NEW.learned_at <> OLD.learned_at
-BEGIN SELECT RAISE(ABORT, 'a fact is replaced, never changed'); END;
--- A fact goes with its source. What it had replaced stays closed: nobody said that it holds again.
-CREATE TRIGGER fact_deleted BEFORE DELETE ON facts
-BEGIN UPDATE facts SET closed_by = NULL WHERE closed_by = OLD.id; END;
-CREATE TRIGGER fact_message_deleted AFTER DELETE ON messages
-BEGIN DELETE FROM facts WHERE source_ref = OLD.id; END;
-CREATE TRIGGER fact_task_deleted AFTER DELETE ON tasks
-BEGIN DELETE FROM facts WHERE source_ref = OLD.id; END;
+CREATE TRIGGER record_kept AFTER INSERT ON notes
+BEGIN
+  INSERT INTO records(owner, kind, ref, work, at)
+  VALUES (NEW.owner, 'kept', NEW.id, NEW.id, NEW.created_at);
+END;
+CREATE TRIGGER record_kept_deleted AFTER DELETE ON notes
+BEGIN DELETE FROM records WHERE ref = OLD.id; END;
