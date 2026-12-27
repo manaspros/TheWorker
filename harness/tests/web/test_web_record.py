@@ -41,3 +41,41 @@ def test_HF12_what_a_program_gave_is_marked(local: TestClient, home: Home, works
         "Feed the heron": False,
         "Weigh the heron": True,
     }
+
+
+def test_HF20_a_pair_is_stored_shown_used_and_taken_back(
+    local: TestClient, home: Home, workspace: Path
+) -> None:
+    tasks.create(home, home.owner, "The billing port is 4117", workspace)
+    alone = local.get("/api/record", params={"words": "invoices"}).json()
+    assert (alone["hits"], alone["nowhere"]) == ([], ["invoices"])
+    before = local.get("/api/names").json()
+    assert before["pairs"] == []
+    assert str(workspace.resolve()) in before["folders"]
+    two = {"name": "invoices", "other": "billing", "folder": str(workspace)}
+    assert local.post("/api/names", json=two).status_code == 403, "without our header"
+    made = local.post("/api/names", json=two, headers=CHANGE)
+    assert made.status_code == 200, made.text
+    (pair,) = local.get("/api/names").json()["pairs"]
+    assert (pair["name"], pair["other"], pair["waits"]) == ("invoices", "billing", False)
+    (hit,) = local.get("/api/record", params={"words": "invoices"}).json()["hits"]
+    assert hit["found_as"] == "billing"
+    refused = local.post("/api/names", json=two | {"other": "the"}, headers=CHANGE)
+    assert refused.status_code == 409
+    assert "no name" in refused.json()["detail"]
+    assert local.post(f"/api/names/{pair['id']}/undo", headers=CHANGE).status_code == 200
+    assert local.get("/api/record", params={"words": "invoices"}).json()["hits"] == []
+    assert local.post(f"/api/names/{pair['id']}/undo", headers=CHANGE).status_code == 404
+
+
+def test_HF21_a_person_sees_and_changes_only_their_own_pairs(person: People) -> None:
+    asha, ben = person("asha"), person("ben")
+    two = {"name": "invoices", "other": "billing"}
+    ident = asha.post("/api/names", json=two, headers=CHANGE).json()["id"]
+    assert ben.get("/api/names").json() == {"pairs": [], "folders": []}
+    for what in ("yes", "undo"):
+        assert ben.post(f"/api/names/{ident}/{what}", headers=CHANGE).status_code == 404
+    (pair,) = asha.get("/api/names").json()["pairs"]
+    assert (pair["id"], pair["folder"]) == (ident, None)
+    other = asha.post("/api/names", json=two | {"folder": "C:/x"}, headers=CHANGE)
+    assert other.status_code == 400

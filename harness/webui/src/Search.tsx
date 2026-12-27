@@ -1,8 +1,8 @@
 /* What was said before, by the words in it. Who said it stands on each hit, because an agent's word is only its word. */
 
 import { useState } from "react";
-import { get, type Found, type RecordHit } from "./api";
-import { useLoad } from "./hooks";
+import { get, post, type Found, type RecordHit, type StoredNames } from "./api";
+import { useLoad, useSend } from "./hooks";
 import { State } from "./Pages";
 import { when } from "./time";
 
@@ -23,6 +23,11 @@ function Hit({ hit }: { hit: RecordHit }) {
       <p className="muted">
         {hit.by_program ? "A program" : WHO[hit.kind]}, {when(hit.at)}
         {times}
+        {hit.found_as && (
+          <>
+            , found as <b>{hit.found_as}</b>
+          </>
+        )}
         {hit.title && (
           <>
             {" in "}
@@ -36,9 +41,11 @@ function Hit({ hit }: { hit: RecordHit }) {
   );
 }
 
-function Results({ words }: { words: string }) {
-  const loaded = useLoad(`record:${words}`, () => get<Found>(`/api/record?words=${encodeURIComponent(words)}`));
+function Results({ words, version }: { words: string; version: number }) {
+  const loaded = useLoad(`record:${words}`, () => get<Found>(`/api/record?words=${encodeURIComponent(words)}`), version);
   const found = loaded.data;
+  const little = found && found.hits.length + found.more < 3;
+  const missing = found?.nowhere.slice(0, 3).join("”, “");
   return (
     <>
       <State loaded={loaded} what="what was said" />
@@ -48,7 +55,7 @@ function Results({ words }: { words: string }) {
             ? `${String(found.hits.length)} found`
             : found.general.length > 0
               ? `Too many texts have “${found.general.join("”, “")}”. Use rarer words, such as a name.`
-              : "Nothing was said with these words. Try other words for it.")}
+              : "Nothing was said with these words.")}
       </p>
       {found && found.hits.length > 0 && (
         <ul className="asks" aria-label="What was said">
@@ -56,6 +63,11 @@ function Results({ words }: { words: string }) {
             <Hit key={i} hit={h} />
           ))}
         </ul>
+      )}
+      {found && (little || missing) && !found.hits.some((h) => h.found_as) && (
+        <p className="muted">
+          {missing ? `No text found has “${missing}”.` : "Little was found."} If the thing has another name, search for that one.
+        </p>
       )}
       {found && found.more > 0 && <p className="muted">At least {found.more} more match. Use more or rarer words.</p>}
       {found && found.behind > 0 && (
@@ -65,9 +77,104 @@ function Results({ words }: { words: string }) {
   );
 }
 
-export function SearchPage() {
+/** Which names mean the same. The person decides; an agent can only propose. */
+function Names({ version, onChange }: { version: number; onChange: () => void }) {
+  const loaded = useLoad("names", () => get<StoredNames>("/api/names"), version);
+  const [name, setName] = useState("");
+  const [other, setOther] = useState("");
+  const [folder, setFolder] = useState("");
+  const { send, busy, error } = useSend(onChange);
+  const folders = loaded.data?.folders ?? [];
+  const place = folder || folders[0];
+  return (
+    <section aria-label="Names that mean the same">
+      <h2>Names that mean the same</h2>
+      <p className="muted">
+        A search for one finds the other too, for you and for your agents in that folder. An agent can propose two names;
+        they count only after your yes.
+      </p>
+      <State loaded={loaded} what="the names" />
+      <ul className="members">
+        {loaded.data?.pairs.map((pair) => (
+          <li key={pair.id}>
+            <span>
+              {pair.name} = {pair.other}{" "}
+              <span className="muted">
+                {pair.waits ? "an agent proposes" : "since"} {when(pair.at)}
+                {pair.folder && `, ${pair.folder}`}
+              </span>
+            </span>
+            <span className="actions">
+              {pair.waits && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`Yes, ${pair.name} is ${pair.other}`}
+                  onClick={() => { void send(() => post(`/api/names/${pair.id}/yes`)); }}
+                >
+                  Yes, the same
+                </button>
+              )}
+              <button
+                type="button"
+                className="quiet"
+                disabled={busy}
+                aria-label={`${pair.waits ? "No" : "Take back"}, ${pair.name} is not ${pair.other}`}
+                onClick={() => { void send(() => post(`/api/names/${pair.id}/undo`)); }}
+              >
+                {pair.waits ? "No" : "Take back"}
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send(() => post("/api/names", { name, other, ...(place ? { folder: place } : {}) })).then((ok) => {
+            if (!ok) return;
+            setName("");
+            setOther("");
+          });
+        }}
+      >
+        <div className="inline">
+          <label>
+            One name
+            <input value={name} maxLength={60} placeholder="invoices" onChange={(e) => { setName(e.target.value); }} />
+          </label>
+          <label>
+            The other name
+            <input value={other} maxLength={60} placeholder="billing" onChange={(e) => { setOther(e.target.value); }} />
+          </label>
+          {folders.length > 1 && (
+            <label>
+              In the folder
+              <select value={place} onChange={(e) => { setFolder(e.target.value); }}>
+                {folders.map((f) => (
+                  <option key={f}>{f}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button type="submit" className="secondary" disabled={busy || !name.trim() || !other.trim()}>
+            Store
+          </button>
+        </div>
+      </form>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function SearchPage({ version }: { version: number }) {
   const [typed, setTyped] = useState("");
   const [words, setWords] = useState("");
+  const [changed, setChanged] = useState(0);
   return (
     <div className="page">
       <h1>Search</h1>
@@ -97,7 +204,8 @@ export function SearchPage() {
           Search
         </button>
       </form>
-      {words && <Results words={words} />}
+      {words && <Results words={words} version={changed} />}
+      <Names version={version + changed} onChange={() => { setChanged((n) => n + 1); }} />
     </div>
   );
 }

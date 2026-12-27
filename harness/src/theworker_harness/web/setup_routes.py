@@ -201,10 +201,9 @@ def _program_routes(app: FastAPI) -> None:
 
     @app.get("/api/programs/notices")
     def told(owner: Owner, state: Ctx) -> list[dict[str, Any]]:
-        """Also what an agent says that another one must know."""
-        return [asdict(t) for t in commands.told(state.home, owner)] + ask_routes.told(
-            state.home, owner
-        )
+        """Also what an agent says that another one must know, and pairs of names."""
+        others = [t for about in ("ask", "name") for t in ask_routes.told(state.home, owner, about)]
+        return [asdict(t) for t in commands.told(state.home, owner)] + others
 
     @app.post("/api/connections/{connection_id}/value")
     def value(connection_id: str, body: VariableValue, owner: Owner, state: Ctx) -> dict[str, Any]:

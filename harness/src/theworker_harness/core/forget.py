@@ -113,6 +113,7 @@ TABLES: dict[str, Table] = {
     "settings": Table("setting_of_one(key, value)"),
     "people": Table(stays="a row that others refer to keeps its id and nothing else: `_person`"),
     "notes": Table("id IN {note} OR owner IN {person}"),
+    "same_names": Table("id IN {name} OR owner IN {person}"),
     "records": Table(stays="triggers delete a record with its text"),
     "records_gone": Table(stays="the index is told in the same transaction: `records.take_out`"),
     "used_service": Table("work IN {task} OR work IN {chat}"),
@@ -137,6 +138,7 @@ _CALLED = {
     "proofs": "proofs",
     "findings": "findings",
     "notes": "notes that you wrote down",
+    "same_names": "pairs of names that mean the same",
     "blob_refs": "notes of agents and stored texts",
     "calls": "requests to connected services, the record of what was sent with them",
     "asks": "questions about them",
@@ -328,6 +330,7 @@ def _collect(
             ("finding", "SELECT id, workspace AS folder FROM findings WHERE owner = ?"),
             ("choice", "SELECT id, folder FROM model_choices WHERE owner = ?"),
             ("note", "SELECT id, folder FROM notes WHERE owner = ?"),
+            ("name", "SELECT id, folder FROM same_names WHERE owner = ?"),
         ):
             rows_ = tx.execute(query, (owner,)).fetchall()
             found.add(name, (r["id"] for r in rows_ if _same_folder(r["folder"], ident)))
@@ -417,6 +420,16 @@ def _add_parts(tx: sqlite3.Connection, found: _Set) -> None:
         add(part, part, "task_id", "task")
     for of in ("task", "chat"):
         add("finding", "findings", "scope", of)
+    # A pair of names holds words of the agent that proposed it, also after the person's yes.
+    for of in ("task", "chat"):
+        add("name", "same_names", "work", of)
+    add("name", "same_names", "owner", "person")
+    for connection in found.of("connection"):  # and those may repeat what the service showed
+        query = (
+            "SELECT n.id FROM same_names n JOIN calls c ON n.work IN (c.task_id, c.chat_id)"
+            " WHERE c.connection_id = ? AND n.created_at >= c.created_at"
+        )
+        found.add("name", (r[0] for r in tx.execute(query, (connection,))))
     add("session", "runs", "id", "run", "engine_session")
     add("session", "chats", "id", "chat", "engine_session")
     for table, of in (("tasks", "task"), ("chats", "chat")):

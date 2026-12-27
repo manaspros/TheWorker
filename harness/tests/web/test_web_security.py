@@ -199,6 +199,8 @@ BODIES: dict[str, dict[str, Any]] = {
     "/api/tasks/{task_id}/confirm": {"yes": True},
     "/api/tasks/{task_id}/schedule": {"at": "2031-01-01T09:00:00Z"},
     "/api/approvals/{approval_id}": {"yes": True},
+    "/api/names/{pair_id}/yes": {},
+    "/api/names/{pair_id}/undo": {},
     "/api/skills/{digest}/approve": {},
     "/api/skills/{digest}/suspend": {},
     "/api/skills/{digest}/rollback": {},
@@ -272,6 +274,8 @@ CHECKED_POSTS = {
     "/api/signin/finish",
     # Answers only a sign-in that the same person made (test_web_connect.py, HB13).
     "/api/signin/confirm",
+    # Stores two names for oneself, in one's own folder (test_web_record.py, HF20).
+    "/api/names",
 }
 OPEN_TO_ALL = {"/api/me", "/api/login", "/api/logout", "/api/signup"}
 # What concerns the computer itself. A hosted server does not have these routes at all.
@@ -302,7 +306,10 @@ def _victim(person: People, home: Home, app: FastAPI) -> tuple[TestClient, dict[
     task = victim.post("/api/tasks", json=form, headers=CHANGE).json()["id"]
     approval = approvals.ask(home, task, "send", {"to": SECRET})
     secret = victim.get("/api/calendar").json()["path"].split("/")[-1].removesuffix(".ics")
+    two = {"name": SECRET, "other": "billing"}
+    pair = victim.post("/api/names", json=two, headers=CHANGE).json()["id"]
     ids = {"chat_id": chat, "task_id": task, "approval_id": approval, "secret": secret}
+    ids["pair_id"] = pair
     ids |= victims_bot(home, chat)
     return victim, ids
 
@@ -394,6 +401,7 @@ def test_HW02_nobody_reads_streams_or_changes_anothers_work(
     assert SECRET in mine, "the stream works for its owner, so an empty one means something"
     assert SECRET not in intruder.get("/api/events?after=0").text
     assert victim.get(f"/api/tasks/{ids['task_id']}").json() == before
+    assert [p["id"] for p in victim.get("/api/names").json()["pairs"]] == [ids["pair_id"]]
 
 
 def test_HW02_without_a_login_there_is_no_data(

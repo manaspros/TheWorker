@@ -17,6 +17,7 @@ from .blobs import Blobs, short
 from .findings import READING, RECALLED, Findings, render
 from .look import int_arg, schema, text_arg
 from .messages import tokens
+from .names import Names
 from .place import reach_of
 from .records import Records
 from .records import render as render_records
@@ -79,7 +80,12 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
         text = text_arg(args, "text").strip()
         if len(text) > _NOTE_CHARS:
             raise ToolError(f"A note holds at most {_NOTE_CHARS} characters.")
-        return f"Noted ({short(blobs.put(ctx.owner, ctx.scope, 'note', {}, text))})."
+        proposed = ""
+        if both := _names(args, "same_thing"):
+            if len(both) != 2:
+                raise ToolError("`same_thing` is two names for one thing.")
+            proposed = " " + Names(home.db).propose(ctx, *both)
+        return f"Noted ({short(blobs.put(ctx.owner, ctx.scope, 'note', {}, text))}).{proposed}"
 
     return [
         ToolSpec(
@@ -119,11 +125,28 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
             "Store a decision or fact that must outlast this conversation, for example why you"
             " chose something. Later runs of this task are told the newest notes; of a long one"
             " only the beginning, so put the decision first. In a chat, recall lists the notes.",
-            schema(["text"], text={"type": "string"}),
+            schema(
+                ["text"],
+                text={"type": "string"},
+                same_thing={
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 2,
+                    "description": "Two names for one thing. The person is asked whether searches"
+                    " may count them as the same",
+                },
+            ),
             "control",
             note,
         ),
     ]
+
+
+def _names(args: Mapping[str, Any], name: str) -> list[str]:
+    found = args.get(name) or []
+    if not isinstance(found, list) or not all(isinstance(one, str) for one in found):
+        raise ToolError(f"`{name}` is a list of names.")
+    return found
 
 
 def notes(home: Home, owner: str, scope: str, limit: int = 20) -> list[str]:

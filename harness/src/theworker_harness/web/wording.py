@@ -51,6 +51,12 @@ _REWRITES = [
             rf" `worker wake {_ID}`\.",
             "Look at what changed, then accept it, or put the file back and press Run now.",
         ),
+        # Names that mean the same.
+        (
+            rf": `worker names yes {_ID}`\. To see them: `worker names`\.",
+            ". See the Search page.",
+        ),
+        (rf" To take it back: `worker names undo {_ID}`\.", " The Search page can take it back."),
         (r' `worker schedule add "goal" --run CMD` makes a job\.', ""),
         (
             rf"Run `worker limits {_ID} --max-tokens none` to remove the limit and go on\.",

@@ -131,6 +131,7 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 |---|---|
 | **Search** | `worker recall` and the Search page find what you and your agents said, with who said it and when. It needs no model. A million texts answered in 92 ms or less for 95 of 100 questions |
 | **It looks for words** | In a simulated year it found the present value for 208 of 210 questions that used the same name, and for 77 of 210 that used another one |
+| **Two names for one thing** | `worker names add invoices billing`: a search for one then finds the other. An agent can only propose a pair. In another simulated year, with half of the pairs stored, it found 405 of 700 values asked for by another name, and 220 without pairs. That half are stored is assumed, not measured |
 | **Notes** | `worker remember` keeps a dated note for the folder. A new note does not replace an old one: both are shown, the newer first |
 | **Forget** | `worker forget` removes a task, chat, project, connection, person or note, shows first what goes, and says "Not finished yet" until all of it is gone. What was spent still counts for your limits |
 | **Who finds what** | You find all of yours. An agent finds only what belongs to its folder, and nothing that was written after a connected service was used |

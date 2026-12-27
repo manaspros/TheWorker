@@ -32,8 +32,8 @@ class Pair(Body):
     to: str = Field(min_length=1, max_length=200)
 
 
-def told(home: Home, owner: str) -> list[dict[str, Any]]:
-    """What an agent says that another one must know, newest first."""
+def told(home: Home, owner: str, about: notices.About = "ask") -> list[dict[str, Any]]:
+    """What an agent says that another one must know, or proposes as a name, newest first."""
     return [
         {
             "seq": n.seq,
@@ -41,7 +41,7 @@ def told(home: Home, owner: str) -> list[dict[str, Any]]:
             "about": n.about,
             "text": wording.for_page(n.text, lambda n=n: [n.theirs]),  # type: ignore[misc]
         }
-        for n in notices.recent(home, owner, about="ask")
+        for n in notices.recent(home, owner, about=about)
     ]
 
 
