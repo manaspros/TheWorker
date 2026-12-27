@@ -448,6 +448,13 @@ def _strings(data: str) -> list[str]:
 
 def _check(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
     """Whole or not at all: refuse before anything is touched."""
+    for person in found.of("person"):
+        query = "SELECT 1 FROM people WHERE id = ? AND server_admin = 1"
+        if tx.execute(query, (person,)).fetchone():
+            raise Refused(
+                "This account manages the accounts of the server, and nobody else could then."
+                " Give that to another account first: worker web --hosted --admin NAME"
+            )
     for run in found.of("run"):
         row = tx.execute("SELECT status FROM runs WHERE id = ?", (run,)).fetchone()
         if row["status"] == "running":

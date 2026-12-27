@@ -239,7 +239,13 @@ def test_HU09_data_of_version_9_opens_with_everything_kept_and_can_be_searched(
     home = Home.open(tmp_path)
     version, after = read(path)
     assert version == SCHEMA_VERSION
-    assert {table: after[table] for table in before} == before
+    for table, rows in before.items():  # new columns may stand behind the old ones
+        wide = len(rows[0])
+        assert [row[:wide] for row in after[table]] == rows, table
+    columns, *people = after["people"]
+    marked = columns.index("server_admin")
+    # Until this version the oldest account was the admin. That is written down now.
+    assert [row[1] for row in people if row[marked]] == ["p2"]
     found = Records(home.db).search("local", "heron", Reach())
     said = Records(home.db).search("local", "Héllo", Reach())
     home.db.close()

@@ -489,6 +489,7 @@ operator, pay for. Set that up in `config.toml` as above.
 
 ```powershell
 worker web --hosted --invite                                   # prints a one-time signup code
+worker web --hosted --admin Sam                                # Sam manages the accounts from now on
 worker web --hosted --port 8798 --public-url https://worker.example.org
 ```
 

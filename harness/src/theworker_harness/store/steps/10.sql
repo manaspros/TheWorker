@@ -148,6 +148,13 @@ CREATE TRIGGER wake_delete BEFORE DELETE ON wakes
 WHEN NOT EXISTS (SELECT 1 FROM forgetting WHERE kind = 'task' AND id = OLD.task_id)
 BEGIN SELECT RAISE(ABORT, 'wakes are kept'); END;
 
+-- Who manages the accounts of a hosted server. Until now it was the oldest account, so the next one
+-- would have become it as soon as that one was forgotten.
+ALTER TABLE people ADD COLUMN server_admin INTEGER NOT NULL DEFAULT 0 CHECK (server_admin IN (0,1));
+CREATE UNIQUE INDEX people_admin ON people(server_admin) WHERE server_admin = 1;
+UPDATE people SET server_admin = 1 WHERE id =
+  (SELECT id FROM people WHERE id <> 'local' ORDER BY created_at, rowid LIMIT 1);
+
 -- What a forget still has to do, written with the deleting itself, so that it goes on after a crash.
 CREATE TABLE forget_todo (
   id INTEGER PRIMARY KEY,
