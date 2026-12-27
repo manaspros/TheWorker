@@ -385,6 +385,13 @@ def _add_repeated(tx: sqlite3.Connection, found: _Set) -> None:
         ).fetchall():
             if row["id"] not in found.of("ask") and texts.are_in(row["question"], row["answer"]):
                 found.add("ask", [row["id"]])
+    # A reader's answer names the copy that was asked after it. They are one question.
+    for row in tx.execute(
+        "SELECT id, json_extract(answer, '$.copy') AS copy FROM asks"
+        " WHERE json_extract(answer, '$.copy') IS NOT NULL"
+    ).fetchall():
+        if {row["id"], row["copy"]} & found.of("ask"):
+            found.add("ask", [row["id"], row["copy"]])
     for ask in sorted(found.of("ask")):
         row = tx.execute(
             "SELECT run_id, task_id, question, answer FROM asks WHERE id = ?", (ask,)

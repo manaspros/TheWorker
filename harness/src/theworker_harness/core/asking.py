@@ -313,7 +313,7 @@ def ask(home: Home, asker: Asker, wanted: str, question: str) -> str:
             asks.end(tx, ask_id, answer.way, answer.status, answer.stored())
     if answer is None:
         _wait(home, ask_id)
-    return told(other, asks.get(home, ask_id))
+    return told(home, other, ask_id)
 
 
 def plain(question: str) -> str:
@@ -325,8 +325,12 @@ def _wait(home: Home, ask_id: str) -> None:
     while time.monotonic() < deadline:
         time.sleep(_POLL_S)
         with suppress(sqlite3.OperationalError):
-            if asks.get(home, ask_id).ended_at is not None:
+            ask = asks.get(home, ask_id)
+            if ask.ended_at is None:
+                continue
+            if (copy := ask.answer.get("copy")) is None:
                 return
+            ask_id, deadline = copy, time.monotonic() + asks.SECONDS + 10
 
 
 def from_code(home: Home, asker: Asker, other: Other, question: str) -> Answer | None:
@@ -366,13 +370,21 @@ def add(tx: sqlite3.Connection, asker: Asker, other: Other, question: str) -> st
     )
 
 
-def told(other: Other, ask: Ask) -> str:
+def told(home: Home, other: Other, ask_id: str) -> str:
     """The answer in words, for the one who asked."""
+    ask = asks.get(home, ask_id)
+    note = f"{ask.answer['why']}" if ask.status == "not_said" and ask.answer.get("why") else ""
+    if second := ask.answer.get("copy"):
+        copy = asks.get(home, second)
+        if copy.status == "answered":
+            ask = copy
+        else:
+            note = _no_better(copy)
     answer = ask.answer
     if ask.way == "finding":
         return _short(answer["text"])
-    if ask.way == "reader" and ask.status in ("answered", "not_said"):
-        return _short(_read(other, ask))
+    if ask.way in _WHO and ask.status in ("answered", "not_said"):
+        return _short(_read(other, ask, note))
     why = answer.get("why") or "There was no answer in time."
     if pair := answer.get("pair"):
         of, to = (f'"{name}"' if " " in name else name for name in pair)
@@ -384,16 +396,32 @@ def told(other: Other, ask: Ask) -> str:
     )
 
 
-def _read(other: Other, ask: Ask) -> str:
+_WHO = {
+    "reader": ("It did not say this in its record.", "A cheap model read the record", "model"),
+    "copy": ("The copy does not know it.", "A copy answered from the conversation", "copy"),
+}
+
+
+def _no_better(copy: Ask) -> str:
+    """Why the copy that was asked after the reader gave no answer."""
+    if copy.status == "not_said":
+        return "A copy of it was asked too, and does not know it."
+    why = copy.answer.get("why") or "There was no answer in time."
+    return f"A copy of it was {'not asked' if copy.engine is None else 'asked, in vain'}. {why}"
+
+
+def _read(other: Other, ask: Ask, note: str = "") -> str:
     answer = ask.answer
+    not_said, who, short = _WHO[ask.way or "reader"]
     at = f"step {ask.step}" + (f", {ago(ask.step_at)}" if ask.step_at else "")
     lines = []
     if ask.status == "not_said":
-        lines.append("It did not say this in its record.")
+        lines.append(not_said)
+    if note:
+        lines.append(one_line(note, 400))
     lines += [
-        f"A cheap model read the record of {other.title!r} up to {at}. That agent"
-        " was not asked, and does not know of it.",
-        "What the model says, which nobody checked:",
+        f"{who} of {other.title!r} up to {at}. That agent was not asked, and does not know of it.",
+        f"What the {short} says, which nobody checked:",
         apart(answer["text"] or "nothing"),
     ]
     if answer["quotes"]:

@@ -73,6 +73,11 @@ class Brief(Protocol):
         where the provider allows that. The settings of the agent's own requests do not raise it."""
         ...
 
+    def capped(self, max_tokens: int) -> ChatModel | None:
+        """The same model with a longest answer. Nothing else of a request changes, so that the
+        provider finds the start of it in its cache. None: it is set to think longer than that."""
+        ...
+
 
 _LIMITS = {"max_tokens", "max_completion_tokens", "max_output_tokens", "n", "best_of"}
 
@@ -109,10 +114,14 @@ class OpenAICompatible:
     def priced(self) -> bool:
         return self.price is not None
 
-    def brief(self, max_tokens: int) -> OpenAICompatible:
+    def capped(self, max_tokens: int) -> OpenAICompatible:
         short = copy.copy(self)
         short._limit = {name: min(max_tokens, own) for name, own in self._limit.items()}
         short._extra = {k: v for k, v in self._extra.items() if k not in _LIMITS}
+        return short
+
+    def brief(self, max_tokens: int) -> OpenAICompatible:
+        short = self.capped(max_tokens)
         if short._extra.get("reasoning_effort") not in (None, "none", "minimal"):
             short._extra["reasoning_effort"] = "low"
         return short
@@ -308,13 +317,25 @@ class Anthropic:
     def priced(self) -> bool:
         return self.price is not None
 
-    def brief(self, max_tokens: int) -> Anthropic:
+    def capped(self, max_tokens: int) -> Anthropic | None:
+        thinks = self._extra.get("thinking")
+        budget = thinks.get("budget_tokens") if isinstance(thinks, Mapping) else None
+        if isinstance(budget, int) and budget >= max_tokens:
+            return None
+        return self._shorter(max_tokens)
+
+    def _shorter(self, max_tokens: int) -> Anthropic:
         short = copy.copy(self)
         short._max_tokens = min(max_tokens, self._max_tokens)
-        dropped = {*_LIMITS, "thinking", "cache_control", "output_config"}
-        short._extra = {k: v for k, v in self._extra.items() if k not in dropped}
-        config = {k: v for k, v in dict(self._extra.get("output_config") or {}).items()}
+        short._extra = {k: v for k, v in self._extra.items() if k not in _LIMITS}
+        return short
+
+    def brief(self, max_tokens: int) -> Anthropic:
+        short = self._shorter(max_tokens)
+        dropped = {"thinking", "cache_control", "output_config"}
+        config = dict(short._extra.get("output_config") or {})
         config.pop("effort", None)
+        short._extra = {k: v for k, v in short._extra.items() if k not in dropped}
         short._extra |= _still(self.name, config)
         short._cache = {}  # to write to it costs more, and nobody asks the same again
         return short
@@ -492,6 +513,8 @@ class Scripted:
 
     def brief(self, max_tokens: int) -> Scripted:
         return self
+
+    capped = brief
 
     @property
     def priced(self) -> bool:

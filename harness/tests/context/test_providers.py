@@ -334,3 +334,21 @@ def test_another_providers_message_is_rendered_from_its_plain_parts() -> None:
     message = Message("agent", "Looking.", (ToolCall("c1", "read_file", {"path": "a"}),))
     blocks = Anthropic().body("", [message], [])["messages"][0]["content"]
     assert [b["type"] for b in blocks] == ["text", "tool_use"]
+
+
+def test_a_capped_request_differs_in_its_longest_answer_only() -> None:
+    """A copy of an agent is worth its price only if the provider finds the same start."""
+    tool = ToolSpec("read_file", "Read.", {"type": "object"}, "read", lambda *_: "")
+    said = [Message("person", "Hello"), Message("agent", "Yes?"), Message("person", "Which port?")]
+    extra = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}
+    anthropic = Anthropic("claude-x", max_tokens=9_000, extra={**extra, "max_tokens": 8_000})
+    openai = OpenAICompatible("m", max_tokens=9_000, extra={"reasoning_effort": "high", "n": 2})
+    for model in (anthropic, openai):
+        short = model.capped(2_000)
+        assert short is not None
+        before, after = model.body("Be kind.", said, [tool]), short.body("Be kind.", said, [tool])
+        limits = {"max_tokens", "max_completion_tokens", "n"}
+        assert {after.pop(name) for name in limits if name in after} == {2_000}
+        assert after == {k: v for k, v in before.items() if k not in limits}
+    fixed = {"thinking": {"type": "enabled", "budget_tokens": 4_000}}
+    assert Anthropic("claude-x", max_tokens=9_000, extra=fixed).capped(2_000) is None

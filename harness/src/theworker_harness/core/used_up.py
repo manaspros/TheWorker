@@ -16,6 +16,7 @@ from datetime import UTC
 
 from ..home import LOCAL_OWNER
 from ..store.db import parse_time, stamp
+from . import asks as questions
 from . import caps
 
 _TOKENS = (
@@ -46,19 +47,22 @@ def keep(
             (run,),
         ).fetchone()
         if row["tokens"] or row["cost"] != 0:
-            _add(tx, "run", row, _midnight(row["at"]), whose(row["owner"]), 0, None)
+            _add(tx, "run", row, _midnight(row["at"]), whose(row["owner"]))
     for ask in sorted(asks):
         row = tx.execute(
             f"SELECT created_at AS at, engine, {_TOKENS} AS tokens, cost_microusd AS cost,"  # noqa: S608
-            " coalesce(json_extract(usage, '$.known'), 0) AS known, owner, outside, task_id"
-            " FROM asks WHERE id = ? AND engine IS NOT NULL",
+            " coalesce(json_extract(usage, '$.known'), 0) AS known, owner, outside, task_id,"
+            f" way IS 'copy' AS copy, {questions.MOST_TOKENS_OF} AS most_tokens,"
+            f" {questions.MOST_OF} AS most"
+            " FROM asks a WHERE id = ? AND engine IS NOT NULL",
             (ask,),
         ).fetchone()
         if row is None:
             continue  # no model was started
         pays = None if row["task_id"] in tasks else row["task_id"]
         at = row["at"] if pays else _midnight(row["at"])
-        _add(tx, "ask", row, at, whose(row["owner"]), row["outside"], pays)
+        more = (row["outside"], row["copy"], row["most_tokens"], row["most"], pays)
+        _add(tx, "ask", row, at, whose(row["owner"]), more)
     for task in tasks:
         for row in tx.execute(
             "SELECT rowid, at FROM forgotten_use WHERE task_id = ?", (task,)
@@ -78,12 +82,11 @@ def _add(
     row: sqlite3.Row,
     at: str,
     owner: str | None,
-    outside: int,
-    task: str | None,
+    of_a_question: tuple[object, ...] = (0, 0, None, None, None),
 ) -> None:
     tx.execute(
-        "INSERT INTO forgotten_use VALUES (?,?,?,?,?,?,?,?,?)",
-        (what, at, owner, row["engine"], row["tokens"], row["known"], row["cost"], outside, task),
+        "INSERT INTO forgotten_use VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (what, at, owner, row["engine"], row["tokens"], row["known"], row["cost"], *of_a_question),
     )
 
 

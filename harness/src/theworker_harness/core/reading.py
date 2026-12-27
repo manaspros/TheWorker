@@ -20,6 +20,7 @@ from ..native.config import provider_of
 from ..types import Engine, Finished, Reader
 from . import asks, pauses
 from .asks import MOST, SECONDS, Status, Way
+from .caps import Left
 
 USED_UP = "Today's token limit is used up."
 _QUOTES = 4
@@ -52,14 +53,33 @@ class Purse:
     later: str | None = None  # questions at work may use up what is left, so wait for them
     known_cost: bool = False  # there is a money limit, so what it cost has to be known
     most: int = MOST
+    # What every limit leaves for sure, also if the questions at work use all that they may. None:
+    # there is no limit.
+    tokens: int | None = None
+    microusd: int | None = None
 
-    def within(self, cap: tuple[int, bool] | None) -> Purse:
-        """The same under a cap in money: what it leaves, and whether others may need that."""
-        if cap is None:
-            return self
-        left, crowded = cap
-        later = self.later or (asks.CROWDED if crowded else None)
-        return replace(self, later=later, known_cost=True, most=min(self.most, left))
+    def within(self, limits: Iterable[Left]) -> Purse:
+        """The same under these limits too."""
+        purse = self
+        for limit in limits:
+            if limit.tokens is not None:
+                purse = replace(purse, tokens=_least(purse.tokens, limit.tokens - limit.held[0]))
+            if (free := limit.microusd) is None:
+                continue
+            sure = free - limit.held[1]
+            crowded = asks.CROWDED if sure < min(MOST, free) else None
+            purse = replace(
+                purse,
+                later=purse.later or crowded,
+                known_cost=True,
+                most=max(0, min(purse.most, free)),
+                microusd=_least(purse.microusd, sure),
+            )
+        return purse
+
+
+def _least(one: int | None, other: int) -> int:
+    return max(0, other if one is None else min(one, other))
 
 
 @dataclass(frozen=True)
@@ -72,6 +92,7 @@ class Answer:
     dropped: int = 0  # quotes that are not in the record
     changed: list[str] = field(default_factory=list)
     pair: list[str] | None = None  # two providers that need the person's yes for this
+    copy: str | None = None  # the question to a copy that follows this one
 
     def stored(self) -> dict[str, Any]:
         return {
@@ -81,6 +102,7 @@ class Answer:
             "dropped": self.dropped,
             "changed": self.changed,
             "pair": self.pair,
+            **({"copy": self.copy} if self.copy else {}),
         }
 
 
@@ -182,8 +204,9 @@ def prompt(record: Record, question: str) -> str:
     )
 
 
-def checked(record: Record, said: str) -> Answer:
-    """The answer with the quotes that code found. Without one, it did not say this."""
+def checked(record: Record, said: str, *, copy: bool = False) -> Answer:
+    """The answer with the quotes that code found. Without one, it did not say this. A copy knows
+    more than the record holds and no numbers of steps, so it may answer without a quote."""
     reply = _parsed(said)
     text = reply.get("answer")
     text = text if isinstance(text, str) else ("" if reply else said)
@@ -192,15 +215,19 @@ def checked(record: Record, said: str) -> Answer:
     quotes: list[dict[str, Any]] = []
     dropped = 0
     for one in given[: 2 * _QUOTES]:
-        step, words = (one.get("step"), one.get("text")) if isinstance(one, dict) else (None, None)
-        found = record.quoted(step, words) if type(step) is int and isinstance(words, str) else None
+        step, words = (one.get("step"), one.get("text")) if isinstance(one, dict) else (None, one)
+        found = None
+        if copy and isinstance(words, str):
+            found = record.found(words)
+        elif type(step) is int and isinstance(words, str):
+            found = record.quoted(step, words)
         if found is None:
             dropped += 1
         elif len(quotes) < _QUOTES:
             quote = {"step": found.step, "kind": found.kind, "text": found.text[:_QUOTE_CHARS]}
             if quote not in quotes:
                 quotes.append(quote)
-    proven = bool(quotes) and reply.get("status") == "answered"
+    proven = (bool(quotes) or (copy and bool(text.strip()))) and reply.get("status") == "answered"
     return Answer(
         "reader",
         "answered" if proven else "not_said",

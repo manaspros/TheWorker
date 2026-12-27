@@ -102,8 +102,9 @@ class Sessions:
             found = codex.read(session.path)
         else:
             found = claude.read(session.path)
-            services = claude.Services(self._plugins())
             family, whole = self._family(session)
+            agents = {path.stem.removeprefix("agent-") for path in family[1:]}
+            services = claude.Services(self._plugins(), agents)
             for path in family:
                 services.look(path)
             used = services.used or not whole

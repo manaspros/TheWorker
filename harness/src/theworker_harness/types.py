@@ -282,6 +282,54 @@ class Reader(Protocol):
     ) -> Finished: ...
 
 
+@dataclass(frozen=True)
+class Past:
+    """A run of ours. A copy of its agent would start from the conversation of that run."""
+
+    run_id: str
+    session_id: str
+    owner: str
+    cwd: Path
+    access: Access
+    version: str  # of the engine, then and now
+    asked: str | None = None  # the model that the run was told to use
+
+
+@dataclass(frozen=True)
+class Copied:
+    finished: Finished
+    cached: int | None  # tokens of its first request that the provider had kept; None: not known
+    ran: tuple[str, ...] = ()  # tools that ran in spite of everything
+
+
+class Copy(Protocol):
+    """An agent once more, from the same conversation, for one question. It changes nothing of the
+    first one, and no tool of it runs."""
+
+    @property
+    def engine(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def kept(self) -> int:
+        """Tokens of the agent's last request, which its provider keeps for `kept_s`."""
+        ...
+
+    @property
+    def kept_s(self) -> float: ...
+
+    def cost(self, tokens: int) -> tuple[int, int] | None:
+        """What a question of so many tokens will cost if the provider kept the conversation, and
+        what it can cost at the most. None: no price is known."""
+        ...
+
+    def most_tokens(self, tokens: int) -> int: ...
+
+    async def ask(self, prompt: str, *, timeout_s: float, max_microusd: int) -> Copied: ...
+
+
 # --- Harness tools (the same set for the native loop and for `worker mcp`) ------------------------
 
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import tempfile
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -19,7 +19,7 @@ from ..types import EngineEvent, Finished, ToolStarted, Usage, too_dear
 from .stream import run_process
 
 # Claude Code puts the file into the prompt that an @ names, wherever the @ comes from.
-_AT, _NOT_AT = "@", "\uff20"
+AT, NOT_AT = "@", "\uff20"
 # The smallest model by its whole name, so that its price is known: in December 2026, in
 # microdollars a token, $0.10 and $0.50 for a million. Writing to the cache for an hour costs twice
 # the input, and above 100,000 tokens of input everything costs five times as much.
@@ -46,7 +46,7 @@ class ClaudeReader:
 
     @property
     def _priced(self) -> bool:
-        return not any(name.upper().startswith(_SOLD_ELSEWHERE) for name in self.env)
+        return not sold_elsewhere(self.env)
 
     @property
     def model(self) -> str:
@@ -75,7 +75,7 @@ class ClaudeReader:
                 self._argv(closed(Path(folder)), text, max_microusd - once),
                 cwd=empty,
                 env={**self.env, **_BRIEF},
-                prompt=prompt.replace(_AT, _NOT_AT),
+                prompt=prompt.replace(AT, NOT_AT),
                 timeout_s=timeout_s,
                 translator=translator,
             )
@@ -85,7 +85,7 @@ class ClaudeReader:
                         why = "It tried to use a tool, and it has none."
                         return Finished("error", "", Usage(known=False), error=why)
                     if isinstance(event, Finished):
-                        return replace(event, text=event.text.replace(_NOT_AT, _AT))
+                        return replace(event, text=event.text.replace(NOT_AT, AT))
         return Finished("error", "", Usage(known=False), error="It gave no answer.")
 
     def _argv(self, closed: Sequence[str], system: Path, max_microusd: int) -> list[str]:
@@ -112,6 +112,11 @@ class ClaudeReader:
             "--max-budget-usd",
             f"{max(1, max_microusd) / 1_000_000:.6f}",
         ]
+
+
+def sold_elsewhere(env: Iterable[str]) -> bool:
+    """Whether these variables send Claude Code to somebody whose prices we do not know."""
+    return any(name.upper().startswith(_SOLD_ELSEWHERE) for name in env)
 
 
 def _once(tokens: int) -> int:

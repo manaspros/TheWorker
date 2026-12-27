@@ -114,6 +114,10 @@ uv run python -m bench.round3 --report
 uv run python -m bench.round4 --report
 ```
 
+Two more are written and have not been run, because they cost something: whether a copy of a Claude Code agent can do
+anything, and whether a copy knows more than a reader ([plan](PROTOCOL-5.md)). `uv run python -m bench.copy_trial` and
+`uv run python -m bench.copy_questions` print what they would start and the highest cost.
+
 `uv run python -m bench.steady` measures the memory again, in 10 to 30 minutes.
 
 The product no longer has `cut` and `after`. To play those rounds again, take the code of commit dfc13f8 for

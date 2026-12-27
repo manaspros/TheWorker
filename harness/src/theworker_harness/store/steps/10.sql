@@ -175,6 +175,9 @@ CREATE TABLE forgotten_use (
   known INTEGER NOT NULL CHECK (known IN (0,1)), -- the tokens were counted
   cost_microusd INTEGER,                    -- NULL means unknown
   outside INTEGER NOT NULL DEFAULT 0 CHECK (outside IN (0,1)), -- paid from the limit for outside
+  copy INTEGER NOT NULL DEFAULT 0 CHECK (copy IN (0,1)),       -- and from the one for copies
+  most_tokens INTEGER,                      -- of a question: what it is charged if its use is unknown
+  most INTEGER,                             -- the same, in micro-dollars
   task_id TEXT REFERENCES tasks(id)         -- a task that asked and is still here: its limits pay
 ) STRICT;
 CREATE INDEX forgotten_use_at ON forgotten_use(at);

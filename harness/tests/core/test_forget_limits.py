@@ -35,6 +35,7 @@ def asked(
     *,
     outside: bool = False,
     answer: dict[str, object] | None = None,
+    copy: bool = False,
 ) -> str:
     """A question that started a model. Without a usage its process has died."""
     with home.db.tx() as tx:
@@ -48,10 +49,13 @@ def asked(
             about=None if about else "claude:abc",
             outside=outside,
         )
-        asks.begin(tx, ask_id, "fake", "1", "small")
+        if copy:
+            asks.begin(tx, ask_id, "fake", "1", "small", way="copy", most=(300_000, 200_000))
+        else:
+            asks.begin(tx, ask_id, "fake", "1", "small")
         if usage is not None:
             asks.spent(tx, ask_id, usage, cost)
-            asks.end(tx, ask_id, "reader", "answered", answer or {})
+            asks.end(tx, ask_id, "copy" if copy else "reader", "answered", answer or {})
     return ask_id
 
 
@@ -131,6 +135,27 @@ async def test_HF12_the_limit_for_questions_from_outside_still_holds(
     assert asks.outside_left(home.db.read()) == 90_000
 
 
+async def test_HF12_the_limit_for_copies_still_holds(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    """One of unknown use takes the highest cost that was named for it, also when it is gone."""
+    asks.set_copies(home, "local", 1_000_000)
+    task_id = await ran(home, workspace)
+    asked(home, None, task_id, Usage(500, 0, 50), 60_000, copy=True)
+    asked(home, None, task_id, None, None, copy=True)
+    asked(home, None, task_id, Usage(1, 0, 1), 900)  # a reader
+    clock.move(seconds=asks.SECONDS + 60)
+    before, since = caps.today(home), "2027-01-04T00:00:00.000000Z"
+    tokens = views.tokens_since(home, "local", since)
+    assert asks.copies_left(home.db.read()) == 1_000_000 - 60_000 - 200_000
+    forget.forget(home, "task", task_id)
+    assert asks.copies_left(home.db.read()) == 1_000_000 - 60_000 - 200_000
+    assert caps.today(home) == before
+    assert views.tokens_since(home, "local", since) == tokens
+    clock.move(days=1)
+    assert asks.copies_left(home.db.read()) == 1_000_000
+
+
 async def test_HF12_the_limit_of_a_task_that_asked_and_stays_still_holds(
     home: Home, workspace: Path, clock: Clock
 ) -> None:
@@ -168,8 +193,20 @@ async def test_HF12_what_is_kept_is_bare_amounts(home: Home, workspace: Path, cl
     }
     (run, ask) = rows(home)
     assert run[1] in midnight
-    assert run == ("run", run[1], "local", "fake", 110, 1, 1000, 0, None)
-    assert ask == ("ask", run[1], "local", "fake", 550, 1, 30, 1, None)
+    assert run == ("run", run[1], "local", "fake", 110, 1, 1000, 0, 0, None, None, None)
+    assert ask == (
+        "ask",
+        run[1],
+        "local",
+        "fake",
+        550,
+        1,
+        30,
+        1,
+        0,
+        *(asks.MOST_TOKENS, asks.MOST),
+        None,
+    )
 
 
 async def test_HF12_of_a_chat_too_and_a_forgotten_person_is_not_named(
@@ -275,3 +312,37 @@ async def test_HF12_a_trial_goes_with_its_project_and_the_day_still_counts_it(
         assert not home.db.read().execute(f"SELECT 1 FROM {table}").fetchone()
     assert caps.today(home) == before
     assert second not in str(rows(home))
+
+
+# --- A copy of an agent ---------------------------------------------------------------------------
+
+
+async def test_HF12_a_reader_and_the_copy_after_it_are_one_question(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    """Only the copy repeats what is forgotten. A reader's answer that names a copy which is gone
+    could not be shown any more."""
+    other = tasks.create(home, "local", "Count the seven sleeping herons at noon", workspace)
+    about = await ran(home, workspace)
+    quote = {"step": 1, "kind": "told", "text": "Count the seven sleeping herons at noon"}
+    used = Usage(1, 0, 1)
+    copy = asked(home, None, about, used, 5, copy=True, answer={"quotes": [quote]})
+    asked(home, None, about, used, 5, answer={"text": "It is not said.", "copy": copy})
+    kept = asked(home, None, about, used, 5, answer={"text": "In the garden."})
+    forget.forget(home, "task", other)
+    assert [r["id"] for r in home.db.read().execute("SELECT id FROM asks")] == [kept]
+
+
+async def test_a_question_that_was_forgotten_while_its_program_hung_ends_without_a_word(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    task_id = await ran(home, workspace)
+    ask_id = asked(home, None, task_id, None, None, copy=True)
+    with pytest.raises(Refused, match="is being answered"):
+        forget.forget(home, "task", task_id)
+    clock.move(seconds=asks.SECONDS + 60)
+    forget.forget(home, "task", task_id)
+    with home.db.tx() as tx:
+        asks.spent(tx, ask_id, Usage(1), 5)
+        asks.end(tx, ask_id, "copy", "answered", {"text": "In the garden."})
+    assert not home.db.read().execute("SELECT 1 FROM asks").fetchone()

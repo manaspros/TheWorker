@@ -51,7 +51,7 @@ ignore = ["RUF001", "RUF002", "RUF003", "S603", "S607"]
 strict = true
 files = ["src", "tests", "scripts"]
 explicit_package_bases = true
-mypy_path = ["src", ".", "scripts", "tests/bench_day", "tests/cli", "tests/core", "tests/engines", "tests/install", "tests/skills"]
+mypy_path = ["src", ".", "scripts", "tests/bench_copies", "tests/bench_day", "tests/cli", "tests/core", "tests/engines", "tests/install", "tests/skills"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

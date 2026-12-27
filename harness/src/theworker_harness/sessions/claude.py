@@ -83,8 +83,9 @@ class Services:
     """Whether something of a connected service came into a session or one of its agents. What is
     not known to be local counts, and so does a line that cannot be read."""
 
-    def __init__(self, plugins: Set[str] = frozenset()) -> None:
+    def __init__(self, plugins: Set[str], agents: Set[str]) -> None:
         self._plugins = plugins  # the names of those that the person installed
+        self._agents = agents  # the ids of those whose files are looked at too
         self._seen = False
         self._noted, self._called = set[str](), set[str]()
 
@@ -112,14 +113,14 @@ class Services:
         if type_ == "attachment":
             note = record.get("attachment")
             return isinstance(note, dict) and (
-                "mcp_resource" in str(note.get("type")) or _elsewhere(note)
+                "mcp_resource" in str(note.get("type")) or self._elsewhere(note)
             )
         if type_ not in ("user", "assistant"):
             return False
         message = record.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         blocks = content if isinstance(content, list) else [{"type": "text", "text": content}]
-        return _elsewhere(record) or any(self._block(b) for b in blocks if isinstance(b, dict))
+        return self._elsewhere(record) or any(self._block(b) for b in blocks if isinstance(b, dict))
 
     def _notes(self, names: object) -> bool:
         if not isinstance(names, list):
@@ -153,16 +154,17 @@ class Services:
         owner, colon, _ = name.partition(":")
         return not name or name.startswith("mcp__") or bool(colon and owner not in self._plugins)
 
-
-def _elsewhere(message: dict[str, Any]) -> bool:
-    """Whether another session wrote this. What that one used is not known here."""
-    origin = message.get("origin")
-    if origin is None:
-        return False
-    if not isinstance(origin, dict):
-        return True
-    own = origin.get("kind") == "peer" and isinstance(origin.get("senderTaskId"), str)
-    return not own and origin.get("kind") not in _WRITERS
+    def _elsewhere(self, message: dict[str, Any]) -> bool:
+        """Whether another session wrote this, or an agent of one. What that one used is not known
+        here."""
+        origin = message.get("origin")
+        if origin is None:
+            return False
+        if not isinstance(origin, dict):
+            return True
+        kind, sender = origin.get("kind"), origin.get("senderTaskId")
+        own = kind == "peer" and isinstance(sender, str) and sender in self._agents
+        return not own and kind not in _WRITERS
 
 
 def _is_service(name: object) -> bool:

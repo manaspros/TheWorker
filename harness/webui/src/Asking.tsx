@@ -19,7 +19,8 @@ const WAY: Record<string, string> = {
 
 /** Where it stood, how old that is, and what the answer cost. */
 function facts(ask: TaskAsk): string {
-  const parts = [ask.open ? "Reading its record…" : (WAY[ask.way ?? "state"] ?? "")];
+  const working = ask.way === "copy" ? "Asking a copy of it…" : "Reading its record…";
+  const parts = [ask.open ? working : (WAY[ask.way ?? "state"] ?? "")];
   if (ask.step !== null && ask.way !== "notice")
     parts.push(`step ${String(ask.step)}${ask.step_at ? `, ${when(ask.step_at)}` : ""}`);
   if (ask.used_model && !ask.open) {
@@ -39,8 +40,17 @@ function Answer({ ask, onAgain }: { ask: TaskAsk; onAgain: (question: string) =>
         {ask.by === "agent" ? `Asked by ${ask.by_task ? `the agent of “${ask.by_task}”` : "an agent"}, ` : ""}
         {when(ask.created_at)}
       </p>
-      {ask.status === "not_said" && <p className="unchecked">It did not say this in its record.</p>}
-      {ask.text && ask.used_model && <p className="muted">What the model that read it says. Nobody checked it:</p>}
+      {ask.status === "not_said" && (
+        <p className="unchecked">
+          {ask.way === "copy" ? "The copy does not know it." : "It did not say this in its record."}
+        </p>
+      )}
+      {ask.text && ask.used_model && (
+        <p className="muted">
+          {ask.way === "copy" ? "What the copy of the agent says." : "What the model that read it says."} Nobody
+          checked it:
+        </p>
+      )}
       {ask.text && <p className="answer">{ask.text}</p>}
       {ask.quotes.length > 0 && (
         <>

@@ -19,7 +19,7 @@ from ..context.messages import most_tokens
 from ..engines import registry
 from ..home import Home
 from ..types import Engine, Finished, Reader
-from . import asking, asks, caps, reading
+from . import asking, asks, caps, copying, reading
 from .asking import Asker, Other
 from .errors import CoreError, Refused
 from .reading import Answer, Purse
@@ -71,7 +71,8 @@ async def _one(home: Home, ask_id: str, engines: Engines, pays: Pays) -> None:
         asker = asking.asker_of(home, ask.owner, ask.task_id, ask.run_id)
         other = asking.open_task(home, asker, ask.about_task)
     except CoreError as error:
-        _end(home, ask_id, Answer("state", "failed", why=str(error)), None)
+        with home.db.tx() as tx:
+            _end(tx, ask_id, Answer("state", "failed", why=str(error)))
         return
     await answer(home, ask_id, asker, other, ask.question, engines, pays)
 
@@ -86,7 +87,7 @@ async def ask_now(
     ask_id, known = await asyncio.to_thread(put, home, asker, other, question)
     if not known:
         await answer(home, ask_id, asker, other, question, engines, pays)
-    return asking.told(other, asks.get(home, ask_id))
+    return asking.told(home, other, ask_id)
 
 
 def put(
@@ -112,8 +113,10 @@ async def answer(
     engines: Engines,
     pays: Pays,
 ) -> None:
-    """Ends the question, whatever happens."""
+    """Ends the question, whatever happens. If the record does not say it, a copy may know."""
     result, finished = Answer("state", "failed", why="The run that asked has ended."), None
+    copy: copying.Chosen | None = None
+    second: str | None = None
     try:
         if other.withheld:
             result = Answer("state", "refused", why=other.withheld)
@@ -132,11 +135,100 @@ async def answer(
             result = replace(result, changed=changed)
         elif asker.owner != home.owner:  # its words can name the server's folders
             result = replace(result, why="The reader failed.")
+        if result.status == "not_said" and asks.copies_on(home.db.read()):
+            found = await _copy(home, asker, other, question, engines)
+            if isinstance(found, str):
+                result = replace(result, why=f"A copy of it was not asked. {found}")
+            else:
+                copy = found
     except Exception as error:
         _log.exception("question %s", ask_id)
         result = Answer("reader", "failed", why=f"The reader failed: {type(error).__name__}.")
     finally:
-        _end(home, ask_id, result, finished)
+        with home.db.tx() as tx:
+            if copy is not None:
+                # In one moment, so that whoever waits sees that there is more to come.
+                second = asking.add(tx, asker, other, question)
+                result = replace(result, copy=second)
+            _end(tx, ask_id, result, finished)
+            if second is not None and copy is not None and not _starts(tx, second, copy, pays):
+                second = None
+    if second is not None and copy is not None:
+        await _ask_copy(home, second, copy)
+
+
+async def ask_a_copy(
+    home: Home,
+    asker: Asker,
+    other: Other,
+    question: str,
+    engines: Engines,
+    pays: Pays,
+    *,
+    first: Callable[[str], None] = lambda _text: None,
+) -> str:
+    """For the person, who wants no reader first. `first` gets what it may cost, before it does."""
+    question = asking.plain(question)
+    if not question:
+        raise Refused("Write a question.")
+    if not asks.copies_on(home.db.read()):
+        raise Refused(f"{copying.OFF} To switch them on: {copying.SWITCH_ON}")
+    found = await _copy(home, asker, other, question, engines)
+    with home.db.tx() as tx:
+        ask_id = asking.add(tx, asker, other, question)
+        if isinstance(found, str):
+            asks.end(tx, ask_id, "copy", "refused", Answer("copy", "refused", why=found).stored())
+        elif not _starts(tx, ask_id, found, pays):
+            found = ""
+    if not isinstance(found, str):
+        first(copying.highest(found))
+        await _ask_copy(home, ask_id, found)
+    return asking.told(home, other, ask_id)
+
+
+async def _copy(
+    home: Home, asker: Asker, other: Other, question: str, engines: Engines
+) -> copying.Chosen | str:
+    try:
+        there = await asyncio.to_thread(engines)
+        return await asyncio.to_thread(copying.choose, home, there, asker, other, question)
+    except Exception as error:  # the reader's answer is still good
+        _log.exception("a copy of %s", other.task.id if other.task else other.about)
+        return f"It could not be made: {type(error).__name__}."
+
+
+def _starts(tx: sqlite3.Connection, ask_id: str, copy: copying.Chosen, pays: Pays) -> bool:
+    """Takes the place of the copy, or ends its question with the reason why not."""
+    try:
+        why = copying.refuses(tx, copy, pays(tx))
+    except Exception as error:  # what stands in this transaction already is to stay
+        _log.exception("question %s", ask_id)
+        failed = Answer("copy", "failed", why=f"It could not start: {type(error).__name__}.")
+        asks.end(tx, ask_id, "copy", "failed", failed.stored())
+        return False
+    if why:
+        asks.end(tx, ask_id, "copy", "refused", Answer("copy", "refused", why=why).stored())
+        return False
+    most = (copy.tokens, copy.microusd)
+    asks.begin(tx, ask_id, copy.copy.engine, copy.version, copy.copy.model, way="copy", most=most)
+    return True
+
+
+async def _ask_copy(home: Home, ask_id: str, chosen: copying.Chosen) -> None:
+    other = chosen.other
+    result, copied = Answer("copy", "failed", why="The run that asked has ended."), None
+    try:
+        copied, result = await copying.ask(chosen)
+        if result.status != "failed":
+            changed = await asyncio.to_thread(other.record.changed, other.folder)
+            result = replace(result, changed=changed)
+    except Exception as error:
+        _log.exception("question %s", ask_id)
+        result = Answer("copy", "failed", why=f"It failed: {type(error).__name__}.")
+    finally:
+        with home.db.tx() as tx:
+            _end(tx, ask_id, result, copied.finished if copied else None)
+            copying.note(tx, chosen, copied)
 
 
 async def _begin(
@@ -180,11 +272,12 @@ async def _begin(
         await asyncio.sleep(_POLL_S)
 
 
-def _end(home: Home, ask_id: str, answer: Answer, finished: Finished | None) -> None:
-    with home.db.tx() as tx:
-        if finished is not None:
-            asks.spent(tx, ask_id, finished.usage, finished.cost_microusd)
-        asks.end(tx, ask_id, answer.way, answer.status, answer.stored())
+def _end(
+    tx: sqlite3.Connection, ask_id: str, answer: Answer, finished: Finished | None = None
+) -> None:
+    if finished is not None:
+        asks.spent(tx, ask_id, finished.usage, finished.cost_microusd)
+    asks.end(tx, ask_id, answer.way, answer.status, answer.stored())
 
 
 def usable(home: Home) -> Engines:
@@ -212,7 +305,7 @@ def the_person(tx: sqlite3.Connection) -> Purse:
     """A question of the person about a task counts for the day, like a message to a chat."""
     held = caps.held(tx, by_person=True)
     purse = Purse(held, asks.CROWDED if caps.crowded(tx, None) else None)
-    return purse.within(caps.money(tx, None))
+    return purse.within(caps.left(tx, None))
 
 
 def outside(tx: sqlite3.Connection) -> Purse:
@@ -222,9 +315,7 @@ def outside(tx: sqlite3.Connection) -> Purse:
         if asks.outside_limit(tx) == 0:
             why = "No money is set for questions about, or from, agents outside TheWorker."
         return Purse(f"{why} The person sets it: worker ask-rules --outside-usd 1")
-    most = min(asks.MOST, left)
-    crowded = left - asks.reserved(tx, "a.outside = 1")[1] < most
-    crowded = crowded or caps.crowded(tx, None, by_person=False)
     held = caps.held(tx, by_person=False)
-    purse = Purse(held, asks.CROWDED if crowded else None, known_cost=True, most=most)
-    return purse.within(caps.money(tx, None, by_person=False))
+    purse = Purse(held, asks.CROWDED if caps.crowded(tx, None, by_person=False) else None)
+    own = caps.Left(None, left, asks.reserved(tx, "a.outside = 1"))
+    return purse.within([own, *caps.left(tx, None, by_person=False)])

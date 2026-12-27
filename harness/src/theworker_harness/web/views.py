@@ -212,8 +212,8 @@ def tokens_since(home: Home, owner: str, since: str) -> int:
     counted = int(row.fetchone()[0] or 0)
     counted += int(home.db.read().execute(gone, (owner, since)).fetchone()[0] or 0)
     asked = asks.used(home.db.read(), "a.owner = ? AND a.created_at >= ?", (owner, since))
-    unknown = sum(not one.working and not one.known for one in asked)  # charged, and not for free
-    return counted + unknown * asks.MOST_TOKENS
+    # One of unknown use is charged, and is not free.
+    return counted + sum(one.charged[0] - one.tokens for one in asked if not one.working)
 
 
 def day_start() -> str:

@@ -154,6 +154,15 @@ class Record:
                 return Quote(step, kind, " ".join(quote.split()))
         return None
 
+    def found(self, quote: str) -> Quote | None:
+        """The newest line that holds these words, by the same rules as `quoted`."""
+        wanted = _plain(quote)
+        for line in reversed(self.lines) if wanted else ():
+            there = _plain(line.text)
+            if wanted == there or (len(wanted) >= _SHORTEST and wanted in there):
+                return Quote(line.step, line.kind, " ".join(quote.split()))
+        return None
+
     def wrote(self, folder: Path) -> list[str]:
         """Files in the folder that it wrote with a tool that names them. A command may have
         written others."""

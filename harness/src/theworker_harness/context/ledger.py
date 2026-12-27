@@ -40,6 +40,17 @@ class Session:
         if path is not None:
             self._open(path)
 
+    @classmethod
+    def look(cls, path: Path) -> Session:
+        """A copy in memory of a conversation that may be going on. The file is only read, and a
+        line that is being written now is left out."""
+        found = cls()
+        for line in path.read_bytes().splitlines(keepends=True):
+            if not line.endswith(b"\n"):
+                break
+            found._apply(json.loads(line))
+        return found
+
     @property
     def ledger(self) -> Sequence[Mapping[str, Any]]:
         return self._ledger

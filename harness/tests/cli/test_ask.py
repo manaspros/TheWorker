@@ -11,7 +11,7 @@ from cli_support import Run, only_task
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from theworker_harness.core import asks
+from theworker_harness.core import asks, tasks
 from theworker_harness.home import Home
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "core"))
@@ -141,6 +141,36 @@ def test_the_day_limit_for_outside_is_set_by_a_person(
     terminal.setenv("CLAUDECODE", "1")
     assert cli("ask-rules", "--outside-usd", "9")[0] == 1
     assert asks.outside_limit(home.db.read()) == 1_500_000
+
+
+def test_a_person_switches_copies_on_and_off(
+    cli: Run, home: Home, terminal: pytest.MonkeyPatch
+) -> None:
+    assert "Copies of agents are off" in ok(cli, "ask-rules")
+    code, out = cli("ask-rules", "--copies", "on")
+    assert (code, "worker ask-rules --copies on --copies-usd 2" in out) == (2, True)
+    assert "$1" in out  # what one of them can cost
+    assert not asks.copies_on(home.db.read())
+    for wrong in ("0", "-1", "nan", "inf"):
+        assert cli("ask-rules", "--copies", "on", "--copies-usd", wrong)[0] == 2
+    assert cli("ask-rules", "--copies-usd", "2")[0] == 2
+    assert cli("ask-rules", "--copies", "off", "--copies-usd", "2")[0] == 2
+    assert not asks.copies_on(home.db.read())
+    out = ok(cli, "ask-rules", "--copies", "on", "--copies-usd", "2.5")
+    assert "A copy of an agent may answer" in out
+    assert "$2.50 a day" in out
+    assert "$0.06" in out
+    assert "$1" in out
+    assert out == ok(cli, "ask-rules")
+    assert "Copies of agents are off" in ok(cli, "ask-rules", "--copies", "off")
+    task_id = tasks.create(home, "local", "Do it", home.path)
+    code, out = cli("ask", task_id, "Why?", "--exact")
+    assert (code, "ask-rules --copies on" in out) == (1, True)
+    assert cli("ask", task_id, "--exact")[0] == 2
+    terminal.setenv("CLAUDECODE", "1")
+    assert cli("ask-rules", "--copies", "on", "--copies-usd", "2")[0] == 1
+    assert cli("ask", task_id, "Why?", "--exact")[0] == 1
+    assert not asks.copies_on(home.db.read())
 
 
 def test_the_server_shows_how_to_add_it_and_changes_nothing(

@@ -26,6 +26,7 @@ import json
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 from collections.abc import AsyncIterator, Iterable, Sequence
 from dataclasses import replace
@@ -37,9 +38,11 @@ from ..connect.tools import for_run
 from ..home import Home
 from ..types import (
     Capabilities,
+    Copy,
     EngineEvent,
     Finished,
     Note,
+    Past,
     Reader,
     RunRequest,
     Started,
@@ -48,12 +51,14 @@ from ..types import (
     ToolStarted,
     Usage,
 )
+from .claude_copy import NOT_SHOWN, ClaudeCopy, last_request, session_file, shown, too_old
 from .claude_reader import ClaudeReader
 from .process import clean_env, output_of, resolve_program
 from .refusal import Why, by_status, by_words
 from .stream import (
     MCP_COMMAND,
     MCP_NAME,
+    REFUSAL,
     JsonTranslator,
     Outcome,
     Totals,
@@ -76,13 +81,35 @@ _SETTINGS_ENV = {
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
 }
 _SETTINGS = {"crossSessionInbound": "refuse"}
+_REFUSE = f"import sys; sys.stderr.write('Refused: {REFUSAL}.'); sys.exit(2)"
+# Asked before every call of any tool, and exit code 2 refuses it. It is started without a shell.
+# If it cannot be started, takes too long or answers anything else, the call is refused as well
+# (https://code.claude.com/docs/en/hooks). `disableAllHooks` would switch it off with the others.
+_NO_TOOLS = {
+    "hooks": {
+        "PreToolUse": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": sys.executable,
+                        "args": ["-I", "-S", "-c", _REFUSE],
+                        "timeout": 20,
+                        "onFailure": "block",
+                    }
+                ],
+            }
+        ]
+    }
+}
 
 
-def closed(folder: Path) -> list[str]:
+def closed(folder: Path, *, refuse_tools: bool = False) -> list[str]:
     """What every start of Claude Code gets, so that nothing of the person's own set-up and other
     sessions reaches it. The folder is ours and lasts as long as the process."""
     settings = folder / "settings.json"
-    settings.write_text(json.dumps(_SETTINGS), "utf-8")
+    settings.write_text(json.dumps(_SETTINGS | (_NO_TOOLS if refuse_tools else {})), "utf-8")
     return [
         "--setting-sources",
         "",
@@ -153,6 +180,43 @@ class ClaudeEngine:
     def readers(self, models: Iterable[str] = ()) -> list[Reader]:
         """For questions about other agents: the cheapest model, whatever was asked for."""
         return [ClaudeReader(self._command, self._env())]
+
+    def copy_of(self, past: Past) -> Copy | str:
+        """The agent of that run once more, or why that cannot be."""
+        if why := too_old(past.version):
+            return why
+        if self._home is None or shown(self._home) != past.version:
+            return NOT_SHOWN.format(version=past.version)
+        env = self._env()
+        config = Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        path = session_file(config, past.session_id)
+        if path is None:
+            return "Its session file is not here."
+        try:
+            last = last_request(path)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return "Its session file could not be read."
+        if isinstance(last, str):
+            return last
+        # As `run` starts it, but for the rules that allow a tool.
+        request = RunRequest(past.run_id, "", past.cwd, past.access, tool_env={"": ""})
+        access = self._access_args(request)
+        if past.access == "full" or "Bash" in ",".join(access):
+            return "It may run commands."
+        model = past.asked or self._model
+        effort = ["--effort", self._effort] if self._effort else []
+        return ClaudeCopy(
+            command=self._command,
+            env=env,
+            session_id=past.session_id,
+            run_id=past.run_id,
+            cwd=past.cwd,
+            last=last,
+            access=tuple(access[: access.index("--allowedTools")]),
+            model_args=(*(["--model", model] if model else []), *effort),
+            server=self._mcp_command,
+            home=self._home.path,
+        )
 
     async def run(self, request: RunRequest) -> AsyncIterator[EngineEvent]:
         previous = self._totals.get(request.session_id) if request.session_id else None
@@ -344,7 +408,7 @@ class _Translator(JsonTranslator):
                 self._other = True
                 events.append(Note("another_model", {"model": said}))
         for block in record["message"]["content"]:
-            if block["type"] == "tool_use":
+            if block["type"].endswith("tool_use"):  # also one that runs at the provider
                 events.append(ToolStarted(block["id"], block["name"], block.get("input") or {}))
             elif block["type"] == "text" and not subagent:
                 self._texts.append(block["text"])
