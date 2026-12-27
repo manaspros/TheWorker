@@ -9,9 +9,20 @@ import pytest
 from core_support import Clock, Fake, make
 from model_support import CONFIG, give, opus_and_haiku, work
 
-from theworker_harness.core import asks, caps, chat, cheaper, choices, forget, life, tasks, tick
+from theworker_harness.core import (
+    approvals,
+    asks,
+    caps,
+    chat,
+    cheaper,
+    choices,
+    forget,
+    life,
+    tasks,
+    tick,
+)
 from theworker_harness.core.choices import Account, Limit
-from theworker_harness.core.errors import Refused
+from theworker_harness.core.errors import NotFound, Refused
 from theworker_harness.home import Home
 from theworker_harness.types import Finished, Limits, Usage
 from theworker_harness.web import views
@@ -346,3 +357,52 @@ async def test_a_question_that_was_forgotten_while_its_program_hung_ends_without
         asks.spent(tx, ask_id, Usage(1), 5)
         asks.end(tx, ask_id, "copy", "answered", {"text": "In the garden."})
     assert not home.db.read().execute("SELECT 1 FROM asks").fetchone()
+
+
+async def test_HF12_a_task_still_stops_at_its_second_run_with_too_much_memory(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    """The count is the task's own: forgetting another one neither adds to it nor clears it."""
+    first = make(home, workspace, engine="fake")
+    engine = Fake()
+
+    def heavy(_request: object) -> Finished:
+        if len(engine.requests) == 4:  # the other task has had one such run, and this is its second
+            forget.forget(home, "task", first)
+        return Finished("error", "half", Usage(9, 0, 5), 7, over_memory=True, peak_mb=321)
+
+    engine.act = heavy
+    await tick.tick(home, {"fake": engine})
+    assert tasks.get(home, home.owner, first).waiting_kind == "person"
+    tasks.cancel(home, home.owner, first)
+    second = make(home, workspace, engine="fake")
+    for _ in range(3):
+        await tick.tick(home, {"fake": engine})
+    assert len(engine.requests) == 4
+    with pytest.raises(NotFound):
+        tasks.get(home, home.owner, first)
+    task = tasks.get(home, home.owner, second)
+    assert task.waiting_kind == "person"
+    assert "Two runs in a row used more memory than the limit" in (task.waiting_on or "")
+
+
+def test_HF12_a_yes_goes_with_its_task_and_that_of_another_task_stays(
+    home: Home, workspace: Path
+) -> None:
+    first, second, third = (tasks.create(home, home.owner, "Send it", workspace) for _ in range(3))
+    payload = {"to": "the same"}
+    for task_id in (first, second, third):
+        approvals.ask(home, task_id, "send", payload)
+    of = {a.task_id: a.id for a in approvals.pending(home, home.owner)}
+    for task_id in (first, second):
+        approvals.decide(home, home.owner, of[task_id], True)
+    tasks.cancel(home, home.owner, first)
+    forget.forget(home, "task", first)
+    assert [a.task_id for a in approvals.pending(home, home.owner)] == [third]
+    with home.db.tx() as tx:
+        assert approvals.consume(tx, second, "send", payload) == of[second]
+    for refused in (first, third):
+        with pytest.raises(Refused), home.db.tx() as tx:
+            approvals.consume(tx, refused, "send", payload)
+    with pytest.raises(NotFound):
+        approvals.decide(home, home.owner, of[first], True)

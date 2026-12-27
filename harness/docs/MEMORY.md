@@ -18,7 +18,11 @@ with an id it returns a stored text.
 
 Found are the goals of your tasks, what you wrote, what agents answered, their last words in a run, their notes, what
 `find` found, and your own notes. Each line says who said it, when, and in which task or chat. The good matches come
-first, the newest at the top. Keys and passwords are hidden.
+first, the newest at the top. Keys and passwords are hidden. Of a question, the first 1,000 characters are looked for.
+
+What an agent or a script gives with `worker do`, `answer` or `chat` is shown as "a program gave the task", and not as
+yours. So is a task that an agent proposed. No agent of another engine finds it. An agent that hides its variables and
+has a terminal cannot be told from you.
 
 - **It looks for words, not for meaning.** Who asks for "invoices" does not find "billing". In our test the search had the
   value that holds now for 208 of 210 questions that used the same name, a year later, and for only 77 of 210 that used
@@ -75,9 +79,16 @@ that TheWorker made for it, such as its own worktrees and session files. Then th
 bytes are gone from the file, and a search looks through the database, the index and the files for what is left. If it finds something, it
 names the place.
 
+It goes by ids. Another task with the same title or the same words stays as it is, and a text elsewhere that only repeats
+the words is named and not deleted. A log that has a second name somewhere else is not written.
+
+It says "It is forgotten" only when all of it is done. If a file is in use or another program reads the database, it says
+"Not finished yet". What is left is stored and goes on by itself, also after a crash.
+
 What stays, and is listed each time:
 
-- Files in your own folders, and branches and commits in your repository.
+- Files in your own folders, and branches and commits in your repository, also what a failed model left there under
+  `refs/worker/failed/`.
 - Session files of Claude Code and Codex, which are theirs, and what a program that was cut off left in the computer's folder
   for temporary files.
 - What was sent to a provider or a service. Only they can delete it.
@@ -86,11 +97,13 @@ What stays, and is listed each time:
 
 It refuses, and changes nothing, while something of it is running, while a question about it is being answered, while an agent
 that read it through a question or a service is at work, while another open task waits for it, for a single subtask,
-and when a folder of ours holds a link to somewhere else. A file in use is deleted as soon as it is free. Deleting never
-follows a link.
+and when a folder of ours is a link or holds one to somewhere else. Deleting never follows a link. The admin of a
+hosted server cannot be forgotten before another one is named with `worker web --hosted --admin NAME`.
 
 - "Project" is exactly that folder. Work about folders inside it is counted and stays.
-- After `forget connection`, what agents wrote in the tasks that used it stays. Forget those tasks too if it must go.
+- After `forget connection`, what agents wrote in the tasks that used it stays. Forget those tasks too if it must go. Each
+  of them keeps a bare mark that it used some service, without its name, so that its words are still kept from other
+  providers and out of the search.
 - **Forgetting gives no money back.** What the forgotten runs and questions used is kept as bare amounts: tokens, cost,
   the engine, the day, and whose limit pays. No text and no id of what was forgotten. So the caps of a day, the limit for
   questions from outside, the daily limit of a person on a shared server, and the limit on what a trial of a cheaper
