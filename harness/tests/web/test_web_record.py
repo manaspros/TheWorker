@@ -7,6 +7,10 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from theworker_harness.context import records
+from theworker_harness.core import tasks
+from theworker_harness.home import Home
+
 from .conftest import CHANGE
 
 People = Callable[[str], TestClient]
@@ -27,3 +31,13 @@ def test_words_that_say_nothing_find_nothing(local: TestClient, workspace: Path)
         found = local.get("/api/record", params={"words": words})
         assert found.status_code == 200, (words, found.text)
         assert found.json()["hits"] == []
+
+
+def test_HF12_what_a_program_gave_is_marked(local: TestClient, home: Home, workspace: Path) -> None:
+    for goal, also in (("Feed the heron", None), ("Weigh the heron", records.by_program)):
+        tasks.create(home, home.owner, goal, workspace, also=also)
+    hits = local.get("/api/record", params={"words": "heron"}).json()["hits"]
+    assert {h["text"]: h["by_program"] for h in hits} == {
+        "Feed the heron": False,
+        "Weigh the heron": True,
+    }

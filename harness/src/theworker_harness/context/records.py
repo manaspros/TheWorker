@@ -5,7 +5,8 @@ The triggers of the database say what there is to index (`records`); its words a
 before a search. Only this module reads or writes these tables, and every reader names an owner.
 
 What an agent wrote in a task or chat after it had used a connection is left out: it may repeat
-what somebody's account showed. So are our own notices.
+what somebody's account showed. So are our own notices. What a program gave, with `worker do` for
+example, is not said to be the person's.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from .messages import tokens
 from .place import Reach, project_of
 from .search import TOKENS, pieces, word_parts, words
 
+PROGRAM = "program"  # as `said_by`: it came from a program at this computer, not from the person
 TOLD_TOKENS = 2_000
 PAGE_TOKENS = 6_000  # for a person, who reads it without paying
 _BATCH = 500
@@ -57,6 +59,7 @@ class Hit:
     times: int = 1  # the same words again and again: this is the newest
     first_at: str = ""
     mark: str = ""  # what code knows about it now
+    by_program: bool = False
 
 
 @dataclass(frozen=True)
@@ -160,14 +163,14 @@ class Records:
         self, owner: str, rows: Sequence[sqlite3.Row], terms: Sequence[Term], room: int
     ) -> list[Hit]:
         conn, keys = self._db.read(), clean.redactor()
-        hits: dict[str, Hit] = {}  # by the whole text
+        hits: dict[tuple[bool, str], Hit] = {}  # by the whole text, apart when a program gave it
         used = 0
         for row in rows:
             text = _words_of(conn, row)
             if text is None:
                 continue
             text = keys.text(text)
-            at, same = row["at"], " ".join(text.split())
+            at, same = row["at"], (row["said_by"] == PROGRAM, " ".join(text.split()))
             if old := hits.get(same):
                 at, first = max(old.at, at), min(old.first_at, at)
                 hits[same] = replace(old, times=old.times + 1, at=at, first_at=first)
@@ -181,6 +184,7 @@ class Records:
                 row["ref"],
                 row["project"],
                 first_at=at,
+                by_program=row["said_by"] == PROGRAM,
             )
             if hit.kind == "finding":
                 hit = replace(hit, mark=self._mark(owner, hit))
@@ -203,6 +207,12 @@ class Records:
         if known.status != "found":
             return "nobody has looked again since"
         return f"its quotes are in the files, {READING}"
+
+
+def by_program(tx: sqlite3.Connection, ref: str) -> None:
+    """A program gave this task or message, in the transaction that stores it. The words may be an
+    agent's, so they are not said to be the person's, and no agent of another engine gets them."""
+    tx.execute("UPDATE records SET said_by = ? WHERE ref = ?", (PROGRAM, ref))
 
 
 def take_out(tx: sqlite3.Connection, owner: str | None = None) -> None:
@@ -457,7 +467,8 @@ HEAD = (
 def line(hit: Hit, *, you: bool = False) -> str:
     """`you`: the person themself reads it."""
     where = f' "{hit.title}" ({hit.work[:13]})' if hit.title else ""
-    who = _WHO[hit.kind].replace("the person", "you") if you else _WHO[hit.kind]
+    whose = "a program" if hit.by_program else "you" if you else "the person"
+    who = _WHO[hit.kind].replace("the person", whose)
     said = f"{hit.at[:10]} {who}{where}"
     if hit.times > 1:
         said += f", {hit.times} times since {hit.first_at[:10]}"
@@ -479,7 +490,7 @@ def render(found: Found, *, you: bool = False) -> str:
     if found.more:
         parts.append(f"At least {found.more} more match. Use more or rarer words.")
     if found.withheld:
-        parts.append(f"{found.withheld} more were said by agents of other engines.")
+        parts.append(f"{found.withheld} more were said by agents of other engines or by a program.")
     if found.behind:
         parts.append(f"{found.behind} texts are not searchable yet. Try again later.")
     return "\n".join(parts)

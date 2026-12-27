@@ -28,6 +28,7 @@ def add_routes(app: FastAPI) -> None:
                     "work": h.work,
                     "title": h.title,
                     "mark": h.mark,
+                    "by_program": h.by_program,
                 }
                 for h in found.hits
             ],

@@ -58,6 +58,8 @@ export interface RecordHit {
   title: string;
   /** What code knows about it now, for a finding. */
   mark: string;
+  /** A program at the computer gave it with a command, not the person. */
+  by_program: boolean;
 }
 export interface Found {
   hits: RecordHit[];

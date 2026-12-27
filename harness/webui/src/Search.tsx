@@ -21,7 +21,7 @@ function Hit({ hit }: { hit: RecordHit }) {
   return (
     <li>
       <p className="muted">
-        {WHO[hit.kind]}, {when(hit.at)}
+        {hit.by_program ? "A program" : WHO[hit.kind]}, {when(hit.at)}
         {times}
         {hit.title && (
           <>

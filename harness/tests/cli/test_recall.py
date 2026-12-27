@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 import pytest
 from cli_support import Run
 
+from theworker_harness.connect import person
+from theworker_harness.context.place import Reach
+from theworker_harness.context.records import Records
 from theworker_harness.core import chat, tasks
 from theworker_harness.home import Home
 
@@ -75,3 +79,42 @@ def test_a_note_is_written_down_and_found(
     code, out = cli("remember", "the heron flew off")
     assert code != 0
     assert "an agent cannot write one" in out
+
+
+def kept_words(home: Home, engine: str | None) -> tuple[list[str], int]:
+    found = Records(home.db).search(home.owner, "heron", Reach(engine=engine))
+    return [hit.text for hit in found.hits], found.withheld
+
+
+@pytest.mark.parametrize("who", ["a person", "an agent", "a script"])
+def test_HF12_a_task_that_a_program_gave_is_not_said_to_be_the_persons(
+    cli: Run, home: Home, workspace: Path, monkeypatch: pytest.MonkeyPatch, who: str
+) -> None:
+    """An agent can start `worker` too. What it writes is not what the person wants."""
+    for name in (*person._OF_A_RUN, *person._OF_CLAUDE, *person._OF_OTHERS, person._OF_ANY):
+        monkeypatch.delenv(name, raising=False)  # an agent may run this test
+    monkeypatch.setattr(person, "_terminal", lambda: who != "a script")
+    if who == "an agent":
+        monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setattr("sys.stdin", io.StringIO("Is the heron fed?\n/task Weigh the heron\n\n\n"))
+    asked = tasks.create(home, home.owner, "Something else", workspace)
+    for words in (
+        ("do", "Always feed the heron first", "--detach"),
+        ("do", "Count the heron twice", "--detach", "--every", "day at 9am"),
+        ("do", "Paint the heron", "--detach", "--run", "echo done"),
+        ("answer", asked[:12], "The heron is blue"),
+        ("chat", "--engine", "say"),
+    ):
+        code, out = cli(*words)
+        assert code in (0, 4), (words, out)  # 4: it waits
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    code, out = cli("recall", "heron")
+    lines = [x for x in out.splitlines() if x.startswith("- ")]
+    theirs = [x for x in lines if "All done" not in x]
+    assert len(theirs) == 6, out
+    for line in theirs:
+        assert (" you " in line) == (who == "a person"), line
+        assert (" a program " in line) == (who != "a person"), line
+    shown, withheld = kept_words(home, "codex")
+    assert len(shown) == (6 if who == "a person" else 0)
+    assert withheld == (0 if who == "a person" else 6)
