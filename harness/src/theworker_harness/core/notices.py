@@ -30,6 +30,7 @@ class Notice:
     text: str
     task_id: str | None
     theirs: str = ""  # the part that a program or an agent wrote
+    folder: str = ""  # which one it is about. A hosted page does not show it
 
 
 def tell(
@@ -40,9 +41,11 @@ def tell(
     task_id: str | None = None,
     *,
     theirs: str = "",
+    folder: str = "",
 ) -> None:
     """`theirs`: the part of the text that a program printed. The page shows it as it is."""
-    data = {"about": about, "text": text} | ({"theirs": theirs} if theirs else {})
+    more = {"theirs": theirs, "folder": folder}
+    data = {"about": about, "text": text} | {key: value for key, value in more.items() if value}
     emit(tx, owner, _TYPE, data, task_id=task_id)
 
 
@@ -66,6 +69,15 @@ def tell_once(
     tell(tx, owner, about, text, task_id, theirs=theirs)
 
 
+def take_back(tx: sqlite3.Connection, owner: str, about: About, ident: str) -> None:
+    """Delete what was told about this one thing."""
+    tx.execute(
+        "DELETE FROM events WHERE owner = ? AND type = ? AND json_extract(data, '$.about') = ?"
+        " AND instr(data, ?)",
+        (owner, _TYPE, about, ident),
+    )
+
+
 def recent(home: Home, owner: str, limit: int = 20, *, about: About | None = None) -> list[Notice]:
     """Newest first."""
     rows = home.db.read().execute(
@@ -78,7 +90,8 @@ def recent(home: Home, owner: str, limit: int = 20, *, about: About | None = Non
     for r in rows:
         data = json.loads(r["data"])
         at = parse_time(r["at"])
+        theirs, folder = data.get("theirs", ""), data.get("folder", "")
         found.append(
-            Notice(r["seq"], at, data["about"], data["text"], r["task_id"], data.get("theirs", ""))
+            Notice(r["seq"], at, data["about"], data["text"], r["task_id"], theirs, folder)
         )
     return found

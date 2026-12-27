@@ -202,7 +202,9 @@ def _program_routes(app: FastAPI) -> None:
     @app.get("/api/programs/notices")
     def told(owner: Owner, state: Ctx) -> list[dict[str, Any]]:
         """Also what an agent says that another one must know, and pairs of names."""
-        others = [t for about in ("ask", "name") for t in ask_routes.told(state.home, owner, about)]
+        shown = not state.hosted
+        others = ask_routes.told(state.home, owner)
+        others += ask_routes.told(state.home, owner, "name", folders=shown)
         return [asdict(t) for t in commands.told(state.home, owner)] + others
 
     @app.post("/api/connections/{connection_id}/value")

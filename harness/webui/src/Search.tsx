@@ -1,7 +1,7 @@
 /* What was said before, by the words in it. Who said it stands on each hit, because an agent's word is only its word. */
 
 import { useState } from "react";
-import { get, post, type Found, type RecordHit, type StoredNames } from "./api";
+import { get, post, type Found, type NamePair, type RecordHit, type StoredNames, type Undone } from "./api";
 import { useLoad, useSend } from "./hooks";
 import { State } from "./Pages";
 import { when } from "./time";
@@ -77,12 +77,26 @@ function Results({ words, version }: { words: string; version: number }) {
   );
 }
 
+const SAID: Record<NamePair["status"], string> = {
+  proposed: "an agent proposes",
+  yes: "since",
+  no: "you said no",
+};
+const END: Record<NamePair["status"], string> = { proposed: "No", yes: "Take back", no: "Forget the no" };
+
+function stillSame(pair: NamePair, done: Undone): string {
+  if (pair.status === "no" || !done.joined) return "";
+  const where = done.still.length > 0 ? ` in ${done.still.join(", ")}` : " through other pairs";
+  return `${pair.name} and ${pair.other} still mean the same${where}.`;
+}
+
 /** Which names mean the same. The person decides; an agent can only propose. */
 function Names({ version, onChange }: { version: number; onChange: () => void }) {
   const loaded = useLoad("names", () => get<StoredNames>("/api/names"), version);
   const [name, setName] = useState("");
   const [other, setOther] = useState("");
   const [folder, setFolder] = useState("");
+  const [still, setStill] = useState("");
   const { send, busy, error } = useSend(onChange);
   const folders = loaded.data?.folders ?? [];
   const place = folder || folders[0];
@@ -91,21 +105,21 @@ function Names({ version, onChange }: { version: number; onChange: () => void })
       <h2>Names that mean the same</h2>
       <p className="muted">
         A search for one finds the other too, for you and for your agents in that folder. An agent can propose two names;
-        they count only after your yes.
+        they count only after your yes. After your no they cannot propose it again.
       </p>
       <State loaded={loaded} what="the names" />
       <ul className="members">
         {loaded.data?.pairs.map((pair) => (
           <li key={pair.id}>
             <span>
-              {pair.name} = {pair.other}{" "}
+              <bdi>{pair.name}</bdi> = <bdi>{pair.other}</bdi>{" "}
               <span className="muted">
-                {pair.waits ? "an agent proposes" : "since"} {when(pair.at)}
+                {SAID[pair.status]} {when(pair.at)}
                 {pair.folder && `, ${pair.folder}`}
               </span>
             </span>
             <span className="actions">
-              {pair.waits && (
+              {pair.status === "proposed" && (
                 <button
                   type="button"
                   disabled={busy}
@@ -119,18 +133,24 @@ function Names({ version, onChange }: { version: number; onChange: () => void })
                 type="button"
                 className="quiet"
                 disabled={busy}
-                aria-label={`${pair.waits ? "No" : "Take back"}, ${pair.name} is not ${pair.other}`}
-                onClick={() => { void send(() => post(`/api/names/${pair.id}/undo`)); }}
+                aria-label={`${END[pair.status]}: ${pair.name} and ${pair.other}`}
+                onClick={() => {
+                  void send(() => post<Undone>(`/api/names/${pair.id}/undo`)).then((done) => {
+                    if (done) setStill(stillSame(pair, done));
+                  });
+                }}
               >
-                {pair.waits ? "No" : "Take back"}
+                {END[pair.status]}
               </button>
             </span>
           </li>
         ))}
       </ul>
+      {still && <p role="status">{still}</p>}
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          setStill("");
           void send(() => post("/api/names", { name, other, ...(place ? { folder: place } : {}) })).then((ok) => {
             if (!ok) return;
             setName("");

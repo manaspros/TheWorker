@@ -9,11 +9,11 @@ from pathlib import Path
 import pytest
 
 from theworker_harness.connect import bots
-from theworker_harness.context.names import MOST_MEANT, MOST_OPEN, Names
+from theworker_harness.context.names import MOST_MEANT, MOST_OPEN, Names, put
 from theworker_harness.context.place import Reach, project_of, reach_of
 from theworker_harness.context.records import Records, render
 from theworker_harness.context.tools import context_tools
-from theworker_harness.core import chat, forget, names, notices
+from theworker_harness.core import chat, forget, names, notes, notices, tasks
 from theworker_harness.core.errors import CoreError, NotFound
 from theworker_harness.home import Home
 from theworker_harness.types import ToolContext, ToolError
@@ -86,14 +86,19 @@ def test_HF20_both_names_can_be_read_and_each_pair_can_be_taken_back(
     assert (kept.id, kept.name, kept.other, kept.status) == (pair, "invoices", "billing", "yes")
     assert kept.folder == project_of(home.db, home.owner, workspace)
     assert re.match(r"20\d\d-\d\d-\d\d", kept.at)
-    told = notices.recent(home, home.owner)[0].text
-    assert pair in told
-    assert "billing" not in told
+    told = notices.recent(home, home.owner)[0]
+    assert pair in told.text
+    assert "'invoices' is also called 'billing'" in told.text
+    assert told.folder == kept.folder
     with pytest.raises(NotFound):
         names.undo(home, "p2", pair)
-    names.undo(home, home.owner, pair)
-    assert Names(home.db).all(home.owner) == []
+    assert names.undo(home, home.owner, pair).still == []
+    (left,) = Names(home.db).all(home.owner)
+    assert (left.id, left.status) == (pair, "no")
     assert found(home, "invoices").startswith("Nothing in the record matches.")
+    names.undo(home, home.owner, pair)  # the no itself is taken back, with every word of the pair
+    assert Names(home.db).all(home.owner) == []
+    assert notices.recent(home, home.owner) == []
     with pytest.raises(NotFound):
         names.undo(home, home.owner, pair)
 
@@ -111,6 +116,14 @@ def test_HF20_both_names_can_be_read_and_each_pair_can_be_taken_back(
         ("billing", "x" * 61),
         ("billing", '"" -- (*)'),
         ("billing", "sk-ant-api03-" + "Zq7x" * 10),
+        ("billing", "invo\u202eseci"),  # turns the direction
+        ("billing", "in\u200bvoices"),  # has no width
+        ("billing", "in\u2066voices"),
+        ("billing", "in\u00advoices"),
+        ("billing", "invoices\u3164"),  # looks empty
+        ("billing", "invoices\ufe0f"),
+        ("billing", "invoices\U000e0041"),
+        ("billing", "in\x07voices"),
     ],
 )
 def test_HF20_what_is_no_name_is_refused(home: Home, workspace: Path, one: str, other: str) -> None:
@@ -123,11 +136,10 @@ def test_HF20_what_is_no_name_is_refused(home: Home, workspace: Path, one: str, 
 def test_HF20_a_word_that_is_nearly_everywhere_is_refused(home: Home, workspace: Path) -> None:
     say(home, workspace, *(f"server {n % 28} says hello {n}" for n in range(28)))
     names.add(home, home.owner, workspace, "machine", "server")  # too few texts to tell
-    names.undo(home, home.owner, Names(home.db).all(home.owner)[0].id)
     for _ in range(20):
         say(home, workspace, *(f"server {n} says hello" for n in range(28)))
     with pytest.raises(CoreError, match="server"):
-        names.add(home, home.owner, workspace, "machine", "server")
+        names.add(home, home.owner, workspace, "engine", "server")
 
 
 def test_HF20_the_same_pair_is_stored_once(home: Home, workspace: Path, tmp_path: Path) -> None:
@@ -135,6 +147,35 @@ def test_HF20_the_same_pair_is_stored_once(home: Home, workspace: Path, tmp_path
     assert names.add(home, home.owner, workspace, "Billing", "invoice") == pair
     assert len(Names(home.db).all(home.owner)) == 1
     assert names.add(home, home.owner, folder(tmp_path, "b"), "invoices", "billing") != pair
+
+
+def test_HF20_undo_ends_the_pair_in_the_whole_folder_and_says_where_it_still_counts(
+    home: Home, workspace: Path, tmp_path: Path
+) -> None:
+    there = folder(tmp_path, "there")
+    own = bots.create(home, home.owner, "Mine alone")
+    talk = say(home, workspace, "The port of billing is 4117.", bot=own)
+    note(home, ctx_of(home, workspace, talk), "invoices", "billing")
+    names.yes(home, home.owner, Names(home.db).all(home.owner)[0].id)
+    with home.db.tx() as tx:  # as when the bot had another member when the person stored the pair
+        put(tx, home.owner, str(workspace.resolve()), "", "billing", "Invoice", "yes")
+    pair = Names(home.db).all(home.owner)[0]
+    second = names.add(home, home.owner, there, "invoices", "billing")
+    assert "4117" in found(home, "invoices")
+    done = names.undo(home, home.owner, pair.id)
+    assert "4117" not in found(home, "invoices")
+    assert "4117" not in found(home, "invoices", reach_of(home.db, ctx_of(home, workspace, talk)))
+    assert [p.id for p in done.still] == [second]
+    assert not done.joined
+
+
+def test_HF20_undo_says_when_other_pairs_still_join_the_two(home: Home, workspace: Path) -> None:
+    say(home, workspace, "The port of billing is 4117.")
+    names.add(home, home.owner, workspace, "invoices", "ledger")
+    names.add(home, home.owner, workspace, "ledger", "billing")
+    pair = names.add(home, home.owner, workspace, "invoices", "billing")
+    assert names.undo(home, home.owner, pair).joined
+    assert "4117" in found(home, "invoices")
 
 
 # --- Chains and circles -------------------------------------------------------------------------
@@ -200,6 +241,46 @@ def test_HF20_an_agent_only_proposes_and_the_persons_yes_counts(
     assert first(home, "invoices") == ("The port of billing is 4117.", "billing")
     assert "already" in note(home, ctx, "billing", "invoices")
     assert len(Names(home.db).all(home.owner)) == 1
+
+
+def test_HF20_a_pair_that_the_person_refused_is_not_proposed_again(
+    home: Home, workspace: Path
+) -> None:
+    ctx = ctx_of(home, workspace, say(home, workspace, "The port of billing is 4117."))
+    note(home, ctx, "invoices", "billing")
+    (pair,) = Names(home.db).all(home.owner)
+    names.undo(home, home.owner, pair.id)
+    before = len(notices.recent(home, home.owner))
+    for same in (("invoices", "billing"), ("Billing", "invoice")):
+        assert "said no" in note(home, ctx, *same)
+    assert [p.status for p in Names(home.db).all(home.owner)] == ["no"]
+    assert len(notices.recent(home, home.owner)) == before
+    assert found(home, "invoices").startswith("Nothing in the record matches.")
+    # The person can still say it, and the no is gone.
+    names.add(home, home.owner, workspace, "invoices", "billing")
+    assert [p.status for p in Names(home.db).all(home.owner)] == ["yes"]
+
+
+def test_HF20_no_to_a_proposal_leaves_what_the_person_stored(home: Home, workspace: Path) -> None:
+    shared = bots.create(home, home.owner, "Shared")
+    bots.add_member(home, home.owner, shared, person(home, "p2"))
+    mine = names.add(home, home.owner, workspace, "invoices", "billing")
+    note(
+        home, ctx_of(home, workspace, say(home, workspace, "x", bot=shared)), "invoices", "billing"
+    )
+    waits = next(p for p in Names(home.db).all(home.owner) if p.status == "proposed")
+    done = names.undo(home, home.owner, waits.id)
+    assert [p.id for p in done.still] == [mine]
+
+
+def test_HF20_the_notice_of_a_proposal_shows_both_names_and_the_folder(
+    home: Home, workspace: Path
+) -> None:
+    note(home, ctx_of(home, workspace, say(home, workspace, "x")), "invoices", "billing")
+    (told,) = notices.recent(home, home.owner, about="name")
+    assert "'invoices' is also called 'billing'" in told.text
+    assert told.theirs == "'invoices' is also called 'billing'"
+    assert told.folder == str(workspace.resolve())
 
 
 def test_HF20_what_the_person_says_too_is_the_persons(home: Home, workspace: Path) -> None:
@@ -277,6 +358,17 @@ def test_HF21_an_agent_is_not_told_that_a_pair_exists_elsewhere(
         assert "already" not in note(home, ctx, *same)
 
 
+def test_HF21_a_shared_bot_is_not_told_that_the_person_refused_a_pair_elsewhere(
+    home: Home, workspace: Path
+) -> None:
+    shared = bots.create(home, home.owner, "Shared")
+    bots.add_member(home, home.owner, shared, person(home, "p2"))
+    note(home, ctx_of(home, workspace, say(home, workspace, "x")), "invoices", "billing")
+    names.undo(home, home.owner, Names(home.db).all(home.owner)[0].id)
+    ctx = ctx_of(home, workspace, say(home, workspace, "x", bot=shared))
+    assert "Proposed:" in note(home, ctx, "invoices", "billing")
+
+
 def test_HF21_a_pair_counts_only_for_the_texts_of_its_folder(
     home: Home, workspace: Path, tmp_path: Path
 ) -> None:
@@ -345,6 +437,47 @@ def test_HF12_a_pair_goes_with_its_folder_its_person_and_its_chat(
     assert b"Qjvx" not in raw
     assert (b"Zqxk" in raw) == (kind == "chat")
     assert len(Names(home.db).all("p2")) == 1
+
+
+def pair_of_a_task(home: Home, workspace: Path) -> tuple[str, str]:
+    """A task whose agent wrote a note and proposed a pair with it."""
+    task = tasks.create(home, home.owner, "Tidy up", workspace)
+    ctx = ToolContext("r", home.owner, workspace, "read_only", task_id=task)
+    note(home, ctx, "Qjvxone", "Qjvxtwo")
+    return task, next(p.id for p in Names(home.db).all(home.owner) if p.work == task)
+
+
+def bytes_of(home: Home) -> bytes:
+    return b"".join(p.read_bytes() for p in home.path.rglob("*") if p.is_file())
+
+
+@pytest.mark.parametrize("answer", ["none", "yes", "no"])
+def test_HF12_a_pair_goes_with_its_task_whatever_the_person_said(
+    home: Home, workspace: Path, answer: str
+) -> None:
+    task, pair = pair_of_a_task(home, workspace)
+    if answer == "yes":
+        names.yes(home, home.owner, pair)
+    if answer == "no":
+        names.undo(home, home.owner, pair)
+    names.add(home, home.owner, workspace, "Zqxkone", "Zqxktwo")
+    assert "1 pairs of names that mean the same" in forget.plan(home, "task", task).goes
+    assert forget.forget(home, "task", task) == forget.Done([], [])
+    raw = bytes_of(home)
+    assert b"Qjvx" not in raw, "also not in a notice"
+    assert b"Zqxk" in raw
+
+
+def test_HF12_forgetting_a_note_of_the_person_leaves_every_pair(
+    home: Home, workspace: Path
+) -> None:
+    """No pair belongs to a note that a person wrote. One that came with an agent's note goes with
+    the task or chat of that agent, as the note does."""
+    _, pair = pair_of_a_task(home, workspace)
+    own = names.add(home, home.owner, workspace, "heron", "wader")
+    kept = notes.remember(home, home.owner, workspace, "The heron is the wader.")
+    forget.forget(home, "note", kept)
+    assert {p.id for p in Names(home.db).all(home.owner)} == {pair, own}
 
 
 def test_HF12_a_project_with_nothing_but_a_pair_can_be_forgotten(

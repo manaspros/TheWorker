@@ -68,9 +68,17 @@ export interface NamePair {
   id: string;
   name: string;
   other: string;
-  waits: boolean;
+  /** An agent proposes it, the person said so, or the person said no. Only `yes` counts. */
+  status: "proposed" | "yes" | "no";
   at: string;
   folder: string | null;
+}
+/** After a pair was taken back. */
+export interface Undone {
+  /** Folders where the two names still mean the same. */
+  still: string[];
+  /** Whether a search for one still finds the other, by that or by other pairs. */
+  joined: boolean;
 }
 export interface StoredNames {
   pairs: NamePair[];

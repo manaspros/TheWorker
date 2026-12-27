@@ -799,6 +799,7 @@ def _event_routes(app: FastAPI, max_streams: int, heartbeat_s: float, lifetime_s
                         event.type,
                         views.with_findings(conn, owner, event.type, event.data),
                         functools.partial(views.theirs, state.home, event.task_id, event.chat_id),
+                        folders=not state.hosted,
                     )
                     body = json.dumps({**asdict(event), "data": data})
                     yield f"id: {event.seq}\ndata: {body}\n\n"

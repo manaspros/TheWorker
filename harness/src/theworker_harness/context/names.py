@@ -1,9 +1,9 @@
 """Other names for a thing, so that a search by words finds what was said under another one.
 
-They are stored: a person said that two names mean the same.
-An agent can only propose that, and what it proposed is not used before the person's yes, which
-`core/names.py` takes. A pair counts inside its folder and, like everything that was said through a
-bot that others use, only for that bot and for the person.
+They are stored: a person said that two names mean the same. An agent can only propose that, and
+what it proposed is not used before the person's yes, which `core/names.py` takes. What the person
+refused is kept, so that it is not proposed again. A pair counts inside its folder and, like
+everything that was said through a bot that others use, only for that bot and for the person.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ class Pair:
     bot_id: str
     name: str
     other: str
-    status: str  # proposed or yes
+    status: str  # proposed, yes or no
     work: str | None  # the task or chat whose agent proposed it
     at: str
 
@@ -68,8 +68,12 @@ class Names:
         self._db = db
 
     def all(self, owner: str) -> list[Pair]:
-        """What waits for the person first, then the newest."""
-        query = "SELECT * FROM same_names WHERE owner = ? ORDER BY status, created_at DESC, id"
+        """What waits for the person first, then what counts, then what they refused. The newest
+        first."""
+        query = (
+            "SELECT * FROM same_names WHERE owner = ? ORDER BY CASE status"
+            " WHEN 'proposed' THEN 0 WHEN 'yes' THEN 1 ELSE 2 END, created_at DESC, id"
+        )
         return [_pair(r) for r in self._db.read().execute(query, (owner,))]
 
     def used(self, owner: str, reach: Reach) -> list[Pair]:
@@ -85,9 +89,13 @@ class Names:
         folder = reach.project or ""
         with self._db.tx() as tx:
             known = within(tx, ctx.owner, reach)
-            if old := same(known, folder, name, other):
-                state = "stored" if old.status == "yes" else "proposed"
-                return f"This pair is {state} already."
+            states = {p.status for p in alike(known, name, other) if p.folder == folder}
+            if "yes" in states:
+                return "This pair is stored already."
+            if "proposed" in states:
+                return "This pair is proposed already."
+            if "no" in states:
+                return "The person said no to this pair. Do not propose it again."
             if sum(p.status == "proposed" for p in known) >= MOST_OPEN:
                 raise ToolError(f"{MOST_OPEN} pairs of names wait for the person already.")
             row = tx.execute(
@@ -98,10 +106,11 @@ class Names:
             bot = (row["bot_id"] if row else None) or ""
             pair = put(tx, ctx.owner, folder, bot, name, other, "proposed", ctx.scope)
             told = (
-                "An agent proposes that two names mean the same. It counts only after your yes:"
+                f"An agent proposes that {called(name, other)}. It counts only after your yes:"
                 f" `worker names yes {pair}`. To see them: `worker names`."
             )
-            data = {"about": "name", "text": told}
+            theirs = called(name, other)
+            data = {"about": "name", "text": told, "theirs": theirs, "folder": folder}
             emit(tx, ctx.owner, "notice", data, task_id=ctx.task_id)
         return f"Proposed: {name!r} is {other!r}. It counts only after the person's yes."
 
@@ -156,6 +165,8 @@ def why_not(name: str, other: str) -> str | None:
             return f"{one!r} is no name to search for. Use a name with a word that says something."
         if len(one) > MAX_CHARS:
             return f"A name has at most {MAX_CHARS} characters."
+        if any(map(_unseen, one)):
+            return "A name cannot have characters that nobody sees or that turn the text around."
         if clean.has_key(one):
             return "One of these looks like a password or a key."
         if all(word.casefold() in _GENERAL for word in words(one)):
@@ -168,14 +179,33 @@ def why_not(name: str, other: str) -> str | None:
     return None
 
 
-def same(pairs: Iterable[Pair], folder: str, name: str, other: str) -> Pair | None:
-    """The pair with the same two names in this folder, in any order and spelling."""
-    here = [p for p in pairs if p.folder == folder]
-    wanted, *known = (
-        frozenset(zip_)
-        for zip_ in _two_by_two(stems([name, other, *(n for p in here for n in (p.name, p.other))]))
+def _unseen(char: str) -> bool:
+    """Control, direction and format characters, and those that look like nothing."""
+    code = ord(char)
+    return (
+        unicodedata.category(char)[0] == "C"
+        or char in "\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0"
+        or 0x180B <= code <= 0x180F
+        or 0xFE00 <= code <= 0xFE0F
+        or 0xE0100 <= code <= 0xE01EF
     )
-    return next((p for p, k in zip(here, known, strict=True) if k == wanted), None)
+
+
+def called(name: str, other: str) -> str:
+    return f"{name!r} is also called {other!r}"
+
+
+def alike(pairs: Sequence[Pair], name: str, other: str) -> list[Pair]:
+    """The pairs with the same two names, in any order and spelling."""
+    texts = [name, other, *(n for p in pairs for n in (p.name, p.other))]
+    wanted, *known = map(frozenset, _two_by_two(stems(texts)))
+    return [p for p, both in zip(pairs, known, strict=True) if both == wanted]
+
+
+def joined(name: str, other: str, pairs: Sequence[Pair]) -> bool:
+    """Whether a search for one of two names finds the other by these pairs."""
+    (wanted, *found) = stems([other, *(o.name for o in meant(name, pairs))])
+    return wanted in found
 
 
 def _two_by_two[T](found: Sequence[T]) -> list[tuple[T, T]]:
@@ -189,6 +219,7 @@ def meant(question: str, pairs: Sequence[Pair]) -> list[Other]:
         return []
     asked = words(question)
     texts = [question, *(n for p in pairs for n in (p.name, p.other)), *asked]
+    spelled: dict[tuple[str, ...], str] = {}  # one name in two spellings is one name
     text, *stem = stems(texts)
     ends = _two_by_two(stem[: 2 * len(pairs)])
     of_word = dict(zip(asked, stem[2 * len(pairs) :], strict=True))
@@ -212,7 +243,9 @@ def meant(question: str, pairs: Sequence[Pair]) -> list[Other]:
                         following.append(there)
                         if places(there, text):
                             continue
-                        old = found.setdefault((there, slot), (step, at, shown, set()))
+                        old = found.setdefault(
+                            (there, slot), (step, at, spelled.setdefault(there, shown), set())
+                        )
                         old[3].add(folder)
                 edge = following
     nearest = sorted(found.items(), key=lambda one: one[1][:2])[:MOST_MEANT]
