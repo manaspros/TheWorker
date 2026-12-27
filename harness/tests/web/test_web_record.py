@@ -91,6 +91,15 @@ def test_HF21_a_person_sees_and_changes_only_their_own_pairs(person: People) -> 
     assert other.status_code == 400
 
 
+def test_a_server_shows_no_notice_that_may_name_its_folders(person: People, home: Home) -> None:
+    asha = person("asha")
+    with home.db.tx() as tx:
+        for row in tx.execute("SELECT id FROM people").fetchall():
+            notices.tell(tx, row["id"], "schedule", "It stands still.")
+            notices.tell(tx, row["id"], "forget", "Left: C:/work/secret-client")
+    assert [n["about"] for n in asha.get("/api/programs/notices").json()] == ["schedule"]
+
+
 def test_HF20_who_finds_the_pages_token_has_no_easier_yes_here_than_elsewhere(
     local_app: FastAPI, home: Home, workspace: Path
 ) -> None:

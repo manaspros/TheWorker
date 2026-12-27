@@ -45,7 +45,7 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 
 - **Tokens, native:** the system text, tool list and messages of every request that was sent, at four
   bytes a token, as everywhere in the harness. On the calm day the system text comes to 337 tokens and the tool
-  list to 1,131 for a task in `today`. In `watched` they are 306 and 1,245 on average over all requests. The research counted 355 and 1,202 with a real tokenizer, for
+  list to 1,131 for a task in `today`. In `watched` they are 306 and 1,291 on average over all requests. The research counted 355 and 1,202 with a real tokenizer, for
   one tool more.
 - **Tokens, Claude Code and Codex: estimates.** The same requests, each at 7,759 or 11,549 tokens, plus
   what the conversation grew by. These two numbers come from the few recorded runs in
@@ -60,9 +60,9 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 | --- | ---: | ---: | ---: | ---: |
 | Model calls | 365 | 211 | 174 | 174 |
 | Requests that the provider refused | 0 | 117 | 0 | 78 |
-| Input tokens, native | 597,772 | 348,619 | 331,443 | 336,077 |
-| of these: system text and tool list | 513,486 | 294,286 | 269,880 | 274,867 |
-| of these: in needless runs | 342,833 | 163,390 | 37,484 | 45,016 |
+| Input tokens, native | 597,772 | 348,619 | 339,447 | 344,081 |
+| of these: system text and tool list | 513,486 | 294,286 | 277,884 | 282,871 |
+| of these: in needless runs | 342,833 | 163,390 | 38,404 | 46,120 |
 | Output tokens, native | 7,111 | 4,054 | 4,713 | 4,584 |
 | Input tokens, Claude Code (estimate) | about 2,880,000 | about 1,670,000 | about 1,380,000 | about 1,380,000 |
 | Input tokens, Codex (estimate) | about 4,260,000 | about 2,470,000 | about 2,040,000 | about 2,040,000 |
@@ -74,7 +74,7 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 | Event to action, median of the others | 19.6 min | 20.4 min | 13.6 min | 18.3 min |
 | Event to action, longest of the others | 50.6 min | 43.2 min | 43.2 min | 105.7 min |
 | Tasks and answers from the person | 11 | 11 | 11 | 11 |
-| Until a model works on it, longest | 0.0 min | 155.9 min | 0.0 min | 152.5 min |
+| Until a model works on it, longest | 0.0 min | 155.9 min | 0.0 min | 152.4 min |
 | Chat messages | 20 | 20 | 20 | 20 |
 | of these never answered | 0 | 6 | 0 | 0 |
 | of these answered later, by itself | 0 | 0 | 0 | 6 |
@@ -85,29 +85,29 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 | Planned looks skipped | 0 | 62 | 0 | 2 |
 | Standing jobs stuck at midnight | 0 | 3 | 0 | 0 |
 | Engine probes | 308 | 307 | 308 | 312 |
-| Database growth, KB | 972 | 648 | 480 | 528 |
+| Database growth, KB | 972 | 648 | 472 | 520 |
 | Session files, KB | 499 | 326 | 221 | 249 |
-| Event rows | 2,177 | 1,480 | 960 | 1,094 |
+| Event rows | 2,177 | 1,480 | 951 | 1,083 |
 
 Runs / needless / without an answer / input tokens, by kind of work:
 
 | Work | today, calm | today, rough | watched, calm | watched, rough |
 | --- | ---: | ---: | ---: | ---: |
-| mailbox | 49 / 40 / 0 / 182,880 | 28 / 20 / 4 / 86,845 | 9 / 0 / 0 / 68,564 | 11 / 0 / 2 / 68,844 |
-| price page | 24 / 19 / 0 / 98,985 | 15 / 9 / 4 / 44,669 | 6 / 1 / 0 / 38,169 | 6 / 1 / 0 / 38,169 |
-| service status | 48 / 45 / 0 / 154,637 | 26 / 21 / 4 / 70,226 | 13 / 9 / 0 / 55,593 | 16 / 11 / 2 / 57,534 |
-| daily report | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 9,712 | 1 / 0 / 0 / 9,712 |
-| chat | 20 / 0 / 0 / 32,589 | 20 / 0 / 6 / 19,377 | 20 / 0 / 0 / 35,007 | 25 / 0 / 9 / 28,439 |
-| fix 1 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 12,608 | 1 / 0 / 0 / 12,608 |
-| fix 2 | 1 / 0 / 0 / 11,247 | 1 / 0 / 0 / 11,247 | 1 / 0 / 0 / 12,633 | 1 / 0 / 0 / 12,633 |
-| release after the build | 4 / 2 / 0 / 19,175 | 5 / 1 / 3 / 9,597 | 2 / 0 / 0 / 10,965 | 2 / 0 / 0 / 10,965 |
-| fix 3, special | 3 / 0 / 0 / 16,177 | 3 / 0 / 0 / 16,177 | 3 / 0 / 0 / 18,256 | 3 / 0 / 0 / 18,256 |
-| fix 4, special | 2 / 0 / 0 / 10,804 | 5 / 0 / 3 / 10,870 | 2 / 0 / 0 / 12,190 | 3 / 0 / 1 / 12,190 |
-| fix 5 | 1 / 0 / 0 / 11,407 | 4 / 0 / 3 / 11,946 | 1 / 0 / 0 / 12,793 | 7 / 0 / 6 / 13,200 |
-| draft | 1 / 0 / 0 / 5,126 | 1 / 0 / 0 / 5,126 | 1 / 0 / 0 / 5,819 | 1 / 0 / 0 / 5,819 |
-| fix 6 | 1 / 0 / 0 / 11,637 | 1 / 0 / 0 / 11,637 | 1 / 0 / 0 / 13,023 | 1 / 0 / 0 / 13,023 |
-| fix 7 | 1 / 0 / 0 / 11,657 | 3 / 0 / 2 / 12,023 | 1 / 0 / 0 / 13,043 | 1 / 0 / 0 / 13,043 |
-| fix 8 | 1 / 0 / 0 / 11,682 | 2 / 0 / 0 / 19,110 | 1 / 0 / 0 / 13,068 | 2 / 0 / 0 / 21,642 |
+| mailbox | 49 / 40 / 0 / 182,880 | 28 / 20 / 4 / 86,845 | 9 / 0 / 0 / 70,220 | 11 / 0 / 2 / 70,500 |
+| price page | 24 / 19 / 0 / 98,985 | 15 / 9 / 4 / 44,669 | 6 / 1 / 0 / 38,951 | 6 / 1 / 0 / 38,951 |
+| service status | 48 / 45 / 0 / 154,637 | 26 / 21 / 4 / 70,226 | 13 / 9 / 0 / 56,973 | 16 / 11 / 2 / 58,960 |
+| daily report | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 8,547 | 1 / 0 / 0 / 9,942 | 1 / 0 / 0 / 9,942 |
+| chat | 20 / 0 / 0 / 32,589 | 20 / 0 / 6 / 19,377 | 20 / 0 / 0 / 36,203 | 25 / 0 / 9 / 29,405 |
+| fix 1 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 11,222 | 1 / 0 / 0 / 12,884 | 1 / 0 / 0 / 12,884 |
+| fix 2 | 1 / 0 / 0 / 11,247 | 1 / 0 / 0 / 11,247 | 1 / 0 / 0 / 12,909 | 1 / 0 / 0 / 12,909 |
+| release after the build | 4 / 2 / 0 / 19,175 | 5 / 1 / 3 / 9,597 | 2 / 0 / 0 / 11,241 | 2 / 0 / 0 / 11,241 |
+| fix 3, special | 3 / 0 / 0 / 16,177 | 3 / 0 / 0 / 16,177 | 3 / 0 / 0 / 18,670 | 3 / 0 / 0 / 18,670 |
+| fix 4, special | 2 / 0 / 0 / 10,804 | 5 / 0 / 3 / 10,870 | 2 / 0 / 0 / 12,466 | 3 / 0 / 1 / 12,466 |
+| fix 5 | 1 / 0 / 0 / 11,407 | 4 / 0 / 3 / 11,946 | 1 / 0 / 0 / 13,069 | 7 / 0 / 6 / 13,476 |
+| draft | 1 / 0 / 0 / 5,126 | 1 / 0 / 0 / 5,126 | 1 / 0 / 0 / 5,957 | 1 / 0 / 0 / 5,957 |
+| fix 6 | 1 / 0 / 0 / 11,637 | 1 / 0 / 0 / 11,637 | 1 / 0 / 0 / 13,299 | 1 / 0 / 0 / 13,299 |
+| fix 7 | 1 / 0 / 0 / 11,657 | 3 / 0 / 2 / 12,023 | 1 / 0 / 0 / 13,319 | 1 / 0 / 0 / 13,319 |
+| fix 8 | 1 / 0 / 0 / 11,682 | 2 / 0 / 0 / 19,110 | 1 / 0 / 0 / 13,344 | 2 / 0 / 0 / 22,102 |
 
 Missed:
 
@@ -118,7 +118,7 @@ Missed:
 
 The four numbers in the second table are runs / needless runs / runs without an answer / input tokens.
 "fix 3" is the one that gets it wrong twice, "fix 4" the one with the question, and "fix 8" the one that
-is cut off. `today` is commit `9bf5cb0`, `watched` is commit `bafe836`.
+is cut off. `today` is commit `9bf5cb0`, `watched` is commit `0c8f6c9`.
 
 ## What `today` showed
 
@@ -131,7 +131,7 @@ is cut off. `today` is commit `9bf5cb0`, `watched` is commit `bafe836`.
 
 ## What changed with `watched`
 
-- **Calm:** 365 to 174 model calls, 597,772 to 331,443 input tokens, 106 to 10 needless runs. Missed events: 1
+- **Calm:** 365 to 174 model calls, 597,772 to 339,447 input tokens, 106 to 10 needless runs. Missed events: 1
   to 0. `INC-2` is found because the status page is looked at every minute, which costs no tokens. The build is
   acted on after 32 seconds and not 50 minutes, because its task names the file it waits for.
 - **Rough:** missed events 12 to 1. The one left, `INC-3`, was over before the provider was back. Standing jobs
@@ -145,7 +145,7 @@ is cut off. `today` is commit `9bf5cb0`, `watched` is commit `bafe836`.
   the end of the outage. `today` missed it and did not count it.
 - **Longest time until a reply, rough: 1.1 to 168.5 minutes.** That is the first message of the outage, which
   `today` never answered. For the late answers the time is until they were complete.
-- **A task from the person still waits for the provider:** 152.5 minutes at the longest (155.9 before).
+- **A task from the person still waits for the provider:** 152.4 minutes at the longest (155.9 before).
 - "fix 5" made 6 tries without an answer (3 before), because one task or chat at a time tries again every 15
   minutes at the latest. All work together: 29 to 20 runs without an answer, 117 to 78 refused requests.
 - "Planned looks skipped" does not mean the same in both. `today` counts each skipped look. `watched` counts

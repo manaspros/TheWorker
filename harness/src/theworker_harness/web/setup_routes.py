@@ -19,6 +19,7 @@ from pydantic import Field
 from ..connect import adding, botfile, bring, commands, paste, registry, trying
 from ..connect.model import ConnectError, Mode, Refused
 from ..connect.paste import Candidate
+from ..core import notices
 from ..home import LOCAL_OWNER, Home
 from ..skills import for_bots, source
 from . import ask_routes
@@ -201,10 +202,15 @@ def _program_routes(app: FastAPI) -> None:
 
     @app.get("/api/programs/notices")
     def told(owner: Owner, state: Ctx) -> list[dict[str, Any]]:
-        """Also what an agent says that another one must know, and pairs of names."""
+        """Also what an agent says that another one must know, pairs of names, and what a
+        schedule and a forget have to say. A forget may name folders, so a server leaves it out."""
         shown = not state.hosted
-        others = ask_routes.told(state.home, owner)
-        others += ask_routes.told(state.home, owner, "name", folders=shown)
+        kinds: list[notices.About] = ["ask", "name", "schedule"]
+        if shown:
+            kinds.append("forget")
+        others = [
+            t for about in kinds for t in ask_routes.told(state.home, owner, about, folders=shown)
+        ]
         return [asdict(t) for t in commands.told(state.home, owner)] + others
 
     @app.post("/api/connections/{connection_id}/value")

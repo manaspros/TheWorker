@@ -194,3 +194,14 @@ def test_there_is_no_way_to_sessions_outside(home: Home, workspace: Path) -> Non
     app = create_app(home, {"fake": FakeEngine()}, default_workspace=workspace)
     paths = " ".join(getattr(route, "path", "") for route in app.routes)
     assert "session" not in paths
+
+
+@pytest.mark.parametrize("about", ["schedule", "forget"])
+def test_what_was_told_while_no_page_was_open_is_shown_later(
+    local: TestClient, home: Home, about: notices.About
+) -> None:
+    with home.db.tx() as tx:
+        notices.tell(tx, LOCAL_OWNER, about, "Look at this.")
+        notices.tell(tx, "someone", about, "Of another person.")
+    (told,) = local.get("/api/programs/notices").json()
+    assert (told["about"], told["text"]) == (about, "Look at this.")
