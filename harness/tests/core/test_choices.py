@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -626,6 +628,38 @@ def test_HF04_one_cheaper_try_runs_at_a_time(home: Home, workspace: Path) -> Non
         assert claim.picked is not None
         picked.append(claim.picked.pick)
     assert picked == ["first", "usual"]
+
+
+@pytest.mark.usefixtures("undrawn")
+def test_HF04_two_workers_at_once_start_one_cheaper_try(home: Home, workspace: Path) -> None:
+    """Each has its own connection to the data, as two processes have."""
+    seen = choices.terms(
+        home, "local", "claude", "haiku", "code", workspace, CLAUDE, Limit("money", 1_000_000)
+    )
+    for number in range(8):
+        give(home, workspace, number, access="read_only")
+    ready, able = threading.Barrier(4), {"claude": opus_and_haiku().probe()}
+
+    def worker(name: str) -> tuple[bool, list[str]]:
+        own = Home.open(home.path)
+        try:
+            ready.wait(timeout=30)
+            try:
+                choices.begin(own, "local", seen, CLAUDE)
+                began = True
+            except Refused:
+                began = False
+            ready.wait(timeout=30)
+            claims = [tick.claim_next(own, able, name, set()) for _ in range(2)]
+            return began, [c.picked.pick for c in claims if c is not None and c.picked is not None]
+        finally:
+            own.db.close()
+
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(worker, "abcd"))
+    assert sum(began for began, _ in found) == 1
+    picks = [pick for _, picked in found for pick in picked]
+    assert sorted(picks) == ["first"] + ["usual"] * 7
 
 
 @pytest.mark.usefixtures("undrawn")

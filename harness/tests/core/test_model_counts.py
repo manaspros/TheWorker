@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
 from core_support import PERSON, Clock, Fake, due, make, writes
+from model_support import CONFIG, give, opus_and_haiku, work
 
-from theworker_harness.core import models, reward, tasks, tick
+from theworker_harness import store
+from theworker_harness.core import model_counts, models, reward, tasks, tick
 from theworker_harness.core.tick import Claim
 from theworker_harness.home import Home
 from theworker_harness.types import Finished, Note, RunRequest, Started, Usage
@@ -126,6 +131,52 @@ def test_runs_from_before_this_version_still_count(home: Home, workspace: Path) 
     with home.db.tx() as tx:
         tx.execute("DELETE FROM run_models")
     assert by_arm(home) == {"good/good-1": (2, 1)}
+
+
+async def test_auto_works_on_data_of_an_old_version(
+    home: Home, workspace: Path, tmp_path: Path, clock: Clock
+) -> None:
+    """The same work, as version 5 kept it: nothing in it says what was asked for."""
+    home.config_file.write_text(CONFIG, "utf-8")
+    cast = opus_and_haiku()
+    for number in range(1, 7):
+        give(home, workspace, number)
+        await work(home, cast)
+    folder = tmp_path / "old"
+    folder.mkdir()
+    with closing(sqlite3.connect(folder / "worker.db", isolation_level=None)) as conn:
+        conn.executescript(files(store).joinpath("schema.sql").read_text("utf-8"))
+        conn.execute("ATTACH ? AS new", (str(home.path / "worker.db"),))
+        # The rules of version 5 let no task begin as done, so they stand aside for the copy.
+        rules = conn.execute(
+            "SELECT name, sql FROM main.sqlite_master WHERE type = 'trigger'"
+        ).fetchall()
+        for name, _ in rules:
+            conn.execute(f"DROP TRIGGER main.{name}")
+        for (table,) in conn.execute(
+            "SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall():
+            names = ", ".join(r[1] for r in conn.execute(f"PRAGMA main.table_info({table})"))
+            conn.execute(f"DELETE FROM main.{table}")
+            conn.execute(f"INSERT INTO main.{table}({names}) SELECT {names} FROM new.{table}")
+        conn.execute("DETACH new")
+        for _, rule in rules:
+            conn.execute(rule)
+        conn.execute("PRAGMA user_version=5")
+    old = Home.open(folder)
+    try:
+        old.config_file.write_text(CONFIG, "utf-8")
+        (count,) = reward.counts(old.db, "code")
+        assert (count.arm, count.passed) == ("claude/claude-opus-5-6", 6)
+        told = [reward.choose(h, "code", ["claude", "fake"]) for h in (old, home)]
+        assert told[0] == told[1]
+        assert model_counts.lines(old, "local") == model_counts.lines(home, "local")
+        task_id = give(old, workspace, 7)
+        await work(old, cast)
+        assert tasks.get(old, "local", task_id).status == "done"
+        assert [c.passed for c in reward.counts(old.db, "code")] == [7]
+    finally:
+        old.db.close()
 
 
 @pytest.mark.parametrize(

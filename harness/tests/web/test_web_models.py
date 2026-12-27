@@ -90,6 +90,24 @@ def test_HF03_a_suggestion_begins_with_a_yes_on_the_page(
     assert [c["status"] for c in ended["choices"]] == ["stopped"]
 
 
+def test_HF03_a_program_that_only_knows_the_address_cannot_say_yes(
+    page: TestClient, home: Home, workspace: Path
+) -> None:
+    """Such as an engine in its run: this server is no part of the run, so it needs the sign-in,
+    which is in no file."""
+    waits, runs = suggested(home, workspace), tasks.create(home, "local", "x", workspace)
+    assert runs
+    stranger = TestClient(page.app, base_url=f"http://127.0.0.1:{PORT}")
+    for path, body in ((waits, {"yes": True}), (f"{waits}/stop", None)):
+        answer = stranger.post(f"/api/models/{path}", json=body, headers=CHANGE)
+        assert answer.status_code == 401
+    assert page.post(f"/api/models/{waits}", json={"yes": True}).status_code == 403  # another site
+    assert choices.get(home.db.read(), "local", waits).status == "suggested"
+    kept = [p for p in home.path.rglob("*") if p.is_file()]
+    assert kept
+    assert not any(b"start-token" in p.read_bytes() for p in kept)
+
+
 def test_a_no_on_the_page_is_kept(page: TestClient, home: Home, workspace: Path) -> None:
     choice = suggested(home, workspace)
     answer = page.post(f"/api/models/{choice}", json={"yes": False}, headers=CHANGE)
