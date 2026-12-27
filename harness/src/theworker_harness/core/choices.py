@@ -44,7 +44,7 @@ from .models import Known, Picked
 # For the model that goes on, by whether the folder is clean.
 NOTE = {
     True: "Another model tried first; its work was put aside, and the folder is clean.",
-    False: "Another model tried first; its changes are still in the folder.",
+    False: "Another model tried first; work from before is still in the folder.",
 }
 _LATEST = 40  # tries that say what the usual model costs
 _log = logging.getLogger(__name__)
