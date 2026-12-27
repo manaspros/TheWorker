@@ -46,6 +46,8 @@ _SOME = 0.25  # of the best match: less than this is no match
 _LOOKED = 300  # of the best that are put in order
 _EVERYWHERE = 0.1  # of the texts: a word in more of them is no name
 _ENOUGH = 500  # texts, to tell that
+_OWN_WELL = 0.8  # of the room, for the words that were asked for when they fit well themselves
+_OWN_WEAK = 0.2  # when another name fits better
 _FEW = 3  # hits. With fewer it says that another name may help
 _WHOLE = 320  # characters. Of a longer text the part around the words is shown
 _ASKED = 200  # characters of the question that a short answer belongs to
@@ -205,6 +207,7 @@ class Records:
     def _fitting(self, owner: str, best: _Best, terms: Sequence[Term], room: int) -> list[Hit]:
         conn, keys = self._db.read(), clean.redactor()
         hits: dict[tuple[bool, str], Hit] = {}  # by the whole text, apart when a program gave it
+        place: dict[tuple[bool, str], int] = {}
         used = 0
         for row in best.rows:
             text = _read(conn, row)
@@ -234,13 +237,12 @@ class Records:
             used += tokens(line(hit)) + 1
             if used > room:
                 break
-            hits[same] = hit
-        found = list(hits.values())
+            hits[same], place[same] = hit, best.place[row["seq"]]
         while (
-            found and sum(tokens(line(hit)) + 1 for hit in found) > room
+            hits and sum(tokens(line(hit)) + 1 for hit in hits.values()) > room
         ):  # "5 times since" came later
-            found.pop()
-        return found
+            hits.popitem()
+        return [hits[same] for same in sorted(hits, key=lambda same: place[same])]
 
     def _mark(self, owner: str, hit: Hit) -> str:
         """A finding is compared with its files each time that it is shown."""
@@ -442,9 +444,20 @@ class _Asked:
 
 
 @dataclass(frozen=True)
-class _Best:
+class _List:
+    """What one name found: the good matches by date, then the others by how good they are."""
+
     rows: list[sqlite3.Row]
+    scores: dict[int, float]  # of these rows
+    best: float
+    theirs: set[int]  # left out for their engine
+
+
+@dataclass(frozen=True)
+class _Best:
+    rows: list[sqlite3.Row]  # in the order in which they take the room
     by: dict[int, str]  # the other name that found a row
+    place: dict[int, int]  # of a row, in what is shown
     general: list[str]  # other names that are in too many texts
     withheld: int  # left out for their engine
     nowhere: tuple[str, ...]
@@ -522,8 +535,7 @@ def _best(
             scores[seq] = scores.get(seq, 0.0) + weight
     weights |= dict.fromkeys(asked.absent, math.log(1 + size))
     weights |= dict.fromkeys(asked.general, math.log(1 + size / _COMMON))
-    by: dict[int, str] = {}
-    named: dict[int, float] = {}
+    lists = {"": _reachable(conn, owner, scores, reach)}  # by name. '': what was asked for
     general, read = [], 0
     for other in others:
         match = names.phrase(other.name)
@@ -533,46 +545,76 @@ def _best(
             continue
         read += count
         slot = [w for w in weights if other.stands_for is None or w in other.stands_for]
+        named: dict[int, float] = {}
         for seq in _inside(conn, owner, _matches(conn, index, match), other.projects):
             missing = sum(weights[w] for w in slot if seq not in has.get(w, ()))
-            score = scores.get(seq, 0.0) + min(math.log(1 + size / count), missing)
-            if missing and score > named.get(seq, 0.0):
-                named[seq], by[seq] = score, other.name
-
-    rows, own, theirs = _reachable(conn, owner, scores, reach)
-    if named:
-        more, top, withheld = _reachable(conn, owner, named, reach)
-        rows, theirs = {**rows, **more}, theirs | withheld
-    else:
-        top = own
-    top = max(own, top)
-    # What was asked for fits well by itself: what is good among it stays good beside other names.
-    by_itself = {s for s in rows if own >= _GOOD * top and scores.get(s, 0.0) >= _GOOD * own > 0}
-    by = {seq: name for seq, name in by.items() if seq in rows and seq not in by_itself}
-
-    def fit(row: sqlite3.Row) -> tuple[float, bool, str, int]:
-        """All good matches count the same, the name that was asked before the others. Of the weaker
-        ones, one with the rarer word is first."""
-        seq = row["seq"]
-        good = _GOOD * top
-        score = good if seq in by_itself else min(named.get(seq, scores.get(seq, 0.0)), good)
-        return score, seq not in by, row["at"], seq
-
-    found = sorted(rows.values(), key=fit, reverse=True)
+            if missing:
+                worth = min(math.log(1 + size / count), missing)
+                named[seq] = scores.get(seq, 0.0) + worth
+        lists[other.name] = _reachable(conn, owner, named, reach)
+    taken, by, place = _in_turn(lists)
+    rows = {row["seq"]: row for one in lists.values() for row in one.rows}
+    theirs = {seq for one in lists.values() for seq in one.theirs}
     nowhere = tuple(
         w
         for w in words(" ".join(weights))
         if w not in asked.general
         and not any(has.get(p, set()) & rows.keys() for p in (w, *pieces(w)))
     )
-    return _Best(found, by, general, len(theirs), nowhere)
+    return _Best(taken, by, place, general, len(theirs), nowhere)
+
+
+def _in_turn(
+    lists: Mapping[str, _List],
+) -> tuple[list[sqlite3.Row], dict[int, str], dict[int, int]]:
+    """In which order the rows take the room, the other name that found each, and its place in what
+    is shown.
+
+    The names take turns, so that one of them with many texts does not crowd out the right one. The
+    words that were asked for have most of the turns when they fit well by themselves, and few when
+    the best of another name fits better. What is shown is in the order of how good it is."""
+    own = lists[""]
+    top = max(one.best for one in lists.values())
+    fits = own.best >= _GOOD * top
+    well = {seq for seq, score in own.scores.items() if fits and score >= _GOOD * own.best}
+    by: dict[int, str] = {}
+    worth = dict(own.scores)
+    for name, one in lists.items():
+        for seq, score in one.scores.items() if name else ():
+            if seq not in well and score > worth.get(seq, 0.0):
+                worth[seq], by[seq] = score, name
+
+    def fit(row: sqlite3.Row) -> tuple[float, bool, str, int]:
+        """All good matches count the same, the name that was asked before the others. Of the weaker
+        ones, one with the rarer word is first."""
+        seq = row["seq"]
+        good = _GOOD * top
+        return good if seq in well else min(worth[seq], good), seq not in by, row["at"], seq
+
+    waiting = {
+        name: [row for row in one.rows if by.get(row["seq"], "") == name]
+        for name, one in lists.items()
+    }
+    waiting = {name: rows[::-1] for name, rows in waiting.items() if rows}
+    share = _OWN_WELL if fits else _OWN_WEAK
+    names_ = max(1, len(waiting) - ("" in waiting))
+    turns = {name: (1 - share) / names_ if name else share for name in waiting}
+    had = dict.fromkeys(waiting, 0)
+    taken = []
+    while waiting:
+        name = min(waiting, key=lambda n: (had[n] + 1) / turns[n])
+        had[name] += 1
+        taken.append(waiting[name].pop())
+        if not waiting[name]:
+            del waiting[name]
+    shown = sorted(taken, key=fit, reverse=True)
+    return taken, by, {row["seq"]: at for at, row in enumerate(shown)}
 
 
 def _reachable(
     conn: sqlite3.Connection, owner: str, scores: Mapping[int, float], reach: Reach
-) -> tuple[dict[int, sqlite3.Row], float, set[int]]:
-    """The best rows that the asker may read, the score of the very best, and those that were left
-    out for their engine."""
+) -> _List:
+    """The best rows that the asker may read."""
     ordered = sorted(scores, key=lambda seq: (scores[seq], seq), reverse=True)
     bots = None if reach.bots is None else json.dumps(reach.bots)
     found: dict[int, sqlite3.Row] = {}
@@ -605,7 +647,13 @@ def _reachable(
                 found[seq] = rows[seq]
         if len(found) >= _LOOKED or (best and scores[ordered[start]] < _SOME * best):
             break
-    return found, best, theirs
+    # All good matches count the same. Of the others, one with the rarer word is first.
+    rows_ = sorted(
+        found.values(),
+        key=lambda r: (min(scores[r["seq"]], _GOOD * best), r["at"], r["seq"]),
+        reverse=True,
+    )
+    return _List(rows_, {seq: scores[seq] for seq in found}, best, theirs)
 
 
 def passage(text: str, terms: Sequence[Term]) -> str:

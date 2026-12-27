@@ -418,7 +418,7 @@ def create_app(
     people_routes.add_routes(app)
     codemode_routes.add_routes(app)
     ask_routes.add_routes(app)
-    record_routes.add_routes(app)
+    record_routes.add_routes(app, _folder)
     if not hosted:
         machine_routes.add_routes(app)
         ask_routes.add_local_routes(app)

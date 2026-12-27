@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,7 @@ from .output import ERROR, OK, USAGE, CliError, clean, say
 from .parse import Commands, add
 
 if TYPE_CHECKING:
+    from ..context.names import Pair
     from ..core.forget import Done, Plan
     from ..home import Home
 
@@ -41,6 +43,30 @@ def register(commands: Commands) -> None:
         "memory:remember",
     )
     remember.add_argument("text", nargs="+", help="one thing in one note, with its name in it")
+
+    names = add(
+        commands,
+        "names",
+        "Two names for the same thing: `recall` and your agents then find one by the other.",
+        "worker names",
+        "memory:names",
+    )
+    actions = names.add_subparsers(metavar="ACTION", parser_class=type(names))
+    same = add(
+        actions,
+        "add",
+        "Say that two names mean the same, in this folder.",
+        "worker names add invoices billing",
+        "memory:add_names",
+    )
+    same.add_argument("name", help='a name of several words needs quotes: "front door"')
+    same.add_argument("other")
+    for action, help_, handler in (
+        ("yes", "Agree to a pair that an agent proposed.", "agree_to_names"),
+        ("undo", "Take a pair back, or say no to a proposal.", "undo_names"),
+    ):
+        one = add(actions, action, help_, f"worker names {action} same_3f9a", f"memory:{handler}")
+        one.add_argument("id")
 
     forget = add(
         commands,
@@ -92,6 +118,82 @@ def remember(args: argparse.Namespace) -> int:
     say("It is not put into any prompt. You and your agents find it by its words, with `recall`.")
     say(f"To take it back: worker forget note {note}")
     return OK
+
+
+def names(args: argparse.Namespace) -> int:
+    from ..connect import person
+    from ..context.names import Names
+
+    if person.an_agent():
+        raise CliError("This shows the names of all your folders, so only you can use it.")
+    home = open_home(args)
+    pairs = Names(home.db).all(home.owner)
+    if not pairs:
+        say("No names are stored. If a thing has two: worker names add invoices billing")
+    for pair in pairs:
+        waits = pair.status == "proposed"
+        said = "an agent proposes" if waits else "you said"
+        say(clean(f"{pair.name} = {pair.other}  ({said}, {pair.at[:10]}, in {pair.folder})"))
+        if waits:
+            say(f"  It does not count yet: worker names yes {pair.id}")
+        say(f"  worker names undo {pair.id}")
+    return OK
+
+
+def _change_names(args: argparse.Namespace, change: Callable[[Home], str]) -> int:
+    from ..connect import person
+    from ..core.errors import CoreError
+
+    if person.is_a_run() or not person.at_a_terminal():
+        raise CliError("Only you can do this, at a terminal. An agent or a script cannot.")
+    try:
+        say(change(open_home(args)))
+    except CoreError as error:
+        raise CliError(str(error)) from error
+    return OK
+
+
+def add_names(args: argparse.Namespace) -> int:
+    from ..core import names as core
+
+    def change(home: Home) -> str:
+        pair = core.add(home, home.owner, Path.cwd(), args.name, args.other)
+        return clean(
+            f"In this folder {args.name!r} and {args.other!r} mean the same now. A hit says by"
+            f" which name it was found. To take it back: worker names undo {pair}"
+        )
+
+    return _change_names(args, change)
+
+
+def agree_to_names(args: argparse.Namespace) -> int:
+    from ..core import names as core
+
+    def change(home: Home) -> str:
+        pair = _pair(home, args.id)
+        core.yes(home, home.owner, pair.id)
+        return clean(f"{pair.name!r} and {pair.other!r} mean the same now, in {pair.folder}.")
+
+    return _change_names(args, change)
+
+
+def undo_names(args: argparse.Namespace) -> int:
+    from ..core import names as core
+
+    def change(home: Home) -> str:
+        pair = _pair(home, args.id)
+        core.undo(home, home.owner, pair.id)
+        return clean(f"{pair.name!r} and {pair.other!r} are two different names again.")
+
+    return _change_names(args, change)
+
+
+def _pair(home: Home, start: str) -> Pair:
+    from ..context.names import Names
+    from .tasks import match
+
+    pairs = {pair.id: pair for pair in Names(home.db).all(home.owner)}
+    return pairs[match(start, list(pairs), "pair of names")]
 
 
 def forget(args: argparse.Namespace) -> int:

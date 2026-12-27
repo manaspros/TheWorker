@@ -126,3 +126,52 @@ def test_HF12_a_task_that_a_program_gave_is_not_said_to_be_the_persons(
     shown, withheld = kept_words(home, "codex")
     assert len(shown) == (6 if who == "a person" else 0)
     assert withheld == (0 if who == "a person" else 6)
+
+
+def test_HF20_names_are_stored_shown_and_taken_back(
+    cli: Run, home: Home, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(workspace)
+    for name in (*person._OF_A_RUN, *person._OF_CLAUDE, *person._OF_OTHERS, person._OF_ANY):
+        monkeypatch.delenv(name, raising=False)  # an agent may run this test
+    tasks.create(home, home.owner, "Feed the heron", workspace)
+    assert "No names are stored" in cli("names")[1]
+    # A script or an agent changes nothing.
+    monkeypatch.setattr(person, "_terminal", lambda: False)
+    code, out = cli("names", "add", "wader", "heron")
+    assert code != 0
+    assert "Only you can do this" in out
+    monkeypatch.setattr(person, "_terminal", lambda: True)
+    code, out = cli("names", "add", "wader", "heron")
+    assert code == 0, out
+    assert "found as heron: Feed the heron" in cli("recall", "wader")[1]
+    listed = cli("names")[1]
+    assert "wader = heron  (you said, 20" in listed
+    ident = listed.split("worker names undo ")[1].split()[0]
+    assert cli("names", "add", "wader", "the")[0] != 0
+    assert "different names again" in cli("names", "undo", ident[:12])[1]
+    assert "found as" not in cli("recall", "wader")[1]
+
+
+def test_HF20_a_proposal_waits_for_the_persons_yes(
+    cli: Run, home: Home, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from theworker_harness.context.names import Names
+    from theworker_harness.types import ToolContext
+
+    for name in (*person._OF_A_RUN, *person._OF_CLAUDE, *person._OF_OTHERS, person._OF_ANY):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(person, "_terminal", lambda: True)
+    task = tasks.create(home, home.owner, "Feed the heron", workspace)
+    ctx = ToolContext("r", home.owner, workspace, "read_only", task_id=task)
+    Names(home.db).propose(ctx, "wader", "heron")
+    listed = cli("names")[1]
+    assert "an agent proposes" in listed
+    assert "found as" not in cli("recall", "wader")[1]
+    ident = listed.split("worker names yes ")[1].split()[0]
+    monkeypatch.setenv("AI_AGENT", "1")
+    assert cli("names", "yes", ident)[0] != 0
+    assert cli("names")[0] != 0
+    monkeypatch.delenv("AI_AGENT")
+    assert "mean the same now" in cli("names", "yes", ident)[1]
+    assert "found as heron" in cli("recall", "wader")[1]
