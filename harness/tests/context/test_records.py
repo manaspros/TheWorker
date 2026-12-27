@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -181,9 +182,15 @@ def test_HF13_only_one_module_reads_the_record() -> None:
         if named.search(p.read_text("utf-8"))
     }
     assert found == {"context/records.py"}
-    reading = (root / "context" / "records.py").read_text("utf-8")
-    for query in re.findall(r"SELECT[^;]*?FROM records\b[^;]*?\)", reading):
-        assert "owner" in query, query
+    tree = ast.parse((root / "context" / "records.py").read_text("utf-8"))
+    asked = [
+        ast.unparse(n)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant | ast.JoinedStr)
+        and re.search(r"FROM records\b", ast.unparse(n))
+    ]
+    assert len(asked) >= 4
+    assert [query for query in asked if "owner" not in query] == []
 
 
 def test_HF13_a_run_reads_its_own_folder_and_its_own_bot(home: Home, tmp_path: Path) -> None:
@@ -353,3 +360,12 @@ def test_old_data_is_searchable_after_the_step(tmp_path: Path, workspace: Path) 
     assert canonical(sorted(map(list, as_old))) == canonical(sorted(map(list, as_new)))
     assert render(find(home, "billing port")).replace(talk, "") == before
     home.db.close()
+
+
+def test_a_search_with_almost_no_room_returns_nothing_and_does_not_break(
+    home: Home, workspace: Path
+) -> None:
+    message(home, chat.create_chat(home, home.owner, workspace), "The heron sleeps at noon")
+    assert len(find(home, "heron").hits) == 1
+    for room in (0, 1, 150, 201):
+        assert Records(home.db).search(home.owner, "heron", Reach(), limit=room).hits == []

@@ -33,10 +33,10 @@ PAGE_TOKENS = 6_000  # for a person, who reads it without paying
 _BATCH = 500
 _AT_ONCE_S = 5.0  # how long a search waits for words that are not in the index yet
 _COMMON = 20_000  # a word in more texts than this is left out
-_READ = 30_000  # texts looked at for one search
+_READ = 30_000  # places in the index that are read for one search
 _GOOD = 0.6  # of the best match: these come first, the newest at the top
 _SOME = 0.25  # of the best match: less than this is no match
-_LOOKED = 300  # of the best, whose texts are read
+_LOOKED = 300  # of the best that are put in order
 _WHOLE = 320  # characters. Of a longer text the part around the words is shown
 _ASKED = 200  # characters of the question that a short answer belongs to
 _SHORT = 80  # an answer this short says nothing without its question
@@ -89,14 +89,14 @@ class Records:
 
     def _is_behind(self, owner: str) -> bool:
         query = (
-            "SELECT 1 FROM records WHERE owner = ? AND project IS NULL"
+            "SELECT 1 FROM records INDEXED BY records_new WHERE owner = ? AND project IS NULL"
             " UNION ALL SELECT 1 FROM records_gone WHERE owner = ? LIMIT 1"
         )
         return self._db.read().execute(query, (owner, owner)).fetchone() is not None
 
     def owners_behind(self) -> list[str]:
         rows = self._db.read().execute(
-            "SELECT owner FROM records WHERE project IS NULL"
+            "SELECT owner FROM records INDEXED BY records_new WHERE project IS NULL"
             " UNION SELECT owner FROM records_gone ORDER BY owner"
         )
         return [r["owner"] for r in rows]
@@ -105,7 +105,8 @@ class Records:
         row = (
             self._db.read()
             .execute(
-                "SELECT (SELECT count(*) FROM records WHERE owner = ? AND project IS NULL)"
+                "SELECT (SELECT count(*) FROM records INDEXED BY records_new"
+                "  WHERE owner = ? AND project IS NULL)"
                 " + (SELECT count(*) FROM records_gone WHERE owner = ?)",
                 (owner, owner),
             )
@@ -117,19 +118,21 @@ class Records:
         index = _index_of(tx, owner, make=True)
         take_out(tx, owner)
         rows = tx.execute(
-            "SELECT * FROM records WHERE owner = ? AND project IS NULL ORDER BY seq LIMIT ?",
+            "SELECT * FROM records INDEXED BY records_new"
+            " WHERE owner = ? AND project IS NULL ORDER BY seq LIMIT ?",
             (owner, _BATCH),
         ).fetchall()
         projects: dict[str, str] = {}
+        keys = clean.redactor()
         for row in rows:
             text = None if _repeats_a_service(tx, row) else _words_of(tx, row)
             folder = _folder(tx, row)
             if text is None or folder is None:
-                tx.execute("DELETE FROM records WHERE seq = ?", (row["seq"],))
+                tx.execute("DELETE FROM records WHERE seq = ? AND owner = ?", (row["seq"], owner))
                 continue
             if folder not in projects:
                 projects[folder] = project_of(self._db, owner, Path(folder))
-            text = unicodedata.normalize("NFC", clean.text(text))
+            text = unicodedata.normalize("NFC", keys.text(text))
             tx.execute(
                 f"INSERT INTO {index}(rowid, body, parts) VALUES (?,?,?)",  # noqa: S608
                 (row["seq"], text, word_parts(text)),
@@ -148,52 +151,49 @@ class Records:
         terms, general = _terms(conn, index, query) if index else ([], [])
         if index is None or not terms:
             return Found([], 0, general, 0, behind)
-        scores, places, withheld = _score(conn, index, owner, terms, reach)
-        best = max(scores.values(), default=0.0)
-        good = [seq for seq, score in scores.items() if score >= _SOME * best]
-        good.sort(key=lambda s: (scores[s] >= _GOOD * best, places[s]["at"], s), reverse=True)
-        hits = self._hits([places[s] for s in good[:_LOOKED]], terms)
-        shown, room = [], limit - _AROUND
-        for hit in hits:
-            if hit.kind == "finding":
-                hit = replace(hit, mark=self._mark(owner, hit))
-            size = tokens(line(hit)) + 1
-            if size > room:
-                break
-            shown.append(hit)
-            room -= size
-        more = len(good) - sum(h.times for h in shown)
+        rows, withheld = _best(conn, index, owner, terms, reach)
+        shown = self._fitting(owner, rows, terms, limit - _AROUND)
+        more = len(rows) - sum(h.times for h in shown)
         return Found(shown, max(0, more), general, withheld, behind)
 
-    def _hits(self, rows: Sequence[sqlite3.Row], terms: Sequence[Term]) -> list[Hit]:
-        conn = self._db.read()
-        seen: dict[str, int] = {}
-        hits: list[Hit] = []
+    def _fitting(
+        self, owner: str, rows: Sequence[sqlite3.Row], terms: Sequence[Term], room: int
+    ) -> list[Hit]:
+        conn, keys = self._db.read(), clean.redactor()
+        hits: dict[str, Hit] = {}  # by the whole text
+        used = 0
         for row in rows:
             text = _words_of(conn, row)
             if text is None:
                 continue
-            text = clean.text(text)
-            same = " ".join(text.split())
-            if same in seen:
-                old = hits[seen[same]]
-                at, first = max(old.at, row["at"]), min(old.first_at, row["at"])
-                hits[seen[same]] = replace(old, times=old.times + 1, at=at, first_at=first)
+            text = keys.text(text)
+            at, same = row["at"], " ".join(text.split())
+            if old := hits.get(same):
+                at, first = max(old.at, at), min(old.first_at, at)
+                hits[same] = replace(old, times=old.times + 1, at=at, first_at=first)
                 continue
-            seen[same] = len(hits)
-            hits.append(
-                Hit(
-                    row["at"],
-                    row["kind"],
-                    passage(text, terms),
-                    row["work"],
-                    _title(conn, row["work"]),
-                    row["ref"],
-                    row["project"],
-                    first_at=row["at"],
-                )
+            hit = Hit(
+                at,
+                row["kind"],
+                passage(text, terms),
+                row["work"],
+                _title(conn, row["work"]),
+                row["ref"],
+                row["project"],
+                first_at=at,
             )
-        return hits
+            if hit.kind == "finding":
+                hit = replace(hit, mark=self._mark(owner, hit))
+            used += tokens(line(hit)) + 1
+            if used > room:
+                break
+            hits[same] = hit
+        found = list(hits.values())
+        while (
+            found and sum(tokens(line(hit)) + 1 for hit in found) > room
+        ):  # "5 times since" came later
+            found.pop()
+        return found
 
     def _mark(self, owner: str, hit: Hit) -> str:
         """A finding is compared with its files each time that it is shown."""
@@ -343,36 +343,59 @@ def _terms(conn: sqlite3.Connection, index: str, query: str) -> tuple[list[Term]
     return kept, general
 
 
-def _score(
+def _best(
     conn: sqlite3.Connection,
     index: str,
     owner: str,
     terms: Sequence[Term],
     reach: Reach,
-) -> tuple[dict[int, float], dict[int, sqlite3.Row], int]:
-    """How much of the question each text has, its rare words counting most."""
+) -> tuple[list[sqlite3.Row], int]:
+    """The rows that have the most of the question, its rare words counting most: the good ones by
+    date, then the others by date. Also how many were left out for their engine."""
     size = conn.execute(
         "SELECT count(*) FROM (SELECT 1 FROM records WHERE owner = ? LIMIT ?)", (owner, _COMMON)
     ).fetchone()[0]
-    bots = None if reach.bots is None else json.dumps(reach.bots)
     scores: dict[int, float] = {}
-    places: dict[int, sqlite3.Row] = {}
-    theirs: set[int] = set()
     for word, count in terms:
         weight = math.log(1 + size / count)
-        for row in conn.execute(
-            f"SELECT r.* FROM {index} i JOIN records r ON r.seq = i.rowid"  # noqa: S608
-            f" WHERE {index} MATCH ? AND r.owner = ? AND (? IS NULL OR r.project = ?)"
-            " AND (? IS NULL OR r.bot_id IN (SELECT value FROM json_each(?)))",
-            (f'"{word}"', owner, reach.project, reach.project, bots, bots),
-        ):
-            seq = row["seq"]
-            if reach.engine is not None and row["said_by"] not in ("", "any", reach.engine):
-                theirs.add(seq)
-                continue
+        query = f"SELECT rowid FROM {index} WHERE {index} MATCH ?"  # noqa: S608
+        for (seq,) in conn.execute(query, (f'"{word}"',)):
             scores[seq] = scores.get(seq, 0.0) + weight
-            places[seq] = row
-    return scores, places, len(theirs)
+    ordered = sorted(scores, key=lambda seq: (scores[seq], seq), reverse=True)
+    bots = None if reach.bots is None else json.dumps(reach.bots)
+    found: list[sqlite3.Row] = []
+    best, theirs = 0.0, 0
+    for start in range(0, len(ordered), _LOOKED):
+        rows = {
+            row["seq"]: row
+            for row in conn.execute(
+                "SELECT * FROM records WHERE seq IN (SELECT value FROM json_each(?))"
+                " AND owner = ? AND (? IS NULL OR project = ?)"
+                " AND (? IS NULL OR bot_id IN (SELECT value FROM json_each(?)))",
+                (
+                    json.dumps(ordered[start : start + _LOOKED]),
+                    owner,
+                    reach.project,
+                    reach.project,
+                    bots,
+                    bots,
+                ),
+            )
+        }
+        for seq in ordered[start : start + _LOOKED]:
+            if seq not in rows:
+                continue
+            if reach.engine is not None and rows[seq]["said_by"] not in ("", "any", reach.engine):
+                theirs += 1
+                continue
+            best = best or scores[seq]
+            if scores[seq] >= _SOME * best:
+                found.append(rows[seq])
+        if len(found) >= _LOOKED or (best and scores[ordered[start]] < _SOME * best):
+            break
+    del found[_LOOKED:]
+    found.sort(key=lambda r: (scores[r["seq"]] >= _GOOD * best, r["at"], r["seq"]), reverse=True)
+    return found, theirs
 
 
 def passage(text: str, terms: Sequence[Term]) -> str:
@@ -445,7 +468,7 @@ def render(found: Found, *, you: bool = False) -> str:
             " as a name."
         ]
     if found.more:
-        parts.append(f"{found.more} more match less or did not fit. Use more or rarer words.")
+        parts.append(f"At least {found.more} more match. Use more or rarer words.")
     if found.withheld:
         parts.append(f"{found.withheld} more were said by agents of other engines.")
     if found.behind:
