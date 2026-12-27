@@ -135,7 +135,7 @@ def test_only_a_theme_that_somebody_chose_is_taken_over(
 
 
 @pytest.mark.parametrize("width", [1280, 390])
-def test_three_links_lead_to_every_page_and_old_addresses_still_open(
+def test_four_links_lead_to_every_page_and_old_addresses_still_open(
     browser: Browser,  # noqa: F811
     server: Running,
     problems: list[str],  # noqa: F811
@@ -148,7 +148,7 @@ def test_three_links_lead_to_every_page_and_old_addresses_still_open(
             page.get_by_role("button", name=re.compile("^Menu")).click()
         return page.get_by_role("navigation", name="Pages").get_by_role("link").all_inner_texts()
 
-    assert links() == ["Bots", "Schedules", "Settings"]
+    assert links() == ["Search", "Bots", "Schedules", "Settings"]
     pages = page.get_by_role("navigation", name="Pages")
     pages.get_by_role("link", name="Settings").click()
     for name in ("Engines", "Skills", "My sign-ins"):
@@ -236,6 +236,7 @@ def test_the_other_pages_fit_and_can_be_read_on_an_empty_harness(
         ("calendar", "/#/calendar", "Calendar"),
         ("schedules", "/#/schedules", "Schedules"),
         ("bots", "/#/bots", "Bots"),
+        ("search", "/#/search", "Search"),
     ]
     _tour(page, base, pages, scheme)
     for width, height in ((1280, 800), (390, 780)):

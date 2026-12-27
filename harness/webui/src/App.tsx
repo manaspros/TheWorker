@@ -11,6 +11,7 @@ import { Login } from "./Login";
 import { ModelsPage } from "./Models";
 import { CalendarPage, EnginesPage, SettingsPage, SkillsPage } from "./Pages";
 import { SchedulesPage } from "./Schedules";
+import { SearchPage } from "./Search";
 import { looseCards, Sidebar } from "./Sidebar";
 import { SignInsPage } from "./SignIns";
 import { CallbackPage, ConnectPage } from "./SignPages";
@@ -320,6 +321,8 @@ function Shell({
           />
         ) : section === "schedules" ? (
           <SchedulesPage me={me} version={stream.version} onChanged={changed} />
+        ) : section === "search" ? (
+          <SearchPage />
         ) : section === "calendar" ? (
           <CalendarPage version={stream.version} />
         ) : section === "engines" ? (

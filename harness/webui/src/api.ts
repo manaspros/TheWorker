@@ -46,6 +46,27 @@ export interface Message {
   text: string;
   at: string;
 }
+/** Something that was said before, and who said it. */
+export interface RecordHit {
+  at: string;
+  first_at: string;
+  times: number;
+  kind: "goal" | "person" | "agent" | "run" | "note" | "finding";
+  text: string;
+  /** The task or the chat. */
+  work: string;
+  title: string;
+  /** What code knows about it now, for a finding. */
+  mark: string;
+}
+export interface Found {
+  hits: RecordHit[];
+  more: number;
+  /** Words that nearly every text has, so they were left out. */
+  general: string[];
+  /** Texts that are not in the index yet. */
+  behind: number;
+}
 export interface StoredEvent {
   seq: number;
   at: string;
