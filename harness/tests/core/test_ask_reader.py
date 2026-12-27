@@ -434,6 +434,28 @@ class Later(Asking):
         return asking.open_task(self.home, PERSON, self.about).record.steps >= len(FACTS)
 
 
+def all_about(home: Home, task_id: str) -> dict[str, list[dict[str, str]]]:
+    """Every row of every table, but for the questions, that names this task. Left out is what
+    differs between two runs anyway: ids, times, the numbers that events of all tasks share, and
+    how the words were cut into pieces while they came."""
+
+    def plain(row: dict[str, object]) -> dict[str, str]:
+        moving = re.compile(r"[0-9a-f]{16,}|\d{4}-\d\d-\d\dT[\d:.]+Z")
+        return {k: moving.sub("#", str(v)) for k, v in row.items() if k != "seq"}
+
+    conn = home.db.read()
+    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")]
+    found = {}
+    for table in sorted({*tables} - {"asks"}):
+        rows = [dict(r) for r in conn.execute(f'SELECT * FROM "{table}"')]
+        found[table] = [
+            plain(row)
+            for row in rows
+            if any(task_id in str(v) for v in row.values()) and row.get("type") != "text_delta"
+        ]
+    return {table: rows for table, rows in found.items() if rows}
+
+
 async def test_HF14_the_asked_agent_does_the_same_as_without_questions(tmp_path: Path) -> None:
     questions = [f"Which {thing}, for number {n}?" for n, thing in enumerate(FACTS)]
     sent, stored = [], []
@@ -510,16 +532,10 @@ async def test_HF14_the_asked_agent_does_the_same_as_without_questions(tmp_path:
         assert before
         assert now[name].startswith(before)
         assert b"number" not in b"".join(now.values())
-        conn = home.db.read()
-        events = [
-            (r["type"], re.sub(r"[0-9a-f]{16,}|[0-9TZ:.-]{10,}", "#", r["data"]))
-            for r in conn.execute("SELECT type, data FROM events WHERE task_id = ?", (b,))
-        ]
-        wakes = conn.execute("SELECT count(*) FROM wakes WHERE task_id = ?", (b,)).fetchone()[0]
         sent.append([[re.sub(r"[0-9a-f]{16,}", "#", repr(m)) for m in r] for r in model.requests])
-        stored.append(
-            ([e for e in events if e[0] != "text_delta"], wakes, task.attempts, task.fence)
-        )
+        about = all_about(home, b)
+        assert {"tasks", "wakes", "events", "runs"} <= {*about}
+        stored.append(about)
         home.db.close()
     assert sent[0] == sent[1]
     assert stored[0] == stored[1]
