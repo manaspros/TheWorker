@@ -41,6 +41,9 @@ Behaviour:
    hour of failures the person is told once, and the looking goes on.
 6. A waiting task gets the same: `propose_next` may name files of the workspace. The harness looks at them
    every minute and starts the task on a change, or at the proposed time at the latest.
+   No start is ever held back because earlier ones got nowhere. You are only told: when an agent has asked to go on
+   later six times in a row for the same unanswered change, one notice says what those starts used and how to pause
+   the schedule. A run that has been open for a day is told at the schedule's next turn.
 7. While an occurrence is open nobody looks. The history gets one event for each run that held looks back, and
    one for each stretch of looks that started nothing, never one for each look.
 8. In hosted mode a look follows the hosted address rules. Commands and expressions for lines are refused

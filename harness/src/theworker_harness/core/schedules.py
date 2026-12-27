@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal
 
@@ -45,12 +46,14 @@ _UNREPORTED = (
     f" OR ({_TOKENS} = 0 AND cost_microusd IS NULL))"
 )
 _PAUSED, _RESUMED, _EDITED = "schedule.paused", "schedule.resumed", "schedule.edited"
+_ASKED = "schedule.asked"  # on a watched schedule: asks to go on later, in a row
 _UNWRITTEN = "schedule.unwritten"  # on a run that was told once to write its result again
 _QUIET, _MISSED, _SKIPPED = "schedule.quiet", "schedule.missed", "occurrence_skipped"
 _QUIET_END = "schedule.quiet_end"  # how many looks a quiet stretch had, once it is over
 NOT_JUDGED = "schedule.not_judged"  # on a run that a newer one replaced
 _NOT_JUDGED_WHY = "Not judged: a newer run replaced it before anybody said whether it was done."
 _NEEDS_PERSON = ("person", "approval", "connection")
+_ASKS = 6  # starts in a row that end with "later", before the person is told what they cost
 _LONG_OPEN = timedelta(hours=23)  # a daily schedule then says it at its next time
 _HISTORY = (_PAUSED, _RESUMED, _EDITED, _QUIET, _MISSED, _SKIPPED)
 _LOOKS: TypeAdapter[Look] = TypeAdapter(Look)
@@ -1091,6 +1094,57 @@ def nothing_new_to_write(tx: sqlite3.Connection, run: Task, proof: contracts.Pro
     )
     notices.tell(tx, run.owner, "schedule", text, run.id)  # each event, also on the same day
     return True
+
+
+def note_asked(tx: sqlite3.Connection, run: Task, run_id: str, passed: bool) -> None:
+    """After each engine's run for a watched schedule: how many in a row ended with its agent
+    asking to go on later, for what the schedule saw since its last run that was done. Told once,
+    with what those starts cost. It changes no time."""
+    if run.parent_id is None:
+        return
+    watch = tx.execute("SELECT taken FROM watches WHERE task_id = ?", (run.parent_id,)).fetchone()
+    if watch is None:
+        return
+    used = tx.execute(
+        "SELECT usage, cost_microusd, EXISTS(SELECT 1 FROM events e WHERE e.run_id = r.id"
+        " AND e.task_id = r.task_id AND e.type = 'proposal') AS asked FROM runs r WHERE r.id = ?",
+        (run_id,),
+    ).fetchone()
+    done = tx.execute(
+        "SELECT id FROM tasks WHERE parent_id = ? AND status = 'done' ORDER BY rowid DESC LIMIT 1",
+        (run.parent_id,),
+    ).fetchone()
+    event = sha256(f"{watch['taken']}|{done['id'] if done else ''}".encode()).hexdigest()
+    row = tx.execute(
+        "SELECT data FROM events WHERE task_id = ? AND type = ? ORDER BY seq DESC LIMIT 1",
+        (run.parent_id, _ASKED),
+    ).fetchone()
+    last = json.loads(row["data"]) if row else {"n": 0}
+    if passed or not used["asked"]:
+        if last["n"]:
+            _note(tx, run.owner, run.parent_id, _ASKED, {"n": 0})
+        return
+    if last["n"] == 0 or last["event"] != event:
+        last = {"n": 0, "tokens": 0, "cost": 0}
+    usage = json.loads(used["usage"])
+    n = last["n"] + 1
+    tokens = last["tokens"] + usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
+    cost = None
+    if last["cost"] is not None and used["cost_microusd"] is not None:
+        cost = last["cost"] + used["cost_microusd"]
+    data = {"event": event, "n": n, "tokens": tokens, "cost": cost}
+    _note(tx, run.owner, run.parent_id, _ASKED, data)
+    if n != _ASKS:
+        return
+    schedule = life.load(tx, run.parent_id)
+    money = "an unknown amount of money" if cost is None else f"${cost / 1e6:.4f}"
+    text = (
+        f"{schedule.title!r} was started {n} times for the same thing, and each time its agent"
+        f" asked to go on later. These starts used {tokens} tokens and {money}. To pause the"
+        f" schedule: `worker schedule pause {short(schedule.id)}`. To end the open run:"
+        f" `worker cancel {short(run.id)}`."
+    )
+    notices.tell_once(tx, run.owner, "schedule", f"asks.{schedule.id}", event, text, run.id)
 
 
 def clear_way(tx: sqlite3.Connection, schedule: Task) -> str | None:

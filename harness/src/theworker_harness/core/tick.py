@@ -1397,6 +1397,9 @@ def finish(
                 (progress, count, task.id),
             )
             task = life.load(tx, task.id)
+        ran = claim.run_id is not None and finished is not None and finished.stopped is None
+        if ran and proof is not None and not outdated:
+            schedules.note_asked(tx, task, claim.run_id or "", proof.passed)
         if outdated:
             life.wake(tx, task, "You changed what done means.")
         else:
