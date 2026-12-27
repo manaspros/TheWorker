@@ -1,6 +1,7 @@
 # What was said before: find it, add to it, forget it
 
-Built in December 2026 (`context/records.py`, `core/notes.py`, `core/forget.py`, `core/leftover.py`). Tested on
+Built in December 2026 (`context/records.py`, `context/names.py`, `core/names.py`, `core/notes.py`, `core/forget.py`,
+`core/leftover.py`). Tested on
 Windows with scripted models and made-up texts, and not yet with a real model.
 
 This is a search over what was said, and no memory that thinks. Nothing is summed up, merged or learned, and
@@ -24,9 +25,10 @@ What an agent or a script gives with `worker do`, `answer` or `chat` is shown as
 yours. So is a task that an agent proposed. No agent of another engine finds it. An agent that hides its variables and
 has a terminal cannot be told from you.
 
-- **It looks for words, not for meaning.** Who asks for "invoices" does not find "billing". In our test the search had the
-  value that holds now for 208 of 210 questions that used the same name, a year later, and for only 77 of 210 that used
-  another one ([numbers](../bench/RESULTS-MEMORY.md)).
+- **It looks for words, not for meaning.** Who asks for "invoices" does not find "billing", unless you said that they
+  are the same: see [below](#when-a-thing-has-two-names). In our test the search had the value that holds now for 208 of 210
+  questions that used the same name, a year later, and for only 77 of 210 that used another one
+  ([numbers](../bench/RESULTS-MEMORY.md)).
 - **It shows what was said, and not what is true.** If something changed and nobody said so, the old text is what it finds.
   Nobody checked what an agent said.
 - Questions about agents (`worker ask`) and their answers are not searched. They repeat what is in the record already, and
@@ -45,6 +47,40 @@ has a terminal cannot be told from you.
   as well. That ends when a second person is added.
 - `worker recall` refuses to run for an agent, as it would show it everything. That is a hurdle and not a wall, because an
   agent with a shell has your own rights.
+
+### When a thing has two names
+
+Say it once:
+
+```powershell
+worker names add invoices billing    # in this folder they mean the same
+worker names                         # all pairs, and what agents propose
+worker names yes same_3f9a           # agree to a proposal
+worker names undo same_3f9a          # take a pair back, or say no
+```
+
+From then on a search for one finds the other too, for you and for your agents in that folder. No model is asked. The Search
+page has the same. Nothing is renamed: both names stay in the texts and in the list. A line that the other name found says so:
+"found as billing". A line with the name that was asked comes first when both fit equally. Without a pair, and if a word of the
+question stands nowhere or little was found, the answer says that another name may help.
+
+- **Only you decide.** An agent can propose a pair with its tool `note`, at most five at a time in one folder. That changes no
+  search before your yes, and you get a notice. A command that an agent or a script starts is refused.
+- A pair counts for the texts of its own folder. A run is not told that a pair exists for another folder, for another person,
+  or for your own work when it runs through a bot that others use. Such a bot uses only pairs that were proposed through it.
+- Names lead to names: if invoices is billing and billing is accounts, a search for invoices finds all three. That ends after
+  three steps and six names, the nearest first.
+- Refused are common words, a word that stands in more than a tenth of your texts, a name inside the other one, and
+  names longer than 60 characters.
+- **A wrong pair costs room.** The names take turns for the 2,000 tokens of an answer, so a wrong one takes turns from the right
+  one. If the name that was asked fits well by itself, it keeps four fifths of the room.
+
+In a simulated year, with half of the pairs stored, the search had the present value for 405 of 700 questions that used another
+name, and for 220 without pairs. With the same name it stayed at 690 of 700. **That half of the pairs are stored is an assumption**;
+nobody has measured what people do. With a tenth of the pairs false it was 383 ([all numbers](../bench/RESULTS-MEMORY-2.md)).
+
+We also built that the asker gives other names with each question. In the same test that cost 5 to 6 of the 700 answers with the same
+name, more than the rule allowed, so it was taken out. An agent or you can still search again with the other name.
 
 ## Write a note
 
@@ -74,7 +110,7 @@ worker forget note note_5d
 It first lists what goes and what stays. Then you type `forget`. Only a person at a terminal can do it. There
 is no button for it on the page.
 
-What goes: the rows in the database, with subtasks, runs, proofs, notices and the words in the index; and the files
+What goes: the rows in the database, with subtasks, runs, proofs, notices, pairs of names and the words in the index; and the files
 that TheWorker made for it, such as its own worktrees and session files. Then the database is written anew, so that the old
 bytes are gone from the file, and a search looks through the database, the index and the files for what is left. If it finds something, it
 names the place.
@@ -102,6 +138,8 @@ and no git command deletes for us. If a program makes a deleted work folder agai
 next clean-up takes it the same way. A folder locked with `git worktree lock` is not forgotten. The admin of a
 hosted server cannot be forgotten before another one is named with `worker web --hosted --admin NAME`.
 
+- A pair of names goes with its folder and its person. One that an agent proposed also goes with the task or chat it came from,
+  and with a connection that this work had used before, even if you had said yes to it: it holds that agent's words.
 - "Project" is exactly that folder. Work about folders inside it is counted and stays.
 - After `forget connection`, what agents wrote in the tasks that used it stays. Forget those tasks too if it must go. Each
   of them keeps a bare mark that it used some service, without its name, so that its words are still kept from other

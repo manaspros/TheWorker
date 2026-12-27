@@ -17,7 +17,7 @@ from .blobs import Blobs, short
 from .findings import READING, RECALLED, Findings, render
 from .look import int_arg, schema, text_arg
 from .messages import tokens
-from .names import MOST_GIVEN, Names
+from .names import Names
 from .place import reach_of
 from .records import Records
 from .records import render as render_records
@@ -59,11 +59,7 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
         if words:
             if wanted:
                 raise ToolError("Give `id` or `query`, one of the two.")
-            others = _names(args, "other_names")
-            reach = reach_of(home.db, ctx)
-            return render_records(records.search(ctx.owner, words, reach, others=others))
-        if args.get("other_names"):
-            raise ToolError("`other_names` go with a `query`.")
+            return render_records(records.search(ctx.owner, words, reach_of(home.db, ctx)))
         if not wanted:
             return _known(ctx, findings, blobs)
         if wanted.startswith("f_"):
@@ -112,19 +108,12 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
         ToolSpec(
             "recall",
             "Read something stored outside this conversation. `query`: words of what the person"
-            " or an agent said in earlier work on this folder, with dates. It finds words and not"
-            " meaning, so give other names for the thing in `other_names`. `id`: a finding, a note,"
+            " or an agent said in earlier work on this folder, with dates. `id`: a finding, a note,"
             " or the full text of an earlier search. Without either, list the notes and current"
             " findings.",
             schema(
                 [],
                 query={"type": "string"},
-                other_names={
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "maxItems": MOST_GIVEN,
-                    "description": "What else it may have been called, for example its short name",
-                },
                 id={"type": "string"},
                 start={"type": "integer", "description": "Character to continue from"},
             ),

@@ -1,8 +1,8 @@
 """Do other names help the search find what was said under another word? PROTOCOL-MEMORY-2.md.
 
 `uv run python -m bench.memory_names --seeds 4 5 6 7 8 9 10 11 12 13 --store FILE`. No model, no
-network, no cost. The names that an asker gives and the pairs that a person stores are drawn here:
-nobody has measured what real ones do.
+network, no cost. The pairs that a person stores are drawn here: nobody has measured what real ones
+do. The part in which the asker gives the names did not pass. Its code is that of commit b60e2da.
 """
 
 from __future__ import annotations
@@ -24,16 +24,14 @@ from theworker_harness.core import names
 from theworker_harness.home import Home
 
 from .memory import fill, interval
-from .memory_world import MONTHS, NAMES, Question, World, make, month_end
+from .memory_world import MONTHS, NAMES, Question, make, month_end
 
-GUESSED = (0, 30, 60, 90)  # percent of the questions with the right name among those given
 STORED = (20, 50, 80)  # percent of the names whose pair is stored
-GIVEN = 3
 FALSE = "stored 50, a tenth false"
 SAME, OTHER, IMPLIED = "same name", "other name", "implied"
 WORSE = -1.0  # points: the lower end on the same name must be above this
 BETTER = 25.0  # points on other names, for the arm that decides
-DECIDES = {"asker": "asker 60", "stored": "stored 50"}
+DECIDES = "stored 50"
 
 
 @dataclass(frozen=True)
@@ -54,29 +52,6 @@ def kind_of(question: Question) -> str:
     return OTHER if question.other_words else SAME
 
 
-def guesses(world: World, seed: int) -> dict[int, tuple[list[str], int]]:
-    """For each question: wrong names, the place for the right one, and from which share on it is
-    there. The shares are exact, for each kind of question by itself."""
-    rng = random.Random(f"guess {seed}")
-    said = sorted(NAMES)
-    found = {}
-    for kind in (SAME, OTHER, IMPLIED):
-        numbers = [n for n, q in enumerate(world.questions) if _asked(q) and kind_of(q) == kind]
-        rng.shuffle(numbers)
-        for at, number in enumerate(numbers):
-            wrong = rng.sample([n for n in said if n != world.questions[number].name], GIVEN)
-            found[number] = (wrong, 100 * at // len(numbers))
-    return found
-
-
-def given(question: Question, wrong: Sequence[str], luck: int, share: int, seed: int) -> list[str]:
-    if luck >= share:
-        return list(wrong)
-    right = question.name if question.other_words else NAMES[question.name]
-    place = random.Random(f"place {seed} {question.fact}").randrange(GIVEN)
-    return [right if at == place else name for at, name in enumerate(wrong)]
-
-
 def pairs(seed: int, share: int, *, false: bool = False) -> list[tuple[str, str]]:
     """(the name in the messages, the other one) for this share of all names."""
     rng = random.Random(f"stored {seed}")
@@ -95,22 +70,16 @@ def _asked(question: Question) -> bool:
     return question.kind != "unanswerable"
 
 
-def arms(home: Home, folder: Path, world: World, seed: int) -> Iterator[tuple[str, Any]]:
-    """Each arm, and what it gives with a question. The home is as the arm needs it meanwhile."""
-    yield "alone", lambda number: []
-    drawn = guesses(world, seed)
-    for share in GUESSED:
-        yield (
-            f"asker {share}",
-            lambda number, share=share: given(world.questions[number], *drawn[number], share, seed),
-        )
+def arms(home: Home, folder: Path, seed: int) -> Iterator[str]:
+    """Each arm. The pairs are stored as it needs them meanwhile."""
+    yield "alone"
     for name, stored in [
         *((f"stored {share}", pairs(seed, share)) for share in STORED),
         (FALSE, pairs(seed, 50, false=True)),
     ]:
         for one, other in stored:
             names.add(home, home.owner, folder, one, other)
-        yield name, lambda number: []
+        yield name
         for pair in Names(home.db).all(home.owner):
             names.undo(home, home.owner, pair.id)
 
@@ -120,16 +89,13 @@ def run(seed: int, folder: Path, month: int = MONTHS) -> list[Answer]:
     home = fill(folder / f"{seed}", world, month_end(month))
     found = []
     try:
-        for arm, others in arms(home, folder / f"{seed}", world, seed):
+        for arm in arms(home, folder / f"{seed}", seed):
             for number, question in enumerate(world.questions):
                 if not _asked(question):
                     continue
                 fact = world.facts[question.fact]
                 present = fact.present(month_end(month))
-                asked = Records(home.db).search(
-                    home.owner, question.text, Reach(), others=others(number)
-                )
-                text = render(asked)
+                text = render(Records(home.db).search(home.owner, question.text, Reach()))
                 at = {s.value: text.find(s.value) for s in fact.statements}
                 named = {value: place for value, place in at.items() if place >= 0}
                 first = bool(named) and min(named, key=lambda v: named[v]) == present
@@ -179,15 +145,12 @@ def summary(answers: Sequence[Answer]) -> dict[str, Any]:
     return {"rows": rows, "room": TOLD_TOKENS, "holds": holds(rows)}
 
 
-def holds(rows: dict[str, Any]) -> dict[str, bool]:
-    """The rule of the protocol, for each of the two parts."""
-    found = {}
-    for part, decides in DECIDES.items():
-        voting = [arm for arm in rows if arm.startswith(f"{part} ") and arm != FALSE]
-        same = all(rows[arm][SAME]["points"][1] > WORSE for arm in voting)
-        points, low, _ = rows[decides][OTHER]["points"]
-        found[part] = bool(same and points >= BETTER and low > 0)
-    return found
+def holds(rows: dict[str, Any]) -> bool:
+    """The rule of the protocol for stored names."""
+    voting = [arm for arm in rows if arm.startswith("stored ") and arm != FALSE]
+    same = all(rows[arm][SAME]["points"][1] > WORSE for arm in voting)
+    points, low, _ = rows[DECIDES][OTHER]["points"]
+    return bool(same and points >= BETTER and low > 0)
 
 
 def main() -> int:

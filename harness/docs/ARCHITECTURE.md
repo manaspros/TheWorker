@@ -37,6 +37,7 @@ Synchronous unless marked. `Db` comes from `store/db.py`.
 | `core/asks.py` | core | the table `asks`, the pairs of providers a person allowed, the day limit for agents outside, `used(...)` for the sums |
 | `core/outside.py` | core | the same for the person's own Claude Code and Codex sessions; only the command line and `ask_server.py` use it |
 | `context/records.py`, `context/place.py` | context | `Records(db).search(owner, words, reach, limit) -> Found`, `render`, `take_out`; `Reach` and `reach_of(db, ctx)`: which folder, bots and engine a reader may see. Only this module reads the table `records` and the text index of each person. See `docs/MEMORY.md` |
+| `context/names.py`, `core/names.py` | context, core | names that mean the same: `meant(question, pairs)`, `Names(db).propose` for an agent; `add`, `yes`, `undo` for the person. Only these two and `core/forget.py` use the table `same_names` |
 | `core/notes.py` | core | `remember(home, owner, folder, text) -> id`: a dated note |
 | `core/forget.py`, `core/leftover.py`, `core/used_up.py` | core | `plan`, `forget(home, kind, ident) -> Done`, `finish(home)` goes on with what is left; `TABLES` has a rule for every table, and a test fails for a table without one; the search for what is left |
 | `sessions/` | sessions | `places.py` (`Sessions.near`, `look`, `read`; `same(one, other)`), `claude.py` and `codex.py` (`read(path) -> Found`, or `CannotRead`). Read only |
@@ -82,6 +83,7 @@ JSON under `/api`, cookies or a local token for auth, `X-Worker: 1` required on 
 | `GET/POST /api/chats`, `GET /api/chats/{id}`, `POST /api/chats/{id}/messages`, `POST /api/chats/{id}/task` | chat |
 | `GET/POST /api/tasks`, `GET /api/tasks/{id}`, `POST /api/tasks/{id}/{wake,cancel,answer,confirm,schedule,limits,accept}` | tasks |
 | `POST /api/approvals/{id}` `{ "yes": bool }` | decide |
+| `GET /api/record?words=`, `GET/POST /api/names`, `POST /api/names/{id}/{yes,undo}` | what was said, and names that mean the same |
 | `GET /api/calendar`, `POST /api/calendar/rotate`, `POST /api/chats/{id}/stop` | coming wakes, new secret link, stop a reply |
 | `GET /api/events?after=&task=&chat=` | server-sent events, resumes by `seq` |
 | `GET /api/engines`, `GET /api/skills`, `POST /api/skills/{digest}/{approve,suspend,rollback}`, `GET /api/rewards` | manage |

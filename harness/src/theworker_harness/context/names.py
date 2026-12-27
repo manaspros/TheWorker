@@ -1,6 +1,6 @@
 """Other names for a thing, so that a search by words finds what was said under another one.
 
-The asker gives some with a question. Others are stored: a person said that two names mean the same.
+They are stored: a person said that two names mean the same.
 An agent can only propose that, and what it proposed is not used before the person's yes, which
 `core/names.py` takes. A pair counts inside its folder and, like everything that was said through a
 bot that others use, only for that bot and for the person.
@@ -21,7 +21,6 @@ from . import clean
 from .place import Reach, reach_of
 from .search import TOKENS, pieces, words
 
-MOST_GIVEN = 5  # other names in one question
 MOST_MEANT = 6  # that stored pairs add to a question
 _STEPS = 3  # from one name to the next, and to the next
 MAX_CHARS = 60
@@ -41,8 +40,8 @@ _GENERAL = frozenset(_GENERAL_WORDS.split())
 @dataclass(frozen=True)
 class Other:
     name: str
-    stands_for: frozenset[str] | None = None  # words of the question. None: nobody said which
-    projects: frozenset[str] | None = None  # where it counts. None: everywhere
+    stands_for: frozenset[str]  # words of the question
+    projects: frozenset[str]  # where it counts
 
 
 @dataclass(frozen=True)
@@ -57,26 +56,8 @@ class Pair:
     at: str
 
 
-# --- What the asker gives -------------------------------------------------------------------------
-
-
 def one_line(name: str) -> str:
     return " ".join(name.split())
-
-
-def given(question: str, names: Sequence[str]) -> tuple[list[Other], int]:
-    """The other names that the asker gave, without those that say nothing or stand in the question
-    already. Also how many were too many."""
-    names = [name for name in dict.fromkeys(one_line(n)[:MAX_CHARS] for n in names) if words(name)]
-    if not names:
-        return [], 0
-    asked, *others = stems([question, *names])
-    kept: dict[tuple[str, ...], Other] = {}
-    for name, stem in zip(names, others, strict=True):
-        if stem and not places(stem, asked):
-            kept.setdefault(stem, Other(name))
-    found = list(kept.values())
-    return found[:MOST_GIVEN], len(found[MOST_GIVEN:])
 
 
 # --- What is stored -------------------------------------------------------------------------------

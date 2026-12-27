@@ -46,12 +46,9 @@ def test_recall_shows_who_said_it_and_when(
     assert "Nothing in the record matches" in cli("recall", "walrus")[1]
 
 
-def test_HF19_recall_takes_other_names(cli: Run, home: Home, workspace: Path) -> None:
+def test_HF19_recall_says_that_another_name_may_help(cli: Run, home: Home, workspace: Path) -> None:
     tasks.create(home, home.owner, "Feed the heron", workspace)
-    assert "--also" in cli("recall", "bird")[1]
-    code, out = cli("recall", "bird", "--also", "wader", "--also", "heron")
-    assert code == 0
-    assert "found as heron: Feed the heron" in out
+    assert "If the thing has another name, search for that one." in cli("recall", "bird")[1]
 
 
 @pytest.mark.parametrize("name", _VARIABLES)

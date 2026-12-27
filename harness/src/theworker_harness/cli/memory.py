@@ -26,13 +26,6 @@ def register(commands: Commands) -> None:
         "memory:recall",
     )
     recall.add_argument("words", nargs="+", help="rare words find more than common ones")
-    recall.add_argument(
-        "--also",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="another name that the thing may have had. Give it again for more names",
-    )
     recall.add_argument("--here", action="store_true", help="only work on this folder")
 
     remember = add(
@@ -97,7 +90,7 @@ def recall(args: argparse.Namespace) -> int:
         )
     home = open_home(args)
     reach = Reach(project_of(home.db, home.owner, Path.cwd())) if args.here else Reach()
-    found = Records(home.db).search(home.owner, " ".join(args.words), reach, others=args.also)
+    found = Records(home.db).search(home.owner, " ".join(args.words), reach)
     say(clean(render(found, you=True)))
     return OK
 

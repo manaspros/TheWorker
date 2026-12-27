@@ -102,6 +102,12 @@ nothing about the memory of real engines, for which there is the limit in config
 No, not enough: [the rule](PROTOCOL-MEMORY.md) and [the result](RESULTS-MEMORY.md). `uv run python -m bench.memory --seeds 1 2 3`
 repeats the part that stayed, at no cost. [`record.py`](record.py) measures the search with a million texts.
 
+## Do other names help the search?
+
+[The rule](PROTOCOL-MEMORY-2.md) and [the result](RESULTS-MEMORY-2.md). Pairs of names that a person stored help enough and stayed. Names
+that the asker gives with each question lost too much and were taken out. How many pairs people store is assumed, not measured.
+`uv run python -m bench.memory_names --seeds 4 5 6 7 8 9 10 11 12 13` repeats the part that stayed, at no cost.
+
 ## Running it
 
 `uv run python -m bench.round4` plays round 4 offline with a scripted model, at no cost. These print the recorded

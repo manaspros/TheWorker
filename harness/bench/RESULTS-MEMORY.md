@@ -59,7 +59,8 @@ pays**: two of five decisions would have to be written down by hand. Nobody has 
 
 It holds: at least 95% were asked for in month 1, and month 12 is 0.5 points lower (interval -1.9 to 1.0; above -3
 was asked for). **With other words the search fails for most questions after a year.** It looks for words and does not know
-that "invoices" means billing. Whoever asks has to try the other name.
+that "invoices" means billing. Whoever asks has to try the other name. What was
+built against that since: [RESULTS-MEMORY-2.md](RESULTS-MEMORY-2.md).
 
 ## What was tuned
 

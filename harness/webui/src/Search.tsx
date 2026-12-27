@@ -41,14 +41,8 @@ function Hit({ hit }: { hit: RecordHit }) {
   );
 }
 
-interface Asked {
-  words: string;
-  also: string[];
-}
-
-function Results({ asked, version }: { asked: Asked; version: number }) {
-  const query = new URLSearchParams([["words", asked.words], ...asked.also.map((name) => ["also", name])]).toString();
-  const loaded = useLoad(`record:${query}`, () => get<Found>(`/api/record?${query}`), version);
+function Results({ words, version }: { words: string; version: number }) {
+  const loaded = useLoad(`record:${words}`, () => get<Found>(`/api/record?words=${encodeURIComponent(words)}`), version);
   const found = loaded.data;
   const little = found && found.hits.length + found.more < 3;
   const missing = found?.nowhere.slice(0, 3).join("”, “");
@@ -72,10 +66,9 @@ function Results({ asked, version }: { asked: Asked; version: number }) {
       )}
       {found && (little || missing) && !found.hits.some((h) => h.found_as) && (
         <p className="muted">
-          {missing ? `No text found has “${missing}”.` : "Little was found."} If the thing has another name, add it above.
+          {missing ? `No text found has “${missing}”.` : "Little was found."} If the thing has another name, search for that one.
         </p>
       )}
-      {found && found.names_left > 0 && <p className="muted">Only the first 5 other names were looked for.</p>}
       {found && found.more > 0 && <p className="muted">At least {found.more} more match. Use more or rarer words.</p>}
       {found && found.behind > 0 && (
         <p className="muted">{found.behind} texts cannot be searched yet. Try again in a minute.</p>
@@ -180,8 +173,7 @@ function Names({ version, onChange }: { version: number; onChange: () => void })
 
 export function SearchPage({ version }: { version: number }) {
   const [typed, setTyped] = useState("");
-  const [others, setOthers] = useState("");
-  const [asked, setAsked] = useState<Asked | null>(null);
+  const [words, setWords] = useState("");
   const [changed, setChanged] = useState(0);
   return (
     <div className="page">
@@ -195,7 +187,7 @@ export function SearchPage({ version }: { version: number }) {
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
-          setAsked({ words: typed.trim(), also: others.split(",").map((name) => name.trim()).filter(Boolean).slice(0, 20) });
+          setWords(typed.trim());
         }}
       >
         <label>
@@ -208,20 +200,11 @@ export function SearchPage({ version }: { version: number }) {
             onChange={(e) => { setTyped(e.target.value); }}
           />
         </label>
-        <label>
-          Other names for it, with commas
-          <input
-            value={others}
-            maxLength={400}
-            placeholder="invoices, payments"
-            onChange={(e) => { setOthers(e.target.value); }}
-          />
-        </label>
         <button type="submit" disabled={!typed.trim()}>
           Search
         </button>
       </form>
-      {asked && <Results asked={asked} version={changed} />}
+      {words && <Results words={words} version={changed} />}
       <Names version={version + changed} onChange={() => { setChanged((n) => n + 1); }} />
     </div>
   );

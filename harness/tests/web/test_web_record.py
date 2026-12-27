@@ -33,21 +33,6 @@ def test_words_that_say_nothing_find_nothing(local: TestClient, workspace: Path)
         assert found.json()["hits"] == []
 
 
-def test_HF19_other_names_are_looked_for_too(
-    local: TestClient, home: Home, workspace: Path
-) -> None:
-    for goal in ("The billing port is 4117", "The port of Rome is large"):
-        tasks.create(home, home.owner, goal, workspace)
-    asked = {"words": "invoices port", "also": ["payments", "billing"]}
-    found = local.get("/api/record", params=asked).json()
-    assert [(h["text"], h["found_as"]) for h in found["hits"]] == [
-        ("The billing port is 4117", "billing"),
-        ("The port of Rome is large", ""),
-    ]
-    assert (found["nowhere"], found["names_left"]) == (["invoices"], 0)
-    assert local.get("/api/record", params=asked | {"also": ["x" * 201]}).status_code == 422
-
-
 def test_HF12_what_a_program_gave_is_marked(local: TestClient, home: Home, workspace: Path) -> None:
     for goal, also in (("Feed the heron", None), ("Weigh the heron", records.by_program)):
         tasks.create(home, home.owner, goal, workspace, also=also)
@@ -62,6 +47,8 @@ def test_HF20_a_pair_is_stored_shown_used_and_taken_back(
     local: TestClient, home: Home, workspace: Path
 ) -> None:
     tasks.create(home, home.owner, "The billing port is 4117", workspace)
+    alone = local.get("/api/record", params={"words": "invoices"}).json()
+    assert (alone["hits"], alone["nowhere"]) == ([], ["invoices"])
     before = local.get("/api/names").json()
     assert before["pairs"] == []
     assert str(workspace.resolve()) in before["folders"]

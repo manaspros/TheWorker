@@ -27,7 +27,7 @@ from ..store.db import Db
 from . import clean, names
 from .findings import READING, Findings
 from .messages import tokens
-from .names import MOST_GIVEN, Names, Other
+from .names import Names, Other
 from .place import Reach, project_of
 from .search import TOKENS, pieces, word_parts, words
 
@@ -83,7 +83,6 @@ class Found:
     behind: int  # texts whose words are not in the index yet
     cut: bool = False  # the question was longer than QUESTION
     nowhere: tuple[str, ...] = ()  # words of the question that nothing found has
-    names_left: int = 0  # other names that were too many
 
 
 class Records:
@@ -172,26 +171,23 @@ class Records:
         query: str,
         reach: Reach,
         *,
-        others: Sequence[str] = (),
         limit: int = TOLD_TOKENS,
     ) -> Found:
         """The newest first among the good matches, then the weaker ones, inside `limit` tokens.
-        `others` are other names for what is looked for, as the asker knows them."""
+        Stored names that mean the same as one in the question are looked for too."""
         query, cut = query[:QUESTION], len(query) > QUESTION
         behind = self.catch_up(owner)
         conn = self._db.read()
         index = _index_of(conn, owner)
         asked = _asked(conn, index, query) if index else _Asked([], [], [])
-        told, left = names.given(query, others)
-        stored = names.meant(query, Names(self._db).used(owner, reach))
-        also = [*(o for o in stored if o.name not in {t.name for t in told}), *told]
         if index is None or not (asked.terms or asked.absent):
             return Found([], 0, asked.general, 0, behind, cut)
-        best = _best(conn, index, owner, asked, also, reach)
+        others = names.meant(query, Names(self._db).used(owner, reach))
+        best = _best(conn, index, owner, asked, others, reach)
         shown = self._fitting(owner, best, asked.terms, limit - _AROUND)
         more = len(best.rows) - sum(h.times for h in shown)
         general = asked.general + best.general
-        return Found(shown, max(0, more), general, best.withheld, behind, cut, best.nowhere, left)
+        return Found(shown, max(0, more), general, best.withheld, behind, cut, best.nowhere)
 
     def is_everywhere(self, owner: str, name: str) -> bool:
         """Whether so many texts of this person have it that it says nothing as a name."""
@@ -499,11 +495,9 @@ def _matches(conn: sqlite3.Connection, index: str, match: str) -> set[int]:
 
 
 def _inside(
-    conn: sqlite3.Connection, owner: str, found: set[int], projects: frozenset[str] | None
+    conn: sqlite3.Connection, owner: str, found: set[int], projects: frozenset[str]
 ) -> set[int]:
     """A stored name counts for the texts of its own folder."""
-    if projects is None:
-        return found
     query = (
         "SELECT seq FROM records WHERE seq IN (SELECT value FROM json_each(?)) AND owner = ?"
         " AND project IN (SELECT value FROM json_each(?))"
@@ -545,7 +539,7 @@ def _best(
             general.append(other.name)
             continue
         read += count
-        slot = [w for w in weights if other.stands_for is None or w in other.stands_for]
+        slot = [w for w in weights if w in other.stands_for]
         named: dict[int, float] = {}
         for seq in _inside(conn, owner, _matches(conn, index, match), other.projects):
             missing = sum(weights[w] for w in slot if seq not in has.get(w, ()))
@@ -741,10 +735,8 @@ def render(found: Found, *, you: bool = False) -> str:
         parts.append(f"At least {found.more} more match. Use more or rarer words.")
     if found.withheld:
         parts.append(f"{found.withheld} more were said by agents of other engines or by a program.")
-    if hint := _another_name(found, you):
+    if hint := _another_name(found):
         parts.append(hint)
-    if found.names_left:
-        parts.append(f"Only the first {MOST_GIVEN} other names were looked for.")
     if found.cut:
         parts.append(f"Only the first {QUESTION:,} characters of the question were looked for.")
     if found.behind:
@@ -752,13 +744,12 @@ def render(found: Found, *, you: bool = False) -> str:
     return "\n".join(parts)
 
 
-def _another_name(found: Found, you: bool) -> str:
+def _another_name(found: Found) -> str:
     """The search knows words and no meaning, so whoever asks may know better."""
     if any(hit.found_as for hit in found.hits) or not (
         found.nowhere or found.more + len(found.hits) < _FEW
     ):
         return ""
-    how = "with --also NAME" if you else "with it in `other_names`"
     missing = ", ".join(f'"{word[:40]}"' for word in found.nowhere[:3])
     why = f"No text found has {missing}." if missing else "Little was found."
-    return f"{why} If the thing has another name, search again {how}."
+    return f"{why} If the thing has another name, search for that one."

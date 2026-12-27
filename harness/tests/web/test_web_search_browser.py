@@ -86,7 +86,7 @@ def test_HF20_names_that_mean_the_same_on_the_page(
     tmp_path: Path,
     problems: list[str],  # noqa: F811
 ) -> None:
-    """HF19 too: other names are typed beside the words, and each hit says which one found it."""
+    """HF19 too: a hit by a stored name says so."""
     home = Home.open(tmp_path / "home")
     folder = tmp_path / "work"
     folder.mkdir()
@@ -101,17 +101,11 @@ def test_HF20_names_that_mean_the_same_on_the_page(
         page = _open(browser, server, problems, scheme="dark")
         page.get_by_role("link", name="Search", exact=True).click()
         box, search = page.get_by_label("Words"), page.get_by_role("button", name="Search")
-        others = page.get_by_label("Other names for it")
         found = page.get_by_role("list", name="What was said").get_by_role("listitem")
         pairs = page.get_by_role("region", name="Names that mean the same")
         box.fill("invoices")
         search.click()
         expect(page.get_by_text("No text found has “invoices”")).to_be_visible()
-        others.fill("payments, billing")
-        search.click()
-        expect(found.filter(has_text="found as billing")).to_have_count(2)
-        others.fill("")
-        search.click()
         expect(found).to_have_count(0)
 
         # An agent proposes a pair. It counts after the yes.

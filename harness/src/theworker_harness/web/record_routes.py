@@ -33,9 +33,8 @@ def add_routes(app: FastAPI, folder_of: Callable[[State, str, str | None], Path]
         owner: Owner,
         state: Ctx,
         words: Annotated[str, Query(max_length=1_000)] = "",
-        also: Annotated[list[Name], Query(max_length=20)] = [],  # noqa: B006  (never changed)
     ) -> dict[str, Any]:
-        found = Records(state.home.db).search(owner, words, Reach(), others=also, limit=PAGE_TOKENS)
+        found = Records(state.home.db).search(owner, words, Reach(), limit=PAGE_TOKENS)
         return {
             "hits": [
                 {
@@ -56,7 +55,6 @@ def add_routes(app: FastAPI, folder_of: Callable[[State, str, str | None], Path]
             "general": found.general,
             "behind": found.behind,
             "nowhere": found.nowhere,
-            "names_left": found.names_left,
         }
 
 

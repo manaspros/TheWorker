@@ -60,7 +60,7 @@ export interface RecordHit {
   mark: string;
   /** A program at the computer gave it with a command, not the person. */
   by_program: boolean;
-  /** The other name that found it. Empty for the words that were typed. */
+  /** The stored name that found it. Empty for the words that were typed. */
   found_as: string;
 }
 /** Two names for one thing. A person said so, or an agent proposes it. */
@@ -86,8 +86,6 @@ export interface Found {
   behind: number;
   /** Words that nothing found has. */
   nowhere: string[];
-  /** Other names that were too many. */
-  names_left: number;
 }
 export interface StoredEvent {
   seq: number;
