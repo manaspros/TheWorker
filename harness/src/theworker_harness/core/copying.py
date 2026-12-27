@@ -134,8 +134,8 @@ def refuses(conn: sqlite3.Connection, chosen: Chosen, purse: Purse) -> str | Non
             return "This run had its one copy."
         if asks.of_run(conn, asker.run_id) > asks.PER_RUN:
             return f"All {asks.PER_RUN} questions of this run are used."
-    if asks.copies_stopped(conn, copy.engine, chosen.version):
-        return f"Copies of agents of {copy.engine} are stopped for this version."
+    if why := asks.copies_stopped(conn, copy.engine, chosen.version):
+        return why
     if any(pauses.find(conn, n) for n in (copy.engine, pauses.name_of(copy.engine, copy.model))):
         return f"{copy.engine} is paused, because its provider does not answer."
     if (clock.now() - chosen.since).total_seconds() >= copy.kept_s - _SPARE_S:
@@ -207,11 +207,11 @@ def note(tx: sqlite3.Connection, chosen: Chosen, copied: Copied | None) -> None:
     and that the provider had the conversation, is no miss."""
     engine, owner, task_id = chosen.copy.engine, chosen.task.owner, chosen.task.id
     if copied is not None and copied.ran:
-        asks.copy_ran_a_tool(tx, engine, chosen.version)
+        asks.copy_ran_a_tool(tx, engine)
         text = (
             f"A copy of an agent of {engine} could use a tool: {', '.join(copied.ran)[:200]}. That"
-            " must not happen. Look at what changed in the folder of this task. No more copies are"
-            f" made with version {chosen.version}."
+            " must not happen. Look at what changed in the folder of this task. No more copies of"
+            " its agents are made, with any version, until you switch them on again."
         )
         notices.tell(tx, owner, "ask", text, task_id)
         return

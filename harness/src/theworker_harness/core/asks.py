@@ -235,37 +235,44 @@ def copied_in(conn: sqlite3.Connection, run_id: str | None) -> bool:
     return conn.execute(query, (run_id,)).fetchone() is not None
 
 
-def copies_stopped(conn: sqlite3.Connection, engine: str, version: str) -> bool:
-    """Until the version changes, or the person switches them off and on."""
-    return bool(_seen(conn, engine, version)["stopped"])
+def copies_stopped(conn: sqlite3.Connection, engine: str, version: str) -> str | None:
+    """Why, if they are. After misses that ends with a new version, or when the person switches them
+    on again. After a tool that ran, only the person ends it."""
+    seen = _seen(conn, engine, version)
+    if seen["alarm"]:
+        return f"Copies of agents of {engine} are stopped, because a tool ran in one."
+    return (
+        f"Copies of agents of {engine} are stopped for this version." if seen["stopped"] else None
+    )
 
 
 def copy_was(tx: sqlite3.Connection, engine: str, version: str, *, kept: bool) -> bool:
     """Counts whether the provider still had the conversation. True if this stops copies."""
     seen = _seen(tx, engine, version)
+    if seen["alarm"]:
+        return False
     newest = [*seen["missed"], not kept][-_WINDOW:]
     # One that was at work can end later and well. That does not start copies again.
     stopped = seen["stopped"] or sum(newest) >= _MISSES
-    _see(tx, engine, version, newest, stopped=stopped)
+    _see(tx, engine, {"version": version, "missed": newest, "stopped": stopped, "alarm": False})
     return stopped and not seen["stopped"]
 
 
-def copy_ran_a_tool(tx: sqlite3.Connection, engine: str, version: str) -> None:
-    """What was shown about this version is not true."""
-    _see(tx, engine, version, [], stopped=True)
+def copy_ran_a_tool(tx: sqlite3.Connection, engine: str) -> None:
+    """What was shown about its version is not true."""
+    _see(tx, engine, {"alarm": True})
     tx.execute("DELETE FROM settings WHERE key = ?", (_SHOWN + engine,))
 
 
 def _seen(conn: sqlite3.Connection, engine: str, version: str) -> dict[str, Any]:
     row = conn.execute("SELECT value FROM settings WHERE key = ?", (_COPY + engine,)).fetchone()
     held: dict[str, Any] = json.loads(row["value"]) if row else {}
-    return held if held.get("version") == version else {"missed": [], "stopped": False}
+    if held.get("alarm") or held.get("version") == version:
+        return held
+    return {"missed": [], "stopped": False, "alarm": False}
 
 
-def _see(
-    tx: sqlite3.Connection, engine: str, version: str, missed: list[bool], *, stopped: bool
-) -> None:
-    held = {"version": version, "missed": missed, "stopped": stopped}
+def _see(tx: sqlite3.Connection, engine: str, held: Mapping[str, Any]) -> None:
     tx.execute(
         "INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)",
         (_COPY + engine, canonical(held)),

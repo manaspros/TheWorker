@@ -437,7 +437,7 @@ def test_misses_are_counted_among_the_last_five(on: Home, seen: str, stops_at: i
             stops = asks.copy_was(tx, "native", "1", kept=one == "h")
             assert stops == (number == stops_at), number
             stopped = stops_at is not None and number >= stops_at
-            assert asks.copies_stopped(tx, "native", "1") == stopped
+            assert bool(asks.copies_stopped(tx, "native", "1")) == stopped
         assert not asks.copies_stopped(tx, "native", "2")
 
 
@@ -495,7 +495,16 @@ async def test_a_tool_that_ran_in_a_copy_is_an_alarm(on: Home, workspace: Path) 
     (notice,) = recent(on, "local", about="ask")
     assert "could use a tool: Write" in notice.text
     assert on.setting("ask.shown.native") is None
-    assert "are stopped for this version" in await person_asks(on, task_id, engine)
+    assert "are stopped, because a tool ran in one" in await person_asks(on, task_id, engine)
+    # Only the person ends that: no copy that was at work and ends well, and no new version.
+    with on.db.tx() as tx:
+        for version in ("1", "2", "1"):
+            for _ in range(5):
+                assert not asks.copy_was(tx, "native", version, kept=True)
+            assert asks.copies_stopped(tx, "native", version)
+        assert not asks.copies_stopped(tx, "claude", "1")
+    asks.set_copies(on, "local", A_DAY)
+    assert not asks.copies_stopped(on.db.read(), "native", "1")
 
 
 # --- From inside a run, and what it costs ---------------------------------------------------------
