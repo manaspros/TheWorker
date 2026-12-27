@@ -25,7 +25,9 @@ BECAUSE = "I chose port 4117, because 4000 is taken by the printer."
 @pytest.fixture
 def terminal(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     """A person at a terminal, whatever runs the tests."""
-    for name in ("CLAUDECODE", "AI_AGENT", "WORKER_RUN_ID", "WORKER_RUN_TOKEN"):
+    for name in [*os.environ]:
+        if not name.startswith(("CLAUDE", "CODEX_", "WORKER_RUN_")) and "AGENT" not in name:
+            continue
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("theworker_harness.connect.person.in_a_run", lambda: False)
     monkeypatch.setattr("theworker_harness.connect.person._terminal", lambda: True)

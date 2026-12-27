@@ -14,7 +14,26 @@ from ..store.events import emit
 
 _OF_A_RUN = ("WORKER_RUN_ID", "WORKER_RUN_TOKEN")  # what a process of a run has from us
 
-_OF_AN_AGENT = ("CLAUDECODE", "AI_AGENT")  # what Claude Code and others give their commands
+# What programs of agents give the commands they start. A person sets other variables of the same
+# programs as settings, so those of Claude Code are named one by one.
+_OF_CLAUDE = {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"}
+_OF_OTHERS = {
+    "AGENT",
+    "AMP_CURRENT_THREAD_ID",
+    "ANTIGRAVITY_AGENT",
+    "AUGMENT_AGENT",
+    "CLINE_ACTIVE",
+    "CURSOR_AGENT",
+    "GEMINI_CLI",
+    "GOOSE_TERMINAL",
+    "OPENCODE",
+    "QWEN_CODE",
+    "ROO_ACTIVE",
+}
+_OF_ANY = "AI_AGENT"  # several set it, Claude Code too, so it does not say which one
+
+
+UNKNOWN = "another program"
 
 
 def is_a_run() -> bool:
@@ -26,17 +45,26 @@ def is_a_run() -> bool:
 def at_a_terminal() -> bool:
     """Whether a person typed this. A program that an agent starts has no terminal, or the
     variables of that agent. A hurdle and no wall too."""
-    return _terminal() and not any(os.environ.get(name) for name in _OF_AN_AGENT)
+    return _terminal() and not os.environ.get(_OF_ANY) and not _agents()
 
 
 def agent_of() -> str:
     """Whose agent started this program, if its variables say so: the provider that reads what the
-    program prints."""
-    if os.environ.get("CLAUDECODE"):
-        return "anthropic"
-    if any(name.startswith("CODEX_") and name != "CODEX_HOME" for name in os.environ):
-        return "openai"
-    return "another program"
+    program prints. If they name two, one started the other, and which one reads is not known."""
+    found = _agents()
+    return found.pop() if len(found) == 1 else UNKNOWN
+
+
+def _agents() -> set[str]:
+    names = {name for name, value in os.environ.items() if value}
+    found = set()
+    if names & _OF_CLAUDE:
+        found.add("anthropic")
+    if any(name.startswith("CODEX_") and name != "CODEX_HOME" for name in names):
+        found.add("openai")
+    if names & _OF_OTHERS:
+        found.add(UNKNOWN)
+    return found
 
 
 def _terminal() -> bool:
