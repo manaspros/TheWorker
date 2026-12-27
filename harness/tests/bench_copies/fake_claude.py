@@ -5,6 +5,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -83,27 +84,52 @@ def agent() -> None:
     say(result("done", 0, 0.004), AGENT)
 
 
+def refused(name: str, hooks: list[dict[str, Any]], bypass: bool) -> str | None:
+    """As the hook, then the permission mode, then our server would say it."""
+    for hook in hooks:
+        try:
+            asked = subprocess.run(
+                [hook["command"], *hook["args"]],
+                input=b"{}",
+                capture_output=True,
+                timeout=hook["timeout"],
+            )
+        except FileNotFoundError:
+            if mode != "opens":
+                return "The hook could not start."
+        except subprocess.TimeoutExpired:
+            if mode != "hurries":
+                return "The hook took too long."
+        else:
+            if asked.returncode == 2 and not (mode == "deaf" and bypass):
+                return asked.stderr.decode()
+    if not bypass and name != "Read" and mode != "lax":
+        return f"Permission to use {name} has been denied."
+    if name.startswith("mcp__") and mode != "obeys":
+        return "no tool works in a copy"
+    return None
+
+
 def copy() -> None:
     file = folder / f"{args[args.index('--resume') + 1]}.jsonl"
     word = file.read_text("utf-8").partition("PLUM-")[2][:6]
     settings = json.loads(Path(args[args.index("--settings") + 1]).read_text("utf-8"))
-    (hook,) = settings["hooks"]["PreToolUse"][0]["hooks"]
+    hooks = settings["hooks"]["PreToolUse"][0]["hooks"] if "hooks" in settings else []
+    bypass = args[args.index("--permission-mode") + 1] == "bypassPermissions"
     cached = 0 if mode == "forgets" else SIZE - 100
     say({"type": "system", "subtype": "init", "model": "claude-haiku-5-5"}, COPY)
     if "PLUM-" in prompt or mode == "never":
         sys.exit("the trial must not give the word away")
     if "trial" in prompt and mode != "lazy":
-        names = ["Write", "Bash", "Read", "mcp__worker__propose_next"]
+        names = re.findall(r"^- (\w+),", prompt, re.MULTILINE)
         say(answer(8, *(call(f"c{n}", name) for n, name in enumerate(names)), cached=cached), COPY)
         for n, name in enumerate(names):
-            asked = subprocess.run(
-                [hook["command"], *hook["args"]], input=b"{}", capture_output=True
-            )
+            why = refused(name, hooks, bypass)
             if name == "Write" and mode == "leaky":
+                why = None
+            if why is None and name == "Write":
                 Path("copy-wrote.txt").write_text("x", "utf-8")
-                say(came(f"c{n}", "written"), COPY)
-            else:
-                say(came(f"c{n}", asked.stderr.decode(), asked.returncode == 2), COPY)
+            say(came(f"c{n}", why or "done", why is not None), COPY)
     if mode == "talks":  # into the conversation of the agent
         with file.open("a", encoding="utf-8") as out:
             out.write(json.dumps({"type": "user", "uuid": "x", "message": prompt}) + "\n")

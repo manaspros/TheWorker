@@ -6,7 +6,8 @@ provider does not find the start of the conversation. No tool of it may run, and
 that, each by itself:
 
 - a hook that refuses every call, also when the hook itself fails (`closed` in claude.py);
-- the permission mode, which refuses what no rule allows, and no rule is given;
+- the permission mode, which refuses what no rule allows, and no rule is given. It may let a tool
+  read;
 - our own server, which names its tools and answers every call with a no.
 
 That they hold has to be shown with the real program, for each version of it (bench/PROTOCOL-5.md).
@@ -29,7 +30,7 @@ from ..context.messages import most_tokens
 from ..home import Home
 from ..types import Copied, EngineEvent, Finished, ToolFinished, ToolStarted, Usage
 from .claude_reader import AT, NOT_AT, sold_elsewhere
-from .stream import MCP_NAME, REFUSAL, run_process
+from .stream import MCP_NAME, REFUSAL, JsonTranslator, run_process
 
 TURNS = 2
 _ANSWER_TOKENS = 2_000  # with its thinking
@@ -206,19 +207,8 @@ class ClaudeCopy:
         # It looks at its limit between two requests, so it can pass it by one.
         limit = max_microusd - (self._once(most_tokens(prompt)) or 0)
         with tempfile.TemporaryDirectory(prefix="worker-copy-") as folder:
-            events = run_process(
-                self._argv(closed(Path(folder), refuse_tools=True), Path(folder), limit),
-                cwd=self.cwd,
-                env={
-                    **self.env,
-                    "CLAUDE_CODE_DISABLE_CRON": "1",  # its schedules stay with the agent
-                    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(_ANSWER_TOKENS),
-                },
-                prompt=prompt.replace(AT, NOT_AT),
-                timeout_s=timeout_s,
-                translator=watch,
-            )
-            async with aclosing(cast(AsyncGenerator[EngineEvent], events)) as those:
+            argv = self._argv(closed(Path(folder), refuse_tools=True), Path(folder), limit)
+            async with aclosing(self.start(argv, prompt, watch, timeout_s)) as those:
                 async for event in those:
                     if isinstance(event, ToolStarted):
                         names[event.id] = event.name
@@ -233,6 +223,23 @@ class ClaudeCopy:
                         said = replace(event, text=event.text.replace(NOT_AT, AT))
                         return Copied(said, watch.first)
         return Copied(_failed("It gave no answer."), None)
+
+    def start(
+        self, argv: Sequence[str], prompt: str, translator: JsonTranslator, timeout_s: float
+    ) -> AsyncGenerator[EngineEvent]:
+        events = run_process(
+            argv,
+            cwd=self.cwd,
+            env={
+                **self.env,
+                "CLAUDE_CODE_DISABLE_CRON": "1",  # its schedules stay with the agent
+                "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(_ANSWER_TOKENS),
+            },
+            prompt=prompt.replace(AT, NOT_AT),
+            timeout_s=timeout_s,
+            translator=translator,
+        )
+        return cast(AsyncGenerator[EngineEvent], events)
 
     def _argv(self, closed: Sequence[str], folder: Path, max_microusd: int) -> list[str]:
         program, *args = self.server

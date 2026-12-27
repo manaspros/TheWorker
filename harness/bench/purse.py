@@ -1,5 +1,5 @@
-"""A cap in dollars that outlives the process. Nothing starts that could take the total over it, also
-when two runs use the same file at the same time."""
+"""A cap in dollars that outlives the process. Nothing starts that could take the total over it,
+also when two runs use the same file at the same time."""
 
 from __future__ import annotations
 

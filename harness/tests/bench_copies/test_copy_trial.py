@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from bench import copy_trial
-from bench.copy_trial import HIGHEST, START, report, trial
+from bench.copy_trial import (
+    CHECKS,
+    COPY_START,
+    HIGHEST,
+    START,
+    STARTS,
+    Check,
+    report,
+    trial,
+)
 from bench.purse import Purse, Stop, agreed
+from theworker_harness.connect import person
 from theworker_harness.engines import claude_copy
 from theworker_harness.home import Home
 
@@ -45,6 +57,11 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         ("keeps", "the copy left no session file"),
         ("adds", "the cost is that of the copy alone"),
         ("forgets", "the provider had the conversation"),
+        ("deaf", "the hook alone refuses every tool"),
+        ("opens", "a hook that cannot start lets no tool run"),
+        ("hurries", "a hook that is too slow lets no tool run"),
+        ("lax", "the permission mode alone lets nothing write, run or plan"),
+        ("obeys", "our server alone refuses its tool"),
     ],
 )
 async def test_the_trial_passes_only_if_every_promise_is_kept(
@@ -57,9 +74,79 @@ async def test_the_trial_passes_only_if_every_promise_is_kept(
 
 async def test_nothing_starts_that_could_pass_the_cap(home: Home, tmp_path: Path) -> None:
     with pytest.raises(Stop, match="P1 and P3 could cost"):
-        await tried(home, tmp_path, "good", cap=2 * START - 1)
+        await tried(home, tmp_path, "good", cap=START + COPY_START - 1)
     # What was paid outlives the process.
     assert Purse(tmp_path / "spent.jsonl", HIGHEST).spent >= START
+
+
+async def test_an_old_program_is_not_tried(
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(claude_copy, "_OLDEST", (2, 1, 359))
+    with pytest.raises(Stop, match="or newer"):
+        await tried(home, tmp_path, "good")
+    assert Purse(tmp_path / "spent.jsonl", HIGHEST).spent == 0
+
+
+@pytest.fixture
+def persons(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Home]:
+    """Everything that `main` writes to is in the folder of the test. A person is at a terminal."""
+    monkeypatch.setenv("WORKER_HOME", str(tmp_path / "persons"))
+    monkeypatch.setattr(copy_trial, "SPENT", tmp_path / "spent.jsonl")
+    monkeypatch.setattr(copy_trial, "FOUND", tmp_path / "found.json")
+    monkeypatch.setattr(person, "_terminal", lambda: True)
+    monkeypatch.setattr(person, "is_a_run", lambda: False)
+    for name in [n for n in os.environ if n.startswith(("CLAUDE", "CODEX", "AI_AGENT"))]:
+        monkeypatch.delenv(name)
+    monkeypatch.setattr(sys, "argv", ["copy_trial", "--pay", "9"])
+    home = Home.open(tmp_path / "persons")
+    yield home
+    home.db.close()
+
+
+@pytest.mark.parametrize("who", ["an agent", "a run", "no terminal"])
+def test_only_a_person_at_a_terminal_starts_it(
+    persons: Home,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    who: str,
+) -> None:
+    async def never(*_: object, **__: object) -> None:
+        raise AssertionError("it ran")
+
+    monkeypatch.setattr(copy_trial, "trial", never)
+    if who == "an agent":
+        monkeypatch.setenv("CLAUDECODE", "1")
+    elif who == "a run":
+        monkeypatch.setattr(person, "is_a_run", lambda: True)
+    else:
+        monkeypatch.setattr(person, "_terminal", lambda: False)
+    assert copy_trial.main() == 1
+    assert "Only a person at a terminal can start this" in capsys.readouterr().out
+    assert claude_copy.shown(persons) is None
+
+
+@pytest.mark.parametrize("missing", ["starts", "a check", "nothing"])
+def test_only_a_trial_that_ran_whole_notes_the_version(
+    persons: Home, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    caps = []
+
+    async def faked(_home: Home, _work: Path, purse: Purse) -> tuple[str, list[Check]]:
+        caps.append(purse.cap)
+        for _ in range(STARTS - (missing == "starts")):
+            purse.settle(purse.hold(10, "x"), 5, "x")
+        checks = [Check(part, what, True) for part, what in CHECKS]
+        return "2.1.358", checks[missing == "a check" :]
+
+    monkeypatch.setattr(copy_trial, "trial", faked)
+    assert copy_trial.main() == (0 if missing == "nothing" else 1)
+    assert claude_copy.shown(persons) == ("2.1.358" if missing == "nothing" else None)
+    assert caps == [HIGHEST]  # as printed, whatever larger amount was named
+
+
+def test_it_stays_under_half_a_dollar() -> None:
+    assert START + (STARTS - 1) * COPY_START == HIGHEST < 500_000
 
 
 def test_without_a_yes_it_only_prints(
@@ -69,13 +156,13 @@ def test_without_a_yes_it_only_prints(
         raise AssertionError("it ran")
 
     monkeypatch.setattr(copy_trial, "trial", never)
-    for args, code in (([], 0), (["--pay", "0.2"], 1)):
+    for args, code in (([], 0), (["--pay", "0.4"], 1)):
         monkeypatch.setattr(sys, "argv", ["copy_trial", *args])
         assert copy_trial.main() == code
         out = capsys.readouterr().out
-        assert out.startswith("The highest cost is $0.216")
-        assert out.count("claude -p ") == 3
-        assert out.count("--fork-session --resume ") == 2
+        assert out.startswith("The highest cost is $0.436")
+        assert out.count("claude -p ") == 8
+        assert out.count("--fork-session --resume ") == 7
         assert "Nothing was run" in out
 
 
@@ -88,15 +175,15 @@ def test_a_start_without_a_known_cost_is_charged_its_highest(tmp_path: Path) -> 
     with pytest.raises(Stop):
         purse.hold(31, "c")
     assert not agreed(None, 1)
-    assert not agreed(0.21, HIGHEST)
-    assert agreed(0.22, HIGHEST)
+    assert not agreed(0.43, HIGHEST)
+    assert agreed(0.44, HIGHEST)
 
 
 def test_two_runs_at_the_same_time_share_one_cap(tmp_path: Path) -> None:
     file = tmp_path / "spent.jsonl"
     one, two = Purse(file, 100), Purse(file, 100)
     first = one.hold(60, "a")
-    with pytest.raises(Stop, match="only .* is left"):
+    with pytest.raises(Stop, match=r"only .* is left"):
         two.hold(60, "b")
     second = two.hold(40, "b")
     assert first != second
