@@ -267,7 +267,7 @@ def _up_to_date(root: Path, folder: Path, title: str) -> str | Blocked:
         _own(root, repo)
         base = git.must(repo.top, "rev-parse", "HEAD")
         git.refuse_nested(root, base)
-        out = [link for link in _lead_out(root) if _would_be_added(root, link)]
+        out = [link for link in leads_out(root) if _would_be_added(root, link)]
     except (git.Unsafe, OSError) as unsafe:
         return Blocked(str(unsafe))
     if out:
@@ -315,11 +315,11 @@ def _only_ours(home: Home, root: Path, repo: git.Repo) -> None:
         f"refs/heads/worker/{root.name}"
     ):
         raise git.Unsafe(f"{root} is not on its own branch.")
-    if out := _lead_out(root):
+    if out := leads_out(root):
         raise git.Unsafe(f"{out[0]} leads to another place.")
 
 
-def _lead_out(root: Path) -> list[Path]:
+def leads_out(root: Path) -> list[Path]:
     """Links inside to folders outside. On Windows git takes a junction for a folder: `add` would
     commit the files behind it, and `reset` and `worktree remove` would delete them. Elsewhere git
     sees only the link."""
@@ -460,7 +460,7 @@ def _remove(root: Path, folder: Path, branch: str) -> str | None:
         repo = _repo(folder)
         _own(root, repo)
         git.refuse_nested(root)
-        out = _lead_out(root)
+        out = leads_out(root)
     except (git.Unsafe, OSError) as unsafe:
         return str(unsafe)
     if out:

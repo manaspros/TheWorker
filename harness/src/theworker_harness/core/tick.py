@@ -83,6 +83,7 @@ from . import (
     choices,
     clock,
     contracts,
+    forget,
     halt,
     holder,
     jobs,
@@ -317,6 +318,10 @@ async def _tidy(home: Home) -> None:
         await orchestrate.tidy(home)
     except Exception:
         _log.exception("could not clean up worktrees")
+    try:
+        await asyncio.to_thread(forget.finish_files, home)  # of a forget that was cut off
+    except Exception:
+        _log.exception("could not delete the files of what was forgotten")
 
 
 async def _index(home: Home) -> None:

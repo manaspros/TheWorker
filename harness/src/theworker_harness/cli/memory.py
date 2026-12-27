@@ -1,13 +1,18 @@
-"""What was said before: find it again."""
+"""What was said before: find it again, or forget it."""
 
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .context import open_home
-from .output import OK, CliError, clean, say
+from .output import ERROR, OK, USAGE, CliError, clean, say
 from .parse import Commands, add
+
+if TYPE_CHECKING:
+    from ..core.forget import Done, Plan
+    from ..home import Home
 
 
 def register(commands: Commands) -> None:
@@ -20,6 +25,22 @@ def register(commands: Commands) -> None:
     )
     recall.add_argument("words", nargs="+", help="rare words find more than common ones")
     recall.add_argument("--here", action="store_true", help="only work on this folder")
+
+    forget = add(
+        commands,
+        "forget",
+        "Delete a task, a chat, a project, a connection or a person, with all that belongs to it."
+        " Shows first what goes and what stays, then asks.",
+        "worker forget task 3f9a",
+        "memory:forget",
+    )
+    forget.add_argument("what", choices=("task", "chat", "project", "connection", "person"))
+    forget.add_argument(
+        "which",
+        nargs="?",
+        help="the start of an id, the folder of a project (this one if left out), the name of a"
+        " connection, or the name of a person (`me` for yourself)",
+    )
 
 
 def recall(args: argparse.Namespace) -> int:
@@ -37,3 +58,99 @@ def recall(args: argparse.Namespace) -> int:
     found = Records(home.db).search(home.owner, " ".join(args.words), reach)
     say(clean(render(found, you=True)))
     return OK
+
+
+def forget(args: argparse.Namespace) -> int:
+    from ..connect import person
+    from ..core import forget as core
+    from ..core.errors import CoreError
+
+    if person.is_a_run() or not person.at_a_terminal():
+        raise CliError("Only you can do this, at a terminal. An agent or a script cannot.")
+    home = open_home(args)
+    ident = _which(home, args.what, args.which)
+    try:
+        plan = core.plan(home, args.what, ident)
+        _show(plan)
+        if not _yes("This cannot be undone. Type `forget` to delete it: "):
+            say("Nothing was deleted.")
+            return ERROR
+        done = core.forget(home, args.what, ident)
+    except CoreError as error:
+        raise CliError(str(error)) from error
+    _tell(done)
+    if copies := home.db.old_copies():
+        say()
+        say("These copies of all your data are from before an update. They still hold it:")
+        for copy in copies:
+            say(f"  {copy}")
+        if _yes("Type `forget` to delete them too: "):
+            core.delete_copies(home)
+            say("The copies are deleted.")
+        else:
+            say("The copies stay.")
+    return OK if not (done.left or done.files_left) else ERROR
+
+
+def _show(plan: Plan) -> None:
+    say(clean(f"Forget the {plan.kind} {plan.name!r}?"))
+    say()
+    say("This goes:")
+    for one in plan.goes:
+        say(clean(f"  {one}"))
+    say()
+    say("This stays, because TheWorker cannot or must not delete it:")
+    for one in plan.stays:
+        say(clean(f"  {one}"))
+    say()
+
+
+def _tell(done: Done) -> None:
+    say("It is deleted.")
+    if done.files_left:
+        say("These are in use and are deleted as soon as they are free:")
+        for path in done.files_left:
+            say(clean(f"  {path}"))
+    if not done.compacted:
+        say("The database could not be written anew, as another program uses it. Deleted words are")
+        say("overwritten in it all the same.")
+    if done.left:
+        say("Something like it still stands in these places. Look whether it matters:")
+        for place in done.left:
+            say(clean(f"  {place}"))
+    else:
+        say("A search through the database, the index and the files of TheWorker found no trace of")
+        say("it. That means not found by these searches, and no more.")
+
+
+def _yes(question: str) -> bool:
+    try:
+        return input(question).strip().lower() == "forget"
+    except EOFError:
+        return False
+
+
+def _which(home: Home, what: str, which: str | None) -> str:
+    from ..context.place import project_of
+    from .tasks import match, resolve
+
+    if what == "project":
+        return project_of(home.db, home.owner, Path(which or ".").expanduser())
+    if not which:
+        raise CliError(f"Say which {what}, by the start of its id or by its name.", USAGE)
+    if what == "task":
+        return resolve(home, which)
+    conn = home.db.read()
+    if what == "chat":
+        rows = conn.execute("SELECT id FROM chats WHERE owner = ?", (home.owner,))
+        return match(which, [r["id"] for r in rows], what)
+    if what == "person" and which == "me":
+        return home.owner
+    table = {"connection": "connections", "person": "people"}[what]
+    named = conn.execute(f"SELECT id, name FROM {table}").fetchall()  # noqa: S608
+    same = [r["id"] for r in named if r["name"].casefold() == which.casefold()]
+    if len(same) == 1:
+        return str(same[0])
+    if same:
+        raise CliError(f"{len(same)} {table} have this name. Use an id: {', '.join(same)}", USAGE)
+    return match(which, [r["id"] for r in named], what)
