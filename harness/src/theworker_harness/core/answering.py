@@ -199,7 +199,14 @@ async def _copy(
 
 def _starts(tx: sqlite3.Connection, ask_id: str, copy: copying.Chosen, pays: Pays) -> bool:
     """Takes the place of the copy, or ends its question with the reason why not."""
-    if why := copying.refuses(tx, copy, pays(tx)):
+    try:
+        why = copying.refuses(tx, copy, pays(tx))
+    except Exception as error:  # what stands in this transaction already is to stay
+        _log.exception("question %s", ask_id)
+        failed = Answer("copy", "failed", why=f"It could not start: {type(error).__name__}.")
+        asks.end(tx, ask_id, "copy", "failed", failed.stored())
+        return False
+    if why:
         asks.end(tx, ask_id, "copy", "refused", Answer("copy", "refused", why=why).stored())
         return False
     most = (copy.tokens, copy.microusd)

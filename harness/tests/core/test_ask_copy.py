@@ -376,6 +376,28 @@ async def test_a_copy_at_work_or_without_a_count_takes_its_highest_cost_from_the
     assert asks.copies_left(on.db.read()) == A_DAY - 700_000
 
 
+async def test_a_limit_that_cannot_be_read_ends_both_questions(on: Home, workspace: Path) -> None:
+    engine = Native(on, KNOWS)
+    task_id = await worked(on, workspace, engine)
+    times = list[int]()
+
+    def pays(_tx: object) -> Purse:
+        times.append(1)
+        if len(times) == 3:  # for the copy, after the two looks for the reader
+            raise ValueError("broken")
+        return Purse()
+
+    said = await person_asks(on, task_id, engine, pays=pays)
+    assert len(times) == 3
+    assert "It did not say this in its record." in said
+    copy, reader = asks.about(on, "local", task_id)
+    assert (reader.way, reader.status) == ("reader", "not_said")
+    assert reader.usage.known
+    assert (copy.way, copy.status, copy.engine) == ("copy", "failed", None)
+    assert asks.working(on.db.read()) == 0
+    assert len(engine.big.requests) == 3
+
+
 async def test_switched_off_or_paused_in_between(on: Home, workspace: Path) -> None:
     engine = Native(on, KNOWS)
     task_id = await worked(on, workspace, engine)
