@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from cli_support import Run
 
+from theworker_harness.connect import person
 from theworker_harness.core import chat, tasks
 from theworker_harness.home import Home
 
@@ -16,7 +17,7 @@ pytest_plugins = ("cli_fixtures",)
 @pytest.fixture
 def types(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """What the person at the terminal types next."""
-    for name in ("CLAUDECODE", "AI_AGENT", "WORKER_RUN_ID", "WORKER_RUN_TOKEN"):
+    for name in (*person._OF_A_RUN, *person._OF_CLAUDE, *person._OF_OTHERS, person._OF_ANY):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("theworker_harness.connect.person.in_a_run", lambda: False)
     monkeypatch.setattr("theworker_harness.connect.person._terminal", lambda: True)

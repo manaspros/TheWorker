@@ -362,6 +362,26 @@ def test_old_data_is_searchable_after_the_step(tmp_path: Path, workspace: Path) 
     home.db.close()
 
 
+def test_HF13_questions_about_agents_and_their_answers_are_not_in_the_record(
+    home: Home, workspace: Path
+) -> None:
+    """Who may read an answer depends on who asked, and it repeats what is in the record already."""
+    from theworker_harness.core import asks, tasks
+
+    task_id = tasks.create(home, home.owner, "Count the birds", workspace)
+    conn = home.db.read()
+    before = conn.execute("SELECT count(*) FROM records").fetchone()[0]
+    with home.db.tx() as tx:
+        ask_id = asks.add(tx, home.owner, "person", "Where is the heron?", about_task=task_id)
+        quote = {"step": 1, "kind": "said", "text": "the heron sits on the roof"}
+        answer = {"text": "The heron is on the roof.", "quotes": [quote]}
+        asks.end(tx, ask_id, "reader", "answered", answer)
+    assert find(home, "heron").hits == []
+    assert find(home, "roof").hits == []
+    assert conn.execute("SELECT count(*) FROM records").fetchone()[0] == before
+    assert len(find(home, "birds").hits) == 1
+
+
 def test_a_search_with_almost_no_room_returns_nothing_and_does_not_break(
     home: Home, workspace: Path
 ) -> None:

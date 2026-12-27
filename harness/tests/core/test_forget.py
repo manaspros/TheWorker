@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
 
+import forget_support
 import pytest
 from core_support import git_in
 from forget_support import (
@@ -201,6 +203,61 @@ def test_HF12_with_one_world_only_the_right_words_are_left(
     log = (home.path / "tick.log").read_text("utf-8")
     assert "nothing to do" in log
     assert (world.top in log) == (kind in ("chat", "connection"))
+
+
+ONE = "Qjvx7planted"  # nothing else begins like it, so the index cannot shorten it to its end
+
+
+def bytes_with_it(home: Home) -> set[str]:
+    """Every file under the home folder, the database, its journal and the index among them."""
+    end = ONE[1:].lower()
+    forms = (end.encode(), end.encode("utf-16-le"))
+    return {
+        file.relative_to(home.path).parts[0]
+        for file in home.path.rglob("*")
+        if file.is_file() and any(form in file.read_bytes().lower() for form in forms)
+    }
+
+
+@pytest.mark.parametrize("kind", ["task", "chat", "project", "connection", "person"])
+def test_HF12_one_word_planted_everywhere_is_in_no_byte_of_the_home_folder(
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: forget.Kind
+) -> None:
+    monkeypatch.setattr(forget_support, "word", lambda *goes: ONE if kind in goes else "else")
+    planter = Planter(home)
+    world = World(planter, home.owner, repo(tmp_path / "ours"))
+    Records(home.db).catch_up(home.owner)
+    index = list(leftover._index(home.db.read(), [ONE]))
+    assert bool(index) == (kind != "connection"), "what repeats a service is not in the index"
+    before = bytes_with_it(home)
+    assert before >= {"worker.db"} | {
+        "task": {"sessions", "worktrees", "tick.log"},
+        "chat": {"sessions"},
+        "project": {"sessions", "worktrees", "tick.log"},
+        "connection": {"sessions", "programs"},
+        "person": {"sessions", "worktrees", "programs", "workspaces", "tick.log"},
+    }.get(kind, set())
+    assert forget.forget(home, kind, target(kind, world)).compacted
+    assert bytes_with_it(home) == set()
+
+
+def test_HF12_every_place_in_the_home_folder_is_known() -> None:
+    """A new folder or file that the code names under the home folder fails here until somebody has
+    said what a forget does with it."""
+    source = Path(forget.__file__).parents[1]
+    named = re.compile(r"""\b(?:_?home|self)\.path / f?"([^"/]+)""")
+    found = {m for f in source.rglob("*.py") for m in named.findall(f.read_text("utf-8"))}
+    assert found == {
+        "sessions",  # deleted with the task or chat, or with a service or answer that it repeats
+        "worktrees",  # deleted with the task
+        "programs",  # deleted with the connection
+        "workspaces",  # deleted with the person
+        "locks",  # empty files with a hash for a name
+        "skills",  # a person approved them for every bot
+        "registry.db",  # a copy of the public list of services
+        "publisher.key",
+        "config.toml",
+    }
 
 
 def test_HF12_words_of_deleted_rows_are_not_in_the_bytes_either(home: Home, tmp_path: Path) -> None:
