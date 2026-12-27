@@ -465,9 +465,57 @@ async def test_HF04_drawn_tasks_say_better_than_older_ones_what_the_usual_model_
     choice = yes(home, workspace)
     cast.parts["opus"].cost = 100_000
     monkeypatch.setattr(choices, "drawn", lambda task_id, every: True)
-    for number in range(8, 13):
+    for number in range(8, 8 + cheaper.DRAWN_ALONE):
         await each(home, cast, clock, give(home, workspace, number))
     assert account(home, choice).tally.usual == 100_000
+
+
+async def test_HF02_the_usual_model_gets_every_second_task_until_its_cost_is_known(
+    home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[int] = []
+
+    def drawn(task_id: str, every: int) -> bool:
+        asked.append(every)
+        return True
+
+    monkeypatch.setattr(choices, "drawn", drawn)
+    choice = yes(home, workspace)
+    said = " ".join(choices.in_words(now(home, choice).terms))
+    assert "every second task" in said
+    assert "every second task" in " ".join(
+        choices.how_it_goes(now(home, choice), account(home, choice))
+    )
+    cast = opus_and_haiku()
+    for number in range(1, cheaper.PRICED + 2):
+        await each(home, cast, clock, give(home, workspace, number))
+    assert asked == [cheaper.DRAWN_AT_FIRST] * cheaper.PRICED + [cheaper.DRAWN_EVERY]
+    assert "every second task" not in " ".join(
+        choices.how_it_goes(now(home, choice), account(home, choice))
+    )
+
+
+async def test_HF02_a_usual_model_that_never_tells_its_cost_is_not_waited_for(
+    home: Home, workspace: Path
+) -> None:
+    home.config_file.write_text("", "utf-8")
+    with home.db.tx() as tx:
+        tx.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('default_engine','codex')")
+    seen = choices.terms(
+        home,
+        "local",
+        "claude",
+        "haiku",
+        "code",
+        workspace,
+        ["claude", "codex"],
+        Limit("money", 500_000),
+    )
+    assert seen.usual.label == "codex"
+    choice = choices.begin(home, "local", seen, ["claude", "codex"])
+    assert "every second task" not in " ".join(choices.in_words(seen))
+    said = " ".join(choices.how_it_goes(now(home, choice), account(home, choice)))
+    assert "codex does not say what it costs, so all that failed tries cost counts as lost." in said
 
 
 @pytest.mark.usefixtures("undrawn")
@@ -560,6 +608,36 @@ async def test_a_task_with_a_limit_in_money_gets_no_model_of_unknown_cost(
 
 
 # --- The verdict ----------------------------------------------------------------------------------
+
+
+async def test_one_unknown_cost_is_said_and_not_taken_for_too_few_tasks(
+    home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cheaper, "ENOUGH", 4)
+    monkeypatch.setattr(cheaper, "PRICED", 2)
+    drawn: set[str] = set()
+    monkeypatch.setattr(choices, "drawn", lambda task_id, every: task_id in drawn)
+    cast = opus_and_haiku()
+    choice = yes(home, workspace)
+    for number in range(1, 7):
+        task_id = give(home, workspace, number)
+        if number > 4:
+            drawn.add(task_id)
+        if number == 1:  # its process is killed, and the task goes on after that
+            claim = await claim_run(home, cast, "w")
+            assert claim is not None
+            clock.move(seconds=tick.LEASE_S + 1)
+            tick.recover(home)
+            clock.now = max(clock.now, due(home, task_id))
+        await each(home, cast, clock, task_id)
+    found = account(home, choice)
+    assert found.verdict is None
+    said = " ".join(choices.how_it_goes(now(home, choice), found))
+    assert "not enough yet" not in said
+    assert (
+        "Whether it saves cannot be said: what 1 of the tasks cost is not known, so no average is"
+        " known." in said
+    )
 
 
 async def test_the_verdict_counts_what_each_task_took_in_all(

@@ -253,10 +253,21 @@ def in_words(found: Terms) -> list[str]:
         f" When its checks fail, {usual.label} goes on.",
         f"{first.label} answers through {models.where(first)}. It can read this whole folder.",
         f"One task in {cheaper.DRAWN_EVERY} still starts with {usual.label}, so that both are"
-        " counted.",
+        " counted." + (_AT_FIRST if _waits_for_costs(found) else ""),
         f"It stops by itself when it has lost {amount(found.limit)}. The run that passes this limit"
         " is still paid.",
     ]
+
+
+_AT_FIRST = (
+    f" Until the cost of {cheaper.PRICED} of its tasks is known, it is every second task: only then"
+    " can be said what is lost."
+)
+
+
+def _waits_for_costs(found: Terms) -> bool:
+    """Whether the usual model will say what it costs, and the limit needs it."""
+    return found.limit.unit == "money" and found.usual.kind in ("claude", "native")
 
 
 def amount(limit: Limit) -> str:
@@ -281,10 +292,15 @@ def how_it_goes(choice: Choice, now: Account) -> list[str]:
             text = f"Not spent on {usual} so far: about {_dollars(-now.lost)}."
         else:
             text = f"Nothing lost so far, of the {amount(limit)} that you allowed."
-        if tally.usual is None:
+        if tally.usual is None and _waits_for_costs(choice.terms):
             text += (
-                f" Until {usual} has {cheaper.PRICED} first tries of known cost, all that failed"
-                " tries cost counts as lost."
+                f" Until {usual} has {cheaper.PRICED} first tries of known cost, it gets every"
+                " second task, and all that failed tries cost counts as lost."
+            )
+        elif tally.usual is None:
+            text += (
+                f" {usual} does not say what it costs, so all that failed tries cost counts as"
+                " lost."
             )
         said.append(text)
     else:
@@ -299,6 +315,11 @@ def how_it_goes(choice: Choice, now: Account) -> list[str]:
         said.append(f"{usual} went on after {now.rescues} of them. Cost of one: {cost}.")
     if limit.unit != "money":
         said.append("Whether it saves money cannot be said, because not every cost is known.")
+    elif now.verdict is None and now.unpriced:
+        said.append(
+            f"Whether it saves cannot be said: what {now.unpriced} of the tasks cost is not known,"
+            " so no average is known."
+        )
     elif now.verdict is None:
         said.append(
             f"Whether it saves: not enough yet. That takes {cheaper.ENOUGH} first tries of {first}"
@@ -488,12 +509,14 @@ def _picks(
     if changed := _changed(tx, home, found, usable):
         _end(tx, found, changed)
         return None
-    if drawn(task.id, found.drawn_every):
-        return _start_usual(tx, home, task, found, can, "drawn", None)
+    trial = account(tx, home, found)
+    at_first = trial.tally.usual is None and _waits_for_costs(found.terms)
+    every = cheaper.DRAWN_AT_FIRST if at_first else found.drawn_every
+    if drawn(task.id, every):
+        return _start_usual(tx, home, task, found, can, "drawn", None, every)
     first = found.terms.first
     if not can(first.engine, first.name) or _cannot_keep_its_limit(tx, home, task, first):
         return None
-    trial = account(tx, home, found)
     if trial.running:
         return None
     if why := trial.over:
@@ -516,14 +539,14 @@ def _start_usual(
     can: Callable[[str, str | None], bool],
     why: Literal["drawn", "after"],
     failed_run: str | None,
+    every: int = cheaper.DRAWN_EVERY,
 ) -> Picked | None:
     engine = choice.terms.usual.engine
     if not can(engine, None):
         return None
     asked = models.known(home, engine).name
     words = {
-        "drawn": f"One task in {choice.drawn_every} starts with the usual model, so that both"
-        " are counted.",
+        "drawn": f"One task in {every} starts with the usual model, so that both are counted.",
         "after": f"{choice.terms.first.label} tried first, and its checks did not pass.",
     }
     return _picked(tx, task, Picked(engine, None, asked, why, choice.id, failed_run), words[why])
@@ -611,6 +634,7 @@ class Account:
     rescues: int  # tasks that the usual model went on with
     rescue_cost: int | None  # what one of them took on average, in micro-dollars
     verdict: Verdict | None
+    unpriced: int  # tasks of the trial, or drawn ones, of unknown cost: with one, no verdict
 
     @property
     def lost(self) -> float:
@@ -676,7 +700,7 @@ def account(conn: sqlite3.Connection, home: Home, choice: Choice) -> Account:
     ]
     # The draw says best what the tasks of this trial cost. Older ones may have been larger.
     drawn = [used for t, used in priced if t.choice_id == choice.id and t.pick == "drawn"]
-    usual = drawn if len(drawn) >= cheaper.PRICED else [used for _, used in priced]
+    usual = drawn if len(drawn) >= cheaper.DRAWN_ALONE else [used for _, used in priced]
     usual_mean = sum(usual) / len(usual) if len(usual) >= cheaper.PRICED else 0
     mine = [t for t in here if t.choice_id == choice.id and t.pick == "first"]
     ended = [t for t in mine if not t.running]
@@ -699,6 +723,7 @@ def account(conn: sqlite3.Connection, home: Home, choice: Choice) -> Account:
     credit = usual if limit.unit == "money" else []  # tokens and tries are not saved, only money
     silent = [t for t in ended if _used(t, limit.unit) is None]
     rescued = _rescues(here, mine)
+    verdict, unpriced = _verdict(here, choice, usual_mean if limit.unit == "money" else None)
     return Account(
         limit=limit,
         tally=Tally(len(ended), proven, spent, on_failed, len(credit), sum(credit)),
@@ -709,7 +734,8 @@ def account(conn: sqlite3.Connection, home: Home, choice: Choice) -> Account:
         drawn=len({t.task_id for t in here if t.choice_id == choice.id and t.pick == "drawn"}),
         rescues=len(rescued),
         rescue_cost=_average(rescued),
-        verdict=_verdict(here, choice, usual_mean if limit.unit == "money" else None),
+        verdict=verdict,
+        unpriced=unpriced,
     )
 
 
@@ -751,8 +777,11 @@ def _average(costs: Sequence[int | None]) -> int | None:
     return round(whole / len(costs)) if costs and whole is not None else None
 
 
-def _verdict(here: Sequence[Try], choice: Choice, usual_mean: float | None) -> Verdict | None:
-    """From what each task took in all, whoever finished it."""
+def _verdict(
+    here: Sequence[Try], choice: Choice, usual_mean: float | None
+) -> tuple[Verdict | None, int]:
+    """From what each task took in all, whoever finished it. With it, how many tasks have an
+    unknown cost: then no average is known, and there is no verdict (R12)."""
     began: dict[str, Try] = {}
     whole: dict[str, list[int | None]] = defaultdict(list)
     for t in here:
@@ -760,6 +789,7 @@ def _verdict(here: Sequence[Try], choice: Choice, usual_mean: float | None) -> V
         if t.first and t.choice_id == choice.id and t.passed is not None:
             began[t.task_id] = t
     sides: dict[str, list[float]] = {"first": [], "drawn": []}
+    unpriced = 0
     for task_id, first in began.items():
         model, version = (
             (choice.terms.first, choice.first_version)
@@ -770,9 +800,10 @@ def _verdict(here: Sequence[Try], choice: Choice, usual_mean: float | None) -> V
             continue
         cost = _sum(whole[task_id])
         if cost is None or first.cost is None:
-            return None  # with one unknown cost no average is known (R12)
+            unpriced += 1
+            continue
         if not first.passed and not first.closed:
             # Still at work: at least what the usual model takes for a task is to come.
             cost = max(cost, round(first.cost + (usual_mean or 0)))
         sides[first.pick].append(cost)
-    return cheaper.verdict(sides["first"], sides["drawn"])
+    return None if unpriced else cheaper.verdict(sides["first"], sides["drawn"]), unpriced

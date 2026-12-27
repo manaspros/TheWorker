@@ -393,8 +393,11 @@ was too hard for the first. Under 20 first tries nothing is concluded.
 With `first`, or with your yes to a suggestion, the cheaper model tries first and the usual one goes on when the
 checks fail. One task in five still starts with the usual model, so that both can be compared. It takes part only
 in tasks that name no engine or model and that commands or files alone decide, never in work of a bot or with
-full access. It ends by itself when it has lost what you allowed, or when a model, an address or a version is
-another than you said yes to. At most one run goes over the limit.
+full access. With a limit in money and until 5 costs of the usual model are known, it is every second task.
+
+It ends by itself when it has lost what you allowed, or when a model, an address or a version is another than you
+said yes to. At most one run goes over the limit. What was lost is an estimate: nobody knows what the usual model
+would have cost for the same task, so its average at such tasks is used.
 
 - A suggestion compares prices. It does not know whether the model can do the work.
 - In your own folder nothing is reset after a failed try: the usual model goes on with what is there.

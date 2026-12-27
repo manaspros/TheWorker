@@ -231,7 +231,7 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 ### A cheaper model first
 These run on scripted models and simulated days. They test our rule, not a real model.
 - **HF01** Trying a cheaper model first is refused for every task with a connection, full access, or a check that is not a command or a file; one planted task of each kind. After a failed try nothing of the person's folder is reset.
-- **HF02** 2,000 simulated years of 100 tasks: a bad model (half the price, 30%) is stopped in at least 95%; a good one (a third, 70%) in at most 1%, and it costs less than staying in at least 95%. The same model under a second name and at the same price is never suggested.
+- **HF02** 2,000 simulated years of 100 tasks: a bad model (half the price, 30%) is stopped in at least 95%; a good one (a third, 70%) in at most 1%, and it costs less than staying in at least 95%; both also when no cost of the usual model was known before. The same model under a second name and at the same price is never suggested.
 - **HF03** Nothing changes without a yes that names engine, address, model, class and folder; any change of these asks again; a yes from a run or job is refused; a run answered by another model is not counted.
 - **HF04** The loss limit is passed by at most one run, also when the process is killed in the middle of one: that run counts. Unknown cost: only a limit in tokens or tries is accepted.
 - **HF05** At 10 first tries a week, a fall from 90% to 45% is noticed within 4 weeks in at least 90 of 100 seeds; with no fall, at most 3 of 100 years. Below 10 first tries in 4 weeks it says that it cannot tell.

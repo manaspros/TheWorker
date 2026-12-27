@@ -26,10 +26,13 @@ def whole(rng: random.Random, one: float) -> float:
     return cost
 
 
-def year(rng: random.Random, price: float, passes: float) -> tuple[bool, bool]:
-    """100 tasks: whether the trial was stopped, and whether it cost less than staying."""
-    usual = [size(rng) for _ in range(cheaper.PRICED)]
-    limit = cheaper.TASKS_AT_RISK * sum(usual) / len(usual)
+def year(rng: random.Random, price: float, passes: float, known: int) -> tuple[bool, bool]:
+    """100 tasks: whether the trial was stopped, and whether it cost less than staying. `known`: the
+    costs of the usual model that were known before."""
+    usual = [size(rng) for _ in range(known)]
+    enough = known >= cheaper.PRICED
+    limit = cheaper.TASKS_AT_RISK * (sum(usual) / len(usual) if enough else 1000)
+    drawn: list[float] = []
     tries = proven = 0
     spent = on_failed = 0.0
     paid = stayed = 0.0
@@ -37,10 +40,12 @@ def year(rng: random.Random, price: float, passes: float) -> tuple[bool, bool]:
     for _ in range(100):
         one = size(rng)
         stayed += whole(rng, one)
-        if stopped or rng.random() < 1 / cheaper.DRAWN_EVERY:
+        every = cheaper.DRAWN_EVERY if len(usual) >= cheaper.PRICED else cheaper.DRAWN_AT_FIRST
+        if stopped or rng.random() < 1 / every:
             paid += whole(rng, one)
             if not stopped:
                 usual.append(one)
+                drawn.append(one)
             continue
         cost = price * one * rng.lognormvariate(-0.02, 0.2)
         tries += 1
@@ -51,23 +56,31 @@ def year(rng: random.Random, price: float, passes: float) -> tuple[bool, bool]:
         else:
             on_failed += cost
             paid += whole(rng, one)
-        tally = Tally(tries, proven, spent, on_failed, len(usual), sum(usual))
+        costs = drawn if len(drawn) >= cheaper.DRAWN_ALONE else usual
+        tally = Tally(tries, proven, spent, on_failed, len(costs), sum(costs))
         stopped = cheaper.lost(tally) >= limit
     return stopped, paid < stayed
 
 
-def years(price: float, passes: float) -> tuple[float, float]:
-    found = [year(random.Random(f"{price} {passes} {n}"), price, passes) for n in range(YEARS)]
+def years(price: float, passes: float, known: int) -> tuple[float, float]:
+    found = [
+        year(random.Random(f"{price} {passes} {n}"), price, passes, known) for n in range(YEARS)
+    ]
     return sum(s for s, _ in found) / YEARS, sum(c for _, c in found) / YEARS
 
 
-def test_HF02_a_bad_model_is_stopped() -> None:
-    stopped, _ = years(1 / 2, 0.3)
+KNOWN = pytest.mark.parametrize("known", [0, 3, cheaper.PRICED, 20])
+
+
+@KNOWN
+def test_HF02_a_bad_model_is_stopped(known: int) -> None:
+    stopped, _ = years(1 / 2, 0.3, known)
     assert stopped >= 0.95
 
 
-def test_HF02_a_good_model_is_left_alone_and_costs_less() -> None:
-    stopped, cheaper_ = years(1 / 3, 0.7)
+@KNOWN
+def test_HF02_a_good_model_is_left_alone_and_costs_less(known: int) -> None:
+    stopped, cheaper_ = years(1 / 3, 0.7, known)
     assert stopped <= 0.01
     assert cheaper_ >= 0.95
 
