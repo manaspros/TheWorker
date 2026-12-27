@@ -72,7 +72,8 @@ question stands nowhere or little was found, the answer says that another name m
   approvals, and the harness cannot tell it from you. It tells you of each yes, so you see one that you did not give.
 - **Undo ends the pair in the whole folder**, whichever bot it came through, and says in which other folders the two names still
   mean the same, or that other pairs still lead from one to the other. Your no is kept with the two names: an agent there cannot
-  propose them again. `undo` on the no forgets it.
+  propose them again. `undo` on the no forgets it. It holds for exactly these names: "the invoices" can still be proposed, and so
+  can a name with letters that only look the same.
 - A pair counts for the texts of its own folder. A run is not told that a pair exists for another folder, for another person,
   or for your own work when it runs through a bot that others use. Such a bot uses only pairs that were proposed through it.
 - Names lead to names: if invoices is billing and billing is accounts, a search for invoices finds all three. That ends after
@@ -83,6 +84,8 @@ question stands nowhere or little was found, the answer says that another name m
 - **If your texts have the name that was asked, a pair takes no line from it.** All that the search shows without the pair is still
   there. The other name gets what is left of the 2,000 tokens, often only two or three lines. So after a rename, search for the new
   name to see all of it.
+- The same holds if a question has several names from your pairs and your texts know only one of them: the others get only what is
+  left. In one of two sets of made-up questions that lost 6 to 9 of 70 answers. Asking for one thing at a time avoids it.
 - If no text has the name that was asked, the other name gets four fifths of the room. Several other names share it, so a wrong pair
   then takes room from a right one.
 
