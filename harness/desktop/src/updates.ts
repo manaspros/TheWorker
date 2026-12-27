@@ -53,6 +53,7 @@ export class Updates {
   #why: string | null = null;
   #taken: Taken | null = null;
   #to: string | null = null;
+  #late = false; // the harness did not hear yet that it may go on
   #held = false; // the harness has said how many run, and starts no new one
 
   constructor(options: Options, before: { from: string; to: string } | null) {
@@ -111,13 +112,26 @@ export class Updates {
     }
   }
 
+  /** Ends in a state with a button, whatever the harness says. If it hangs, `tick` tells it later. */
+  async #back(state: "refused" | null, what: string): Promise<void> {
+    try {
+      await this.#o.work.goOn();
+      this.#late = false;
+      this.#now(state, state && `${what} Nothing was changed, and your work goes on.`);
+    } catch (error) {
+      this.#o.note(`go-on ${String(error)}`);
+      this.#late = true;
+      this.#now("refused", `${what} Nothing was changed. But the background program does not answer. Your work goes on as soon as it does. If that takes long, restart the computer.`);
+    }
+  }
+
   /** `cut`: the person does not want to wait for what runs. */
   async install(cut: boolean): Promise<void> {
     const was = this.#state;
     if (!this.#taken || (was !== "ready" && was !== "waiting")) return;
     // First, so that nothing starts between the look and the end. No answer is not "nothing runs".
     const running = await this.#o.work.hold().catch(() => null);
-    if (this.#state !== was) return void (this.#state === null && (await this.#o.work.goOn())); // another press meanwhile
+    if (this.#state !== was) return this.#state === null ? this.#back(null, "The update is off.") : undefined; // another press meanwhile
     this.#held = running !== null;
     if (running !== 0 && !cut) {
       if (was !== "waiting") this.#o.note("update-waits");
@@ -129,13 +143,16 @@ export class Updates {
     } catch (error) {
       this.#o.note(`update ${String(error)}`);
       this.#o.remember(null);
-      await this.#o.work.goOn();
-      this.#now("refused", "The update did not start. Nothing was changed, and your work goes on.");
+      await this.#back("refused", "The update did not start.");
     }
   }
 
   /** Called again and again while it waits. */
   async tick(): Promise<void> {
+    if (this.#late && !this.holds) {
+      this.#late = await this.#o.work.goOn().then(() => false, () => true);
+      if (!this.#late && this.#state === "refused") this.#now("refused", "The background program answers again, and your work goes on. The update did not start. You can choose the file again.");
+    }
     if (this.#state !== "waiting") return;
     const running = this.#o.work.running();
     if (running === 0 || (running !== null && !this.#held)) await this.install(false);
@@ -148,8 +165,8 @@ export class Updates {
     this.#to = null;
     this.#o.remember(null);
     this.#clear();
-    if (waited) await this.#o.work.goOn();
-    this.#now(null);
+    if (waited) await this.#back(null, "The update is off.");
+    else this.#now(null);
   }
 
   async #start(cut: boolean): Promise<void> {

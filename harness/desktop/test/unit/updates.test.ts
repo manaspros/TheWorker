@@ -20,11 +20,11 @@ async function installed(t: TestContext) {
   mkdirSync(data);
   writeFileSync(setup, "the whole installer");
   writeFileSync(`${setup}.proof`, JSON.stringify(await prove(setup, { ...build, version: "0.2.0" }, keys.privateKey)));
-  const now = { running: 0 as number | null, answers: true, atEnd: () => undefined as void };
+  const now = { running: 0 as number | null, answers: true, goesOn: true, atEnd: () => undefined as void };
   const did: string[] = [];
   const work: Work = {
     hold: () => (did.push("hold"), now.answers ? Promise.resolve(now.running) : Promise.reject(new Error("no answer"))),
-    goOn: () => (did.push("go on"), Promise.resolve()),
+    goOn: () => (did.push("go on"), now.goesOn ? Promise.resolve() : Promise.reject(new Error("no answer"))),
     running: () => now.running,
     end: (cut) => (did.push(cut ? "cut" : "end"), now.atEnd(), Promise.resolve()),
   };
@@ -75,6 +75,32 @@ test("HK06 the copy is looked at again after the work has ended, right before it
   await updates.install(false);
   assert.deepEqual(f.did, ["hold", "end", "go on"], "not started, and the work goes on");
   assert.equal(updates.view().state, "refused");
+});
+
+test("HK06 a harness that hangs leaves no dead end: a sentence, a way on, and the work goes on when it answers", async (t) => {
+  for (const press of ["don't wait", "not now"] as const) {
+    const f = await installed(t);
+    const updates = f.make();
+    await updates.choose(f.setup);
+    Object.assign(f.now, { answers: false, goesOn: false, running: null, atEnd: () => { throw new Error("no answer"); } });
+    await updates.install(false);
+    assert.equal(updates.view().state, "waiting");
+    await (press === "not now" ? updates.cancel() : updates.install(true));
+    assert.equal(updates.view().state, "refused", "a state with a button");
+    assert.match(updates.view().why ?? "", /does not answer.*goes on as soon as it does.*restart the computer/s, press);
+    f.did.length = 0;
+    await updates.tick();
+    assert.deepEqual(f.did, ["go on"], "it is tried again");
+    f.now.goesOn = true;
+    await updates.tick();
+    await updates.tick();
+    assert.deepEqual(f.did, ["go on", "go on"], "until it worked");
+    f.now.atEnd = () => undefined;
+    Object.assign(f.now, { answers: true, running: 0 });
+    await updates.choose(f.setup);
+    await updates.install(false);
+    assert.ok(f.did.includes("quit"), "the next try works");
+  }
 });
 
 test("the app starts although the setup file of the last update is still in use", { skip: process.platform !== "win32" && "Windows only" }, async (t) => {

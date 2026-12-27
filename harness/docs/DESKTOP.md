@@ -93,7 +93,7 @@ in its window, a setup file for Windows, and updates from a file. Not built: pai
 - Limits: at most 12 servers. Signing in to a service for a bot from a server's page ends in the normal browser, where you may have
   to sign in to the server first. The app gives no notice about work on a server.
 
-### Not built: pairing
+### Not built, and not planned for now: pairing
 
 The messages, claims, refusals and attacks are in [PAIRING.md](PAIRING.md).
 

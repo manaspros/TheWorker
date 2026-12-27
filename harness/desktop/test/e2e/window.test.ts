@@ -1,12 +1,12 @@
 /** What happens to the work when the window, the app or the harness ends, and what the page may do. */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { isAlive } from "../../src/harness.js";
 import { call, type Work } from "../../src/client.js";
-import { demoTask, enter, lines, pidOf, place, PYTHON, quietLog, task, times, until } from "../help.js";
+import { demoTask, enter, lines, pidOf, place, PYTHON, quietLog, ROOT, task, times, until } from "../help.js";
 import type { Page } from "playwright";
 import { picture, run } from "./run.js";
 
@@ -156,6 +156,28 @@ for _ in range(400):
     if h!=w.HANDLE(-1).value: break
     time.sleep(.01)
 print("held",flush=True);time.sleep(float(sys.argv[2]))`;
+
+/** Holds every thread of a process, as if it hung. */
+const HANG = "import ctypes,sys;k=ctypes.windll.kernel32;k.OpenProcess.restype=ctypes.c_void_p;h=k.OpenProcess(0x800,0,int(sys.argv[1]));sys.exit(ctypes.windll.ntdll.NtSuspendProcess(ctypes.c_void_p(h)))";
+
+test("a harness that hangs is ended too when the person said that work may be cut off", { timeout: 120_000, skip: process.platform !== "win32" }, async (t) => {
+  const p = await place();
+  const { app, own } = await run(t, p);
+  await own.waitForSelector("body[data-screen=page]", shown);
+  const pid = pidOf(p)!;
+  let ended = false;
+  app.process().once("exit", () => (ended = true));
+  execFileSync(PYTHON, ["-I", "-c", HANG, String(pid)], { windowsHide: true });
+  // As the setup asks for it.
+  const exe = await app.evaluate(() => process.execPath);
+  spawn(exe, [ROOT, "--end-for-setup"], { env: { ...process.env, ...p.env }, stdio: "ignore", windowsHide: true });
+  try {
+    await until("the app to end", 70, () => ended);
+    assert.equal(isAlive(pid), false);
+  } finally {
+    if (isAlive(pid)) process.kill(pid); // it would answer nothing that tidies up
+  }
+});
 
 test("after a killed app the next start waits for its lock", { timeout: 100_000, skip: process.platform !== "win32" }, async (t) => {
   const p = await place();

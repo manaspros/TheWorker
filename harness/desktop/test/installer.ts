@@ -1,7 +1,7 @@
 /**
  * The setup file as a person meets it: installed without a window into a new folder, started without
  * Python, Node, uv and git, updated while a task runs, and removed. `node out/test/installer.js`, with
- * `build` to make its two versions first (needs `npm run runtime`, some minutes and 5 GB under var/).
+ * `folders` for a short one of only the folders, and `build` to make its two versions first (needs `npm run runtime`, some minutes and 5 GB under var/).
  *
  * Everything that Windows keeps about it has a name that only this test uses, and is removed at the end by
  * exactly that name, also after a failure. It is not a clean computer: libraries that Windows or another
@@ -59,6 +59,61 @@ const inWindows = () => ({ entry: reg("query", UNINSTALL).status === 0, login: r
 const NOTHING = { entry: false, login: false, link: false };
 
 const step = (what: string) => console.log(`ok  ${what}`);
+
+/** Holds a file open, so that Windows does not delete it. The answer lets it go. */
+async function hold(file: string): Promise<() => void> {
+  const holder = spawn(join(system32, "cmd.exe"), ["/d", "/c", `ping -n 200 127.0.0.1 > "${file}"`], { stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true });
+  await until("the held file", 10, () => existsSync(file));
+  return () => void spawnSync(join(system32, "taskkill.exe"), ["/PID", String(holder.pid), "/T", "/F"], { windowsHide: true });
+}
+
+/** Only what the setup does with folders, with one small file as the app. Some seconds. */
+async function folders(): Promise<void> {
+  assert.deepEqual(inWindows(), NOTHING, "an earlier test left something behind");
+  const root = mkdtempSync(join(tmpdir(), "worker-app-folders-"));
+  const [source, installed] = [join(root, "source"), join(root, "installed")];
+  mkdirSync(source);
+  writeFileSync(join(source, "app.txt"), "the app");
+  const { makeInstaller } = await script("installer.mjs");
+  const file = await makeInstaller!({ source, out: root, kind: KIND, version: OLD, fast: true });
+  const SILENT = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CURRENTUSER"];
+  const setup = () => spawnSync(file, [...SILENT, `/DIR=${installed}`], { windowsHide: true }).status;
+  const uninstall = async () => {
+    spawnSync(join(installed, "unins000.exe"), SILENT, { windowsHide: true });
+    await until("the uninstaller", 60, () => !inWindows().entry && !existsSync(join(installed, "unins000.exe")));
+  };
+  const made = () => readdirSync(installed).filter((n) => !n.startsWith("unins")).sort();
+  let letGo = () => undefined as void;
+  try {
+    assert.equal(setup(), 0);
+    assert.deepEqual([made(), readdirSync(join(installed, "current")).sort()], [["current"], ["app.txt", "made-by-setup.txt"]]);
+    cpSync(join(installed, "current"), join(installed, "previous"), { recursive: true });
+    letGo = await hold(join(installed, "previous", "held.txt"));
+    assert.equal(setup(), 20);
+    assert.deepEqual(readdirSync(join(installed, "previous")).sort(), ["held.txt", "made-by-setup.txt"], "it still says whose it is");
+    assert.deepEqual(readdirSync(join(installed, "current")).sort(), ["app.txt", "made-by-setup.txt"]);
+    letGo();
+    assert.equal(setup(), 0, "it is not a foreign folder");
+    assert.deepEqual(made(), ["current"]);
+    step("what is left of a folder with a file in use still says whose it is, and the next setup removes it");
+
+    letGo = await hold(join(installed, "current", "held.txt"));
+    await uninstall();
+    assert.deepEqual(readdirSync(join(installed, "current")).sort(), ["held.txt", "made-by-setup.txt"]);
+    letGo();
+    assert.equal(setup(), 0, "it can be installed there again");
+    await uninstall();
+    assert.equal(existsSync(installed), false);
+    step("the same after an uninstall, and the last one leaves nothing");
+  } finally {
+    letGo();
+    if (existsSync(join(installed, "unins000.exe"))) await uninstall().catch(() => undefined);
+    if (inWindows().entry) reg("delete", UNINSTALL, "/f");
+    rmSync(LINK, { force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+    console.log(`left in Windows: ${JSON.stringify(inWindows())}`);
+  }
+}
 
 async function main(): Promise<void> {
   assert.deepEqual(inWindows(), NOTHING, "an earlier test left something behind");
@@ -243,10 +298,9 @@ async function main(): Promise<void> {
     step("a folder that the person put into ours stays too");
 
     // The swap fails: something else holds a file of the old version.
-    const holder = spawn(join(system32, "cmd.exe"), ["/d", "/c", `ping -n 200 127.0.0.1 > "${join(installed, "current", "held.txt")}"`], { stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true });
-    await until("the held file", 10, () => existsSync(join(installed, "current", "held.txt")));
+    const letGo = await hold(join(installed, "current", "held.txt"));
     assert.equal(setup(NEW, "/ENDWORK=1"), 20);
-    spawnSync(join(system32, "taskkill.exe"), ["/PID", String(holder.pid), "/T", "/F"], { windowsHide: true });
+    letGo();
     assert.deepEqual(readdirSync(installed).filter((n) => !n.startsWith("unins")), ["current"]);
     assert.ok(existsSync(exe));
     step("a swap that fails leaves the old version as it was, and says so with code 20");
@@ -276,4 +330,4 @@ async function main(): Promise<void> {
   }
 }
 
-void (process.argv[2] === "build" ? build() : main()).then(() => process.exit(0), (error: unknown) => (console.log(error), process.exit(1)));
+void ({ build, folders }[process.argv[2] ?? ""] ?? main)().then(() => process.exit(0), (error: unknown) => (console.log(error), process.exit(1)));

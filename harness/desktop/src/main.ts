@@ -437,7 +437,8 @@ async function endWork(cut: boolean): Promise<void> {
   if (!cut && harness.session && (await call<Work>(harness.session, "api/work")).running > 0) throw new Error("work runs again");
   if (cut && harness.session && work?.state !== "stopped") {
     if (work?.state === "on") change({ closing: true });
-    if (settings.closing) await harness.stop();
+    // One that hangs does not hear it. The person said yes to cutting it off, so `end` below ends it anyway.
+    if (settings.closing) await harness.stop().catch((error: unknown) => note(`stop ${String(error)}`));
   }
   await harness.end();
   off();
@@ -565,6 +566,7 @@ async function act(action: Action): Promise<void> {
   if (action === "stop-yes" || (action === "stop" && state().working === 0)) {
     stopping = false;
     return inTurn(async () => {
+      change({ closing: false }); // the person's own stop counts for more than what the app held for a while
       await harness.stop();
       off();
     });

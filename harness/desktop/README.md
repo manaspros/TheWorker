@@ -11,6 +11,7 @@ What it does, and what is not shown yet: [docs/DESKTOP.md](../docs/DESKTOP.md). 
     npm test             # unit tests
     npm run e2e          # the app itself, windows far outside the screen and without focus
     npm run test:installer -- build   # makes two setup files with a test-only name, some minutes and 5 GB for a while
+    npm run test:installer -- folders # only what the setup does with folders, under a minute
     npm run test:installer            # installs, updates and removes that app, and cleans up after itself
     node out/test/service.js python   # adds a service in the packaged app, from stand-in registries. Also: npm
 

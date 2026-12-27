@@ -81,13 +81,37 @@ begin
   Result := LoadStringFromFile(Folder + '\made-by-setup.txt', Text) and (Trim(String(Text)) = '{#Id}');
 end;
 
-{ The only way in which this setup deletes a folder. }
+{ The only way in which this setup deletes a folder. The file that says whose it is goes last, and only
+  when all the rest is gone: a file in use can stay, and then the folder has to be known the next time. }
 procedure Remove(const Folder: String);
+var
+  Found: TFindRec;
+  Mark: AnsiString;
+  Left: Boolean;
 begin
-  if Ours(Folder) then
-    DelTree(Folder, True, True, True)
-  else if Named(Folder) then
-    Log('not ours, so it stays: ' + Folder);
+  if not Ours(Folder) then begin
+    if Named(Folder) then
+      Log('not ours, so it stays: ' + Folder);
+    Exit;
+  end;
+  Left := False;
+  if FindFirst(Folder + '\*', Found) then
+    try
+      repeat
+        if (Found.Name <> '.') and (Found.Name <> '..') and (CompareText(Found.Name, 'made-by-setup.txt') <> 0) then
+          if not DelTree(Folder + '\' + Found.Name, Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0, True, True) then
+            Left := True;
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+  if Left then begin
+    Log('a part of it is in use, so it stays for the next time: ' + Folder);
+    Exit;
+  end;
+  LoadStringFromFile(Folder + '\made-by-setup.txt', Mark);
+  if not DelTree(Folder, True, True, True) and DirExists(Folder) then
+    SaveStringToFile(Folder + '\made-by-setup.txt', Mark, False);
 end;
 
 { An earlier start of this setup that did not get to its end leaves its uninstaller there. }

@@ -1,5 +1,7 @@
 # Pairing: a server gives work to this computer
 
+**Not planned for now.** The owner decides whether this gets built at all. This page keeps the design for that day.
+
 A design, changed after a first security review. **Nothing of it is built.** It covers HK08 to HK10; sources are in
 `docs/research/local-and-hosted.md`. **The server asks, the computer decides, and we plan as if the server has been taken over.**
 
@@ -13,7 +15,7 @@ A design, changed after a first security review. **Nothing of it is built.** It 
 
 ## Messages
 
-All go from the computer to the server, over https, with the secret of the computer. An answer with an unknown field is refused.
+All go from the computer to the server, over https with a checked certificate and no redirects, with the secret of the computer. An answer with an unknown field is refused.
 
 | Message | The computer sends | The server answers |
 |---|---|---|
@@ -31,7 +33,7 @@ connected to. **Up** go the state, the short last answer, pass or fail, and toke
 1. Orders of anybody but the paired person (HK08). A server can lie about that, so the rest holds for that person too.
 2. A command, path, variable, skill or service: the messages have no field for them. An order gets no connections of a bot.
 3. Any engine but Claude Code and Codex. An engine that is a command is never taken.
-4. A folder that was not opened for this server, or more access than was given. Reading only is the default, full access never.
+4. An engine whose reading cannot be kept inside the opened folder, see below. A folder that was not opened for this server, or more access than was given. Reading only is the default, full access never.
 5. A check that is not on the list made on this computer.
 6. **A start without a yes here, for each order.** There is no standing yes in the first version.
 7. More than its own limits: tasks at once and in a day, tokens, 20,000 characters of goal, 256 KB of answer. Everything, while work is paused.
@@ -42,7 +44,15 @@ If the folder now leads elsewhere, or a check was changed, it is asked again.
 
 **Who can give it:** only the person, in the app's own window. The page, the command line and the tools of a run have no call for it. The token of the local page
 is in no log and no plain file. **The limit:** an engine that runs with full access under the person's account can do what the person can, also press a button.
-So orders never get full access, and no yes is taken while a task with full access runs.
+So orders never get full access, and **no yes is taken while any run on this computer can execute commands**, whatever its access: also a
+Codex run that only reads can.
+
+**"One folder" is not true by itself.** Looked up on 27 December 2026, for Codex: its [documentation](https://learn.chatgpt.com/docs/agent-approvals-security)
+says that read-only mode reads files *and runs commands*, and names no limit for reading. An answer in its
+[repository](https://github.com/openai/codex/issues/5237) (15 November 2025, again 16 January 2026) says that the sandbox stops writing and does not stop reading.
+So it can read whatever the person's account can, also keys. [Permission profiles](https://learn.chatgpt.com/docs/permissions) can deny reading (beta), and there was a
+[report](https://github.com/openai/codex/issues/42184) (September 2026, closed) that this did not hold on Windows. We tried none of it, and did not look this up for Claude Code. So an engine
+takes orders only after a test on that system shows that it cannot read a planted file outside the folder.
 
 ## One result, never two starts (HK09)
 
@@ -60,7 +70,7 @@ The task is made in the same transaction that writes `running`, and each report 
 | the computer goes back to an old backup | its row is gone, but `accept` has a new number, and the server says "accepted before": `unknown`, not started |
 | both go back at once | cannot be told. The yes for each order is the last guard |
 
-Reading only is the engine's own sandbox. If a version of an engine lets it reach the network there, a second try can repeat a request. Then that engine takes no orders.
+An engine that can reach the network while it only reads could repeat a request in a second try, so it takes no orders.
 
 ## Unpairing (HK10)
 
@@ -74,12 +84,11 @@ asks again, more and more seldom. The person unpairs, or it goes on when the ser
 
 | Attack | Why it fails |
 |---|---|
-| The server is taken over | at worst a goal in words, in an opened folder, after a yes that shows it |
-| A goal talks the engine into giving away what it reads | **only limited:** reading only, one folder, but the answer goes up. The app says so before a folder is opened |
+| The server is taken over | at worst a goal in words, after a yes that shows it, for an engine that is shown to stay in the opened folder |
+| A goal talks the engine into giving away what it reads | **only limited:** what it can read can be in the answer, and that goes up. The app says so before a folder is opened |
 | Writing, then a check that runs what was written | **not stopped: this is running code as you.** Said before a folder is opened for writing |
 | The order, the folder or a check changes after the yes | the hash, compared right before the start |
 | Somebody makes me type *their* code | the page names the computer and warns; one use, 5 tries |
-| A false server, or one in between | checked certificate, no redirects |
 | The secret is copied | two start numbers under one pairing: both are refused, the person is told |
 | A server floods with 401, offers or old messages | nothing is deleted; one offer at a time; fence and number |
 | The server's page presses the yes in the app | no bridge, no way to the local port (HK05, tested) |
