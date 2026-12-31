@@ -195,12 +195,18 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HF23** A memory is one class behind a written contract. The checks of the contract pass for the words and for the example in the docs,
   and find each of a set of broken memories. `worker memory` says which one is used, `check` tries one with made-up texts, and `use` changes to it:
   only by a person at a terminal, after the check and after they were told who else gets the texts. All texts are given to it anew, and what the old
-  one had is deleted. `use words` always works.
+  one had is deleted. The yes is for its name, its version, who else gets the texts, and its options, of which only a hash is stored. If one of
+  them is another one later, the memory gets no text and no question, nothing is changed, and a search says what is different and how to agree
+  again. `use words` works also when a setting is wrong, and makes a comment of what is no setting. Only a config.toml that cannot be read, or
+  has `[memory]` in another form, has to be changed by hand first, and it says what.
 - **HF24** A memory that lies, fails, hangs or cannot be loaded breaks nothing. A number of a text that the asker may not read, or that is unknown or
   deleted, shows nothing; every shown text is read from our own database. One that hangs costs one thread and a limited time. `recall` says which
   memory did not answer and how to go back. Nothing is called forgotten while the memory still says that it has it.
-- **HF25** Older texts count less and are not lost. The only text that answers is found however old it is, age changes no count and no match, and
-  what is shown stays the newest first among the good matches. When later talk repeats the same words more often than fits, an old answer is
+  After a change to another memory, also by another program or after a call that hung, the old one is given nothing more, except by an `add` that
+  runs already, and the new one gets every text. Keys are taken out of texts and questions. A log has the kind of an error and not its words.
+- **HF25** Older texts count less and are not lost. The only text that answers is found however old it is. The date does
+  not decide what a match is. With age up to 2,000 of the best matches are put in order and counted, and without it 300, so "more match" can
+  be a larger number. What is shown stays the newest first among the good matches. When later talk repeats the same words more often than fits, an old answer is
   still shown, with every memory and with stored names, and newer texts have more of the room. `half_life_days = 0` switches all of it off.
 - **HF26** `worker remember TEXT --replaces NOTE`: the old note stays findable behind everything that is not replaced, and says when and by which
   note. Only an own note about the same folder can be replaced, and only once. When the new note is forgotten, the old one counts again.
