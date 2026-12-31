@@ -191,6 +191,10 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
   services and whole sentences: less than 1 point worse. When texts have the name that was asked, every line that it finds without a pair is still
   shown with one, and the other name gets the room that is left.
 
+### A memory that anybody can swap
+- **HF27** With `use = "words"`, age off and neighbouring words off, every answer of a made-up year is byte for byte the one from before
+  the memory could be swapped: for the person, for a run and in another folder, with 400 and 2,000 tokens, with and without stored names.
+
 ### Web
 - **HW01** A person can chat, see the answer arrive, turn a chat into a task, approve, and see the next wake.
 - **HW02** Hosted: no login, no data. One person cannot read, stream or change another's work.

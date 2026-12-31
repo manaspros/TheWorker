@@ -123,7 +123,7 @@ def test_the_text_stays_inside_the_limit(home: Home, workspace: Path) -> None:
 def test_common_words_are_left_out_and_said(
     home: Home, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("theworker_harness.context.records._COMMON", 5)
+    monkeypatch.setattr("theworker_harness.memory.words._COMMON", 5)
     talk = chat.create_chat(home, home.owner, workspace)
     for n in range(10):
         message(home, talk, f"server {n} is up")

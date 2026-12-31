@@ -30,6 +30,7 @@ from ..connect.model import ConnectError
 from ..context import records
 from ..context.ledger import session_path
 from ..home import LOCAL_OWNER, Home
+from ..memory.words import pack
 from . import (
     choices,
     clock,
@@ -952,7 +953,7 @@ def _rewrite(home: Home, rows: list[sqlite3.Row]) -> str | None:
     ids = [row["id"] for row in rows]
     try:
         if any(row["what"] == "database" for row in rows):
-            records.pack(home.db)
+            pack(home.db)
             home.db.rewrite()
             with home.db.tx() as tx:
                 tx.executemany(
