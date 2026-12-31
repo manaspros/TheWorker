@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import math
 import sqlite3
+import tempfile
 import threading
 import time
 from collections.abc import Iterator, Sequence
@@ -212,3 +213,62 @@ class Newer(Good):
     @property
     def version(self) -> str:  # type: ignore[override]
         return str(self.options.get("version", "1"))
+
+
+class SlowWithTexts(Good):
+    """As many stores do: it opens its files only while it writes, and makes a folder that is not
+    there. It writes when it is told to."""
+
+    def __init__(self, folder: Path, options: dict[str, Any]) -> None:
+        super().__init__(folder, options)
+        self.folder, self.at = folder / "data", Path(options["at"])
+
+    def add(self, owner: str, texts: Sequence[Text]) -> None:
+        super().add(owner, texts)
+        (self.at / "began").touch()
+        self._wait()
+        self.folder.mkdir(parents=True, exist_ok=True)
+        (self.folder / f"{texts[0].id}.txt").write_text("\n".join(t.text for t in texts), "utf-8")
+
+    def _wait(self) -> None:
+        until = time.monotonic() + 30
+        while not (self.at / "go on").exists() and time.monotonic() < until:
+            time.sleep(0.02)
+
+
+class WritesAtTheEnd(SlowWithTexts):
+    """It keeps the texts, and writes them only when it is closed."""
+
+    def add(self, owner: str, texts: Sequence[Text]) -> None:
+        Good.add(self, owner, texts)
+
+    def close(self) -> None:
+        self._wait()
+        self.folder.mkdir(parents=True, exist_ok=True)
+        (self.folder / "all.txt").write_text(str(self.texts), "utf-8")
+
+
+class SlowSearch(Good):
+    def search(self, owner: str, question: Question) -> Answer:
+        (Path(self.options["at"]) / "asked").touch()
+        time.sleep(1.5)
+        return super().search(owner, question)
+
+
+class TimesOut(Good):
+    def add(self, owner: str, texts: Sequence[Text]) -> None:
+        raise TimeoutError("the service is slow")
+
+
+class WritesLater(Good):
+    """Each call that gives it texts takes three seconds, and writes into a folder that it makes."""
+
+    def __init__(self, folder: Path, options: dict[str, Any]) -> None:
+        super().__init__(folder, options)
+        self.folder = folder
+
+    def add(self, owner: str, texts: Sequence[Text]) -> None:
+        time.sleep(3)
+        (self.folder / "data").mkdir(parents=True, exist_ok=True)
+        (self.folder / "data" / "all.txt").write_text(texts[0].text, "utf-8")
+        (Path(tempfile.gettempdir()) / "wrote").touch()

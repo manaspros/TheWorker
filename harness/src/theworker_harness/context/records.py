@@ -22,7 +22,8 @@ import re
 import sqlite3
 import time
 import unicodedata
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -31,7 +32,7 @@ from typing import Any
 
 from ..engines.redact import Redactor
 from ..memory import load
-from ..memory.load import WORDS, Guarded, NotAnswered
+from ..memory.load import WORDS, Changed, Guarded, NotAnswered, Settings
 from ..memory.port import Answer, Match, Memory, Name, Question, Text
 from ..memory.words import Words, drop_all
 from ..store.db import Db, parse_time
@@ -57,6 +58,7 @@ _FAR = 0.15  # of the best match: less than this is no match, whatever the memor
 _LOOKED = 300  # of the best that are put in order
 _WITH_OLD = 2_000  # the same with age: 300 newer ones that fit as well may hide an old answer
 _LOOKED_INTO, _READ = 50, 4_000  # texts, and characters of each, to see whether a name is there
+CHANGE_S = 5.0  # to wait for a change of the memory that another program makes
 _FIRST_LAYER = 60.0  # days, of the time back from now. Each next one is twice as long
 _OWN = 0.2  # of the room, for the words that were asked for, when no text has the name among them
 _MISSED = 3  # lines that do not fit into what is left, before it stops
@@ -122,11 +124,10 @@ class Records:
 
     def _other(self) -> Guarded | None:
         """The memory of somebody else, if one is used. None: the words."""
-        chosen = load.settings(self._home)
-        now = used(self._db.read())
+        chosen, now = load.settings(self._home), used(self._db.read())
+        if chosen.use != now.use:
+            chosen, now = self._after_the_change()
         if chosen.use == WORDS:
-            if now.use != WORDS:  # changed by hand in config.toml, which always works
-                switch(self._db, Used(), instead_of=now)
             load.close(self._home)
             return None
         if chosen.use != now.use:
@@ -154,6 +155,21 @@ class Records:
         if changed:
             raise _another(now, changed)
         return other
+
+    def _after_the_change(self) -> tuple[Settings, Used]:
+        """config.toml and the database name two memories. Either one is being changed to the other
+        just now, or a person wrote the words into the file by hand, which always works."""
+        try:
+            with held(change_lock(self._home), CHANGE_S):
+                chosen, now = load.settings(self._home), used(self._db.read())
+                if chosen.use == WORDS != now.use:
+                    switch(self._db, Used(), instead_of=now)
+                    now = Used()
+                return chosen, now
+        except TimeoutError:
+            raise NotAnswered(
+                "The memory is being changed just now, in another program. Ask again in a moment."
+            ) from None
 
     # --- Keeping the index -------------------------------------------------------------------
 
@@ -189,13 +205,13 @@ class Records:
         memory by now. `do` gets the folder, to look again when it notes something."""
 
         def alone(memory: Memory) -> bool:
-            try:
-                with held(self._home / "locks" / "memory", 1):
-                    return do(memory, other.folder)
-            except TimeoutError:
-                return False
-            finally:
-                self._db.close()  # the connection of this thread
+            with ExitStack() as after:
+                after.callback(self._db.close)  # the connection of this thread
+                try:
+                    after.enter_context(held(_texts_lock(self._home, other.folder), 1))
+                except TimeoutError:
+                    return False
+                return do(memory, other.folder)
 
         return alone
 
@@ -336,6 +352,17 @@ class Records:
         """The newest first among the good matches, then the weaker ones, inside `limit` tokens.
         Stored names that mean the same as one in the question are looked for too. `now`: only for
         a simulated time."""
+        before = used(self._db.read())
+        try:
+            return self._search(owner, query, reach, limit, now)
+        except NotAnswered as error:
+            if not isinstance(error, Changed) and used(self._db.read()) == before:
+                raise
+        return self._search(owner, query, reach, limit, now)  # now the new memory is asked
+
+    def _search(
+        self, owner: str, query: str, reach: Reach, limit: int, now: datetime | None
+    ) -> Found:
         behind = self.catch_up(owner)
         chosen, age = load.settings(self._home), None
         if chosen.use != WORDS:  # it may send the question away, so before a key in it is cut
@@ -544,7 +571,9 @@ def forget_owner(tx: sqlite3.Connection, owner: str) -> None:
 def let_go(db: Db) -> str | None:
     """Take what is deleted out of a memory of somebody else. None: nothing of it is there any
     more, as the memory says. Else why not. It goes on with the next search or by itself."""
-    if used(db.read()).use == WORDS:
+    now = used(db.read())
+    load.close(db.path.parent, 2, but=now.folder)  # else the old one keeps its folder open here
+    if now.use == WORDS:
         return None
     why = ""
     records = Records(db)
@@ -568,15 +597,29 @@ def used(conn: sqlite3.Connection) -> Used:
     return Used(**json.loads(row["value"])) if row else Used()
 
 
+def change_lock(home: Path) -> Path:
+    """For a whole change to another memory, in config.toml and in the database."""
+    return home / "locks" / "memory-change"
+
+
+def _texts_lock(home: Path, folder: str) -> Path:
+    """For who gives texts to the memory with this folder, or takes some out. Each has its own, so
+    an old one that hangs does not hold up the new one."""
+    return home / "locks" / f"memory-{folder}-texts"
+
+
 def switch(db: Db, to: Used, *, instead_of: Used) -> None:
     """Another memory gets all texts, little by little as after an update, and what the old one has
-    is deleted. Nothing happens if another program was quicker."""
+    is deleted. Nothing happens if another program was quicker. The new folder is made here, so that
+    nobody finds the new memory without it, or it without the new memory: `note_unused`."""
+    place = db.path.parent / "memory"
     with db.tx() as tx:
         if used(tx) != instead_of:
             return
-        if instead_of.folder:  # `core/forget.py` deletes it, and tries again while it is in use
-            folder = db.path.parent / "memory" / instead_of.folder
-            tx.execute("INSERT INTO forget_todo(what, path) VALUES ('file', ?)", (str(folder),))
+        if to.folder:
+            (place / to.folder).mkdir(parents=True, exist_ok=True)
+        if instead_of.folder:
+            _note_folder(tx, place / instead_of.folder)
         drop_all(tx)
         tx.execute("DELETE FROM records_gone")
         tx.execute("UPDATE records SET project = NULL WHERE project IS NOT NULL")
@@ -584,6 +627,41 @@ def switch(db: Db, to: Used, *, instead_of: Used) -> None:
             "INSERT OR REPLACE INTO settings(key, value) VALUES ('memory', ?)",
             (json.dumps(asdict(to)),),
         )
+
+
+def _note_folder(tx: sqlite3.Connection, folder: Path) -> None:
+    """`core/forget.py` deletes it, and tries again while a memory may still write there."""
+    tx.execute("INSERT INTO forget_todo(what, path) VALUES ('file', ?)", (str(folder),))
+
+
+def note_unused(db: Db) -> None:
+    """The folders of memories that are not used and that nobody has noted, as after a program that
+    ended in the middle of a change."""
+    place = db.path.parent / "memory"
+    there = {folder.name for folder in place.glob("m_*")}
+
+    def unused(conn: sqlite3.Connection) -> list[Path]:
+        noted = {r["path"] for r in conn.execute("SELECT path FROM forget_todo WHERE path <> ''")}
+        folders = [place / name for name in sorted(there - {used(conn).folder})]
+        return [folder for folder in folders if str(folder) not in noted]
+
+    if unused(db.read()):
+        with db.tx() as tx:  # after a change that is just being made
+            for folder in unused(tx):
+                _note_folder(tx, folder)
+
+
+@contextmanager
+def nobody_uses(home: Path, folder: str) -> Iterator[None]:
+    """Nothing of the memory that had this folder runs any more, in no program, and none starts.
+    Raises `TimeoutError` while a call of it still runs."""
+    lock = load.lock_of(home, folder)
+    with held(lock, 1):
+        yield
+    if not (home / "memory" / folder).exists():
+        for one in (lock, _texts_lock(home, folder)):
+            with suppress(OSError):  # somebody looks at it just now
+                one.unlink(missing_ok=True)
 
 
 def _another(now: Used, changed: list[str]) -> NotAnswered:

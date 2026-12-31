@@ -895,9 +895,10 @@ def finish(home: Home) -> list[str]:
     """Do what forgets have left to do, also those of others and from before a crash. Returns what
     could not be done yet, as `Unfinished`, which also has what was left for good. One program at
     a time, as each of them writes the same files."""
-    if not _todo(home):
-        return Unfinished()
     try:
+        records.note_unused(home.db)
+        if not _todo(home):
+            return Unfinished()
         with held(home.path / "locks" / "forget", _WAIT_S):
             return _finish(home)
     except TimeoutError:
@@ -972,6 +973,22 @@ def _rewrite(home: Home, rows: list[sqlite3.Row]) -> str | None:
     )
 
 
+def _delete_memory(home: Home, path: Path) -> str | None:
+    """Only when nothing of that memory runs any more: a late call would write the texts again."""
+    try:
+        with records.nobody_uses(home.path, path.name):
+            deleting.patiently(partial(deleting.delete, home.path, path))
+            return orchestrate.made_again(path)
+    except TimeoutError:
+        return (
+            f"{path}: a program has this memory open, or a call of it still runs. It is deleted"
+            " when that has ended. If it hangs, end that program."
+        )
+    except OSError as error:
+        _log.warning("%s could not be deleted yet: %s", path, error)
+        return f"{path}: {error.strerror or error}"
+
+
 def _delete_file(
     home: Home,
     path: Path,
@@ -982,6 +999,8 @@ def _delete_file(
     """None when there is nothing more to do, else why not. A work folder that somebody else has
     put at the place of ours is left for good, and said in `left`."""
     left = [] if left is None else left
+    if path.parent == home.path / "memory":
+        return _delete_memory(home, path)
     try:
         if repo is None:
             deleting.patiently(partial(deleting.delete, home.path, path))

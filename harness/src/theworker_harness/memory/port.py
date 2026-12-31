@@ -12,6 +12,7 @@ have the same memory open at once; only one of them calls `add`, `remove` and `f
 
 It can also have a method `close()`, which is called last, when TheWorker lets go of the memory and
 not when a program just ends. Then what it had open does not keep its folder from being deleted.
+After it nothing of the memory may write any more, also no thread that it started.
 """
 
 from __future__ import annotations

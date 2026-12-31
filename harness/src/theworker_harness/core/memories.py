@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
+import shutil
 import tempfile
 import tomllib
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +22,13 @@ from ..memory.check import Point, run
 from ..memory.load import WORDS, Guarded, NotAnswered, Said, Settings
 from ..memory.words import Words
 from ..store.db import new_id
+from ..store.locks import held
 from . import notices
+from .deleting import patiently
 from .errors import CoreError
+
+# The value on the line of `use`: a text in one of two kinds of quotes, or what is wrong there.
+_USE = re.compile(r"""^(\s*use\s*=\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s#]+)""")
 
 
 @dataclass(frozen=True)
@@ -46,6 +54,8 @@ def check(home: Home, use: str) -> tuple[Said, list[Point]]:
     """Loads it and tries it with made-up texts, in a folder that is deleted afterwards."""
     options = _options(home)
     with tempfile.TemporaryDirectory(prefix="worker-memory-", ignore_cleanup_errors=True) as folder:
+        # Again at the end of this program: a call that hangs can have written there meanwhile.
+        atexit.register(shutil.rmtree, folder, ignore_errors=True)
         place = Path(folder) / "first"
         place.mkdir()
         first = Guarded(use, load.maker(use, place, options))
@@ -67,6 +77,17 @@ def choose(home: Home, use: str, said: Said | None) -> list[str]:
     They agreed to its name, its version, who else gets the texts, and its options. If one of these
     is another one later, it gets nothing before they agree again: `Records._other`. Returns
     what was no setting in config.toml and is a comment now, so that the words always work."""
+    try:
+        with held(records.change_lock(home.path), records.CHANGE_S):
+            return _change(home, use, said)
+    except TimeoutError:
+        raise CoreError(
+            "Another program makes another change of the memory just now, so this one was not made."
+            " Look at it with `worker memory`, then try again."
+        ) from None
+
+
+def _change(home: Home, use: str, said: Said | None) -> list[str]:
     unknown = _write(home.config_file, use)
     now = records.used(home.db.read())
     to = Used()
@@ -74,7 +95,6 @@ def choose(home: Home, use: str, said: Said | None) -> list[str]:
         to = Used(use, said.version, said.sends_out, now.folder, said.name, said.options)
         if to != now or not (home.path / "memory" / now.folder).is_dir():
             to = replace(to, folder=new_id("m"))
-            (home.path / "memory" / to.folder).mkdir(parents=True)
     if to == now:
         return unknown
     records.switch(home.db, to, instead_of=now)
@@ -126,19 +146,21 @@ def _write(path: Path, use: str) -> list[str]:
     unknown = sorted(there.keys() - Settings.__dataclass_fields__) if use == WORDS else []
     if there.get("use", WORDS) == use and not unknown:
         return []
-    lines, line = old.splitlines(keepends=True), f"use = {json.dumps(use)}\n"
+    lines = old.splitlines(keepends=True)
+    end = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    line = f"use = {json.dumps(use)}{end}"
     head = next((n for n, one in enumerate(lines) if re.match(r"\s*\[memory\]", one)), None)
     if head is None:
         if lines and not lines[-1].endswith("\n"):
-            lines[-1] += "\n"
-        lines += ["\n", "[memory]\n", line]
+            lines[-1] += end
+        lines += [end, f"[memory]{end}", line]
     else:
         inside = range(head + 1, _end(lines, head + 1))
         at = next((n for n in inside if re.match(r"\s*use\s*=", lines[n])), None)
         if at is None:
             lines.insert(head + 1, line)
         else:
-            lines[at] = line
+            lines[at] = _USE.sub(lambda found: found[1] + json.dumps(use), lines[at])
         for n in range(head + 1, _end(lines, head + 1)):
             if lines[n].partition("=")[0].strip() in unknown:
                 lines[n] = f"# {lines[n]}"
@@ -150,13 +172,21 @@ def _write(path: Path, use: str) -> list[str]:
     except tomllib.TOMLDecodeError:
         right = False
     if not right:
-        out = f" Take out what is no setting: {', '.join(unknown)}." if unknown else ""
+        out = f"\nTake out what is no setting: {', '.join(unknown)}." if unknown else ""
         raise CoreError(
-            f"Write this into {path} by hand, then try again:\n[memory]\n{line}{out}".rstrip()
+            f"Write this into {path} by hand, then try again:\n[memory]\n{line.strip()}{out}"
         )
-    part = path.with_name(path.name + ".part")
-    part.write_text(new, "utf-8", newline="")
-    os.replace(part, path)
+    path = Path(os.path.realpath(path))  # a link stays one
+    for cut_off in path.parent.glob(f"{path.name}.*.part"):  # it can hold a key
+        cut_off.unlink(missing_ok=True)
+    part = path.with_name(f"{path.name}.{new_id('new')}.part")
+    try:
+        part.write_text(new, "utf-8", newline="")
+        if path.exists():
+            shutil.copymode(path, part)
+        patiently(partial(os.replace, part, path))
+    finally:
+        part.unlink(missing_ok=True)
     return unknown
 
 

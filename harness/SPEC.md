@@ -197,11 +197,13 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
   only by a person at a terminal, after the check and after they were told who else gets the texts. All texts are given to it anew, and what the old
   one had is deleted. The yes is for its name, its version, who else gets the texts, and its options, of which only a hash is stored. If one of
   them is another one later, the memory gets no text and no question, nothing is changed, and a search says what is different and how to agree
-  again. `use words` works also when a setting is wrong, and makes a comment of what is no setting. Only a config.toml that cannot be read, or
+  again. Of two changes at once one waits for the other or is told so, and config.toml and the database name the same memory in the end. A change
+  that was cut off leaves no folder that nobody deletes. `use words` works also when a setting is wrong, and makes a comment of what is no setting. Only a config.toml that cannot be read, or
   has `[memory]` in another form, has to be changed by hand first, and it says what.
 - **HF24** A memory that lies, fails, hangs or cannot be loaded breaks nothing. A number of a text that the asker may not read, or that is unknown or
   deleted, shows nothing; every shown text is read from our own database. One that hangs costs one thread and a limited time. `recall` says which
-  memory did not answer and how to go back. Nothing is called forgotten while the memory still says that it has it.
+  memory did not answer and how to go back. Nothing is called forgotten while the memory still says that it has it, or while a call of an old
+  memory still runs in any program, as that could write the texts again: its folder is deleted after that. It does not hold up the new one.
   After a change to another memory, also by another program or after a call that hung, the old one is given nothing more, except by an `add` that
   runs already, and the new one gets every text. Keys are taken out of texts and questions. A log has the kind of an error and not its words.
 - **HF25** Older texts count less and are not lost. The only text that answers is found however old it is. The date does

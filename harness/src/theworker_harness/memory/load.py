@@ -31,11 +31,13 @@ import sys
 import threading
 import tomllib
 from collections.abc import Callable, Iterable
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
 from typing import Any
 
+from ..store.locks import held
 from .port import Answer, Match, Memory
 from .words import Words
 
@@ -57,6 +59,10 @@ class NotAnswered(RuntimeError):
 
 class Hangs(NotAnswered):
     """It was asked and did not come back in time."""
+
+
+class Changed(NotAnswered):
+    """It was not asked, or its answer does not count, as another one is used by now."""
 
 
 # --- What the person chose ------------------------------------------------------------------------
@@ -202,11 +208,18 @@ class _Job[T]:
 
 
 class Guarded:
-    """One memory in its one thread. `call` returns in time, whatever the memory does."""
+    """One memory in its one thread. `call` returns in time, whatever the memory does.
 
-    def __init__(self, use: str, make: Callable[[], Memory], folder: str = "") -> None:
+    `lock` is held, shared with other programs, for as long as anything of the memory may still run,
+    also after nobody waits for it any more. Who gets it alone can delete the folder for good."""
+
+    def __init__(
+        self, use: str, make: Callable[[], Memory], folder: str = "", lock: Path | None = None
+    ) -> None:
         self.use, self.folder = use, folder  # as in `records.Used`
-        self._make = make
+        self._make, self._lock = make, lock
+        self._turn = threading.Lock()  # for `_ended`, and what is put into `_jobs`
+        self._ended = False
         self._jobs: queue.SimpleQueue[_Job[Any] | None] = queue.SimpleQueue()
         self._running: _Job[Any] | None = None
         self._late: _Job[Any] | None = None  # it did not come back in time, and still runs
@@ -223,17 +236,20 @@ class Guarded:
 
     def call[T](self, do: Callable[[Memory], T], seconds: float | None = None) -> T:
         """`do` runs in the thread of the memory, with it. Only one at a time."""
-        if self._late is not None and not self._late.done.is_set():
-            raise Hangs(f"The memory {self.use} still hangs in an earlier call. {_BACK}")
-        if not self._thread.is_alive():
-            raise self.changed()
         job = _Job(do)
-        self._jobs.put(job)
+        with self._turn:
+            if self._ended:
+                raise self.changed()
+            if self._late is not None and not self._late.done.is_set():
+                raise Hangs(f"The memory {self.use} still hangs in an earlier call. {_BACK}")
+            self._jobs.put(job)
         seconds = ANSWER_S if seconds is None else seconds
         if not job.done.wait(seconds):
             job.given_up = True
             self._late = self._running
             raise Hangs(f"The memory {self.use} did not answer within {seconds:g} seconds. {_BACK}")
+        if isinstance(job.error, Changed):
+            raise self.changed()
         if job.error is not None:
             kind = type(job.error).__name__
             _log.warning("the memory %s failed with %s", self.use, kind)
@@ -244,30 +260,50 @@ class Guarded:
             raise error
         return job.result  # type: ignore[return-value]
 
-    def changed(self) -> NotAnswered:
-        return NotAnswered(f"The memory {self.use} was changed at this moment. Ask again.")
+    def changed(self) -> Changed:
+        return Changed(f"The memory {self.use} was changed at this moment. Ask again.")
 
     def end(self, seconds: float = 0) -> None:
-        """After the call that runs now. Then it has nothing open any more."""
-        self._jobs.put(None)
+        """After the call that runs now. Then it has nothing open any more. Who still waits for a
+        turn is told at once that it was changed."""
+        with self._turn:
+            self._ended = True
+            while not self._jobs.empty():  # only its own thread takes something out beside us
+                with suppress(queue.Empty):
+                    if job := self._jobs.get_nowait():
+                        job.error = self.changed()
+                        job.done.set()
+            self._jobs.put(None)
         self._thread.join(seconds)
 
     def _work(self) -> None:
         memory: Memory | None = None
-        while (job := self._jobs.get()) is not None:
-            self._running = job
-            if not job.given_up:
+        with ExitStack() as open_:
+            while (job := self._jobs.get()) is not None:
+                self._running = job
+                if not job.given_up:
+                    try:
+                        if memory is None:
+                            memory = self._start(open_)
+                        job.result = job.do(memory)
+                    except BaseException as error:  # also when it wants to end this program
+                        job.error = error
+                job.done.set()
+            self._let_go(memory)
+            del memory
+            self._running = self._late = job = None  # an error in one of them holds the memory
+            gc.collect()  # what it has open may stand in a circle
+
+    def _start(self, open_: ExitStack) -> Memory:
+        with ExitStack() as trying:
+            if self._lock:
                 try:
-                    if memory is None:
-                        memory = self._make()
-                    job.result = job.do(memory)
-                except BaseException as error:  # also when it wants to end this program
-                    job.error = error
-            job.done.set()
-        self._let_go(memory)
-        del memory
-        self._running = self._late = job = None  # an error in one of them holds the memory
-        gc.collect()  # what it has open may stand in a circle
+                    trying.enter_context(held(self._lock, 1, shared=True))
+                except TimeoutError:  # its folder is being deleted
+                    raise self.changed() from None
+            memory = self._make()
+            open_.push(trying.pop_all())
+        return memory
 
     def _let_go(self, memory: Memory | None) -> None:
         try:
@@ -320,6 +356,11 @@ _open: dict[Path, tuple[tuple[Path, str, str], Guarded]] = {}
 _lock = threading.Lock()
 
 
+def lock_of(home: Path, folder: str) -> Path:
+    """Of the data of one memory: see `Guarded`."""
+    return home / "locks" / f"memory-{folder}"
+
+
 def guarded(home: Path, use: str, folder: Path, options: dict[str, Any]) -> Guarded:
     """One for each home, for as long as the same memory with the same options is wanted."""
     wanted = (folder, use, repr(options))
@@ -329,13 +370,19 @@ def guarded(home: Path, use: str, folder: Path, options: dict[str, Any]) -> Guar
             return known[1]
         if known:
             known[1].end()
-        made = Guarded(use, maker(use, folder, options), folder.name)
+        lock = lock_of(home, folder.name)
+        made = Guarded(use, maker(use, folder, options), folder.name, lock)
         _open[home] = (wanted, made)
         return made
 
 
-def close(home: Path, seconds: float = 0) -> None:
+def close(home: Path, seconds: float = 0, *, but: str = "") -> None:
+    """`but`: the folder of the one that stays."""
     with _lock:
-        known = _open.pop(home, None)
+        known = _open.get(home)
+        if known and known[1].folder != but:
+            del _open[home]
+        else:
+            known = None
     if known:
         known[1].end(seconds)

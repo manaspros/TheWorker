@@ -118,7 +118,7 @@ The class is made with `Name(folder, options)`: a folder of its own that is ther
 | `forget(owner)` | delete everything of this person |
 | `held(owner, ids)` | which of these are still there. A person is told "forgotten" only when this is empty |
 | `search(owner, question)` | an `Answer` with matches: a number, and a relevance above 0, where twice as much is twice as good |
-| `close()` | can be left out. Close what is open: files, connections. It is called when TheWorker lets go of the memory, and not when a program just ends |
+| `close()` | can be left out. Close what is open: files, connections. It is called when TheWorker lets go of the memory, and not when a program just ends. After it nothing of yours may write any more, also no thread that you started |
 
 What a memory has to keep to:
 
@@ -157,7 +157,8 @@ another address in the options needs your yes.
   says that a text is gone and keeps it, the last look of `worker forget` through the files finds plain words, and not packed or encoded
   ones.
 - **You change to another one.** All texts are given to the new one little by little, while TheWorker runs and with each search. The data of the
-  old one is deleted. If it is in use then, that is tried again. **The old one gets no text after the change, with one exception:** an `add` that
+  old one is deleted when nothing of it runs any more, in no program: a late call could write the texts again. Until then `worker forget` says
+  "not finished yet" and TheWorker tries again by itself. One that hangs goes with the program that it hangs in. The new one does not wait for it. **The old one gets no text after the change, with one exception:** an `add` that
   runs at that moment, with at most 20 texts, cannot be called back. If that memory sends texts away, they are sent. No text is lost for the
   new one by it.
 

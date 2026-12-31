@@ -199,6 +199,36 @@ def test_only_one_line_of_the_settings_changes(home: Home, before: str) -> None:
     assert [line for line in kept if line not in after.splitlines()] == []
 
 
+@pytest.mark.parametrize(
+    ("line", "after"),
+    [
+        ('use = "words"  # mine, "keep"', 'use = "a.b:C"  # mine, "keep"'),
+        ("  use='x # y' # mine", '  use="a.b:C" # mine'),
+        ('use = "a \\" # b"# mine', 'use = "a.b:C"# mine'),
+        ("use = 5 # mine", 'use = "a.b:C" # mine'),
+    ],
+)
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_the_comment_on_the_line_stays(home: Home, line: str, after: str, end: str) -> None:
+    text = f"[memory]{end}{line}{end}least = 0.5{end}"
+    home.config_file.write_bytes(text.encode())
+    memories._write(home.config_file, "a.b:C")
+    assert home.config_file.read_bytes().decode() == text.replace(line, after)
+
+
+def test_settings_that_are_a_link_stay_one(home: Home, tmp_path: Path) -> None:
+    real = tmp_path / "real.toml"
+    real.write_text('[memory]\nuse = "x"\n', "utf-8")
+    home.config_file.unlink(missing_ok=True)
+    try:
+        home.config_file.symlink_to(real)
+    except OSError:
+        pytest.skip("this computer allows no links")
+    memories._write(home.config_file, "a.b:C")
+    assert home.config_file.is_symlink()
+    assert "a.b:C" in real.read_text("utf-8")
+
+
 def test_settings_in_another_form_are_left_and_said(home: Home) -> None:
     before = 'memory = { use = "x" }\n'
     home.config_file.write_text(before, "utf-8")
