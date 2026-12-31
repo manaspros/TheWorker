@@ -3,21 +3,21 @@
   "texts": 1000,
   "asked": 200,
   "found": 200,
-  "median_ms": 4.2,
-  "p95_ms": 7.6,
+  "median_ms": 2.0,
+  "p95_ms": 2.7,
   "most_tokens": 366,
-  "indexed_s": 0.2,
+  "indexed_s": 0.1,
   "file_mb": 1
  },
  "large": {
   "texts": 1000000,
   "asked": 200,
-  "found": 199,
-  "median_ms": 35.4,
-  "p95_ms": 91.6,
+  "found": 200,
+  "median_ms": 33.4,
+  "p95_ms": 43.0,
   "most_tokens": 1827,
-  "indexed_s": 180.4,
-  "file_mb": 755
+  "indexed_s": 106.1,
+  "file_mb": 762
  },
  "holds": true
 }

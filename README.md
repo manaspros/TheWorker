@@ -129,7 +129,7 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 
 | | |
 |---|---|
-| **Search** | `worker recall` and the Search page find what you and your agents said, with who said it and when. It needs no model. A million texts answered in 92 ms or less for 95 of 100 questions |
+| **Search** | `worker recall` and the Search page find what you and your agents said, with who said it and when. It needs no model. A million texts answered in 43 ms or less for 95 of 100 questions |
 | **It looks for words** | In a simulated year it found the present value for 208 of 210 questions that used the same name, and for 77 of 210 that used another one |
 | **Two names for one thing** | `worker names add invoices billing`: a search for one then finds the other. An agent can only propose a pair. In another simulated year, with half of the pairs stored, it found 376 of 700 values asked for by another name in a whole sentence, and 162 without pairs. That half are stored is assumed, not measured. A wrong pair takes no line from the name you asked for, if your texts have that name |
 | **Notes** | `worker remember` keeps a dated note for the folder. The newer one is shown first. With `--replaces`, an older one stands behind everything else |
