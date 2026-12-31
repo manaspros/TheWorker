@@ -13,6 +13,7 @@ import argparse
 import inspect
 import json
 import random
+import re
 import sys
 import tempfile
 import time
@@ -194,7 +195,12 @@ def ask(
     return found
 
 
+# The number of a chat is drawn anew in each run, and four of its digits can be a port by chance.
+_CHAT = re.compile(r"\([a-z]+_[0-9a-f]+\)")
+
+
 def _read(text: str, values: Sequence[str], present: str | None) -> tuple[bool, bool]:
+    text = _CHAT.sub("()", text)
     named = {value: text.find(value) for value in values if value in text}
     first = bool(named) and min(named, key=lambda v: named[v]) == present
     return present in named, first

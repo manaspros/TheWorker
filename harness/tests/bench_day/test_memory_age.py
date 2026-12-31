@@ -262,6 +262,13 @@ def test_first_means_that_the_present_value_stands_before_the_other_ones() -> No
     assert bench._read("nothing", values, "4003") == (False, False)
 
 
+def test_a_value_in_the_random_number_of_a_chat_is_no_answer() -> None:
+    line = '- 2027-03-01 the person in the chat "Talk" (c_9a4003bb01e): {}'
+    assert bench._read(line.format("we will see"), ["4001", "4003"], "4003") == (False, False)
+    assert bench._read(line.format("4001"), ["4001", "4003"], "4003") == (False, False)
+    assert bench._read(line.format("it is 4003"), ["4001", "4003"], "4003") == (True, True)
+
+
 def answer(arm: str, number: int, right: bool, *, fact: int = 0, seed: int = 1) -> bench.Answer:
     return bench.Answer(
         seed, bench.YEAR, arm, SHORT, number, fact, "changed", right, right, right, right, 1, 1

@@ -88,3 +88,14 @@ The rule, made clear or harder:
    forms and both worlds. If two are within 0.5 points, the one with the shorter half-life. The arm `age` decides, not `both`. At an equal
    half-life: more Right, then the larger `least`. Other numbers of the search, such as the length of the
    first layer, are also chosen on these seeds only, and named in the results.
+
+## Added on December 31, 2026, after the tuning seeds and before the test seeds
+
+- **No combination on the tuning seeds does no harm by this rule.** For `age` with the chosen values, one of the 18 gates fails: one answer was won and one lost.
+  The gates stay as they are. The test seeds decide, and if a gate fails there, age is off.
+- The rule did not say what is chosen then. The builder took 90 days, `least` 0.75 and a first layer of 60 days: of the combinations close to the most right,
+  the one with the shortest half-life. All that were tried are in `results/memory-age-tuning.json`.
+- **A fault in the judge, found and repaired before the test seeds:** two runs of the same code differed by a few answers. The text that is shown names each
+  chat by a random number, and four of its digits can be the port that was asked for. The judge now leaves these numbers out. The tuning table was made before
+  that. `bench/memory.py` and the tests of PROTOCOL-MEMORY-2 and 3 read the text in the old way, so their results can have such lucky answers for
+  every arm alike.
