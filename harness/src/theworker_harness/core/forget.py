@@ -914,6 +914,8 @@ def _todo(home: Home) -> list[sqlite3.Row]:
 
 def _finish(home: Home) -> Unfinished:
     unfinished = Unfinished()
+    if why := records.let_go(home.db):
+        unfinished.append(why)
     rows = _todo(home)
     for row in rows:
         why = None

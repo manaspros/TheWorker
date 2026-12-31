@@ -139,3 +139,10 @@ def test_HF20_who_finds_the_pages_token_has_no_easier_yes_here_than_elsewhere(
         for path in list(yes)[:3]:
             assert agent.post(path, json=yes[path], headers=CHANGE).status_code == 200, path
         assert len(notices.recent(home, home.owner, about="name")) == before + 2
+
+
+def test_HF24_the_page_is_told_which_memory_did_not_answer(local: TestClient, home: Home) -> None:
+    home.config_file.write_text('[memory]\nuse = "some.package:Mine"\n', "utf-8")
+    found = local.get("/api/record", params={"words": "heron"})
+    assert found.status_code == 409
+    assert "worker memory use words" in found.json()["detail"]

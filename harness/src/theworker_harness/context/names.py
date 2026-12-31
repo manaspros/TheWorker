@@ -13,6 +13,7 @@ import sqlite3
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
+from itertools import groupby
 
 from ..store.db import Db, new_id, now
 from ..store.events import emit
@@ -267,6 +268,18 @@ def _longest(names: Iterable[tuple[str, ...]], text: tuple[str, ...]) -> list[tu
             for spot in mine
         )
     ]
+
+
+def instead(question: str, other: Other) -> str:
+    """The question with another name in the place of the words that it stands for."""
+    text = _composed(question)
+    said, put = [], False
+    for in_word, chars in groupby(text, lambda c: unicodedata.category(c)[0] in "LNM" or c == "_"):
+        part = "".join(chars)
+        if in_word and part in other.stands_for:
+            part, put = "" if put else other.name, True
+        said.append(part)
+    return "".join(said)
 
 
 # --- Words ----------------------------------------------------------------------------------------

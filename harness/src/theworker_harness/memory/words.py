@@ -211,6 +211,12 @@ def _name_of(owner: str) -> str:
     return f"words_{hashlib.sha256(owner.encode()).hexdigest()[:24]}"
 
 
+def drop_all(conn: sqlite3.Connection) -> None:
+    """Another memory has the texts now."""
+    for name in _all(conn):
+        conn.execute(f"DROP TABLE {name}")
+
+
 def _all(conn: sqlite3.Connection) -> Collection[str]:
     return [
         row[0]

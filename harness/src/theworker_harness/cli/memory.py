@@ -1,4 +1,4 @@
-"""What was said before: find it again, add a note to it, or forget it."""
+"""What was said before: find it again, add a note to it, forget it, or choose what finds it."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..context.names import Pair
     from ..core.forget import Done, Plan
     from ..home import Home
+    from ..memory.load import Said
 
 
 def register(commands: Commands) -> None:
@@ -61,6 +62,23 @@ def register(commands: Commands) -> None:
         one = add(actions, action, help_, f"worker names {action} same_3f9a", f"memory:{handler}")
         one.add_argument("id")
 
+    memory = add(
+        commands,
+        "memory",
+        "Which memory finds what was said. Anybody can write another one: docs/MEMORY-MODULE.md.",
+        "worker memory",
+        "memory:show_memory",
+    )
+    ways = memory.add_subparsers(metavar="ACTION", parser_class=type(memory))
+    for action, help_, handler in (
+        ("use", "Check another memory, then give it all texts. `words` goes back.", "use_memory"),
+        ("check", "Try whether a memory keeps the contract, with made-up texts.", "check_memory"),
+    ):
+        one = add(
+            ways, action, help_, f"worker memory {action} my_memory.py:Mine", f"memory:{handler}"
+        )
+        one.add_argument("name", help='"words", "package.module:Name" or "file.py:Name"')
+
     forget = add(
         commands,
         "forget",
@@ -82,6 +100,7 @@ def recall(args: argparse.Namespace) -> int:
     from ..connect import person
     from ..context.place import Reach, project_of
     from ..context.records import Records, render
+    from ..memory.load import NotAnswered
 
     if person.an_agent():
         raise CliError(
@@ -90,7 +109,10 @@ def recall(args: argparse.Namespace) -> int:
         )
     home = open_home(args)
     reach = Reach(project_of(home.db, home.owner, Path.cwd())) if args.here else Reach()
-    found = Records(home.db).search(home.owner, " ".join(args.words), reach)
+    try:
+        found = Records(home.db).search(home.owner, " ".join(args.words), reach)
+    except NotAnswered as error:
+        raise CliError(str(error)) from error
     say(clean(render(found, you=True)))
     return OK
 
@@ -200,6 +222,96 @@ def _pair(home: Home, start: str) -> Pair:
     return pairs[match(start, list(pairs), "pair of names")]
 
 
+def show_memory(args: argparse.Namespace) -> int:
+    from ..core import memories
+    from ..core.errors import CoreError
+
+    home = open_home(args)
+    try:
+        now = memories.state(home)
+    except CoreError as error:
+        raise CliError(str(error)) from error
+    say(clean(f"Memory: {now.used.use}, version {now.used.version}"))
+    if now.used.use != now.settings.use:
+        say(clean(f"config.toml names {now.settings.use}, which is not in use yet. For that:"))
+        say(clean(f"  worker memory use {now.settings.use}"))
+    if now.used.sends_out:
+        say(clean(f"Who else gets the texts: {now.used.sends_out}"))
+    say(f"Texts in it: {now.has:,}. Still to come: {now.to_come:,}.")
+    if days := now.settings.half_life_days:
+        say(
+            f"Older texts count less: half of what age can take is gone after {days:g} days, and a"
+            f" text counts at least {now.settings.least:g} of a new one."
+        )
+    else:
+        say("Older texts count as much as new ones.")
+    return OK
+
+
+def check_memory(args: argparse.Namespace) -> int:
+    from ..core import memories
+
+    return OK if _checked(open_home(args), memories.absolute(args.name)) else ERROR
+
+
+def use_memory(args: argparse.Namespace) -> int:
+    from ..connect import person
+    from ..core import forget as core
+    from ..core import memories
+    from ..core.errors import CoreError
+    from ..memory.load import WORDS
+
+    if person.is_a_run() or not person.at_a_terminal():
+        raise CliError("Only you can do this, at a terminal. An agent or a script cannot.")
+    home, use = open_home(args), memories.absolute(args.name)
+    said = None
+    if use != WORDS:
+        say("This loads a program that somebody wrote. It runs with your own rights, as a part of")
+        say("TheWorker, and nothing keeps it from your files or the network.")
+        if not _yes("Type `yes` to load and check it with made-up texts: ", "yes"):
+            say("Nothing was loaded or changed.")
+            return ERROR
+        said = _checked(home, use)
+        if said is None:
+            say("It is not used, as it does not keep the contract.")
+            return ERROR
+        say()
+        say(clean(f"Who else gets your texts, as it says itself: {said.sends_out or 'nobody'}"))
+        if not _yes("Type `yes` to give it everything that was said here: ", "yes"):
+            say("Nothing was changed.")
+            return ERROR
+    try:
+        memories.choose(home, use, said)
+        left = core.finish(home)
+    except CoreError as error:
+        raise CliError(str(error)) from error
+    say(clean(f"The memory is {use} now. The texts are put in while TheWorker runs, and with each"))
+    say("search. Until all are in, a search says how many are missing. To see it: worker memory")
+    for one in left:
+        say(clean(f"Not deleted yet: {one}"))
+    return OK
+
+
+def _checked(home: Home, use: str) -> Said | None:
+    """Says each point. None: one did not pass."""
+    from ..core import memories
+    from ..core.errors import CoreError
+    from ..memory.check import POINTS
+
+    try:
+        said, points = memories.check(home, use)
+    except CoreError as error:
+        raise CliError(str(error)) from error
+    say(clean(f"{said.name}, version {said.version}"))
+    for point in points:
+        say(clean(f"  {'passed' if point.passed else 'FAILED'}  {point.what}"))
+        if point.why:
+            say(clean(f"          {point.why}"))
+    if len(points) < len(POINTS):
+        say("  The rest was not tried, as it hangs.")
+    return said if len(points) == len(POINTS) and all(p.passed for p in points) else None
+
+
 def forget(args: argparse.Namespace) -> int:
     from ..connect import person
     from ..core import forget as core
@@ -262,9 +374,9 @@ def _tell(done: Done) -> None:
         say("it. That means not found by these searches, and no more.")
 
 
-def _yes(question: str) -> bool:
+def _yes(question: str, word: str = "forget") -> bool:
     try:
-        return input(question).strip().lower() == "forget"
+        return input(question).strip().lower() == word
     except EOFError:
         return False
 

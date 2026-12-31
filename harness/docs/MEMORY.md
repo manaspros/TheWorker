@@ -37,6 +37,11 @@ has a terminal cannot be told from you.
 - With a million texts it found 199 of 200 planted lines and answered in 92 ms or less for 95 of 100 questions, on one
   busy Windows computer. The index of an old store is built little by little; until then it says how many texts are missing.
 
+### Another memory
+
+What finds the texts is one small module that anybody can swap, for example for one with embeddings: [MEMORY-MODULE.md](MEMORY-MODULE.md). Who may
+read what, forgetting, the order and what is shown stay as described here, whichever one is used. `worker memory` says which one it is.
+
 ### Who finds what
 
 - **You** find everything of yours, and nothing of anybody else.

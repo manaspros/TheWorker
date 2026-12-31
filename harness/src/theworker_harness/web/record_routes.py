@@ -14,6 +14,8 @@ from ..context.names import Names
 from ..context.place import Reach
 from ..context.records import PAGE_TOKENS, Records
 from ..core import names
+from ..core.errors import CoreError
+from ..memory.load import NotAnswered
 from .deps import Body, Ctx, Owner, State
 
 Name = Annotated[str, Field(max_length=200)]
@@ -34,7 +36,10 @@ def add_routes(app: FastAPI, folder_of: Callable[[State, str, str | None], Path]
         state: Ctx,
         words: Annotated[str, Query(max_length=1_000)] = "",
     ) -> dict[str, Any]:
-        found = Records(state.home.db).search(owner, words, Reach(), limit=PAGE_TOKENS)
+        try:
+            found = Records(state.home.db).search(owner, words, Reach(), limit=PAGE_TOKENS)
+        except NotAnswered as error:
+            raise CoreError(str(error)) from error
         return {
             "hits": [
                 {

@@ -12,6 +12,7 @@ from ..context.names import MOST_PAIRS, Pair
 from ..context.place import Reach, project_of
 from ..context.records import Records
 from ..home import Home
+from ..memory.load import NotAnswered
 from ..store.db import now
 from . import notices
 from .errors import CoreError, NotFound
@@ -116,7 +117,11 @@ def _one(conn: sqlite3.Connection, owner: str, ident: str) -> Pair:
 
 def _not_everywhere(home: Home, owner: str, *both: str) -> None:
     for one in both:
-        if Records(home.db).is_everywhere(owner, one):
+        try:
+            everywhere = Records(home.db).is_everywhere(owner, one)
+        except NotAnswered as error:
+            raise CoreError(str(error)) from error
+        if everywhere:
             raise CoreError(f"{one!r} is in too many texts for a name. It would find them all.")
 
 

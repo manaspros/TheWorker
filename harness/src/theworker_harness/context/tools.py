@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from ..home import Home
+from ..memory.load import NotAnswered
 from ..store.events import emit
 from ..types import Finding, Finished, ToolContext, ToolError, ToolSpec, Usage
 from . import scout
@@ -59,7 +60,10 @@ def context_tools(home: Home, model: ChatModel | None = None) -> list[ToolSpec]:
         if words:
             if wanted:
                 raise ToolError("Give `id` or `query`, one of the two.")
-            return render_records(records.search(ctx.owner, words, reach_of(home.db, ctx)))
+            try:
+                return render_records(records.search(ctx.owner, words, reach_of(home.db, ctx)))
+            except NotAnswered as error:
+                raise ToolError(str(error)) from error
         if not wanted:
             return _known(ctx, findings, blobs)
         if wanted.startswith("f_"):

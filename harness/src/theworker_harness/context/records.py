@@ -23,13 +23,17 @@ import sqlite3
 import time
 import unicodedata
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from pathlib import Path
+from typing import Any
 
-from ..memory.port import Answer, Name, Question, Text
-from ..memory.words import Words
-from ..store.db import Db
+from ..memory import load
+from ..memory.load import WORDS, Guarded, NotAnswered
+from ..memory.port import Answer, Match, Memory, Name, Question, Text
+from ..memory.words import Words, drop_all
+from ..store.db import Db, new_id
+from ..store.locks import held
 from . import clean, names
 from .findings import READING, Findings
 from .messages import tokens
@@ -43,10 +47,13 @@ PROGRAM = "program"  # as `said_by`: it came from a program at this computer, no
 TOLD_TOKENS = 2_000
 PAGE_TOKENS = 6_000  # for a person, who reads it without paying
 _BATCH = 500
+_FOR_OTHERS = 20  # texts at once for a memory of somebody else, which may be slow with each
+_GONE = 500  # deleted texts at once
 _AT_ONCE_S = 5.0  # how long a search waits for words that are not in the index yet
 _GOOD = 0.6  # of the best match: these come first, the newest at the top
 _FAR = 0.15  # of the best match: less than this is no match, whatever the memory says
 _LOOKED = 300  # of the best that are put in order
+_LOOKED_INTO, _READ = 50, 4_000  # texts, and characters of each, to see whether a name is there
 _OWN = 0.2  # of the room, for the words that were asked for, when no text has the name among them
 _MISSED = 3  # lines that do not fit into what is left, before it stops
 _FEW = 3  # hits. With fewer it says that another name may help
@@ -85,34 +92,134 @@ class Found:
 
 type _Key = tuple[bool, str]  # the whole text, apart when a program gave it
 type _Read = tuple[_Key, Hit]
+type _Knows = Callable[[Sequence[sqlite3.Row]], bool]
+
+
+@dataclass(frozen=True)
+class Used:
+    """The memory that has the texts, as it is stored with them. A person agreed to it."""
+
+    use: str = WORDS
+    version: str = ""
+    sends_out: str = ""
+    folder: str = ""  # under `memory` in the home folder. "": in the database
 
 
 class Records:
-    def __init__(self, db: Db) -> None:
+    """`home`: the folder with config.toml, which says which memory is used."""
+
+    def __init__(self, db: Db, home: Path | None = None) -> None:
         self._db = db
+        self._home = home or db.path.parent
+
+    # --- Which memory ------------------------------------------------------------------------
+
+    def _other(self) -> Guarded | None:
+        """The memory of somebody else, if one is used. None: the words."""
+        chosen = load.settings(self._home)
+        now = used(self._db.read())
+        if chosen.use == WORDS:
+            if now.use != WORDS:  # changed by hand in config.toml, which always works
+                switch(self._db, Used(), instead_of=now)
+            load.close(self._home)
+            return None
+        if chosen.use != now.use:
+            raise NotAnswered(
+                f"config.toml names the memory {chosen.use}, but nobody has agreed to it here."
+                f" A person does that at a terminal: worker memory use {chosen.use}. Or go back:"
+                " worker memory use words"
+            )
+        other = load.guarded(
+            self._home, now.use, self._home / "memory" / now.folder, chosen.options
+        )
+        said = other.said()
+        if said.sends_out != now.sends_out:
+            raise NotAnswered(
+                f"The memory {now.use} says something else now about who gets the texts:"
+                f" {said.sends_out or 'nobody'}. A person has to agree to that at a terminal:"
+                f" worker memory use {now.use}. Or go back: worker memory use words"
+            )
+        if said.version != now.version:
+            switch(self._db, replace(now, version=said.version, folder=new_id("m")), instead_of=now)
+            return self._other()
+        return other
 
     # --- Keeping the index -------------------------------------------------------------------
 
     def catch_up(self, owner: str, seconds: float = _AT_ONCE_S) -> int:
-        """Put the words of new texts into the index, and take out those of deleted ones. Returns
-        how many are left for the next time."""
+        """Give new texts to the memory, and take out the deleted ones. Returns how many are left
+        for the next time."""
         until = time.monotonic() + seconds
         if self._db.read().in_transaction:
             return self._behind(owner)
+        other = self._other()
+        if other is not None and self._has_gone(owner):
+            other.call(self._alone(partial(self._take_out_of, owner=owner)))
         projects: dict[str, str] = {}
-        while self._is_behind(owner):
+        while self._is_behind(owner) if other is None else self._has_new(owner):
             if time.monotonic() >= until:
-                return self._behind(owner)
+                break
             self._look_up(owner, projects)
+            if other is not None:
+                if not other.call(self._alone(partial(self._give, owner=owner, projects=projects))):
+                    break  # another program gives them just now
+                continue
             with self._db.tx() as tx:
                 self._some(tx, owner, projects)
-        return 0
+        return self._behind(owner) if other is None else self._new(owner)
+
+    def _alone(self, do: Callable[[Memory], None]) -> Callable[[Memory], bool]:
+        """For the thread of a memory: only one program at a time changes what is in it, from the
+        reading of a text until it is noted that the memory has it. So nothing that is deleted
+        meanwhile can stay there. False: another program does it now."""
+
+        def alone(memory: Memory) -> bool:
+            try:
+                with held(self._home / "locks" / "memory", 1):
+                    do(memory)
+                return True
+            except TimeoutError:
+                return False
+            finally:
+                self._db.close()  # the connection of this thread
+
+        return alone
+
+    def _give(self, memory: Memory, owner: str, projects: Mapping[str, str]) -> None:
+        conn = self._db.read()
+        texts, gone, places = self._texts(conn, owner, projects, _FOR_OTHERS)
+        if texts:
+            memory.add(owner, texts)
+        with self._db.tx() as tx:
+            _note(tx, owner, gone, places)
+
+    def _take_out_of(self, memory: Memory, owner: str) -> None:
+        """A deleted text stays noted until the memory has said that it does not have it."""
+        conn = self._db.read()
+        query = "SELECT seq FROM records_gone WHERE owner = ? ORDER BY seq"
+        gone = [seq for (seq,) in conn.execute(query, (owner,))]
+        nothing_left = not conn.execute(
+            "SELECT 1 FROM records WHERE owner = ? LIMIT 1", (owner,)
+        ).fetchone()
+        if nothing_left:
+            memory.forget(owner)
+        for start in range(0, len(gone), _GONE):
+            some = gone[start : start + _GONE]
+            if not nothing_left:
+                memory.remove(owner, some)
+            out = list(set(some) - set(memory.held(owner, some)))
+            with self._db.tx() as tx:
+                tx.execute(
+                    "DELETE FROM records_gone WHERE owner = ?"
+                    " AND seq IN (SELECT value FROM json_each(?))",
+                    (owner, json.dumps(out)),
+                )
 
     def _look_up(self, owner: str, projects: dict[str, str]) -> None:
         """The projects of the next texts. Not while we hold the lock of the database: a folder on
         a network can take long to answer, and nobody else could write."""
         conn = self._db.read()
-        for row in _next(conn, owner):
+        for row in _next(conn, owner, _BATCH):
             folder = _folder(conn, row)
             if folder is not None and folder not in projects:
                 projects[folder] = _project(self._db, owner, folder)
@@ -144,24 +251,51 @@ class Records:
         )
         return int(row[0])
 
+    def _has_gone(self, owner: str) -> bool:
+        query = "SELECT 1 FROM records_gone WHERE owner = ? LIMIT 1"
+        return self._db.read().execute(query, (owner,)).fetchone() is not None
+
+    def _has_new(self, owner: str) -> bool:
+        return bool(_next(self._db.read(), owner, 1))
+
+    def _new(self, owner: str) -> int:
+        query = (
+            "SELECT count(*) FROM records INDEXED BY records_new"
+            " WHERE owner = ? AND project IS NULL"
+        )
+        return int(self._db.read().execute(query, (owner,)).fetchone()[0])
+
+    def counts(self, owner: str) -> tuple[int, int]:
+        """How many texts of this person the memory has, and how many are still to come."""
+        query = "SELECT count(*) FROM records WHERE owner = ?"
+        new = self._new(owner)
+        return int(self._db.read().execute(query, (owner,)).fetchone()[0]) - new, new
+
     def _some(self, tx: sqlite3.Connection, owner: str, projects: Mapping[str, str]) -> None:
         take_out(tx, owner)
+        texts, gone, places = self._texts(tx, owner, projects, _BATCH)
+        Words(tx).add(owner, texts)
+        _note(tx, owner, gone, places)
+
+    def _texts(
+        self, conn: sqlite3.Connection, owner: str, projects: Mapping[str, str], count: int
+    ) -> tuple[list[Text], list[int], list[tuple[str, int]]]:
+        """The next texts without keys, those that there is nothing to find of, and the project of
+        each of the first."""
         keys = clean.redactor()
-        texts = []
-        for row in _next(tx, owner):
-            folder = _folder(tx, row)
+        texts, gone, places = [], [], []
+        for row in _next(conn, owner, count):
+            folder = _folder(conn, row)
             if folder is not None and folder not in projects:
                 continue  # it came just now: the next time
-            text = None if _repeats_a_service(tx, row) else _read(tx, row)
+            text = None if _repeats_a_service(conn, row) else _read(conn, row)
             if text is None or folder is None:
-                tx.execute("DELETE FROM records WHERE seq = ? AND owner = ?", (row["seq"], owner))
+                gone.append(row["seq"])
                 continue
             text = unicodedata.normalize("NFC", keys.text(text))
             texts.append(Text(row["seq"], text, row["at"]))
-            tx.execute(
-                "UPDATE records SET project = ? WHERE seq = ?", (projects[folder], row["seq"])
-            )
-        Words(tx).add(owner, texts)
+            places.append((projects[folder], row["seq"]))
+        return texts, gone, places
 
     # --- Finding -----------------------------------------------------------------------------
 
@@ -179,13 +313,8 @@ class Records:
         behind = self.catch_up(owner)
         reader = _Reader(self._db, owner, reach)
         others = names.meant(query, Names(self._db).used(owner, reach))
-        named = [
-            Name(o.name, o.stands_for, partial(reader.inside, projects=o.projects)) for o in others
-        ]
-        answer = Words(self._db.read()).search(
-            owner, Question(query, _LOOKED, reader.may_read, named)
-        )
-        best = _best(reader, answer, others)
+        answer = self._answer(owner, query, others, reader)
+        best = _best(reader, answer, others, partial(self._knows, others))
         general = _of_question(answer.too_common, query, others)
         nowhere = tuple(_of_question(answer.missing, query, others))
 
@@ -199,10 +328,58 @@ class Records:
         lines.beside(best.beside, lambda hits: tokens(render(found(hits))) <= limit)
         return found(lines.shown())
 
+    def _answer(self, owner: str, query: str, others: Sequence[Other], reader: _Reader) -> Answer:
+        """What the memory finds, for the question and for each other name in it."""
+        other = self._other()
+        inside = [partial(reader.inside, projects=o.projects) for o in others]
+        whole = Question(
+            query,
+            _LOOKED,
+            reader.may_read,
+            [Name(o.name, o.stands_for, one) for o, one in zip(others, inside, strict=True)],
+        )
+        if other is None:
+            return Words(self._db.read()).search(owner, whole)
+
+        def ask(question: Question) -> Answer:
+            def search(memory: Memory) -> Answer:
+                try:
+                    return load.plain(memory.search(owner, question))
+                finally:
+                    self._db.close()  # `may_read` has opened a connection in that thread
+
+            return other.call(search)
+
+        if other.said().uses_names or not others:
+            return ask(whole)
+        # It knows nothing of names, so it is asked once more with each in the place of the word.
+        answer = ask(replace(whole, names=()))
+        matches = [replace(one, found_as="") for one in answer.matches]
+        for one, its in zip(others, inside, strict=True):
+
+            def may_read(idents: Collection[int], its: Any = its) -> set[int]:
+                return reader.may_read(its(idents))
+
+            said = ask(Question(names.instead(query, one), _LOOKED, may_read))
+            matches += [Match(m.id, m.relevance, one.name) for m in said.matches]
+        return replace(answer, matches=matches, knows_name=None)
+
     def is_everywhere(self, owner: str, name: str) -> bool:
         """Whether so many texts of this person have it that it says nothing as a name."""
+        if load.settings(self._home).use != WORDS:
+            return False  # somebody else's memory may know nothing of words
         self.catch_up(owner)
         return Words(self._db.read()).is_everywhere(owner, name)
+
+    def _knows(self, others: Sequence[Other], rows: Sequence[sqlite3.Row]) -> bool:
+        """Whether one of these texts has a name as it was asked for, all of it. For a memory that
+        does not say so."""
+        conn = self._db.read()
+        said = [_read(conn, row) or "" for row in rows[:_LOOKED_INTO]]
+        asked, texts = [" ".join(o.stands_for) for o in others], [text[:_READ] for text in said]
+        stems = names.stems([*asked, *texts])
+        wanted, there = stems[: len(asked)], stems[len(asked) :]
+        return any(set(name) <= set(text) for name in wanted for text in there)
 
     def _hit(self, owner: str, row: sqlite3.Row, terms: Sequence[str], name: str) -> _Read | None:
         """What a line shows, and the whole text, to know it again."""
@@ -300,7 +477,10 @@ def by_program(tx: sqlite3.Connection, ref: str) -> None:
 
 def take_out(tx: sqlite3.Connection, owner: str | None = None) -> None:
     """Remove the words of deleted texts from the index, in the transaction that deleted them.
-    Without an owner: for everybody."""
+    Without an owner: for everybody. A memory of somebody else is not in the database, so there it
+    is done after this transaction: `let_go`."""
+    if used(tx).use != WORDS:
+        return
     query = "SELECT DISTINCT owner FROM records_gone WHERE owner = coalesce(?, owner)"
     for (one,) in tx.execute(query, (owner,)).fetchall():
         gone = tx.execute("SELECT seq FROM records_gone WHERE owner = ?", (one,))
@@ -310,18 +490,73 @@ def take_out(tx: sqlite3.Connection, owner: str | None = None) -> None:
 
 def forget_owner(tx: sqlite3.Connection, owner: str) -> None:
     tx.execute("DELETE FROM records WHERE owner = ?", (owner,))
-    tx.execute("DELETE FROM records_gone WHERE owner = ?", (owner,))
-    Words(tx).forget(owner)
+    if used(tx).use == WORDS:
+        tx.execute("DELETE FROM records_gone WHERE owner = ?", (owner,))
+        Words(tx).forget(owner)
+
+
+def let_go(db: Db) -> str | None:
+    """Take what is deleted out of a memory of somebody else. None: nothing of it is there any
+    more, as the memory says. Else why not. It goes on with the next search or by itself."""
+    if used(db.read()).use == WORDS:
+        return None
+    why = ""
+    records = Records(db)
+    query = "SELECT DISTINCT owner FROM records_gone"
+    for (owner,) in db.read().execute(query).fetchall():
+        try:
+            records.catch_up(owner, 0)
+        except NotAnswered as error:
+            why = f" {error}"
+    left = db.read().execute("SELECT count(*) FROM records_gone").fetchone()[0]
+    if not left:
+        return None
+    return f"{left} of the deleted texts are still in the memory {used(db.read()).use}.{why}"
+
+
+# --- Which memory has the texts -------------------------------------------------------------------
+
+
+def used(conn: sqlite3.Connection) -> Used:
+    row = conn.execute("SELECT value FROM settings WHERE key = 'memory'").fetchone()
+    return Used(**json.loads(row["value"])) if row else Used()
+
+
+def switch(db: Db, to: Used, *, instead_of: Used) -> None:
+    """Another memory gets all texts, little by little as after an update, and what the old one has
+    is deleted. Nothing happens if another program was quicker."""
+    with db.tx() as tx:
+        if used(tx) != instead_of:
+            return
+        if instead_of.folder:  # `core/forget.py` deletes it, and tries again while it is in use
+            folder = db.path.parent / "memory" / instead_of.folder
+            tx.execute("INSERT INTO forget_todo(what, path) VALUES ('file', ?)", (str(folder),))
+        drop_all(tx)
+        tx.execute("DELETE FROM records_gone")
+        tx.execute("UPDATE records SET project = NULL WHERE project IS NOT NULL")
+        tx.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES ('memory', ?)",
+            (json.dumps(asdict(to)),),
+        )
+
+
+def _note(
+    tx: sqlite3.Connection, owner: str, gone: Sequence[int], places: Sequence[tuple[str, int]]
+) -> None:
+    """The memory has these texts now."""
+    query = "DELETE FROM records WHERE seq = ? AND owner = ?"
+    tx.executemany(query, [(seq, owner) for seq in gone])
+    tx.executemany("UPDATE records SET project = ? WHERE seq = ?", places)
 
 
 # --- What a row stands for ------------------------------------------------------------------------
 
 
-def _next(conn: sqlite3.Connection, owner: str) -> list[sqlite3.Row]:
+def _next(conn: sqlite3.Connection, owner: str, count: int) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT * FROM records INDEXED BY records_new"
         " WHERE owner = ? AND project IS NULL ORDER BY seq LIMIT ?",
-        (owner, _BATCH),
+        (owner, count),
     ).fetchall()
 
 
@@ -491,7 +726,7 @@ def _of_question(said: Sequence[str], question: str, others: Sequence[Other]) ->
     return [word for word in dict.fromkeys(said) if word in asked]
 
 
-def _best(reader: _Reader, answer: Answer, others: Sequence[Other]) -> _Best:
+def _best(reader: _Reader, answer: Answer, others: Sequence[Other], knows: _Knows) -> _Best:
     """The good matches by date, then the others by how good they are."""
     folders: dict[str, set[str]] = {}
     for other in others:
@@ -509,7 +744,8 @@ def _best(reader: _Reader, answer: Answer, others: Sequence[Other]) -> _Best:
         lists[name] = _list(rows, scores)
     turns, by, place = _in_turn(lists)
     count = len({row["seq"] for one in lists.values() for row in one.rows})
-    if others and not answer.knows_name:
+    known = answer.knows_name
+    if others and not (knows(lists[""].rows) if known is None else known):
         return _Best(turns, by, [], {}, place, count)
     # Texts have the name that was asked for. All that it finds by itself stays, so that a wrong
     # pair costs no answer. Of the others only a few lines fit, those that have the most first.

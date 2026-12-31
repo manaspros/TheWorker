@@ -192,6 +192,13 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
   shown with one, and the other name gets the room that is left.
 
 ### A memory that anybody can swap
+- **HF23** A memory is one class behind a written contract. The checks of the contract pass for the words and for the example in the docs,
+  and find each of a set of broken memories. `worker memory` says which one is used, `check` tries one with made-up texts, and `use` changes to it:
+  only by a person at a terminal, after the check and after they were told who else gets the texts. All texts are given to it anew, and what the old
+  one had is deleted. `use words` always works.
+- **HF24** A memory that lies, fails, hangs or cannot be loaded breaks nothing. A number of a text that the asker may not read, or that is unknown or
+  deleted, shows nothing; every shown text is read from our own database. One that hangs costs one thread and a limited time. `recall` says which
+  memory did not answer and how to go back. Nothing is called forgotten while the memory still says that it has it.
 - **HF27** With `use = "words"`, age off and neighbouring words off, every answer of a made-up year is byte for byte the one from before
   the memory could be swapped: for the person, for a run and in another folder, with 400 and 2,000 tokens, with and without stored names.
 

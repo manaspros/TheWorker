@@ -22,7 +22,7 @@ from typing import Any
 import rfc8785
 
 OLDEST = 5  # what schema.sql makes, and the oldest data that can be brought along
-SCHEMA_VERSION = 12  # the newest file in steps/
+SCHEMA_VERSION = 13  # the newest file in steps/
 BUSY_MS = 15_000
 # How much of the file a connection keeps in memory: 2 MB by default. A server has dozens of helping
 # threads with a connection each, and would grow by that much for each while its data grows.

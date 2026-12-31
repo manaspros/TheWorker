@@ -25,7 +25,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
-PLACES = ("sessions", "worktrees", "programs", "workspaces")
+PLACES = ("sessions", "worktrees", "programs", "workspaces", "memory")
 _LIST_OF_GIT = "worktrees"  # in the common folder of a repository: one entry for each work folder
 _IN_USE = 32  # what Windows says of a file that another program has open
 _LOOKS, _MOMENT_S = 10, 0.05
