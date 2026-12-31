@@ -787,20 +787,23 @@ def _list(rows: Mapping[int, sqlite3.Row], said: Mapping[int, float], age: _Age 
     fit = [seq for seq in rows if said[seq] >= _FAR * best]
     most = sorted(fit, key=lambda seq: (said[seq], seq), reverse=True)
     most = most[: _WITH_OLD if age else _LOOKED]
-    # From here on age counts. It has changed nothing about what is a match.
-    scores = {seq: said[seq] * (age.weight(rows[seq]["at"]) if age else 1) for seq in most}
-    top = max(scores.values(), default=0.0)
-    if age:  # a good match does not become a weak one: what is shown stays the newest first
-        scores |= {seq: max(scores[seq], _GOOD * top) for seq in most if said[seq] >= _GOOD * best}
+    # A good match is a good one however old it is. Of the weaker ones an older one counts less.
+    good = _GOOD * best
+    scores = {
+        seq: said[seq] * (age.weight(rows[seq]["at"]) if age and said[seq] < good else 1)
+        for seq in most
+    }
+    if age:
+        return _List(
+            _room_by_age([(said[seq], rows[seq]) for seq in most], good, age), scores, best
+        )
     # All good matches count the same. Of the others, one with the rarer word is first.
     ordered = sorted(
         (rows[seq] for seq in most),
-        key=lambda r: (_holds(r), min(scores[r["seq"]], _GOOD * top), r["at"], r["seq"]),
+        key=lambda r: (_holds(r), min(said[r["seq"]], good), r["at"], r["seq"]),
         reverse=True,
     )
-    if age:
-        ordered = _room_by_age([(said[seq], rows[seq]) for seq in most], best, age)
-    return _List(ordered, scores, top)
+    return _List(ordered, scores, best)
 
 
 @dataclass(frozen=True)
@@ -833,7 +836,7 @@ class _Age:
 
 
 def _room_by_age(
-    found: Sequence[tuple[float, sqlite3.Row]], best: float, age: _Age
+    found: Sequence[tuple[float, sqlite3.Row]], good: float, age: _Age
 ) -> list[sqlite3.Row]:
     """In which order the rows take the room, so that later talk with the same words does not take
     all of it from an old answer. The layers take turns, a newer one more often than an older one.
@@ -846,9 +849,9 @@ def _room_by_age(
         layers.setdefault(age.layer(row["at"]), []).append(row)
     share = {layer: age.share(layer) for layer in layers}
 
-    def waits(row: sqlite3.Row) -> int:
-        """A weaker match comes after the good ones of every layer."""
-        return int(worth[row["seq"]] < _GOOD * best) if _holds(row) else 2
+    def waits(row: sqlite3.Row) -> float:
+        """A weaker match comes after every better one, whatever their layers."""
+        return -min(worth[row["seq"]], good) if _holds(row) else math.inf
 
     return _take_turns(layers, share, waits)
 
@@ -856,13 +859,13 @@ def _room_by_age(
 def _take_turns[K](
     waiting: dict[K, list[sqlite3.Row]],
     share: Mapping[K, float],
-    waits: Callable[[sqlite3.Row], int],
+    waits: Callable[[sqlite3.Row], float],
 ) -> list[sqlite3.Row]:
     """All rows, each list from its end. A list gets its share of the turns, and what it does not
     use goes to the others. What `waits` more comes after all that waits less."""
     had = dict.fromkeys(waiting, 0)
 
-    def turn(name: K) -> tuple[int, float]:
+    def turn(name: K) -> tuple[float, float]:
         return waits(waiting[name][-1]), (had[name] + 1) / share[name]
 
     waiting, taken = dict(waiting), []

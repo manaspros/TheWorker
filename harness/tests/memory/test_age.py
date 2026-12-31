@@ -117,6 +117,27 @@ def test_HF25_of_weaker_matches_the_newer_one_comes_first(home: Home, talk: str)
     assert not newer_first()
 
 
+def test_HF25_a_good_match_is_before_the_weaker_ones_however_old_it_is(
+    home: Home, talk: str
+) -> None:
+    say(home, talk, (3_000, "The timeout of tickets is 3816 ms."))
+    say(home, talk, *[(day, f"tickets was slow on day {day}") for day in range(1, 40)])
+    say(home, talk, *[(9, f"the timeout of service{n} is {n}") for n in range(300)])
+    assert said(find(home, "What is the timeout of tickets?"))[0].startswith("The timeout of tick")
+
+
+def test_HF25_a_weaker_match_takes_no_room_from_a_better_one(home: Home, talk: str) -> None:
+    """`otter` is rarer than `lake`. Beside the one text with two of the words both are weak."""
+    say(home, talk, (950, "an otter and a heron"))
+    say(home, talk, *[(900 + n, f"the otter was seen, number {n}") for n in range(12)])
+    say(home, talk, *[(n / 9, f"the lake is cold, number {n}") for n in range(30)])
+    say(home, talk, *[(n, f"lunch is at noon, day {n}") for n in range(400)])
+    found = find(home, "otter heron lake", limit=450)
+    assert len(found.hits) > 5
+    assert all("otter" in line for line in said(found))
+    assert any("lake" in line for line in said(find(home, "otter heron lake")))
+
+
 def test_HF25_age_changes_no_count_and_no_match(home: Home, talk: str) -> None:
     say(home, talk, (3_000, "a heron"), (2, "a heron with a port in the billing room"), *CROWD[:90])
     questions = ("heron", "heron port billing", "port of billing", "walrus")
