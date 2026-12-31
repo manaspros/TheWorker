@@ -474,8 +474,10 @@ class _Lines:
         key, hit = read
         self._seen[row["seq"]] = key
         if old := self._hits.get(key):
-            at, first = max(old.at, hit.at), min(old.first_at, hit.at)
-            self._hits[key] = replace(old, times=old.times + 1, at=at, first_at=first)
+            # An old one may have had its turn before the newest, whose line it is.
+            newest, first = max(old, hit, key=lambda h: h.at), min(old.first_at, hit.at)
+            self._hits[key] = replace(newest, times=old.times + 1, first_at=first)
+            self._place[key] = min(self._place[key], self._best.place[row["seq"]])
         else:
             self._hits[key], self._place[key] = hit, self._best.place[row["seq"]]
 

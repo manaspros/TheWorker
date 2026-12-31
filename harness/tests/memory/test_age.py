@@ -135,6 +135,16 @@ def test_HF25_the_same_words_said_again_count_from_the_last_time(home: Home, tal
     assert (found.hits[0].times, found.hits[0].at[:10]) == (2, "2029-12-31")
 
 
+def test_HF25_an_old_copy_that_took_the_room_first_changes_no_order(home: Home, talk: str) -> None:
+    """The old copy is alone in its part of the time and has its turn before the newer one."""
+    recent = [(day, f"the heron was seen on the lake, day {day}") for day in range(1, 30)]
+    say(home, talk, (800, "the heron sleeps"), *recent, (25.5, "the heron sleeps"))
+    found = find(home, "heron", limit=1_000)
+    days = [hit.at for hit in found.hits]
+    assert days == sorted(days, reverse=True)
+    assert [hit.times for hit in found.hits if hit.text == "the heron sleeps"] == [2]
+
+
 def test_HF25_a_text_from_a_clock_that_was_ahead_does_no_harm(home: Home, talk: str) -> None:
     say(home, talk, (-900, "the heron of tomorrow"), (3, "the heron of today"))
     assert said(find(home, "heron")) == ["the heron of tomorrow", "the heron of today"]
