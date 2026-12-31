@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,11 @@ from theworker_harness.types import Access, Evidence, RunRequest, ToolContext
 pytest_plugins = ("core_fixtures",)
 
 BECAUSE = "I chose port 4117, because 4000 is taken by the printer."
+
+
+def without_ids(said: str) -> str:
+    """The number of a task is random, and four of its digits can be the port by chance."""
+    return re.sub(r"\b[a-z]+_[0-9a-f]{8,20}\b", "", said)
 
 
 def rows(home: Home) -> list[str]:
@@ -165,7 +171,7 @@ async def test_what_an_agent_may_not_hear_is_left_out_of_the_state(
     else:
         asker = agent(home, first, provider="another")
     said = asking.ask(home, asker, second, "Why that port?")
-    assert "4117" not in said
+    assert "4117" not in without_ids(said)
     assert "done" in said
     assert "was not answered" in said
     row = asked(home)[-1]
@@ -198,7 +204,7 @@ async def test_the_title_of_what_is_withheld_is_not_shown(
         asking.ask(home, asker, second, "Why that port?"),
     ):
         assert second in said
-        assert "4117" not in said
+        assert "4117" not in without_ids(said)
         assert "title is not shown" in said
     # That a title is right would tell it too.
     refused = set()
