@@ -209,7 +209,8 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HF25** Older texts count less and are not lost. The only text that answers is found however old it is. The date does
   not decide what a match is. With age up to 2,000 of the best matches are put in order and counted, and without it 300, so "more match" can
   be a larger number. What is shown stays the newest first among the good matches. When later talk repeats the same words more often than fits, an old answer is
-  still shown, with every memory and with stored names, and newer texts have more of the room. `half_life_days = 0` switches all of it off.
+  still shown, with every memory and with stored names, and newer texts have more of the room. `half_life_days = 0` switches all of it off,
+  and that is how it comes: what is on by itself is what the one test run of `bench/PROTOCOL-MEMORY-4.md` allows, for age and for neighbouring words.
 - **HF26** `worker remember TEXT --replaces NOTE`: the old note stays findable behind everything that is not replaced, and says when and by which
   note. Only an own note about the same folder can be replaced, and only once. When the new note is forgotten, the old one counts again.
 - **HF27** With `use = "words"`, age off and neighbouring words off, every answer of a made-up year is byte for byte the one from before

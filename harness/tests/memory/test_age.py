@@ -24,8 +24,13 @@ from .test_contract import EXAMPLE
 NOW = datetime(2030, 1, 1, tzinfo=UTC)
 
 
+ON = "[memory]\nhalf_life_days = 90\n"
+
+
 @pytest.fixture(autouse=True)
 def ended(home: Home) -> Iterator[None]:
+    """Age counts here. By itself it is off: `test_what_is_on_is_what_the_test_run_allows`."""
+    home.config_file.write_text(ON, "utf-8")
     yield
     load.close(home.path, 2)
 
@@ -88,12 +93,8 @@ def test_HF25_later_talk_with_the_same_words_does_not_take_all_the_room(
     assert tokens(render(found)) <= 2_000
     recent = [hit for hit in found.hits if hit.at > stamp(NOW - timedelta(days=180))]
     assert len(recent) > len(found.hits) / 2, "newer texts have more of the room"
-    home.config_file.write_text(
-        home.config_file.read_text("utf-8") + "half_life_days = 0\n"
-        if use != "words"
-        else "[memory]\nhalf_life_days = 0\n",
-        "utf-8",
-    )
+    config = home.config_file.read_text("utf-8")
+    home.config_file.write_text(config.replace("days = 90", "days = 0"), "utf-8")
     assert "The port of billing is 4117." not in said(find(home, "port of billing"))
 
 
@@ -212,7 +213,7 @@ def test_HF26_a_replaced_note_stands_behind_everything_and_says_so(
     old = notes.remember(home, home.owner, workspace, "The billing port is 8080")
     say(home, talk, (2_000, "billing was slow"), (2_000, "The billing port is 8080"))
     new = notes.remember(home, home.owner, workspace, "The billing port is 9090", old)
-    for settings in ("", "[memory]\nhalf_life_days = 0\n"):
+    for settings in ("", ON):
         home.config_file.write_text(settings, "utf-8")
         found = find(home, "billing port", now=datetime.now(UTC))
         assert said(found) == [

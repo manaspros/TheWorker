@@ -111,6 +111,12 @@ that the asker gives with each question lost too much and were taken out. How ma
 That test could not show what a wrong pair costs the name that was asked. [A harder one](PROTOCOL-MEMORY-3.md) did, the search was
 repaired, and [both runs](RESULTS-MEMORY-3.md) are published.
 
+## Do older texts that count less help the search, and neighbouring words that count more?
+
+[The rule](PROTOCOL-MEMORY-4.md) and [the result](RESULTS-MEMORY-4.md): both find much more after three years. Neighbouring words passed the rule and are
+on. Age failed it narrowly, so it is off and can be switched on. `uv run python -m bench.memory_age --seeds 34 35 36 37 38 39 40 41 42 43
+--half-life 90 --least 0.75 --store found.json` repeats it, at no cost.
+
 ## Running it
 
 `uv run python -m bench.round4` plays round 4 offline with a scripted model, at no cost. These print the recorded

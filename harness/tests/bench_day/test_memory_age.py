@@ -7,6 +7,7 @@ import tomllib
 from collections import Counter
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from bench.memory_world import DAYS, MONTHS, PER_MONTH, Fact, Message, World, ma
 from theworker_harness.context.messages import tokens
 from theworker_harness.context.records import Found, Records
 from theworker_harness.home import Home
+from theworker_harness.memory.load import Settings
 
 SEED = 101
 
@@ -422,3 +424,35 @@ def test_before_alone_is_measured_by_code_that_knows_no_time(
     assert not found["tables"]
     assert "verdict" not in found
     assert "before: how often right" in capsys.readouterr().out
+
+
+def test_HF25_what_is_on_is_what_the_test_run_allows() -> None:
+    folder = Path(bench.__file__).parent
+    found = json.loads((folder / "results" / "memory-age.json").read_text("utf-8"))
+    assert found["seeds"] == list(range(34, 44))
+    assert found["whole_rule"]
+    assert found["verdict"] == bench.verdict(found["judged"])
+    assert Settings().half_life_days == 0
+    assert found["verdict"][bench.AGE].startswith("off")
+    assert Settings().neighbours
+    assert found["verdict"][bench.NEIGHBOURS].startswith("stays")  # and HF08 is measured with it
+
+
+def test_HF25_the_page_has_the_numbers_of_the_test_run() -> None:
+    folder = Path(bench.__file__).parent
+    found = json.loads((folder / "results" / "memory-age.json").read_text("utf-8"))
+    page = (folder / "RESULTS-MEMORY-4.md").read_text("utf-8")
+    for arm in (bench.NEIGHBOURS, bench.AGE, bench.BOTH):
+        for measure, world in product(("right", "right_400"), (bench.YEAR, bench.THREE)):
+            rows = [
+                r for r in found["tables"][arm] if (r["measure"], r["world"]) == (measure, world)
+            ]
+            before, right, won, lost = (
+                sum(r[key] for r in rows) for key in ("before", "right", "won", "lost")
+            )
+            assert f"| {before:,} of 2,000 | {right:,} | +{won} \u2212{lost} |" in page
+        failed = [g for g in found["judged"][arm]["harm"] if not g["holds"]]
+        assert page.count(f"\n| {arm} | ") == len(failed)
+    old = found["judged"][bench.AGE]["old"]
+    readme = (folder.parents[1] / "README.md").read_text("utf-8")
+    assert f"{old['right']:,} when older texts count less" in readme

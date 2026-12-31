@@ -4,9 +4,9 @@ In config.toml:
 
 [memory]
 use = "words"           # or "package.module:Name", or "C:/folder/file.py:Name"
-half_life_days = 90     # older texts count less: in this time half of what age can take. 0: off
+half_life_days = 0      # 90: older texts count less, after 90 days by half of what age can take
 least = 0.75            # what a text counts at least, however old it is, from 0 to 1
-neighbours = false      # for `words`: words that stand side by side in the question count more so
+neighbours = true       # for `words`: words that stand side by side in the question count more so
 [memory.options]        # for a memory of somebody else, as it wants them
 
 A memory of somebody else is a part of this program and has the rights of the person. It is no
@@ -72,9 +72,9 @@ class Changed(NotAnswered):
 @dataclass(frozen=True)
 class Settings:
     use: str = WORDS
-    half_life_days: float = 90
+    half_life_days: float = 0
     least: float = 0.75
-    neighbours: bool = False
+    neighbours: bool = True
     options: dict[str, Any] = field(default_factory=dict)
 
 

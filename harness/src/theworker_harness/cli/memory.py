@@ -250,7 +250,10 @@ def show_memory(args: argparse.Namespace) -> int:
             f" text counts at least {now.settings.least:g} of a new one."
         )
     else:
-        say("Older texts count as much as new ones.")
+        say(
+            "The newest good match stands first, but an older one can miss its room after years of"
+            " talk. To give it some: half_life_days = 90 under [memory] in config.toml."
+        )
     return OK
 
 

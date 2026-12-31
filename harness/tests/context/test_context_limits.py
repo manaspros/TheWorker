@@ -37,7 +37,7 @@ CLAIM = {"status": "found", "answer": "41", "evidence": QUOTE}
         "a?" * 28 + "a" * 28,
         "(a+)+$",
         "(a|a)" * 28 + "b",
-        "[\x01-\U0010ffff]" * 200,  # slow to compile, not to run
+        "[\x01-\U0010ffff]" * 600,  # slow to compile, not to run
     ],
 )
 def test_R10_no_pattern_can_hold_up_the_harness(
