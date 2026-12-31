@@ -133,7 +133,7 @@ def maker(use: str, folder: Path, options: dict[str, Any]) -> Callable[[], Memor
         if use == WORDS:  # only to check it. In use it stands in the database of the harness
             conn = sqlite3.connect(folder / "words.db", isolation_level=None)
             conn.execute("PRAGMA secure_delete=ON")
-            return Words(conn)
+            return Words(conn, neighbours=options.get("neighbours", True))
         made: Memory = _class(use)(folder, options)
         return made
 

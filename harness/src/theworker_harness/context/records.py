@@ -350,7 +350,8 @@ class Records:
             [Name(o.name, o.stands_for, one) for o, one in zip(others, inside, strict=True)],
         )
         if other is None:
-            return Words(self._db.read()).search(owner, whole)
+            neighbours = load.settings(self._home).neighbours
+            return Words(self._db.read(), neighbours=neighbours).search(owner, whole)
 
         def ask(question: Question) -> Answer:
             def search(memory: Memory) -> Answer:

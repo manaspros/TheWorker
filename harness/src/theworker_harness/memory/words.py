@@ -13,9 +13,11 @@ import math
 import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
+from itertools import pairwise
 
 from ..context import names
-from ..context.search import TOKENS, pieces, word_parts, words
+from ..context.search import COMMON, TOKENS, pieces, word_parts, words
 from ..store.db import Db
 from .port import Answer, Match, Name, Question, Text
 
@@ -23,6 +25,8 @@ _PAGES = 500  # of an index that are written in one step
 _COMMON = 20_000  # a word in more texts than this is left out
 _READ = 30_000  # places in the index that are read for one search, and as many for other names
 _SOME = 0.25  # of the best match: less than this is no match
+_RAISED = 200  # of the best matches, whose neighbouring words are looked at
+_PART, _TEXT = 4_000, 60_000  # characters of one text for that, and of all
 _EVERYWHERE = 0.1  # of the texts: a word in more of them is no name
 _ENOUGH = 500  # texts, to tell that
 
@@ -35,8 +39,8 @@ class Words:
     sends_out = ""
     uses_names = True
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
-        self._conn = conn
+    def __init__(self, conn: sqlite3.Connection, *, neighbours: bool = False) -> None:
+        self._conn, self._neighbours = conn, neighbours
 
     # --- Keeping -----------------------------------------------------------------------------
 
@@ -141,6 +145,8 @@ class Words:
             return not there or bool(set.intersection(*there))
 
         found = {ident for one in lists.values() for ident in one}
+        if self._neighbours:
+            self._raise(index, question, lists)
         return Answer(
             [Match(i, score, name) for name, one in lists.items() for i, score in one.items()],
             asked.general + general,
@@ -148,6 +154,44 @@ class Words:
             list(asked.terms),
             any(known(other.stands_for) for other in question.names) or not question.names,
         )
+
+    def _raise(self, index: str, question: Question, lists: dict[str, dict[int, float]]) -> None:
+        """A text is worth up to half more by the share of the neighbouring words of the question
+        that it keeps side by side, in the same order. Words that no search looks for do not
+        separate two others. Only for the best, and only for so much text."""
+        asked = {"": [question.text]}
+        for other in question.names:
+            said = names.instead(question.text, other.name, other.stands_for)
+            asked.setdefault(other.name, []).append(said)
+        best = sorted(
+            ((score, ident) for one in lists.values() for ident, score in one.items()), reverse=True
+        )
+        texts = self._read(index, list(dict.fromkeys(ident for _, ident in best))[:_RAISED])
+        questions = [text for name in lists for text in asked[name]]
+        stems = names.stems([*questions, *texts.values()])
+        skipped = _skipped()
+        kept = iter([[w for w in one if w not in skipped] for one in stems])
+        wanted = {name: [set(pairwise(next(kept))) for _ in asked[name]] for name in lists}
+        there = {ident: set(pairwise(next(kept))) for ident in texts}
+        for name, scores in lists.items():
+            for ident in scores.keys() & there.keys():
+                share = max(len(w & there[ident]) / max(1, len(w)) for w in wanted[name])
+                scores[ident] *= 1 + share / 2
+
+    def _read(self, index: str, idents: Sequence[int]) -> dict[int, str]:
+        """The beginning of each, until there is enough to look through."""
+        query = (
+            f"SELECT rowid, substr(body, 1, {_PART}) FROM {index}"  # noqa: S608
+            " WHERE rowid IN (SELECT value FROM json_each(?))"
+        )
+        texts = dict(self._conn.execute(query, (json.dumps(idents),)).fetchall())
+        found, room = {}, _TEXT
+        for ident in idents:
+            room -= len(texts.get(ident, ""))
+            if room < 0:
+                break
+            found[ident] = texts.get(ident, "")
+        return found
 
     def _asked(self, index: str, question: str) -> _Asked:
         found: dict[str, int] = {}
@@ -186,6 +230,12 @@ class _Asked:
     terms: Mapping[str, int]  # the words to look for and how many texts have each, the rarest first
     general: list[str]  # left out, as they are in too many texts
     absent: list[str]  # in no text at all
+
+
+@cache
+def _skipped() -> frozenset[str]:
+    """The words that no search looks for, as the index has them."""
+    return frozenset(word for one in names.stems([" ".join(COMMON)]) for word in one)
 
 
 def _readable(scores: Mapping[int, float], question: Question) -> dict[int, float]:
