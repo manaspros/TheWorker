@@ -29,6 +29,7 @@ import queue
 import sqlite3
 import sys
 import threading
+import time
 import tomllib
 from collections.abc import Callable, Iterable
 from contextlib import ExitStack, suppress
@@ -85,7 +86,7 @@ def settings(home: Path) -> Settings:
     another text."""
     path = home / "config.toml"
     try:
-        raw = path.read_bytes()
+        raw = _bytes(path)
     except FileNotFoundError:
         return Settings()
     except OSError as error:
@@ -94,6 +95,16 @@ def settings(home: Path) -> Settings:
     if known is None or known[0] != raw:
         known = _read[path] = (raw, _parse(path, raw))
     return known[1]
+
+
+def _bytes(path: Path) -> bytes:
+    """Windows refuses a file for the moment in which another program puts a new one there."""
+    for _ in range(5):
+        try:
+            return path.read_bytes()
+        except PermissionError:
+            time.sleep(0.05)
+    return path.read_bytes()
 
 
 def _parse(path: Path, raw: bytes) -> Settings:

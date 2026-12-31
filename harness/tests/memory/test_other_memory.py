@@ -167,6 +167,7 @@ def test_HF24_a_text_is_forgotten_only_when_the_memory_says_so(
     assert "The heron sleeps here." in texts(find(home, "heron"))
     done = forget.forget(home, "chat", two["talk"])
     assert "1 of the deleted texts are still in the memory" in str(done.unfinished)
+    assert "worker memory use words" in str(done.unfinished)  # what the person can do
     assert "The heron sleeps here." not in texts(find(home, "heron"))
     (tmp_path / "let go").touch()
     Records(home.db).catch_up(home.owner)

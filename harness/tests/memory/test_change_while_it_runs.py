@@ -3,22 +3,25 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from theworker_harness.context import records
 from theworker_harness.context.records import Records, Used
-from theworker_harness.core import chat, forget, memories
+from theworker_harness.core import chat, forget, leftover, memories
 from theworker_harness.core.errors import CoreError
 from theworker_harness.home import Home
 from theworker_harness.memory import load
 from theworker_harness.memory.load import NotAnswered
+from theworker_harness.memory.words import Words
 from theworker_harness.store.locks import held
 
 from ..context.test_records import message, texts
@@ -289,3 +292,63 @@ def test_switch_makes_the_folder_with_the_change(home: Home) -> None:
     assert json.loads(
         home.db.read().execute("SELECT value FROM settings WHERE key='memory'").fetchone()[0]
     )
+
+
+def test_HF24_a_change_away_from_the_words_in_the_middle_of_a_search(
+    home: Home, talk: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    find(home, "heron")
+    count = Words._count
+    changed: list[int] = []
+
+    def change() -> None:
+        use(home, EXAMPLE)
+        home.db.close()
+
+    def change_first(self: Words, *a: Any) -> Any:
+        if not changed:
+            changed.append(1)
+            other = threading.Thread(target=change)
+            other.start()
+            other.join()
+        return count(self, *a)
+
+    monkeypatch.setattr(Words, "_count", change_first)
+    assert len(find(home, "heron").hits) == 1
+    assert changed
+
+
+def test_HF24_a_change_away_from_the_words_while_forget_looks_for_what_is_left(
+    home: Home, talk: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    find(home, "heron")
+    tables = leftover._tables
+    changed: list[int] = []
+
+    def change_after(conn: sqlite3.Connection) -> list[str]:
+        named = tables(conn)
+        if not changed:
+            changed.append(1)
+            use(home, EXAMPLE)
+        return named
+
+    monkeypatch.setattr(leftover, "_tables", change_after)
+    assert list(leftover._index(home.db.read(), ["Zqxkplanted"])) == []
+    assert changed
+
+
+def test_HF24_the_settings_are_read_again_when_they_are_replaced_at_this_moment(
+    home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home.config_file.write_text("[memory]\nleast = 0.5\n", "utf-8")
+    read = Path.read_bytes
+    refused: list[int] = []
+
+    def refuse_twice(path: Path) -> bytes:
+        if path == home.config_file and len(refused) < 2:
+            refused.append(1)
+            raise PermissionError(13, "Permission denied")
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", refuse_twice)
+    assert load.settings(home.path).least == 0.5

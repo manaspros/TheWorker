@@ -133,7 +133,13 @@ def _index(conn: sqlite3.Connection, words: list[str]) -> Iterator[tuple[str, st
         for phrase in words:
             asked = '"' + _composed(phrase).replace('"', '""') + '"'
             query = f"SELECT 1 FROM {table} WHERE {table} MATCH ? LIMIT 1"  # noqa: S608
-            if conn.execute(query, (asked,)).fetchone():
+            try:
+                found = conn.execute(query, (asked,)).fetchone()
+            except sqlite3.OperationalError:
+                if table in _tables(conn):
+                    raise
+                break  # another memory is used since just now, and the whole index went
+            if found:
                 yield "the index of the record", phrase
 
 

@@ -355,7 +355,7 @@ class Records:
         before = used(self._db.read())
         try:
             return self._search(owner, query, reach, limit, now)
-        except NotAnswered as error:
+        except (NotAnswered, sqlite3.OperationalError) as error:  # the second: its tables are gone
             if not isinstance(error, Changed) and used(self._db.read()) == before:
                 raise
         return self._search(owner, query, reach, limit, now)  # now the new memory is asked
@@ -586,7 +586,11 @@ def let_go(db: Db) -> str | None:
     left = db.read().execute("SELECT count(*) FROM records_gone").fetchone()[0]
     if not left:
         return None
-    return f"{left} of the deleted texts are still in the memory {used(db.read()).use}.{why}"
+    return (
+        f"{left} of the deleted texts are still in the memory {used(db.read()).use}.{why} This is"
+        " tried again by itself. If it stays so, end the other programs that use this memory, or go"
+        " back with `worker memory use words`, which deletes all that it has."
+    )
 
 
 # --- Which memory has the texts -------------------------------------------------------------------
