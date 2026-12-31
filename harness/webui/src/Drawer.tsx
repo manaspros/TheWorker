@@ -35,7 +35,15 @@ export function Drawer({
       ref={ref}
       className={`drawer ${side}`}
       aria-label={label}
-      onClose={onClose}
+      // The browser tells of a close a moment later. If it was opened again since then, it stays open.
+      onCancel={(event) => {
+        if (event.target !== ref.current) return;
+        event.preventDefault();
+        onClose();
+      }}
+      onClose={() => {
+        if (!ref.current?.open) onClose();
+      }}
       onClick={(event) => {
         if (event.target === ref.current) onClose();
       }}
