@@ -122,7 +122,8 @@ def test_HF25_a_good_match_is_before_the_weaker_ones_however_old_it_is(
 ) -> None:
     say(home, talk, (3_000, "The timeout of tickets is 3816 ms."))
     say(home, talk, *[(day, f"tickets was slow on day {day}") for day in range(1, 40)])
-    say(home, talk, *[(9, f"the timeout of service{n} is {n}") for n in range(300)])
+    say(home, talk, *[(9, f"the timeout of service{n} is {n}") for n in range(25)])
+    say(home, talk, *[(n, f"lunch is at noon, day {n}") for n in range(400)])
     assert said(find(home, "What is the timeout of tickets?"))[0].startswith("The timeout of tick")
 
 

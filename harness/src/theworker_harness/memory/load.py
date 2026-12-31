@@ -4,9 +4,9 @@ In config.toml:
 
 [memory]
 use = "words"           # or "package.module:Name", or "C:/folder/file.py:Name"
-half_life_days = 180    # older texts count less: in this time half of what age can take. 0: off
-least = 0.5             # what a text counts at least, however old it is, from 0 to 1
-neighbours = true       # for `words`: words that stand side by side in the question count more so
+half_life_days = 90     # older texts count less: in this time half of what age can take. 0: off
+least = 0.75            # what a text counts at least, however old it is, from 0 to 1
+neighbours = false      # for `words`: words that stand side by side in the question count more so
 [memory.options]        # for a memory of somebody else, as it wants them
 
 A memory of somebody else is a part of this program and has the rights of the person. It is no
@@ -59,9 +59,9 @@ class Hangs(NotAnswered):
 @dataclass(frozen=True)
 class Settings:
     use: str = WORDS
-    half_life_days: float = 180
-    least: float = 0.5
-    neighbours: bool = True
+    half_life_days: float = 90
+    least: float = 0.75
+    neighbours: bool = False
     options: dict[str, Any] = field(default_factory=dict)
 
 
@@ -106,7 +106,10 @@ def _parse(path: Path, raw: bytes) -> Settings:
     chosen = {"neighbours": options["neighbours"]} if "neighbours" in options else {}
     chosen |= found
     use, half_life = chosen.get("use", WORDS), chosen.get("half_life_days", Settings.half_life_days)
-    least, neighbours = chosen.get("least", Settings.least), chosen.get("neighbours", True)
+    least, neighbours = (
+        chosen.get("least", Settings.least),
+        chosen.get("neighbours", Settings.neighbours),
+    )
     if not isinstance(use, str) or not use:
         raise wrong('use has to be "words" or a memory such as "package.module:Name".')
     if not _number(half_life) or not 0 <= half_life < math.inf:
@@ -133,7 +136,7 @@ def maker(use: str, folder: Path, options: dict[str, Any]) -> Callable[[], Memor
         if use == WORDS:  # only to check it. In use it stands in the database of the harness
             conn = sqlite3.connect(folder / "words.db", isolation_level=None)
             conn.execute("PRAGMA secure_delete=ON")
-            return Words(conn, neighbours=options.get("neighbours", True))
+            return Words(conn, neighbours=options.get("neighbours", Settings.neighbours))
         made: Memory = _class(use)(folder, options)
         return made
 

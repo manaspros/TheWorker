@@ -9,7 +9,7 @@ import pytest
 from theworker_harness.context.names import put
 from theworker_harness.core import chat
 from theworker_harness.home import Home
-from theworker_harness.memory import words
+from theworker_harness.memory import load, words
 from theworker_harness.memory.port import Question
 
 from ..context.test_records import message
@@ -18,7 +18,7 @@ from .test_age import find, said
 
 @pytest.fixture
 def talk(home: Home, workspace: Path) -> str:
-    home.config_file.write_text("[memory]\nhalf_life_days = 0\n", "utf-8")
+    home.config_file.write_text("[memory]\nhalf_life_days = 0\nneighbours = true\n", "utf-8")
     talk = chat.create_chat(home, home.owner, workspace)
     message(home, talk, "The night train to the coast is late.", 3)
     message(home, talk, "Train the new people before the night shift, says the coast guard.", 9)
@@ -53,11 +53,12 @@ def test_a_text_that_keeps_the_words_together_rises_by_at_most_half(home: Home, 
     assert worth(home, "trains") == pytest.approx({"The night": 1.0, "Train the": 1.0})
 
 
-def test_it_loses_no_match_and_can_be_switched_off(home: Home, talk: str) -> None:
+def test_it_loses_no_match_and_is_off_when_nobody_asked_for_it(home: Home, talk: str) -> None:
     for n in range(12):
         message(home, talk, f"The coast is clear, number {n}", 10)
     with_it = find(home, "night train to the coast")
-    home.config_file.write_text("[memory]\nhalf_life_days = 0\nneighbours = false\n", "utf-8")
+    home.config_file.write_text("[memory]\nhalf_life_days = 0\n", "utf-8")
+    assert not load.settings(home.path).neighbours
     without = find(home, "night train to the coast")
     assert set(said(with_it)) == set(said(without))
     assert with_it.more == without.more

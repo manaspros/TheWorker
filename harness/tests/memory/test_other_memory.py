@@ -284,5 +284,5 @@ def test_a_setting_counts_with_the_next_search(home: Home) -> None:
     for days in (3, 4, 0):
         home.config_file.write_text(f"[memory]\nhalf_life_days = {days}\n", "utf-8")
         assert load.settings(home.path).half_life_days == days
-    home.config_file.write_text("[memory.options]\nneighbours = false\n", "utf-8")
-    assert not load.settings(home.path).neighbours
+    home.config_file.write_text("[memory.options]\nneighbours = true\n", "utf-8")
+    assert load.settings(home.path).neighbours
