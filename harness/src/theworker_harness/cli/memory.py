@@ -252,7 +252,8 @@ def show_memory(args: argparse.Namespace) -> int:
     else:
         say(
             "The newest good match stands first, but an older one can miss its room after years of"
-            " talk. To give it some: half_life_days = 90 under [memory] in config.toml."
+            " talk. To give it some: half_life_days = 90 and neighbours = false under [memory] in"
+            " config.toml."
         )
     return OK
 

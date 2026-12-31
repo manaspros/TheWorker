@@ -587,9 +587,9 @@ def let_go(db: Db) -> str | None:
     if not left:
         return None
     return (
-        f"{left} of the deleted texts are still in the memory {used(db.read()).use}.{why} This is"
-        " tried again by itself. If it stays so, end the other programs that use this memory, or go"
-        " back with `worker memory use words`, which deletes all that it has."
+        f"{left} of the deleted texts are still in the memory {used(db.read()).use}. This is tried"
+        " again by itself. If it stays so, end the other programs that use this memory, or go back"
+        f" with `worker memory use words`, which deletes the folder of this memory.{why}"
     )
 
 

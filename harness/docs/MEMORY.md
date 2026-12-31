@@ -40,13 +40,13 @@ has a terminal cannot be told from you.
 ### Older texts count less
 
 The newest of the good matches is always at the top. After years of talk that is not enough: later talk that only repeats the same words
-fills all the room, and the old answer that still holds does not fit any more. One line in `config.toml` changes that:
+fills all the room, and the old answer that still holds does not fit any more. Two lines in `config.toml` change that:
 
 ```toml
 [memory]
 half_life_days = 90    # after so many days a text has lost half of what age can take. 0, as it comes: age does not count
-least = 0.75           # what a very old text still counts, from 0 to 1
-neighbours = true      # words side by side count more
+neighbours = false     # words side by side count no more, see below
+least = 0.75           # what a very old text still counts, from 0 to 1. This is how it comes
 ```
 
 - **A weaker match that is newer comes before one that is older.** The oldest still counts three quarters.
@@ -54,9 +54,17 @@ neighbours = true      # words side by side count more
   Each part with good matches gets a share of the 2,000 tokens, a newer one more than an older one, and what one does not use goes to
   the others. A better match always goes before a weaker one, whatever their dates.
 
-**It is off until you switch it on.** In made-up talk of three years, 1,678 of 2,000 questions got the present value with it, and 1,001 without. After
-one year it was 1,880 and 1,840. But our rule from before the test allows hardly any lost answer, and in 2 of its 18 parts one or more
-were lost for as many won ([the whole result](../bench/RESULTS-MEMORY-4.md)). With years of talk it is worth switching on.
+**It is off until you switch it on.** How many of 2,000 questions in made-up talk got the present value:
+
+| | after one year | after three years | parts of our rule that failed |
+|---|---|---|---|
+| neither | 1,840 | 1,001 | |
+| words side by side: how it comes | 1,848 | 1,401 | none of 18 |
+| older texts count less: the two lines above | 1,880 | 1,678 | 2 of 18 |
+| both | 1,881 | 1,689 | 4 of 18 |
+
+The rule is from before the test and allows hardly any lost answer. In the two parts one answer was won and one lost, and four won and five lost
+([the whole result](../bench/RESULTS-MEMORY-4.md)). With years of talk it is worth switching on.
 
 Nothing is deleted or hidden because it is old, and an old text that is the only match is found either way. Age says nothing about what is
 true: if a port changed and nobody said so, the old one is what you get.
@@ -64,8 +72,8 @@ true: if a port changed and nobody said so, the old one is what you get.
 ### Words side by side
 
 Words that stand side by side in your question count up to half more where a text keeps them together, so "night train" prefers a night
-train to a train and a night. In the same test 1,401 of 2,000 questions got the present value after three years, and 1,001 without. It passed every part of the rule
-and is on. `neighbours = false` switches it off.
+train to a train and a night. It passed every part of the rule and is on. Together with older texts that count less it lost more answers where there is little
+room (400 tokens), so the two lines above switch it off.
 
 These settings count from the next search. There is no switch for them on the Settings page.
 

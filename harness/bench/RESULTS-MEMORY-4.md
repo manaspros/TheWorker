@@ -7,7 +7,8 @@ on the test seeds 34 to 43, with commit 82b6edd. No model was called. The messag
   18 gates for harm fail, both for implied facts after one year in 2,000 tokens: one answer won and one lost, and four won and five lost of 300. The rule
   allows no more than one point at the lower end of the interval, so age is off.
 - **Neighbouring words: on.** All 18 gates hold: 1,401 of 2,000 after three years, and 1,848 instead of 1,840 after one.
-- **Both together do harm** by the same rule. That does not come up, since age is off.
+- **Both together do harm** by the same rule, in 4 gates. So whoever switches age on should switch neighbouring words off: `half_life_days = 90` and
+  `neighbours = false`. That is what the arm `age` measured. With the first line alone it is `both`.
 
 Present values in the returned text, short questions and whole sentences together:
 
@@ -41,8 +42,8 @@ The gates by kind and form, with the intervals, are in [memory-age.json](results
 
 ## What this says and what it does not
 
-- After one year hardly anything is lost, so age has little to win there and any exchange of answers fails the gate. The rule was ours and strict; it was not
-  changed after it was seen to be. Whoever has years of talk gains by switching age on.
+- After one year hardly anything is lost, so age has little to win there and any exchange of answers fails the gate. The rule was ours and strict, and it was not
+  changed after that. In the made-up talk of three years age finds 1,678 and the search as it comes 1,401.
 - On the tuning seeds neighbouring words failed 2 of the 18 gates, by one answer each, and on the test seeds none. A gate this narrow can go either way by chance.
 - Three years here are one year of talk and two more in which nothing is decided. That is the hard case for old answers. Real talk is messier, and
   nobody has measured it.
