@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -179,6 +181,19 @@ def test_HF12_what_is_not_provably_ours_is_left(
         deleting.delete(home.path, path)
     if what == "its folder":
         assert (tmp_path / "moved" / "task_1" / "z" / "x").is_file()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="there an open file can be deleted")
+def test_HF12_a_file_in_it_that_is_open_for_a_moment_does_not_stop_it(
+    home: Home, tree: Path
+) -> None:
+    """As a virus scanner has it. Windows says "access is denied" of the folder then."""
+    scanned = (tree / "a" / "0.txt").open("rb")
+    timer = threading.Timer(0.15, scanned.close)
+    timer.start()
+    deleting.patiently(partial(deleting.delete, home.path, tree))
+    timer.join()
+    assert left(home) == []
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="there an open file can be deleted")

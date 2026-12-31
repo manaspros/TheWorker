@@ -27,7 +27,8 @@ from typing import Any
 
 PLACES = ("sessions", "worktrees", "programs", "workspaces", "memory")
 _LIST_OF_GIT = "worktrees"  # in the common folder of a repository: one entry for each work folder
-_IN_USE = 32  # what Windows says of a file that another program has open
+# What Windows says of a file that another program has open, and of a folder with such a file.
+_IN_USE = (32, 5)
 _LOOKS, _MOMENT_S = 10, 0.05
 _GONE = ".gone-"  # what is being deleted: `.gone-NAME-1a2b3c4d`
 
@@ -130,7 +131,7 @@ def patiently(delete_it: Callable[[], None]) -> None:
         try:
             return delete_it()
         except OSError as error:
-            if not again or getattr(error, "winerror", None) != _IN_USE:
+            if not again or getattr(error, "winerror", None) not in _IN_USE:
                 raise
         time.sleep(_MOMENT_S)
 
