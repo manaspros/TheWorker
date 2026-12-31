@@ -78,7 +78,7 @@ def test_HF25_later_talk_with_the_same_words_does_not_take_all_the_room(
 ) -> None:
     say(home, talk, (800, "The port of billing is 4117."), *CROWD)
     if use != "words":
-        memories.choose(home, use, Said("pieces", "1", "", False))
+        memories.choose(home, use, Said("pieces", "1", "", False, load.fingerprint({})))
         while Records(home.db).catch_up(home.owner):
             pass
     found = find(home, "port of billing")

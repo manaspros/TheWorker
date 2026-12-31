@@ -9,6 +9,9 @@ A memory is one class. It is made with `Name(folder, options)`: a folder of its 
 and what stands under `[memory.options]` in config.toml. All its methods are called by one thread,
 one after the other. What takes longer than ten seconds counts as no answer. Several programs can
 have the same memory open at once; only one of them calls `add`, `remove` and `forget` at a time.
+
+It can also have a method `close()`, which is called last, when TheWorker lets go of the memory and
+not when a program just ends. Then what it had open does not keep its folder from being deleted.
 """
 
 from __future__ import annotations
@@ -36,7 +39,7 @@ class Name:
 
 @dataclass(frozen=True)
 class Question:
-    text: str
+    text: str  # keys and passwords are taken out already
     limit: int  # how many matches are wanted, and as many again for each name
     may_read: Callable[[Collection[int]], set[int]]
     """Of these numbers, those that the asker may read. Ask it before you cut at `limit`, or the
@@ -64,7 +67,7 @@ class Answer:
 
 class Memory(Protocol):
     name: str
-    version: str  # with another version all texts are given to it anew
+    version: str  # with another one the person is asked again, then it gets all texts anew
     sends_out: str  # "", or a sentence that says who else gets the texts. The person is asked
     uses_names: bool  # False: it is asked once more for each name, with the name in the question
 

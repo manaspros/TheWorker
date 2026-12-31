@@ -244,6 +244,7 @@ def test_HF12_every_place_in_the_home_folder_is_known() -> None:
         "worktrees",  # deleted with the task
         "programs",  # deleted with the connection
         "workspaces",  # deleted with the person
+        "memory",  # of somebody else: told to delete it, and asked until it says that it did
         "locks",  # empty files with a hash for a name
         "skills",  # a person approved them for every bot
         "registry.db",  # a copy of the public list of services

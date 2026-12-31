@@ -58,6 +58,7 @@ from ..context.records import Records
 from ..context.tools import with_searches
 from ..engines import memory
 from ..home import Home
+from ..memory.load import NotAnswered
 from ..skills import place
 from ..skills import registry as skills
 from ..store.db import canonical, new_id, stamp
@@ -335,6 +336,8 @@ async def _index(home: Home) -> None:
     for owner in owners:
         try:
             await asyncio.to_thread(records.catch_up, owner)
+        except NotAnswered as error:
+            _log.warning("%s", error)
         except Exception:
             _log.exception("could not index what one person's work said")
 

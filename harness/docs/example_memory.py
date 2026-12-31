@@ -18,7 +18,7 @@ from theworker_harness.memory.port import Answer, Match, Question, Text
 
 class Pieces:
     name = "pieces"
-    version = "1"  # with another one, all texts are given to it anew
+    version = "1"  # with another one the person is asked again, and all texts are given to it anew
     sends_out = ""  # nobody else gets the texts
     uses_names = False  # TheWorker asks again for each other name that a person stored
 
@@ -58,6 +58,9 @@ class Pieces:
         found = [match for match in found if match.id in may_read]
         found.sort(key=lambda match: (match.relevance, match.id), reverse=True)
         return Answer(found[: question.limit])
+
+    def close(self) -> None:
+        self.db.close()
 
 
 def pieces(text: str) -> set[str]:

@@ -29,11 +29,12 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from ..engines.redact import Redactor
 from ..memory import load
 from ..memory.load import WORDS, Guarded, NotAnswered
 from ..memory.port import Answer, Match, Memory, Name, Question, Text
 from ..memory.words import Words, drop_all
-from ..store.db import Db, new_id, parse_time
+from ..store.db import Db, parse_time
 from ..store.locks import held
 from . import clean, names
 from .findings import READING, Findings
@@ -106,6 +107,8 @@ class Used:
     version: str = ""
     sends_out: str = ""
     folder: str = ""  # under `memory` in the home folder. "": in the database
+    name: str = ""
+    options: str = ""  # their `fingerprint`
 
 
 class Records:
@@ -132,19 +135,24 @@ class Records:
                 f" A person does that at a terminal: worker memory use {chosen.use}. Or go back:"
                 " worker memory use words"
             )
+        if load.fingerprint(chosen.options) != now.options:  # it is not even started with them
+            raise _another(now, ["what stands under [memory.options] in config.toml"])
         other = load.guarded(
             self._home, now.use, self._home / "memory" / now.folder, chosen.options
         )
         said = other.said()
-        if said.sends_out != now.sends_out:
-            raise NotAnswered(
-                f"The memory {now.use} says something else now about who gets the texts:"
-                f" {said.sends_out or 'nobody'}. A person has to agree to that at a terminal:"
-                f" worker memory use {now.use}. Or go back: worker memory use words"
+        changed = [
+            f"its {what}, {before} before and {after} now"
+            for what, before, after in (
+                ("name", now.name, said.name),
+                ("version", now.version, said.version),
             )
-        if said.version != now.version:
-            switch(self._db, replace(now, version=said.version, folder=new_id("m")), instead_of=now)
-            return self._other()
+            if before != after
+        ]
+        if said.sends_out != now.sends_out:
+            changed.append(f"who else gets the texts, now: {said.sends_out or 'nobody'}")
+        if changed:
+            raise _another(now, changed)
         return other
 
     # --- Keeping the index -------------------------------------------------------------------
@@ -157,30 +165,33 @@ class Records:
             return self._behind(owner)
         other = self._other()
         if other is not None and self._has_gone(owner):
-            other.call(self._alone(partial(self._take_out_of, owner=owner)))
+            other.call(self._alone(other, partial(self._take_out_of, owner=owner)))
         projects: dict[str, str] = {}
         while self._is_behind(owner) if other is None else self._has_new(owner):
             if time.monotonic() >= until:
                 break
             self._look_up(owner, projects)
             if other is not None:
-                if not other.call(self._alone(partial(self._give, owner=owner, projects=projects))):
-                    break  # another program gives them just now
+                give = partial(self._give, owner=owner, projects=projects)
+                if not other.call(self._alone(other, give)):
+                    break  # another program gives them just now, or it is not used any more
                 continue
             with self._db.tx() as tx:
+                if used(tx).use != WORDS:
+                    break
                 self._some(tx, owner, projects)
         return self._behind(owner) if other is None else self._new(owner)
 
-    def _alone(self, do: Callable[[Memory], None]) -> Callable[[Memory], bool]:
+    def _alone(self, other: Guarded, do: Callable[[Memory, str], bool]) -> Callable[[Memory], bool]:
         """For the thread of a memory: only one program at a time changes what is in it, from the
         reading of a text until it is noted that the memory has it. So nothing that is deleted
-        meanwhile can stay there. False: another program does it now."""
+        meanwhile can stay there. False: another program does it now, or the texts belong to another
+        memory by now. `do` gets the folder, to look again when it notes something."""
 
         def alone(memory: Memory) -> bool:
             try:
                 with held(self._home / "locks" / "memory", 1):
-                    do(memory)
-                return True
+                    return do(memory, other.folder)
             except TimeoutError:
                 return False
             finally:
@@ -188,17 +199,25 @@ class Records:
 
         return alone
 
-    def _give(self, memory: Memory, owner: str, projects: Mapping[str, str]) -> None:
+    def _give(self, memory: Memory, folder: str, owner: str, projects: Mapping[str, str]) -> bool:
+        """What was given to one that is not used any more goes with its folder."""
         conn = self._db.read()
         texts, gone, places = self._texts(conn, owner, projects, _FOR_OTHERS)
+        if used(conn).folder != folder:
+            return False
         if texts:
             memory.add(owner, texts)
         with self._db.tx() as tx:
+            if used(tx).folder != folder:
+                return False
             _note(tx, owner, gone, places)
+        return True
 
-    def _take_out_of(self, memory: Memory, owner: str) -> None:
+    def _take_out_of(self, memory: Memory, folder: str, owner: str) -> bool:
         """A deleted text stays noted until the memory has said that it does not have it."""
         conn = self._db.read()
+        if used(conn).folder != folder:
+            return False
         query = "SELECT seq FROM records_gone WHERE owner = ? ORDER BY seq"
         gone = [seq for (seq,) in conn.execute(query, (owner,))]
         nothing_left = not conn.execute(
@@ -212,11 +231,14 @@ class Records:
                 memory.remove(owner, some)
             out = list(set(some) - set(memory.held(owner, some)))
             with self._db.tx() as tx:
+                if used(tx).folder != folder:
+                    return False
                 tx.execute(
                     "DELETE FROM records_gone WHERE owner = ?"
                     " AND seq IN (SELECT value FROM json_each(?))",
                     (owner, json.dumps(out)),
                 )
+        return True
 
     def _look_up(self, owner: str, projects: dict[str, str]) -> None:
         """The projects of the next texts. Not while we hold the lock of the database: a folder on
@@ -295,7 +317,7 @@ class Records:
             if text is None or folder is None:
                 gone.append(row["seq"])
                 continue
-            text = unicodedata.normalize("NFC", keys.text(text))
+            text = _clean(text, keys)
             texts.append(Text(row["seq"], text, row["at"]))
             places.append((projects[folder], row["seq"]))
         return texts, gone, places
@@ -314,9 +336,11 @@ class Records:
         """The newest first among the good matches, then the weaker ones, inside `limit` tokens.
         Stored names that mean the same as one in the question are looked for too. `now`: only for
         a simulated time."""
-        query, cut = query[:QUESTION], len(query) > QUESTION
         behind = self.catch_up(owner)
         chosen, age = load.settings(self._home), None
+        if chosen.use != WORDS:  # it may send the question away, so before a key in it is cut
+            query = _clean(query)
+        query, cut = query[:QUESTION], len(query) > QUESTION
         if chosen.half_life_days:
             age = _Age(now or datetime.now(UTC), chosen.half_life_days, chosen.least)
         most = _WITH_OLD if age else _LOOKED
@@ -354,16 +378,21 @@ class Records:
             return Words(self._db.read(), neighbours=neighbours).search(owner, whole)
 
         def ask(question: Question) -> Answer:
-            def search(memory: Memory) -> Answer:
+            def search(memory: Memory) -> Answer | None:
                 try:
+                    if used(self._db.read()).folder != other.folder:
+                        return None
                     return load.plain(memory.search(owner, question))
                 finally:
-                    self._db.close()  # `may_read` has opened a connection in that thread
+                    self._db.close()  # also `may_read` opens a connection in that thread
 
-            return other.call(search)
+            answer = other.call(search)
+            if answer is None:
+                raise other.changed()
+            return answer
 
         if other.said().uses_names or not others:
-            return ask(whole)
+            return ask(replace(whole, names=[n for n in whole.names if _clean(n.name) == n.name]))
         # It knows nothing of names, so it is asked once more with each in the place of the word.
         answer = ask(replace(whole, names=()))
         matches = [replace(one, found_as="") for one in answer.matches]
@@ -372,7 +401,8 @@ class Records:
             def may_read(idents: Collection[int], its: Any = its) -> set[int]:
                 return reader.may_read(its(idents))
 
-            said = ask(Question(names.instead(query, one.name, one.stands_for), most, may_read))
+            instead = _clean(names.instead(query, one.name, one.stands_for))
+            said = ask(Question(instead, most, may_read))
             matches += [Match(m.id, m.relevance, one.name) for m in said.matches]
         return replace(answer, matches=matches, knows_name=None)
 
@@ -554,6 +584,19 @@ def switch(db: Db, to: Used, *, instead_of: Used) -> None:
             "INSERT OR REPLACE INTO settings(key, value) VALUES ('memory', ?)",
             (json.dumps(asdict(to)),),
         )
+
+
+def _another(now: Used, changed: list[str]) -> NotAnswered:
+    return NotAnswered(
+        f"The memory {now.use} is not the one that a person agreed to. Changed since then:"
+        f" {'; '.join(changed)}. It got no text and no question. To agree to it as it is now, at a"
+        f" terminal: worker memory use {now.use}. Or go back: worker memory use words"
+    )
+
+
+def _clean(text: str, keys: Redactor | None = None) -> str:
+    """As a memory gets a text and a question: without keys."""
+    return unicodedata.normalize("NFC", (keys or clean.redactor()).text(text))
 
 
 def _note(

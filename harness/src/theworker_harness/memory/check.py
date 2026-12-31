@@ -54,7 +54,9 @@ class _Try:
     @contextmanager
     def memory(self, name: str = "a") -> Iterator[Callable[..., Any]]:
         """What asks it. With the same name later, it is started again over what it has kept."""
-        guarded = Guarded(self.use, maker(self.use, self.root / name, self.options))
+        folder = self.root / name
+        folder.mkdir(parents=True, exist_ok=True)
+        guarded = Guarded(self.use, maker(self.use, folder, self.options))
         try:
             guarded.said()
             yield guarded.call
@@ -259,7 +261,7 @@ def run(use: str, folder: Path, options: dict[str, Any] | None = None) -> list[P
         try:
             point(_Try(use, folder / str(number), options or {}))
         except Exception as error:
-            cause = error.__cause__
+            cause = getattr(error, "failed", None)
             why = str(cause if isinstance(cause, _Wrong) else error)
             if cause is not None and not isinstance(cause, _Wrong):
                 why = f"{type(cause).__name__}: {cause}"

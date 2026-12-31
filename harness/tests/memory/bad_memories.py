@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import itertools
 import math
+import sqlite3
+import threading
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -97,6 +99,90 @@ class HangsWithTexts(Good):
     def add(self, owner: str, texts: Sequence[Text]) -> None:
         time.sleep(self.options.get("seconds", 2))
         super().add(owner, texts)
+
+
+class Waits(Good):
+    """It has taken the texts, and comes back from `add` only when it is told to."""
+
+    def __init__(self, folder: Path, options: dict[str, Any]) -> None:
+        super().__init__(folder, options)
+        self.at = Path(options["at"])
+
+    def add(self, owner: str, texts: Sequence[Text]) -> None:
+        super().add(owner, texts)
+        with (self.at / "given").open("a", encoding="utf-8") as file:
+            file.writelines(f"{one.id}\n" for one in texts)
+        until = time.monotonic() + 20
+        while not (self.at / "go on").exists() and time.monotonic() < until:
+            time.sleep(0.02)
+
+
+class TellsQuestions(Good):
+    def add(self, owner: str, texts: Sequence[Text]) -> None:
+        super().add(owner, texts)
+        self._tell("text", [one.text for one in texts])
+
+    def search(self, owner: str, question: Question) -> Answer:
+        self._tell("question", [question.text, *(one.name for one in question.names)])
+        return super().search(owner, question)
+
+    def _tell(self, kind: str, said: list[str]) -> None:
+        with Path(self.options["to"]).open("a", encoding="utf-8") as file:
+            file.writelines(f"{kind}: {one}\n" for one in said)
+
+
+class TellsQuestionsAndNames(TellsQuestions):
+    uses_names = True
+
+
+class RaisesWithTexts(Good):
+    def add(self, owner: str, texts: Sequence[Text]) -> None:
+        try:
+            raise KeyError(texts[0].text)
+        except KeyError as error:
+            raise ValueError(f"cannot take in {texts[0].text}") from error
+
+
+class RaisesOurs(Good):
+    """It uses the error of TheWorker for its own words."""
+
+    def search(self, owner: str, question: Question) -> Answer:
+        from theworker_harness.memory.load import NotAnswered
+
+        raise NotAnswered(f"cannot find in {self.texts}")
+
+
+class Closes(Good):
+    """What it has open stands in a circle, so that only `close` lets go of it at once."""
+
+    def __init__(self, folder: Path, options: dict[str, Any]) -> None:
+        super().__init__(folder, options)
+        self.me = self
+        self.thread = threading.get_ident()
+        self.file = (folder / "open.txt").open("w", encoding="utf-8")
+
+    def close(self) -> None:
+        self.file.close()
+        same = self.thread == threading.get_ident()
+        Path(self.options["to"]).write_text(f"closed, same thread: {same}", "utf-8")
+        if self.options.get("fails"):
+            raise ValueError("the heron")
+
+
+class ClosesNothing(Good):
+    """It has no `close`, and what it has open stands in a circle."""
+
+    def __init__(self, folder: Path, options: dict[str, Any]) -> None:
+        super().__init__(folder, options)
+        self.me = self
+        self.db = sqlite3.connect(folder / "open.db")
+        self.db.execute("CREATE TABLE IF NOT EXISTS x(y)")
+
+
+class NewEachTime(Good):
+    def __init__(self, folder: Path, options: dict[str, Any]) -> None:
+        super().__init__(folder, options)
+        self.version = str(time.time_ns())
 
 
 class Broken:

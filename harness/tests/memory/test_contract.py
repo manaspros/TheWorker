@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import shutil
 import time
 from pathlib import Path
 
@@ -61,6 +62,13 @@ def test_HF23_after_one_that_hangs_the_rest_is_not_tried(
 @pytest.mark.parametrize("use", ["memory", "C:/x.py", "a.b:", "some/where.py:Name", "no.such:Name"])
 def test_HF23_what_is_no_memory_is_said(tmp_path: Path, use: str) -> None:
     assert not any(point.passed for point in check.run(use, tmp_path))
+
+
+def test_HF23_what_a_memory_has_open_is_closed_after_the_check(tmp_path: Path) -> None:
+    for use in ("words", EXAMPLE, f"{BAD}:ClosesNothing"):
+        folder = tmp_path / str(len(list(tmp_path.iterdir())))
+        check.run(use, folder)
+        shutil.rmtree(folder)  # on Windows no file in it may be open
 
 
 def test_HF23_every_method_of_the_contract_says_what_it_does() -> None:

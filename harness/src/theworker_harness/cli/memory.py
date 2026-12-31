@@ -287,7 +287,7 @@ def use_memory(args: argparse.Namespace) -> int:
             say("Nothing was changed.")
             return ERROR
     try:
-        memories.choose(home, use, said)
+        unknown = memories.choose(home, use, said)
         left = core.finish(home)
     except CoreError as error:
         raise CliError(str(error)) from error
@@ -295,6 +295,10 @@ def use_memory(args: argparse.Namespace) -> int:
     say("search. Until all are in, a search says how many are missing. To see it: worker memory")
     for one in left:
         say(clean(f"Not deleted yet: {one}"))
+    for key in unknown:
+        say(clean(f"{key} is no setting under [memory]. It is a comment now, in config.toml."))
+    if wrong := memories.wrong_setting(home):
+        say(clean(f"A search does not work before that is put right: {wrong}"))
     return OK
 
 

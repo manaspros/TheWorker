@@ -130,6 +130,55 @@ def test_HF24_recall_says_which_memory_did_not_answer(cli: Run, home: Home) -> N
     assert "which is not in use yet" in cli("memory")[1]
 
 
+def test_HF23_going_back_to_the_words_works_with_a_wrong_setting_and_names_it(
+    cli: Run, home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    types(monkeypatch, "yes", "yes")
+    assert cli("memory", "use", EXAMPLE)[0] == 0
+    config = home.config_file.read_text("utf-8")
+    home.config_file.write_text(f"{config}foo = 1  # mine\n", "utf-8")
+    assert "foo is no setting" in cli("recall", "heron")[1]
+    code, out = cli("memory", "use", "words")
+    assert code == 0, out
+    assert records.used(home.db.read()).use == "words"
+    assert "foo is no setting under [memory]. It is a comment now" in out
+    assert "\n# foo = 1  # mine\n" in home.config_file.read_text("utf-8")
+    assert cli("recall", "heron")[0] == 0
+    # A wrong value of a setting is left for the person.
+    home.config_file.write_text(f"{config}least = 7\n", "utf-8")
+    code, out = cli("memory", "use", "words")
+    assert code == 0, out
+    assert "A search does not work before that is put right" in out
+    assert "least has to be a number from 0 to 1" in out
+    home.config_file.write_text(f"{config}\n[limits\n", "utf-8")
+    code, out = cli("memory", "use", "words")
+    assert code != 0
+    assert "could not be read" in out
+    assert "Put that line right by hand" in out
+    assert "worker memory use words" in out
+    home.config_file.write_bytes(b'[memory]\nuse = "\xff"\n')
+    assert "Put that line right by hand" in cli("memory", "use", "words")[1]
+
+
+def test_HF23_the_yes_counts_for_the_options_that_were_checked(
+    cli: Run, home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = home.config_file.read_text("utf-8")
+    home.config_file.write_text(f"{config}\n[memory.options]\nleast = 0.2\n", "utf-8")
+    types(monkeypatch, "yes", "yes")
+    assert cli("memory", "use", EXAMPLE)[0] == 0
+    assert cli("recall", "heron")[0] == 0
+    now = home.config_file.read_text("utf-8")
+    home.config_file.write_text(now.replace("least = 0.2", "least = 0.4"), "utf-8")
+    code, out = cli("recall", "heron")
+    assert code != 0
+    assert "[memory.options]" in out
+    types(monkeypatch, "yes", "yes")
+    assert cli("memory", "use", EXAMPLE)[0] == 0
+    assert cli("recall", "heron")[0] == 0
+    load.close(home.path, 2)
+
+
 @pytest.mark.parametrize(
     "before",
     [

@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import subprocess
+import sys
 import threading
 import time
-from collections.abc import Iterator
+import traceback
+from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from theworker_harness.context import records
+from theworker_harness.context.names import put
 from theworker_harness.context.place import Reach, project_of
-from theworker_harness.context.records import Found, Records, render
+from theworker_harness.context.records import Found, Records, Used, render
 from theworker_harness.context.tools import context_tools
-from theworker_harness.core import chat, forget, memories, names, tasks
+from theworker_harness.core import chat, forget, memories, names, tasks, tick
 from theworker_harness.home import Home
 from theworker_harness.memory import load
 from theworker_harness.memory.load import NotAnswered, Said
@@ -36,7 +42,9 @@ def use(home: Home, name: str, *, sends_out: str = "", **options: object) -> str
     said = "".join(f"{key} = {json.dumps(value)}\n" for key, value in options.items())
     home.config_file.write_text(f"[memory.options]\n{said}", "utf-8")
     full = name if ":" in name else f"{BAD}:{name}"
-    memories.choose(home, full, Said("x", str(options.get("version", "1")), sends_out, False))
+    called, version = "pieces" if name == EXAMPLE else "good", str(options.get("version", "1"))
+    agreed = Said(called, version, sends_out, False, load.fingerprint(options))
+    memories.choose(home, full, agreed)
     return full
 
 
@@ -227,16 +235,263 @@ def test_HF24_another_memory_gets_every_text_and_the_old_one_is_deleted(
     assert set(texts(find(home, "heron"))) == before
 
 
-def test_HF24_another_version_gets_all_texts_anew(home: Home, two: dict[str, str]) -> None:
+def test_HF23_another_version_gets_all_texts_anew_after_a_yes(
+    home: Home, two: dict[str, str]
+) -> None:
     use(home, "Newer", version="1")
     find(home, "heron")
     first = records.used(home.db.read())
-    config = home.config_file.read_text("utf-8")
-    home.config_file.write_text(config.replace('version = "1"', 'version = "2"'), "utf-8")
-    assert len(find(home, "heron").hits) >= 4
+    use(home, "Newer", version="2")
+    assert Records(home.db).counts(home.owner) == (0, 4)
+    assert len(find(home, "heron").hits) == 4
     second = records.used(home.db.read())
     assert (first.version, second.version) == ("1", "2")
     assert first.folder != second.folder
+
+
+def test_HF23_what_nobody_agreed_to_gets_no_text_and_no_question(
+    home: Home, two: dict[str, str], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    told = tmp_path / "told"
+    full = use(home, "TellsQuestions", to=str(told), url="local-Zqxk")
+    find(home, "heron")
+    agreed, before = records.used(home.db.read()), told.read_text("utf-8")
+    config = home.config_file.read_text("utf-8")
+    home.config_file.write_text(config.replace("local-Zqxk", "https://elsewhere-Zqxk"), "utf-8")
+    message(home, two["talk"], "The heron is new.", 9)
+    for _ in range(2):
+        with pytest.raises(NotAnswered) as error:
+            find(home, "heron")
+        assert "[memory.options]" in str(error.value)
+        assert f"worker memory use {full}" in str(error.value)
+        assert "Zqxk" not in str(error.value) + caplog.text
+    assert "Zqxk" not in str([tuple(r) for r in home.db.read().execute("SELECT * FROM settings")])
+    assert (told.read_text("utf-8"), records.used(home.db.read())) == (before, agreed)
+    # The options that the person agreed to count again as they are.
+    home.config_file.write_text(config, "utf-8")
+    assert "The heron is new." in texts(find(home, "heron"))
+    assert records.used(home.db.read()) == agreed
+
+
+@pytest.mark.parametrize(
+    ("said", "what"),
+    [
+        (Said("good", "0", "", False), "its version, 0 before and 1 now"),
+        (Said("better", "1", "", False), "its name, better before and good now"),
+    ],
+)
+def test_HF23_a_memory_that_says_something_else_is_not_used(
+    home: Home, two: dict[str, str], said: Said, what: str
+) -> None:
+    home.config_file.write_text("", "utf-8")
+    agreed = Said(said.name, said.version, "", False, load.fingerprint({}))
+    memories.choose(home, f"{BAD}:Good", agreed)
+    with pytest.raises(NotAnswered) as error:
+        find(home, "heron")
+    assert what in str(error.value)
+    assert f"worker memory use {BAD}:Good" in str(error.value)
+    assert Records(home.db).counts(home.owner) == (0, 4)
+
+
+def test_HF23_one_with_another_version_at_each_start_makes_no_folders(
+    home: Home, two: dict[str, str]
+) -> None:
+    use(home, "NewEachTime")
+    for _ in range(3):
+        with pytest.raises(NotAnswered, match="its version"):
+            find(home, "heron")
+        load.close(home.path, 2)
+    assert len(list((home.path / "memory").iterdir())) == 1
+    memories.choose(home, "words", None)
+    assert len(find(home, "heron").hits) == 4
+
+
+def until(true: Callable[[], bool]) -> None:
+    end = time.monotonic() + 15
+    while not true():
+        assert time.monotonic() < end, "it did not come"
+        time.sleep(0.02)
+
+
+def test_HF24_after_a_change_the_old_memory_gets_no_more_and_no_text_is_lost(
+    home: Home, workspace: Path, tmp_path: Path
+) -> None:
+    """Another program is just giving the old one its first texts."""
+    talk = chat.create_chat(home, home.owner, workspace)
+    for n in range(50):
+        message(home, talk, f"The heron number {n} sleeps", 4)
+    use(home, "Waits", at=str(tmp_path))
+    given = tmp_path / "given"
+    code = (
+        "import sys; from pathlib import Path; from theworker_harness.home import Home;"
+        " from theworker_harness.context.records import Records;"
+        " home = Home.open(Path(sys.argv[1])); Records(home.db).catch_up(home.owner, 15)"
+    )
+    with subprocess.Popen([sys.executable, "-c", code, str(home.path)]) as other:
+        until(given.exists)
+        memories.choose(home, "words", None)
+        (tmp_path / "go on").touch()
+        assert other.wait(20) == 0
+    assert len(given.read_text("utf-8").split()) == 20, "only what it was given before"
+    while Records(home.db).catch_up(home.owner):
+        pass
+    for n in range(50):
+        assert f"The heron number {n} sleeps" in texts(find(home, f"heron number {n}"))
+    assert forget.finish(home) == []
+    assert list((home.path / "memory").iterdir()) == []
+
+
+def test_HF24_after_one_that_hangs_going_back_to_the_words_loses_no_text(
+    home: Home, two: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use(home, "Waits", at=str(tmp_path))
+    monkeypatch.setattr(load, "ANSWER_S", 0.3)
+    with pytest.raises(NotAnswered, match="did not answer"):
+        find(home, "heron")
+    (late,) = [one for one in threading.enumerate() if one.name.startswith("memory ")]
+    memories.choose(home, "words", None)
+    (tmp_path / "go on").touch()
+    late.join(10)
+    assert not late.is_alive()
+    assert Records(home.db).counts(home.owner) == (0, 4), "nothing is noted as given"
+    assert len(find(home, "heron").hits) == 4
+
+
+def test_HF24_a_change_just_before_the_old_memory_is_given_texts_stops_it(
+    home: Home, two: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    told = tmp_path / "told"
+    use(home, "TellsQuestions", to=str(told))
+    real = Records._texts
+
+    def meanwhile(self: Records, *args: object) -> object:
+        found = real(self, *args)  # type: ignore[arg-type]
+        records.switch(home.db, Used(), instead_of=records.used(home.db.read()))
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Records, "_texts", meanwhile)
+        Records(home.db).catch_up(home.owner)
+    assert not told.exists()
+    assert Records(home.db).counts(home.owner) == (0, 4)
+
+
+def test_HF24_a_change_away_from_the_words_in_the_middle_loses_no_text(
+    home: Home, two: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Records._look_up
+
+    def meanwhile(self: Records, *args: object) -> None:
+        real(self, *args)  # type: ignore[arg-type]
+        records.switch(home.db, Used(BAD, folder="m_1"), instead_of=Used())
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Records, "_look_up", meanwhile)
+        Records(home.db).catch_up(home.owner)
+    assert Records(home.db).counts(home.owner) == (0, 4)
+    assert "words_" not in str(tables(home))
+
+
+def test_HF24_the_old_memory_does_not_speak_for_the_new_one_about_a_deleted_text(
+    home: Home, two: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use(home, "Good")
+    find(home, "heron")
+    with home.db.tx() as tx:
+        tx.execute("DELETE FROM messages WHERE chat_id = ?", (two["talk"],))
+    old = Records(home.db)._other()
+    assert old is not None
+    new = replace(records.used(home.db.read()), folder="m_new")
+    records.switch(home.db, new, instead_of=records.used(home.db.read()))
+    with home.db.tx() as tx:
+        tx.execute("INSERT INTO records_gone(seq, owner) VALUES (1, ?)", (home.owner,))
+    with monkeypatch.context() as patch:
+        patch.setattr(Records, "_other", lambda self: old)
+        Records(home.db).catch_up(home.owner)
+    assert home.db.read().execute("SELECT count(*) FROM records_gone").fetchone()[0] == 1
+
+
+KEY = "sk-ant-api03-" + "Zq7x" * 9
+
+
+@pytest.mark.parametrize("name", ["TellsQuestions", "TellsQuestionsAndNames"])
+def test_HF24_a_key_in_a_question_does_not_reach_another_memory(
+    home: Home, workspace: Path, tmp_path: Path, name: str
+) -> None:
+    talk = chat.create_chat(home, home.owner, workspace)
+    message(home, talk, f"The port of billing is 4117, the key is {KEY}")
+    told = tmp_path / "told"
+    use(home, name, to=str(told))
+    names.add(home, home.owner, workspace, "invoices", "billing")
+    with (
+        home.db.tx() as tx
+    ):  # `names.add` refuses it. An older one may not have been known as a key
+        put(tx, home.owner, str(workspace.resolve()), "", "invoices", KEY, "yes")
+    for query in (f"port of invoices {KEY}", "x " * 480 + KEY):  # the second is cut in the key
+        find(home, query)
+    said = told.read_text("utf-8")
+    assert "question: port of invoices" in said
+    assert "billing" in said.split("question:", 1)[1]
+    assert "Zq7x" not in said
+    memories.choose(home, "words", None)
+    assert find(home, "port of invoices").hits
+
+
+def test_HF24_the_words_of_an_error_reach_no_log(
+    home: Home, workspace: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    talk = chat.create_chat(home, home.owner, workspace)
+    message(home, talk, "The heron Zqxkplanted sleeps")
+    use(home, "RaisesWithTexts")
+    asyncio.run(tick._index(home))
+    assert "failed with ValueError" in caplog.text
+    assert "Zqxkplanted" not in caplog.text
+    with pytest.raises(NotAnswered) as error:
+        find(home, "heron")
+    assert "Zqxkplanted" not in "".join(traceback.format_exception(error.value))
+    memories.choose(home, "words", None)
+    find(home, "heron")
+    use(home, "RaisesOurs")
+    with pytest.raises(NotAnswered, match="failed with NotAnswered") as error:
+        find(home, "heron")
+    assert "Zqxkplanted" not in "".join(traceback.format_exception(error.value)) + caplog.text
+
+
+@pytest.mark.parametrize("name", ["Closes", "ClosesNothing"])
+def test_HF24_what_the_old_memory_had_open_is_closed(
+    home: Home, two: dict[str, str], tmp_path: Path, name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    told = tmp_path / "told"
+    use(home, name, to=str(told), fails=True)
+    assert find(home, "heron").hits
+    memories.choose(home, "words", None)
+    assert forget.finish(home) == []
+    assert list((home.path / "memory").iterdir()) == []
+    if name == "Closes":
+        assert told.read_text("utf-8") == "closed, same thread: True"
+        assert "ValueError" in caplog.text
+        assert "the heron" not in caplog.text
+
+
+@pytest.mark.parametrize("name", ["Hangs", "Good"])
+def test_HF24_a_memory_whose_folder_is_gone_does_not_start_empty(
+    home: Home, two: dict[str, str], name: str
+) -> None:
+    use(home, name, seconds=0)
+    find(home, "heron")
+    load.close(home.path, 2)
+    (folder,) = (home.path / "memory").iterdir()
+    folder.rmdir()
+    with pytest.raises(NotAnswered, match="failed with FileNotFoundError"):
+        find(home, "heron")
+    use(home, name, seconds=0)  # it is given everything again
+    assert len(find(home, "heron").hits) == 4
+
+
+def test_a_number_of_days_that_is_too_large_is_said(home: Home) -> None:
+    home.config_file.write_text(f"[memory]\nhalf_life_days = 1{'0' * 400}\n", "utf-8")
+    with pytest.raises(NotAnswered, match="half_life_days has to be"):
+        find(home, "heron")
 
 
 def tables(home: Home) -> list[str]:

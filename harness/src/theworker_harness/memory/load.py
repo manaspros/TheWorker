@@ -17,9 +17,11 @@ else is told so at once, and no second thread is started.
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import importlib
 import importlib.util
+import json
 import logging
 import math
 import operator
@@ -47,6 +49,10 @@ _BACK = "To go back to the one that comes with TheWorker: worker memory use word
 
 class NotAnswered(RuntimeError):
     """The memory cannot be asked. The text is for the person, or for an agent that tells them."""
+
+    failed: BaseException | None = None
+    """What the memory raised. Its words may repeat a text or a key, so it is no cause that a log
+    would show. Only the check says it, which gives a memory made-up texts."""
 
 
 class Hangs(NotAnswered):
@@ -112,7 +118,7 @@ def _parse(path: Path, raw: bytes) -> Settings:
     )
     if not isinstance(use, str) or not use:
         raise wrong('use has to be "words" or a memory such as "package.module:Name".')
-    if not _number(half_life) or not 0 <= half_life < math.inf:
+    if not _number(half_life) or not 0 <= half_life <= sys.float_info.max:
         raise wrong("half_life_days has to be a number of days, or 0 for off.")
     if not _number(least) or not 0 <= least <= 1:
         raise wrong("least has to be a number from 0 to 1.")
@@ -132,15 +138,24 @@ def maker(use: str, folder: Path, options: dict[str, Any]) -> Callable[[], Memor
     """What makes the memory, when it is called. Nothing of it runs before that."""
 
     def make() -> Memory:
-        folder.mkdir(parents=True, exist_ok=True)
+        if not folder.is_dir():  # one that was deleted is not made again, with nothing in it
+            raise FileNotFoundError(folder)
         if use == WORDS:  # only to check it. In use it stands in the database of the harness
-            conn = sqlite3.connect(folder / "words.db", isolation_level=None)
-            conn.execute("PRAGMA secure_delete=ON")
-            return Words(conn, neighbours=options.get("neighbours", Settings.neighbours))
+            return _Alone(folder, options)
         made: Memory = _class(use)(folder, options)
         return made
 
     return make
+
+
+class _Alone(Words):
+    def __init__(self, folder: Path, options: dict[str, Any]) -> None:
+        self._own = sqlite3.connect(folder / "words.db", isolation_level=None)
+        self._own.execute("PRAGMA secure_delete=ON")
+        super().__init__(self._own, neighbours=options.get("neighbours", Settings.neighbours))
+
+    def close(self) -> None:
+        self._own.close()
 
 
 def _class(use: str) -> Any:
@@ -169,6 +184,12 @@ class Said:
     version: str
     sends_out: str
     uses_names: bool
+    options: str = ""  # the `fingerprint` of those that it was started with
+
+
+def fingerprint(options: dict[str, Any]) -> str:
+    """Says whether options are still the same, and not what they are: a key may be one of them."""
+    return hashlib.sha256(json.dumps(options, sort_keys=True, default=repr).encode()).hexdigest()
 
 
 class _Job[T]:
@@ -183,8 +204,8 @@ class _Job[T]:
 class Guarded:
     """One memory in its one thread. `call` returns in time, whatever the memory does."""
 
-    def __init__(self, use: str, make: Callable[[], Memory]) -> None:
-        self.use = use
+    def __init__(self, use: str, make: Callable[[], Memory], folder: str = "") -> None:
+        self.use, self.folder = use, folder  # as in `records.Used`
         self._make = make
         self._jobs: queue.SimpleQueue[_Job[Any] | None] = queue.SimpleQueue()
         self._running: _Job[Any] | None = None
@@ -205,7 +226,7 @@ class Guarded:
         if self._late is not None and not self._late.done.is_set():
             raise Hangs(f"The memory {self.use} still hangs in an earlier call. {_BACK}")
         if not self._thread.is_alive():
-            raise NotAnswered(f"The memory {self.use} was changed at this moment. Ask again.")
+            raise self.changed()
         job = _Job(do)
         self._jobs.put(job)
         seconds = ANSWER_S if seconds is None else seconds
@@ -214,15 +235,17 @@ class Guarded:
             self._late = self._running
             raise Hangs(f"The memory {self.use} did not answer within {seconds:g} seconds. {_BACK}")
         if job.error is not None:
-            if isinstance(job.error, NotAnswered):
-                raise job.error
-            # Its words may repeat a text, so they are not shown to whoever asks.
             kind = type(job.error).__name__
             _log.warning("the memory %s failed with %s", self.use, kind)
-            raise NotAnswered(
+            error = NotAnswered(
                 f"The memory {self.use} did not answer, it failed with {kind}. {_BACK}"
-            ) from job.error
+            )
+            error.failed = job.error
+            raise error
         return job.result  # type: ignore[return-value]
+
+    def changed(self) -> NotAnswered:
+        return NotAnswered(f"The memory {self.use} was changed at this moment. Ask again.")
 
     def end(self, seconds: float = 0) -> None:
         """After the call that runs now. Then it has nothing open any more."""
@@ -241,6 +264,17 @@ class Guarded:
                 except BaseException as error:  # also when it wants to end this program
                     job.error = error
             job.done.set()
+        self._let_go(memory)
+        del memory
+        self._running = self._late = job = None  # an error in one of them holds the memory
+        gc.collect()  # what it has open may stand in a circle
+
+    def _let_go(self, memory: Memory | None) -> None:
+        try:
+            if callable(close := getattr(memory, "close", None)):
+                close()
+        except BaseException as error:
+            _log.warning("the memory %s failed with %s", self.use, type(error).__name__)
 
 
 def _said(memory: Memory) -> Said:
@@ -295,7 +329,7 @@ def guarded(home: Path, use: str, folder: Path, options: dict[str, Any]) -> Guar
             return known[1]
         if known:
             known[1].end()
-        made = Guarded(use, maker(use, folder, options))
+        made = Guarded(use, maker(use, folder, options), folder.name)
         _open[home] = (wanted, made)
         return made
 
