@@ -71,34 +71,41 @@ def test_the_three_years_are_the_year_and_more_and_come_from_the_seed() -> None:
 
 
 class Fake:
-    """A search that knows the answers. `before` finds the present value only in the large room,
-    after the oldest one. What an arm does is what `kind` says."""
+    """A search that knows the answers. `before` finds the present value after the oldest one: in
+    the large room, except for sentences after three years, and in the small room for short
+    questions. What an arm does is what `kind` says."""
 
     def __init__(self, world: World, kind: str, only: Sequence[str] = ()) -> None:
         self.kind, self.only = kind, tuple(only)  # only: the arms that differ from `before`
         self.asked: list[tuple[str, str, int, datetime]] = []
-        self.facts: dict[str, Fact] = {
-            text: world.facts[q.fact]
+        self.facts: dict[str, tuple[int, str, Fact]] = {
+            text: (q.fact, form, world.facts[q.fact])
             for q in world.questions
             if q.kind in bench.KINDS and not q.other_words
-            for _, text in forms(q, SEED)
+            for form, text in forms(q, SEED)
         }
 
     def __call__(self, arm: bench.Arm, question: str, room: int, now: datetime) -> str:
         self.asked.append((arm.name, question, room, now))
-        fact = self.facts[question]
+        number, form, fact = self.facts[question]
         present = fact.present(now) or ""
         old = fact.statements[0].value
         differs = arm.name != bench.BEFORE and (not self.only or arm.name in self.only)
         if differs and self.kind == "perfect":
             return f"{present}\n{old}"
+        if differs and self.kind == "wins little" and number % 12 == 0:
+            return f"{old}\n{present}"
+        if differs and self.kind == "buries in the small room" and room == bench.SMALL:
+            return "talk"
         if differs and self.kind == "buries old texts":
             young = [s.value for s in fact.statements if now - s.at < timedelta(days=200)]
             return "\n".join(["talk of last week", *young])
         if differs and self.kind == "no room":
             return f"{present} " + "word " * 1_000
         if room == bench.SMALL:
-            return present if fact.kind == "unchanged" else "talk"
+            return present if form == SHORT else "talk"
+        if now == month_end(36) and form == SENTENCE:
+            return "talk"
         return f"{old}\n{present}" if old != present else present
 
 
@@ -117,7 +124,9 @@ def test_a_search_that_changes_nothing_does_no_harm_and_shows_no_gain() -> None:
         assert found["judged"][arm]["no_harm"]
         assert not found["judged"][arm]["gains"]
         assert found["changed_answers"][arm] == 0
-    assert found["verdict"][bench.AGE] == "on, without a gain, say so wherever described"
+    assert found["verdict"][bench.AGE] == (
+        "on, without a gain, say so wherever described; old answers: not asked"
+    )
     assert found["verdict"][bench.NEIGHBOURS] == "taken out"
     assert not found["whole_rule"]  # one world only
 
@@ -129,7 +138,7 @@ def test_a_perfect_search_passes() -> None:
         assert [g["holds"] for g in found["judged"][arm]["gain"]] == [True, True]
         assert found["judged"][arm]["room_kept"]
     assert found["verdict"] == {
-        bench.AGE: "on, with a gain",
+        bench.AGE: "on, with a gain; old answers are won back",
         bench.NEIGHBOURS: "stays if HF08 also passes",
         bench.BOTH: "does no harm: both stay",
     }
@@ -144,8 +153,7 @@ def test_a_search_that_buries_old_texts_does_harm() -> None:
     for world in (bench.YEAR, bench.THREE):
         assert (world, "unchanged", "right") in failed
     assert (bench.YEAR, "changed", "right") in failed
-    assert (bench.YEAR, "unchanged", "right_400") in failed
-    assert found["verdict"][bench.AGE] == "off, can be switched on"
+    assert found["verdict"][bench.AGE].startswith("off, can be switched on")
     assert found["verdict"][bench.BOTH].startswith("not asked")
     assert found["judged"][bench.NEIGHBOURS]["no_harm"]
 
@@ -167,7 +175,63 @@ def test_when_both_stay_and_both_together_harm_only_age_stays() -> None:
 def test_a_search_that_does_not_keep_the_room_does_not_pass() -> None:
     found = judged("no room", only=(bench.AGE,))
     assert not found["judged"][bench.AGE]["room_kept"]
-    assert found["verdict"][bench.AGE] == "off, can be switched on"
+    assert found["verdict"][bench.AGE].startswith("off, can be switched on")
+
+
+def test_the_small_room_is_a_gate_after_one_year_only_and_there_for_every_kind() -> None:
+    worlds = (bench.YEAR, bench.THREE)
+    found = judged("buries in the small room", only=(bench.AGE,), worlds=worlds)
+    harm = found["judged"][bench.AGE]["harm"]
+    assert {g["world"] for g in harm if g["measure"] == "right_400"} == {bench.YEAR}
+    failed = {(g["kind"], g["above"]) for g in harm if not g["holds"]}
+    assert failed == {(kind, -3.0) for kind in bench.KINDS}
+
+
+@pytest.mark.parametrize(
+    ("kind", "won"), [("nothing", False), ("wins little", False), ("perfect", True)]
+)
+def test_old_answers_need_ten_points_after_three_years(kind: str, won: bool) -> None:
+    found = judged(kind, worlds=(bench.YEAR, bench.THREE))
+    for arm in (bench.AGE, bench.BOTH):
+        old = found["judged"][arm]["old"]
+        assert (old["holds"], old["asked"]) == (won, 48)  # all kinds and both forms
+        assert found["judged"][arm]["no_harm"]  # reported apart
+        if kind == "wins little":
+            assert 0 < old["points"] < 10
+    assert found["judged"][bench.NEIGHBOURS]["old"] is None
+    assert ("NOT won back" in found["verdict"][bench.AGE]) == (not won)
+
+
+def test_the_choice_is_the_most_right_that_does_no_harm_then_the_shorter_half_life() -> None:
+    def one(half: float, right: int, harmless: bool = True) -> bench.Candidate:
+        return bench.Candidate(half, 0.3, right, 1_000, harmless)
+
+    assert bench.choose([one(90, 700), one(180, 800)]) == one(180, 800)
+    assert bench.choose([one(90, 700), one(180, 800, False)]) == one(90, 700)
+    assert bench.choose([one(90, 795), one(180, 800)]) == one(90, 795)  # 0.5 points
+    assert bench.choose([one(90, 794), one(180, 800)]) == one(180, 800)
+    assert bench.choose([one(90, 700, False)]) is None
+
+
+def test_the_choosing_run_does_not_choose_a_combination_that_does_harm() -> None:
+    world = small()
+    arms = bench.arms_of([90, 180], [0.3])
+    fakes = {
+        0: Fake(world, "nothing"),
+        90: Fake(world, "buries old texts"),
+        180: Fake(world, "perfect"),
+    }
+
+    def search(arm: bench.Arm, question: str, room: int, now: datetime) -> str:
+        return fakes[int(arm.half_life)](arm, question, room, now)
+
+    answers = []
+    for name in (bench.YEAR, bench.THREE):
+        answers += bench.ask(world, name, SEED, arms, search)
+    found = bench.summary(answers, arms)
+    for kind in (bench.AGE, bench.BOTH):
+        assert found["choice"][kind]["chosen"]["half_life"] == 180
+    assert "half_life_days 180, least 0.3" in bench.show(found)
 
 
 # --- Rooms, First, pairing ------------------------------------------------------------------------
@@ -183,9 +247,11 @@ def test_each_question_is_asked_in_both_forms_and_both_rooms_at_the_time_of_the_
     assert Counter(room for _, _, room, _ in fake.asked) == {2_000: len(answers), 400: len(answers)}
     assert {now for *_, now in fake.asked} == {month_end(36)}
     one = answers[0]
-    assert one.tokens_400 == tokens("talk")
-    assert one.tokens != one.tokens_400
-    assert (one.right, one.right_400) == (True, False)
+    assert (one.form, one.right, one.right_400) == (SHORT, True, True)
+    assert one.tokens > one.tokens_400
+    other = answers[1]
+    assert (other.form, other.right, other.right_400) == (SENTENCE, False, False)
+    assert other.tokens_400 == tokens("talk")
 
 
 def test_first_means_that_the_present_value_stands_before_the_other_ones() -> None:
@@ -323,3 +389,29 @@ def test_the_command_refuses_a_search_that_takes_no_time(
     store = str(tmp_path / "found.json")
     with pytest.raises(SystemExit):
         bench.main(["--seeds", "101", "--half-life", "90", "--least", "0.3", "--store", store])
+
+
+def test_before_alone_is_measured_by_code_that_knows_no_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world = small()
+
+    def run(seed: int, name: str, arms: Sequence[bench.Arm], folder: Path):  # type: ignore[no-untyped-def]
+        assert [a.name for a in arms] == [bench.BEFORE]
+        return bench.ask(world, name, seed, arms, Fake(world, "nothing")), 0.0
+
+    monkeypatch.setattr(bench, "run", run)
+    monkeypatch.setattr(bench, "knows_now", lambda: False)
+    store = str(tmp_path / "found.json")
+    assert bench.main(["--seeds", "101", "--before", "--jobs", "1", "--store", store]) == 0
+    found = json.loads((tmp_path / "found.json").read_text("utf-8"))
+    cell = found["before"][0]
+    assert (cell["world"], cell["kind"], cell["asked"], cell["right"]) == (
+        "year",
+        "changed",
+        10,
+        10,
+    )
+    assert not found["tables"]
+    assert "verdict" not in found
+    assert "before: how often right" in capsys.readouterr().out

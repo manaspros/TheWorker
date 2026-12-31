@@ -3,12 +3,8 @@ PROTOCOL-MEMORY-4.md.
 
 `uv run python -m bench.memory_age --seeds 34 ... 43 --half-life H --least L --store FILE` is the
 test run: it says for each point of the rule whether it holds. With several half-lives or shares it
-is the choosing run, a table for each combination. No model, no network, no cost.
-
-The rule leaves some things open. They are read here as follows.
-- "First" is read in the text of the 2,000-token room.
-- "Changed and implied" are two gates, one for each kind, not one for both together.
-- "Two years" are the 24 added months of 30 days.
+is the choosing run, a table for each combination and which one the rule chooses. With `--before`
+only today's search is measured, also by code that knows no `now`. No model, no network, no cost.
 """
 
 from __future__ import annotations
@@ -22,7 +18,7 @@ import tempfile
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from itertools import product
@@ -60,12 +56,11 @@ ROOM, SMALL = 2_000, 400  # tokens
 MEASURES = ("right", "right_400", "first", "first_400")  # the last one has no vote
 BEFORE, AGE, NEIGHBOURS, BOTH = "before", "age", "neighbours", "both"
 # No harm: which kind, which measure, and what the lower end of the interval must be above.
-NO_HARM = (
-    ("unchanged", "right", -1.0),
-    ("unchanged", "right_400", -3.0),
-    ("changed", "right", -1.0),
-    ("implied", "right", -1.0),
-)
+NO_HARM = tuple((kind, "right", -1.0) for kind in KINDS)
+# Only after one year: after three, `before` is right once or never in the small room.
+NO_HARM_SMALL = tuple((kind, "right_400", -3.0) for kind in KINDS)
+OLD = 10.0  # points that `age` and `both` win after three years, over all kinds and forms
+CLOSE = 0.5  # points: combinations this close are decided by the shorter half-life
 GAIN = ("first", "right_400")  # for changed facts, one of them is enough
 
 
@@ -238,11 +233,11 @@ def compare(
     answers: Sequence[Answer],
     arm: str,
     measure: str,
-    kind: str,
+    kind: str | None,
     world: str | None = None,
     form: str | None = None,
 ) -> dict[str, Any]:
-    """One arm against `before`, paired by question. Without a world or a form: over all of them,
+    """One arm against `before`, paired by question. Without a kind, world or form: over all,
     with the facts drawn whole."""
 
     def of(name: str) -> dict[tuple[int, str, str, int], Answer]:
@@ -250,7 +245,7 @@ def compare(
             (a.seed, a.world, a.form, a.number): a
             for a in answers
             if a.arm == name
-            and a.kind == kind
+            and kind in (None, a.kind)
             and world in (None, a.world)
             and form in (None, a.form)
         }
@@ -284,14 +279,24 @@ def table(answers: Sequence[Answer], arm: str) -> list[dict[str, Any]]:
     ]
 
 
+def old_answers(answers: Sequence[Answer], arm: str) -> dict[str, Any] | None:
+    """The gate for `age` and `both`. None: the three years were not asked."""
+    if not any(a.world == THREE for a in answers):
+        return None
+    found = compare(answers, arm, "right", None, THREE)
+    enough = 100 * (found["right"] - found["before"]) >= OLD * found["asked"]
+    return found | {"holds": enough and found["low"] > 0}
+
+
 def judge(answers: Sequence[Answer], arm: str) -> dict[str, Any]:
-    """The gates of the rule for one arm: no harm in each world and form, and the gain."""
+    """The gates of the rule for one arm: no harm, the gain and, with age, the old answers."""
     worlds = list(dict.fromkeys(a.world for a in answers))
     harm = []
-    for world, form, (kind, measure, floor) in product(worlds, FORMS, NO_HARM):
-        found = compare(answers, arm, measure, kind, world, form)
-        where = {"world": world, "form": form, "kind": kind, "measure": measure, "above": floor}
-        harm.append(where | found | {"holds": found["low"] > floor})
+    for world, form in product(worlds, FORMS):
+        for kind, measure, floor in NO_HARM + (NO_HARM_SMALL if world == YEAR else ()):
+            found = compare(answers, arm, measure, kind, world, form)
+            where = {"world": world, "form": form, "kind": kind, "measure": measure, "above": floor}
+            harm.append(where | found | {"holds": found["low"] > floor})
     gain = []
     for measure in GAIN:
         found = compare(answers, arm, measure, "changed")
@@ -302,6 +307,7 @@ def judge(answers: Sequence[Answer], arm: str) -> dict[str, Any]:
         "no_harm": all(g["holds"] for g in harm),
         "gain": gain,
         "gains": any(g["holds"] for g in gain),
+        "old": None if arm.startswith(NEIGHBOURS) else old_answers(answers, arm),
         # A search that does not keep the room would be right by returning everything.
         "room_kept": all(a.tokens <= ROOM and a.tokens_400 <= SMALL for a in mine),
     }
@@ -317,11 +323,68 @@ def verdict(judged: dict[str, dict[str, Any]]) -> dict[str, str]:
         both = "does no harm: both stay" if ok[BOTH] else "does harm: only age stays"
         neighbours = ok[BOTH]
     gain = "with a gain" if judged[AGE]["gains"] else "without a gain, say so wherever described"
+    old = judged[AGE]["old"]
+    if old is None:
+        lost = "old answers: not asked"
+    elif old["holds"]:
+        lost = "old answers are won back"
+    else:
+        lost = "old answers are NOT won back, write the loss wherever the memory is described"
     return {
-        AGE: f"on, {gain}" if age else "off, can be switched on",
+        AGE: f"on, {gain}; {lost}" if age else f"off, can be switched on; {lost}",
         NEIGHBOURS: "stays if HF08 also passes" if neighbours else "taken out",
         BOTH: both or "not asked: the two do not both stay",
     }
+
+
+@dataclass(frozen=True)
+class Candidate:
+    half_life: float
+    least: float
+    right: int  # in 2,000 tokens, over all kinds, forms and worlds
+    asked: int
+    harmless: bool
+
+
+def choose(candidates: Sequence[Candidate]) -> Candidate | None:
+    """Of those that do no harm the one that is most often right. Of those within `CLOSE` points of
+    it the one with the shortest half-life, then the most right, then the largest `least`."""
+    harmless = [c for c in candidates if c.harmless]
+    if not harmless:
+        return None
+    best = max(c.right for c in harmless)
+    close = [c for c in harmless if 100 * (best - c.right) <= CLOSE * c.asked]
+    return min(close, key=lambda c: (c.half_life, -c.right, -c.least))
+
+
+def chosen(
+    answers: Sequence[Answer], arms: Sequence[Arm], judged: dict[str, Any], kind: str
+) -> dict[str, Any]:
+    """Which combination the rule chooses, by the arms of one kind: `age` or `both`."""
+    candidates = []
+    for arm in arms:
+        if arm.name.split()[0] == kind:
+            mine = [a.right for a in answers if a.arm == arm.name]
+            harmless = judged[arm.name]["no_harm"] and judged[arm.name]["room_kept"]
+            candidates.append(Candidate(arm.half_life, arm.least, sum(mine), len(mine), harmless))
+    best = choose(candidates)
+    return {
+        "candidates": [asdict(c) for c in candidates],
+        "chosen": None if best is None else asdict(best),
+    }
+
+
+def counts(answers: Sequence[Answer]) -> list[dict[str, Any]]:
+    """How often `before` is right."""
+    cells: dict[tuple[str, str, str], list[Answer]] = {}
+    for a in answers:
+        if a.arm == BEFORE:
+            cells.setdefault((a.world, a.form, a.kind), []).append(a)
+    return [
+        {"world": world, "form": form, "kind": kind, "asked": len(some)}
+        | {measure: sum(getattr(a, measure) for a in some) for measure in MEASURES}
+        for (world, form, kind), some in cells.items()
+    ]
 
 
 def summary(answers: Sequence[Answer], arms: Sequence[Arm]) -> dict[str, Any]:
@@ -332,6 +395,7 @@ def summary(answers: Sequence[Answer], arms: Sequence[Arm]) -> dict[str, Any]:
             a.name: {"half_life_days": a.half_life, "least": a.least, "neighbours": a.neighbours}
             for a in arms
         },
+        "before": counts(answers),
         "tables": {name: table(answers, name) for name in others},
         "judged": {name: judge(answers, name) for name in others},
         # An arm that returns just what `before` does may be one that the search did not hear.
@@ -342,10 +406,14 @@ def summary(answers: Sequence[Answer], arms: Sequence[Arm]) -> dict[str, Any]:
             for name in others
         },
     }
-    worlds = {a.world for a in answers}
+    if others:
+        found["whole_rule"] = {a.world for a in answers} == set(WORLDS)
     if AGE in others:
-        found["whole_rule"] = worlds == set(WORLDS)
         found["verdict"] = verdict(found["judged"])
+    elif others:
+        found["choice"] = {
+            kind: chosen(answers, arms, found["judged"], kind) for kind in (AGE, BOTH)
+        }
     return found
 
 
@@ -364,7 +432,12 @@ def _counts(row: dict[str, Any]) -> str:
 
 
 def show(found: dict[str, Any]) -> str:
-    lines = []
+    lines = ["== before: how often right", "world form     kind      asked  " + " ".join(MEASURES)]
+    lines += [
+        f"{r['world']:<5} {r['form']:<8} {r['kind']:<9} {r['asked']:<6} "
+        + " ".join(f"{r[m]:>{len(m)}}" for m in MEASURES)
+        for r in found["before"]
+    ]
     for arm, rows in found["tables"].items():
         setting = found["arms"][arm]
         judged = found["judged"][arm]
@@ -389,11 +462,29 @@ def show(found: dict[str, Any]) -> str:
         lines.append(f"{_word(judged['no_harm'])} {arm}: no harm")
         lines.append(f"{_word(judged['gains'])} {arm}: gain")
         lines.append(f"{_word(judged['room_kept'])} {arm}: every text is inside its room")
+        if old := judged["old"]:
+            lines.append(
+                f"{_word(old['holds'])} {arm}: old answers, after three years, all kinds and forms"
+                f" (at least +{OLD:.0f}, lower end above 0): {_counts(old)}"
+            )
     if "verdict" in found:
         lines.append("\nWhat the rule says:")
         if not found["whole_rule"]:
             lines.append("  NOT THE WHOLE RULE: not every world was asked.")
         lines += [f"  {part}: {says}" for part, says in found["verdict"].items()]
+    if "choice" in found:
+        lines.append("\nWhat the rule chooses (`age` decides: it can stay without the neighbours):")
+        if not found["whole_rule"]:
+            lines.append("  NOT THE WHOLE RULE: not every world was asked.")
+        for kind, one in found["choice"].items():
+            best = one["chosen"]
+            says = "no combination does no harm"
+            if best:
+                says = (
+                    f"half_life_days {best['half_life']:g}, least {best['least']:g}: right"
+                    f" {best['right']} of {best['asked']}"
+                )
+            lines.append(f"  by `{kind}`: {says}")
     return "\n".join(lines)
 
 
@@ -404,15 +495,21 @@ def _word(holds: bool) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seeds", type=int, nargs="+", required=True)
-    parser.add_argument("--half-life", type=float, nargs="+", required=True, help="days")
-    parser.add_argument("--least", type=float, nargs="+", required=True)
+    parser.add_argument("--half-life", type=float, nargs="+", help="days")
+    parser.add_argument("--least", type=float, nargs="+")
+    parser.add_argument("--before", action="store_true", help="today's search alone")
     parser.add_argument("--worlds", nargs="+", choices=list(WORLDS), default=list(WORLDS))
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--store", type=Path, required=True, help="write what was found here")
     args = parser.parse_args(argv)
-    if not knows_now():
+    if args.before:
+        arms = [Arm(BEFORE, 0, 0, False)]
+    elif not (args.half_life and args.least):
+        parser.error("--half-life and --least are needed, or --before")
+    elif not knows_now():
         parser.error("the search of this code takes no `now`: every arm would be `before`")
-    arms = arms_of(args.half_life, args.least)
+    else:
+        arms = arms_of(args.half_life, args.least)
     start = time.monotonic()
     answers: list[Answer] = []
     with tempfile.TemporaryDirectory(prefix="worker-age-") as folder:
