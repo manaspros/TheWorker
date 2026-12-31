@@ -37,6 +37,32 @@ has a terminal cannot be told from you.
 - With a million texts it found 199 of 200 planted lines and answered in 92 ms or less for 95 of 100 questions, on one
   busy Windows computer. The index of an old store is built little by little; until then it says how many texts are missing.
 
+### Older texts count less
+
+Two things happen with the matches of a search, both only by date:
+
+- **A weaker match that is newer comes before one that is older.** An old text never counts less than half. The good matches stay in
+  the order that you know: the newest at the top.
+- **Old answers keep some room.** The time back from now is cut into parts: the last 60 days, the 120 days before, then 240, and so on.
+  Each part with good matches gets a share of the 2,000 tokens, a newer one more than an older one, and what one does not use goes to
+  the others. Without this, later talk that only repeats the same words filled all of it.
+
+What it does not do: nothing is deleted or hidden because it is old. An old text that is the only match is still found. Age says nothing about
+what is true: if a port changed and nobody said so, the old one is what you get. The measurement is
+[PROTOCOL-MEMORY-4](../bench/PROTOCOL-MEMORY-4.md): made-up talk by us, over one and three years.
+
+Words that stand side by side in your question also count up to half more where a text keeps them together, so "night train" prefers a
+night train to a train and a night.
+
+```toml
+[memory]
+half_life_days = 180   # after so many days half of what age takes away is gone. 0: age does not count
+least = 0.5            # what a very old text still counts, from 0 to 1
+neighbours = true      # words side by side count more
+```
+
+This is in `config.toml` in the home folder and counts from the next search. There is no switch for it on the Settings page.
+
 ### Another memory
 
 What finds the texts is one small module that anybody can swap, for example for one with embeddings: [MEMORY-MODULE.md](MEMORY-MODULE.md). Who may
@@ -110,7 +136,17 @@ worker remember "the billing port is 4117"
 ```
 
 The note belongs to this folder and has today's date. Use the name that you will ask for. A new note does not
-replace an old one: the search shows both, the newer first. Each note causes a notice, so that one that you did not write does
+replace an old one by itself: the search shows both, the newer first. If the old one holds no more, say so:
+
+```powershell
+worker remember "the billing port is 5200" --replaces note_5d
+```
+
+The old note stays. It is shown behind everything else, as "replaced on" that day and by which note. It must be a note of yours about the
+same folder, and one note can be replaced once. When you forget the new note, the old one counts again. Other texts that say the same as
+the old note are not touched.
+
+Each note causes a notice, so that one that you did not write does
 not stay unseen, and `worker forget note ID` takes it back. An agent is refused here too.
 
 We also built a notebook of single facts, each with one present value, that went into prompts. It had to

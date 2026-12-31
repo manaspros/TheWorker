@@ -39,7 +39,7 @@ Synchronous unless marked. `Db` comes from `store/db.py`.
 | `context/records.py`, `context/place.py` | context | `Records(db).search(owner, words, reach, limit) -> Found`, `render`, `take_out`; `Reach` and `reach_of(db, ctx)`: which folder, bots and engine a reader may see. Only this module reads the table `records`. See `docs/MEMORY.md` |
 | `memory/`, `core/memories.py` | context, core | `port.py` (the contract of a memory), `words.py` (the one that is used, by words), `load.py` (which one, and calling somebody else's within a time limit), `check.py` (the contract as checks). Only `context/records.py` asks a memory for a search. See `docs/MEMORY-MODULE.md` |
 | `context/names.py`, `core/names.py` | context, core | names that mean the same: `meant(question, pairs)`, `Names(db).propose` for an agent; `add`, `yes`, `undo` for the person. Only these two and `core/forget.py` use the table `same_names` |
-| `core/notes.py` | core | `remember(home, owner, folder, text) -> id`: a dated note |
+| `core/notes.py` | core | `remember(home, owner, folder, text, replaces) -> id`: a dated note, and which older one holds no more |
 | `core/forget.py`, `core/leftover.py`, `core/used_up.py` | core | `plan`, `forget(home, kind, ident) -> Done`, `finish(home)` goes on with what is left; `TABLES` has a rule for every table, and a test fails for a table without one; the search for what is left |
 | `sessions/` | sessions | `places.py` (`Sessions.near`, `look`, `read`; `same(one, other)`), `claude.py` and `codex.py` (`read(path) -> Found`, or `CannotRead`). Read only |
 | `ask_server.py` | cli | `serve(home, asker)`: `worker ask-server`, one tool over MCP |

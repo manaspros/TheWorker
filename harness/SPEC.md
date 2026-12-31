@@ -199,6 +199,11 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HF24** A memory that lies, fails, hangs or cannot be loaded breaks nothing. A number of a text that the asker may not read, or that is unknown or
   deleted, shows nothing; every shown text is read from our own database. One that hangs costs one thread and a limited time. `recall` says which
   memory did not answer and how to go back. Nothing is called forgotten while the memory still says that it has it.
+- **HF25** Older texts count less and are not lost. The only text that answers is found however old it is, age changes no count and no match, and
+  what is shown stays the newest first among the good matches. When later talk repeats the same words more often than fits, an old answer is
+  still shown, with every memory and with stored names, and newer texts have more of the room. `half_life_days = 0` switches all of it off.
+- **HF26** `worker remember TEXT --replaces NOTE`: the old note stays findable behind everything that is not replaced, and says when and by which
+  note. Only an own note about the same folder can be replaced, and only once. When the new note is forgotten, the old one counts again.
 - **HF27** With `use = "words"`, age off and neighbouring words off, every answer of a made-up year is byte for byte the one from before
   the memory could be swapped: for the person, for a run and in another folder, with 400 and 2,000 tokens, with and without stored names.
 

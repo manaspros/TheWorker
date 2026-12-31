@@ -153,4 +153,7 @@ use = "words"           # or "package.module:Name", or "C:/folder/file.py:Name"
 least = 0.3
 ```
 
+`half_life_days` and `least` ([older texts](MEMORY.md#older-texts-count-less)) hold for every memory, since TheWorker applies them to
+what the memory answers. So do not count age in yours. `neighbours` is only for `words`.
+
 There is no switch for this on the Settings page. A memory with embeddings is not included; the contract has room for one.

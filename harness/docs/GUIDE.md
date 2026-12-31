@@ -606,7 +606,7 @@ ask about whom, what it costs, and what it does not see. Not yet run with a real
 ```powershell
 worker recall "billing port"                # what you and the agents said, with the day
 worker names add invoices billing           # two names for one thing, in this folder: a search finds both
-worker remember "the billing port is 4117"  # a note about this folder
+worker remember "the billing port is 4117"  # a note about this folder. --replaces NOTE: an older one holds no more
 worker memory                               # which memory finds it, and how many texts it has
 worker forget task 3f9a                     # also chat, project, connection, person, note
 ```
