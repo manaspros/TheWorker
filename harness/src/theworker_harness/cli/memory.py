@@ -37,6 +37,9 @@ def register(commands: Commands) -> None:
         "memory:remember",
     )
     remember.add_argument("text", nargs="+", help="one thing in one note, with its name in it")
+    remember.add_argument(
+        "--replaces", metavar="NOTE", help="an older note about this folder that holds no more"
+    )
 
     names = add(
         commands,
@@ -125,11 +128,14 @@ def remember(args: argparse.Namespace) -> int:
     if person.an_agent():
         raise CliError("A note is what you say yourself, so an agent cannot write one here.")
     home = open_home(args)
+    old = _which(home, "note", args.replaces) if args.replaces else None
     try:
-        note = notes.remember(home, home.owner, Path.cwd(), " ".join(args.text))
+        note = notes.remember(home, home.owner, Path.cwd(), " ".join(args.text), old)
     except CoreError as error:
         raise CliError(str(error)) from error
     say(f"Written down for this folder, with today's date: {note}")
+    if old:
+        say(f"It replaces {old}. That one is still found, marked as replaced, behind all others.")
     say("It is not put into any prompt. You and your agents find it by its words, with `recall`.")
     say(f"To take it back: worker forget note {note}")
     return OK

@@ -86,6 +86,21 @@ def test_a_note_is_written_down_and_found(
     assert "an agent cannot write one" in out
 
 
+def test_HF26_a_note_replaces_another_one(cli: Run, workspace: Path) -> None:
+    out = cli("remember", "the heron sleeps at noon")[1]
+    old = out.split("worker forget note ")[1].split()[0]
+    code, out = cli("remember", "the heron sleeps at night", "--replaces", old[:12])
+    assert code == 0, out
+    assert f"It replaces {old}. That one is still found" in out
+    lines = [x for x in cli("recall", "heron")[1].splitlines() if x.startswith("- ")]
+    assert "at night" in lines[0]
+    assert f"{old}: replaced on 20" in lines[1]
+    code, out = cli("remember", "the heron sleeps never", "--replaces", old)
+    assert code != 0
+    assert "is replaced already" in out
+    assert cli("remember", "x heron", "--replaces", "note_none")[0] != 0
+
+
 def kept_words(home: Home, engine: str | None) -> tuple[list[str], int]:
     found = Records(home.db).search(home.owner, "heron", Reach(engine=engine))
     return [hit.text for hit in found.hits], found.withheld

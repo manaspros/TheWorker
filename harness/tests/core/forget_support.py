@@ -33,7 +33,7 @@ FIXED = re.compile(
     r"|decided_by|approved_by|created_by|added_by|made_by|set_by|asked_by|probe_by|digest|.*_hash"
     r"|scope|work|ref|about_task|way|until|key_id|nonce|limit_unit|pick|engine_session|bot_id"
     r"|fence|tz|project|said_by|principal|action|type|arm_kind|approved|args_secret|waiting_on"
-    r"|waiting_kind|lease_.*|workspace|folder|step_at|hash|occurrence_key"
+    r"|replaces|waiting_kind|lease_.*|workspace|folder|step_at|hash|occurrence_key"
 )
 JSON = {
     "contract", "payload", "limits", "results", "usage", "answer", "args", "evidence", "searched",

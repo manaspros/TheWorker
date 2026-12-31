@@ -24,6 +24,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,7 @@ from ..memory import load
 from ..memory.load import WORDS, Guarded, NotAnswered
 from ..memory.port import Answer, Match, Memory, Name, Question, Text
 from ..memory.words import Words, drop_all
-from ..store.db import Db, new_id
+from ..store.db import Db, new_id, parse_time
 from ..store.locks import held
 from . import clean, names
 from .findings import READING, Findings
@@ -53,7 +54,9 @@ _AT_ONCE_S = 5.0  # how long a search waits for words that are not in the index 
 _GOOD = 0.6  # of the best match: these come first, the newest at the top
 _FAR = 0.15  # of the best match: less than this is no match, whatever the memory says
 _LOOKED = 300  # of the best that are put in order
+_WITH_OLD = 2_000  # the same with age: 300 newer ones that fit as well may hide an old answer
 _LOOKED_INTO, _READ = 50, 4_000  # texts, and characters of each, to see whether a name is there
+_FIRST_LAYER = 60.0  # days, of the time back from now. Each next one is twice as long
 _OWN = 0.2  # of the room, for the words that were asked for, when no text has the name among them
 _MISSED = 3  # lines that do not fit into what is left, before it stops
 _FEW = 3  # hits. With fewer it says that another name may help
@@ -90,7 +93,7 @@ class Found:
     nowhere: tuple[str, ...] = ()  # words of the question that nothing found has
 
 
-type _Key = tuple[bool, str]  # the whole text, apart when a program gave it
+type _Key = tuple[bool, bool, str]  # by a program or not, replaced or not, and the whole text
 type _Read = tuple[_Key, Hit]
 type _Knows = Callable[[Sequence[sqlite3.Row]], bool]
 
@@ -306,15 +309,21 @@ class Records:
         reach: Reach,
         *,
         limit: int = TOLD_TOKENS,
+        now: datetime | None = None,
     ) -> Found:
         """The newest first among the good matches, then the weaker ones, inside `limit` tokens.
-        Stored names that mean the same as one in the question are looked for too."""
+        Stored names that mean the same as one in the question are looked for too. `now`: only for
+        a simulated time."""
         query, cut = query[:QUESTION], len(query) > QUESTION
         behind = self.catch_up(owner)
+        chosen, age = load.settings(self._home), None
+        if chosen.half_life_days:
+            age = _Age(now or datetime.now(UTC), chosen.half_life_days, chosen.least)
+        most = _WITH_OLD if age else _LOOKED
         reader = _Reader(self._db, owner, reach)
         others = names.meant(query, Names(self._db).used(owner, reach))
-        answer = self._answer(owner, query, others, reader)
-        best = _best(reader, answer, others, partial(self._knows, others))
+        answer = self._answer(owner, query, others, reader, most)
+        best = _best(reader, answer, others, partial(self._knows, others), age)
         general = _of_question(answer.too_common, query, others)
         nowhere = tuple(_of_question(answer.missing, query, others))
 
@@ -328,13 +337,15 @@ class Records:
         lines.beside(best.beside, lambda hits: tokens(render(found(hits))) <= limit)
         return found(lines.shown())
 
-    def _answer(self, owner: str, query: str, others: Sequence[Other], reader: _Reader) -> Answer:
+    def _answer(
+        self, owner: str, query: str, others: Sequence[Other], reader: _Reader, most: int
+    ) -> Answer:
         """What the memory finds, for the question and for each other name in it."""
         other = self._other()
         inside = [partial(reader.inside, projects=o.projects) for o in others]
         whole = Question(
             query,
-            _LOOKED,
+            most,
             reader.may_read,
             [Name(o.name, o.stands_for, one) for o, one in zip(others, inside, strict=True)],
         )
@@ -360,7 +371,7 @@ class Records:
             def may_read(idents: Collection[int], its: Any = its) -> set[int]:
                 return reader.may_read(its(idents))
 
-            said = ask(Question(names.instead(query, one), _LOOKED, may_read))
+            said = ask(Question(names.instead(query, one.name, one.stands_for), most, may_read))
             matches += [Match(m.id, m.relevance, one.name) for m in said.matches]
         return replace(answer, matches=matches, knows_name=None)
 
@@ -402,7 +413,9 @@ class Records:
         )
         if hit.kind == "finding":
             hit = replace(hit, mark=self._mark(owner, hit))
-        return (hit.by_program, " ".join(text.split())), hit
+        if row["newer"]:
+            hit = replace(hit, mark=f"replaced on {row['newer_at'][:10]} by {row['newer']}")
+        return (hit.by_program, bool(row["newer"]), " ".join(text.split())), hit
 
     def _mark(self, owner: str, hit: Hit) -> str:
         """A finding is compared with its files each time that it is shown."""
@@ -676,9 +689,11 @@ class _Reader:
         reach, found = self._reach, {}
         bots = None if reach.bots is None else json.dumps(reach.bots)
         for row in self._db.read().execute(
-            "SELECT * FROM records WHERE seq IN (SELECT value FROM json_each(?))"
-            " AND owner = ? AND (? IS NULL OR project = ?)"
-            " AND (? IS NULL OR bot_id IN (SELECT value FROM json_each(?)))",
+            "SELECT r.*, n.id AS newer, n.created_at AS newer_at FROM records r"
+            " LEFT JOIN notes n ON r.kind = 'kept' AND n.replaces = r.ref"
+            " WHERE r.seq IN (SELECT value FROM json_each(?))"
+            " AND r.owner = ? AND (? IS NULL OR r.project = ?)"
+            " AND (? IS NULL OR r.bot_id IN (SELECT value FROM json_each(?)))",
             (json.dumps(list(idents)), self._owner, reach.project, reach.project, bots, bots),
         ):
             if reach.engine is None or row["said_by"] in ("", "any", reach.engine):
@@ -726,7 +741,9 @@ def _of_question(said: Sequence[str], question: str, others: Sequence[Other]) ->
     return [word for word in dict.fromkeys(said) if word in asked]
 
 
-def _best(reader: _Reader, answer: Answer, others: Sequence[Other], knows: _Knows) -> _Best:
+def _best(
+    reader: _Reader, answer: Answer, others: Sequence[Other], knows: _Knows, age: _Age | None
+) -> _Best:
     """The good matches by date, then the others by how good they are."""
     folders: dict[str, set[str]] = {}
     for other in others:
@@ -741,7 +758,7 @@ def _best(reader: _Reader, answer: Answer, others: Sequence[Other], knows: _Know
         rows = reader.rows(scores)
         if name:
             rows = {seq: row for seq, row in rows.items() if row["project"] in folders[name]}
-        lists[name] = _list(rows, scores)
+        lists[name] = _list(rows, scores, age)
     turns, by, place = _in_turn(lists)
     count = len({row["seq"] for one in lists.values() for row in one.rows})
     known = answer.knows_name
@@ -751,24 +768,108 @@ def _best(reader: _Reader, answer: Answer, others: Sequence[Other], knows: _Know
     # pair costs no answer. Of the others only a few lines fit, those that have the most first.
     beside = sorted(
         (row for row in turns if row["seq"] in by),
-        key=lambda row: lists[by[row["seq"]]].scores[row["seq"]],
+        key=lambda row: (_holds(row), lists[by[row["seq"]]].scores[row["seq"]]),
         reverse=True,
     )
     return _Best(lists[""].rows, {}, beside, by, place, count)
 
 
-def _list(rows: Mapping[int, sqlite3.Row], said: Mapping[int, float]) -> _List:
+def _holds(row: sqlite3.Row) -> bool:
+    """Not a note that a later one replaced. Those stand behind everything else."""
+    return row["newer"] is None
+
+
+def _list(rows: Mapping[int, sqlite3.Row], said: Mapping[int, float], age: _Age | None) -> _List:
     best = max((said[seq] for seq in rows), default=0.0)
     fit = [seq for seq in rows if said[seq] >= _FAR * best]
-    most = sorted(fit, key=lambda seq: (said[seq], seq), reverse=True)[:_LOOKED]
-    scores = {seq: said[seq] for seq in most}
+    most = sorted(fit, key=lambda seq: (said[seq], seq), reverse=True)
+    most = most[: _WITH_OLD if age else _LOOKED]
+    # From here on age counts. It has changed nothing about what is a match.
+    scores = {seq: said[seq] * (age.weight(rows[seq]["at"]) if age else 1) for seq in most}
+    top = max(scores.values(), default=0.0)
+    if age:  # a good match does not become a weak one: what is shown stays the newest first
+        scores |= {seq: max(scores[seq], _GOOD * top) for seq in most if said[seq] >= _GOOD * best}
     # All good matches count the same. Of the others, one with the rarer word is first.
     ordered = sorted(
-        (rows[seq] for seq in scores),
-        key=lambda r: (min(scores[r["seq"]], _GOOD * best), r["at"], r["seq"]),
+        (rows[seq] for seq in most),
+        key=lambda r: (_holds(r), min(scores[r["seq"]], _GOOD * top), r["at"], r["seq"]),
         reverse=True,
     )
-    return _List(ordered, scores, best)
+    if age:
+        ordered = _room_by_age([(said[seq], rows[seq]) for seq in most], best, age)
+    return _List(ordered, scores, top)
+
+
+@dataclass(frozen=True)
+class _Age:
+    """How much less an older text counts."""
+
+    now: datetime
+    half_life: float  # days
+    least: float
+
+    def _days(self, at: str) -> float:
+        try:
+            return max(0.0, (self.now - parse_time(at)) / timedelta(days=1))
+        except ValueError:
+            return 0.0
+
+    def weight(self, at: str) -> float:
+        return self._after(self._days(at))
+
+    def _after(self, days: float) -> float:
+        return float(self.least + (1 - self.least) * 0.5 ** (days / self.half_life))
+
+    def share(self, layer: int) -> float:
+        """Of the room: as much as a text counts that is as old as the newest of this layer."""
+        return self._after(_FIRST_LAYER * (2**layer - 1))
+
+    def layer(self, at: str) -> int:
+        """The time back from now in parts, each twice as long as the one before."""
+        return int(math.log2(1 + self._days(at) / _FIRST_LAYER))
+
+
+def _room_by_age(
+    found: Sequence[tuple[float, sqlite3.Row]], best: float, age: _Age
+) -> list[sqlite3.Row]:
+    """In which order the rows take the room, so that later talk with the same words does not take
+    all of it from an old answer. The layers take turns, a newer one more often than an older one.
+    Inside a layer the best is first, then the newest."""
+    worth = {row["seq"]: value for value, row in found}
+    layers: dict[int, list[sqlite3.Row]] = {}
+    for _, row in sorted(
+        found, key=lambda one: (_holds(one[1]), one[0], one[1]["at"], one[1]["seq"])
+    ):
+        layers.setdefault(age.layer(row["at"]), []).append(row)
+    share = {layer: age.share(layer) for layer in layers}
+
+    def waits(row: sqlite3.Row) -> int:
+        """A weaker match comes after the good ones of every layer."""
+        return int(worth[row["seq"]] < _GOOD * best) if _holds(row) else 2
+
+    return _take_turns(layers, share, waits)
+
+
+def _take_turns[K](
+    waiting: dict[K, list[sqlite3.Row]],
+    share: Mapping[K, float],
+    waits: Callable[[sqlite3.Row], int],
+) -> list[sqlite3.Row]:
+    """All rows, each list from its end. A list gets its share of the turns, and what it does not
+    use goes to the others. What `waits` more comes after all that waits less."""
+    had = dict.fromkeys(waiting, 0)
+
+    def turn(name: K) -> tuple[int, float]:
+        return waits(waiting[name][-1]), (had[name] + 1) / share[name]
+
+    waiting, taken = dict(waiting), []
+    while waiting:
+        name = min(waiting, key=turn)
+        had[name] += 1
+        taken.append(waiting[name].pop())
+        if not waiting[name]:
+            del waiting[name]
+    return taken
 
 
 def _in_turn(
@@ -791,37 +892,27 @@ def _in_turn(
             if seq not in well and score > worth.get(seq, 0.0):
                 worth[seq], by[seq] = score, name
 
-    def fit(row: sqlite3.Row) -> tuple[float, bool, str, int]:
+    def fit(row: sqlite3.Row) -> tuple[bool, float, bool, str, int]:
         """All good matches count the same, the name that was asked before the others. Of the weaker
         ones, one with the rarer word is first."""
         seq = row["seq"]
         good = _GOOD * top
-        return good if seq in well else min(worth[seq], good), seq not in by, row["at"], seq
+        fits_ = good if seq in well else min(worth[seq], good)
+        return _holds(row), fits_, seq not in by, row["at"], seq
 
     waiting = {
         name: [row for row in one.rows if by.get(row["seq"], "") == name]
         for name, one in lists.items()
     }
 
-    def waits(row: sqlite3.Row) -> bool:
+    def waits(row: sqlite3.Row) -> int:
         """The weaker matches of another name come after the good ones of every name."""
-        return row["seq"] in by and worth[row["seq"]] < _GOOD * top
+        return int(row["seq"] in by and worth[row["seq"]] < _GOOD * top) if _holds(row) else 2
 
     waiting = {name: rows[::-1] for name, rows in waiting.items() if rows}
     names_ = max(1, len(waiting) - ("" in waiting))
     turns = {name: (1 - _OWN) / names_ if name else _OWN for name in waiting}
-    had = dict.fromkeys(waiting, 0)
-
-    def turn(name: str) -> tuple[bool, float]:
-        return waits(waiting[name][-1]), (had[name] + 1) / turns[name]
-
-    taken = []
-    while waiting:
-        name = min(waiting, key=turn)
-        had[name] += 1
-        taken.append(waiting[name].pop())
-        if not waiting[name]:
-            del waiting[name]
+    taken = _take_turns(waiting, turns, waits)
     shown = sorted(taken, key=fit, reverse=True)
     return taken, by, {row["seq"]: at for at, row in enumerate(shown)}
 
