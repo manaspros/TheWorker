@@ -34,7 +34,7 @@ has a terminal cannot be told from you.
 - Questions about agents (`worker ask`) and their answers are not searched. They repeat what is in the record already, and
   who may read an answer depends on who asked.
 - What an agent wrote after it used a connected service is left out, because it may repeat what the service showed.
-- With a million texts it found all 200 planted lines and answered in 43 ms or less for 95 of 100 questions, on one
+- With a million texts it found all 200 planted lines and answered in 24 ms or less for 95 of 100 questions, on one
   busy Windows computer. The index of an old store is built little by little; until then it says how many texts are missing.
 
 ### Older texts count less

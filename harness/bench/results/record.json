@@ -3,8 +3,8 @@
   "texts": 1000,
   "asked": 200,
   "found": 200,
-  "median_ms": 2.0,
-  "p95_ms": 2.7,
+  "median_ms": 2.2,
+  "p95_ms": 3.2,
   "most_tokens": 366,
   "indexed_s": 0.1,
   "file_mb": 1
@@ -13,11 +13,11 @@
   "texts": 1000000,
   "asked": 200,
   "found": 200,
-  "median_ms": 33.4,
-  "p95_ms": 43.0,
+  "median_ms": 21.5,
+  "p95_ms": 24.4,
   "most_tokens": 1827,
-  "indexed_s": 106.1,
-  "file_mb": 762
+  "indexed_s": 94.7,
+  "file_mb": 755
  },
  "holds": true
 }
