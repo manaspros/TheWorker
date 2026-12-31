@@ -65,6 +65,7 @@ def test_HF25_the_only_text_that_answers_is_found_however_old_it_is(home: Home, 
     assert said(find(home, "heron port")) == ["The port of the heron is 4117."]
 
 
+CALM = range(20)
 CROWD = [
     (day / 3, f"The port of billing came up in the meeting number {day}, nothing was decided there")
     for day in range(1, 1_200)
@@ -165,6 +166,25 @@ def test_HF25_an_old_copy_that_took_the_room_first_changes_no_order(home: Home, 
     days = [hit.at for hit in found.hits]
     assert days == sorted(days, reverse=True)
     assert [hit.times for hit in found.hits if hit.text == "the heron sleeps"] == [2]
+
+
+@pytest.mark.parametrize("days", ["0.001", "1e-300", "1", "1e300"])
+@pytest.mark.parametrize("least", ["0", "0.0", "1"])
+def test_HF25_every_setting_that_is_allowed_works(
+    home: Home, talk: str, workspace: Path, days: str, least: str
+) -> None:
+    """Also with a stored name: what counts nothing for its age is still there."""
+    settings = f"[memory]\nhalf_life_days = {days}\nleast = {least}\n"
+    home.config_file.write_text(settings, "utf-8")
+    say(home, talk, (9_000, "a heron and an otter"), (8_000, "a heron"), (7_000, "an otter"))
+    say(home, talk, (6_000, "a walrus"), (1, "a heron"), *[(n, f"lunch, day {n}") for n in CALM])
+    with home.db.tx() as tx:
+        put(tx, home.owner, str(workspace.resolve()), "", "walrus", "otter", "yes")
+    found = find(home, "heron otter")
+    assert sum(hit.times for hit in found.hits) + found.more == 5
+    found = find(home, "heron walrus")
+    assert sum(hit.times for hit in found.hits) + found.more == 5
+    assert len(found.hits) == 4
 
 
 def test_HF25_a_text_from_a_clock_that_was_ahead_does_no_harm(home: Home, talk: str) -> None:

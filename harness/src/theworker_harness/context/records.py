@@ -824,7 +824,8 @@ class _Age:
         return self._after(self._days(at))
 
     def _after(self, days: float) -> float:
-        return float(self.least + (1 - self.least) * 0.5 ** (days / self.half_life))
+        """With `least = 0` it may come to nothing. Such a text is still a match, and the last."""
+        return max(1e-9, self.least + (1 - self.least) * 0.5 ** (days / self.half_life))
 
     def share(self, layer: int) -> float:
         """Of the room: as much as a text counts that is as old as the newest of this layer."""
