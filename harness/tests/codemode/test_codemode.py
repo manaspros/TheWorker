@@ -521,10 +521,10 @@ async def test_HM02_a_flood_of_output_and_arguments_is_cut_or_refused(team: Team
 async def test_HM02_the_time_limit_is_for_the_whole_program_and_not_for_each_stretch(
     team: Team, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Three stretches of about two seconds each. Waiting for the person does not count."""
+    """Two stretches of 2.5 seconds fit and three do not. Waiting for the person does not count."""
     monkeypatch.setattr(run, "MOST_S", 7.0)
     await ready(team, "shared", "whoami")
-    team.service.knobs.slow_s = 2
+    team.service.knobs.slow_s = 2.5
     code = (
         "notes__whoami()\nnotes__add_note(text='1')\n"
         "notes__whoami()\nnotes__add_note(text='2')\n"
