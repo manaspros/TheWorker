@@ -85,5 +85,6 @@ The rule, made clear or harder:
    points, with the lower end above 0. If it does not, age may stay by the rule above, but the loss is written wherever the memory is described.
 3. "First" is read in the room of 2,000 tokens. Changed and implied are two gates. A month has 30 days, so two years are 720 days.
 4. **How the values are chosen:** of the combinations that do no harm on seeds 101 to 106, the one with the most Right in 2,000 tokens over all kinds,
-   forms and both worlds. If two are within 0.5 points, the one with the shorter half-life. Other numbers of the search, such as the length of the
+   forms and both worlds. If two are within 0.5 points, the one with the shorter half-life. The arm `age` decides, not `both`. At an equal
+   half-life: more Right, then the larger `least`. Other numbers of the search, such as the length of the
    first layer, are also chosen on these seeds only, and named in the results.
