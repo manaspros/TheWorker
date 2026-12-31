@@ -146,7 +146,9 @@ def test_four_links_lead_to_every_page_and_old_addresses_still_open(
     def links() -> list[str]:
         if width < 1000:
             page.get_by_role("button", name=re.compile("^Menu")).click()
-        return page.get_by_role("navigation", name="Pages").get_by_role("link").all_inner_texts()
+        found = page.get_by_role("navigation", name="Pages").get_by_role("link")
+        expect(found.first).to_be_visible()  # reading the texts does not wait for the page
+        return found.all_inner_texts()
 
     assert links() == ["Search", "Bots", "Schedules", "Settings"]
     pages = page.get_by_role("navigation", name="Pages")
