@@ -113,7 +113,9 @@ export function Undo({ id, version, onDone }: { id: string; version: string | nu
               {n}
             </p>
           ))}
-          <p className="muted">Files that git ignores, such as .env and build output, are not covered.</p>
+          <p className="muted">
+            Not covered: what git ignores, such as build output, and files that may hold keys, as .env.
+          </p>
           {changes.some((c) => c.conflict && c.forced) && (
             <label className="check">
               <input type="checkbox" checked={also} onChange={(e) => { setAlso(e.target.checked); }} />

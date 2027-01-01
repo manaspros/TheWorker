@@ -17,6 +17,8 @@ task ("Proof and limits", "Files") and in a chat.
 
 - Only files that the run changed are touched.
 - A file that you, or another run, changed since is listed and left alone. `--also-changed` takes it too.
+- Each file is first moved aside and read, and only thrown away when the store holds exactly what it
+  held. A save while undo works is left, or put back, and named.
 - What the folder holds now is pictured first, so an undo can be undone.
 - All or nothing, as far as the file system allows. An undo that was cut off is finished or taken back
   at the next start, and says which.
@@ -26,12 +28,22 @@ task ("Proof and limits", "Files") and in a chat.
 
 **Not covered**
 
-- Files that git ignores, so `.env` files and build output stay out of the pictures. In a folder
-  without git, a short list of names is left out the same way (`.env`, caches, `node_modules`).
-- What is behind a link or a junction, and repositories inside the folder.
+- Files that git ignores, such as build output. In a folder without git, a short list of names is
+  left out the same way (caches, `node_modules`).
+- Files that may hold keys, also when git does not ignore them: `.env` and `.env.*` (not
+  `.env.example`), `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` and the like,
+  `credentials.json`, `.netrc`, `.npmrc`, `.pypirc`, and folders such as `.ssh` and `.aws`. The same
+  list that keeps them from the search of the agents.
+- What could not be read when a picture was taken, such as a file that a program had locked.
+- What is behind a link or a junction, and repositories inside the folder, also one whose `.git` the
+  run removed.
 - A folder over the limits. The run goes on, and you are told in the task and by `worker undo`.
 - Changes during a run are counted as the run's, also yours, and those of another chat or task that
   writes in the same folder at the same time. The list that you see before says which files.
+- A change that keeps both the size and the time of a file, which a program that puts the old time
+  back can make. Git decides the same way.
+
+Undo never removes or replaces what is listed here, and the list that you see says what it leaves.
 
 **Where the pictures are.** A private git repository for each folder, under the data folder. Your
 `.git`, its index, refs and settings are never written, and your hooks and filters never run. The
@@ -55,7 +67,9 @@ max_folder_gb = 2
 `git push`, opening or merging a pull request, publishing a package, deploying, sending mail, a web
 request that sends data, and dropping a database are held. The agent is told to stop, you are asked
 with the exact command, and your yes lets exactly that command run once. A no is not asked again
-until you write to the task. A chat has nobody to wait for, so the agent tells you the command.
+until you write to the task. A task is not done while a command that you allowed has not run; if a
+run does not run it, the task waits for you and says so. A chat has nobody to wait for, so the agent
+tells you the command.
 
 This is on for runs with full access.
 
@@ -73,10 +87,22 @@ patterns = ["terraform", "my-release-script *"]   # more commands to hold
 | Codex | no. In `workspace_write` its sandbox has no network, so a push or a publish fails there. With full access nothing holds it |
 | your own command as engine | no |
 
-**What this is.** It recognises known commands, also after `&&` and `;`, inside `bash -c` and
-PowerShell, behind `env X=1` and with a full path. It protects from mistakes, not from an attacker: a
-script that hides a command, a variable that holds its name, or an agent with full access that
-changes the settings gets through.
+A database on this computer (`-h localhost`, a SQLite file) and a request to this computer are not
+held. `worker approve`, `deny`, `undo`, `redo`, `forget`, `up` and `web`, and a request to the
+approvals or undo of TheWorker's own page, are refused outright.
+
+**What this is: a list of known forms, not a wall.** It recognises these commands, also after `&&`
+and `;`, inside `bash -c` and PowerShell, behind `env X=1` and with a full path. It does not know
+what a script or a task runner does (`npm run deploy`, `make deploy`), a variable that holds a
+program's name, or a program that is not on the list.
+
+**What this does not close.** As for bots (BOT-SETUP.md): this is a hurdle and not a wall. An engine
+with a full shell is the same user as you. A process of a run is refused when it tries to answer or
+undo, also through a server that it started itself, and your own page asks for the token that only
+your terminal showed. Such an engine can still remove the variable by which it is known, let another
+program such as the task scheduler start a process, make a terminal for itself, use the page's
+address with a token it found, or change the harness's own files and settings. Do not give an agent
+full access if that matters.
 
 ## What it costs
 

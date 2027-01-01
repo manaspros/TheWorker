@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from theworker_harness.core import pictures, tasks
@@ -61,3 +62,16 @@ def test_HG14_a_hosted_server_has_no_undo(
     assert client.post(
         "/api/undo", json={"id": "task_x", "seen": "x"}, headers=CHANGE
     ).status_code in (404, 405)
+
+
+def test_HG14_a_server_that_a_run_started_changes_nothing(
+    local: TestClient, home: Home, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = _run(home, workspace)
+    seen = local.get("/api/undo", params={"id": task}).json()
+    monkeypatch.setenv("WORKER_RUN_TOKEN", "t")
+    body = {"id": task, "seen": seen["seen"]}
+    answer = local.post("/api/undo", json=body, headers=CHANGE)
+    assert answer.status_code == 409
+    assert "Only a person" in answer.text
+    assert (workspace / "a.txt").read_bytes() == b"after\n"

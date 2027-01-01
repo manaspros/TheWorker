@@ -100,4 +100,4 @@ def _show(made: Plan, diffs: bool, also_changed: bool) -> None:
         say(f"{left} changed since the run and stay as they are. --also-changed takes them too.")
     for note in made.notes:
         say(clean(note))
-    say("Files that git ignores, such as .env and build output, are not covered.")
+    say("Not covered: what git ignores, as build output, and files that may hold keys, as .env.")
