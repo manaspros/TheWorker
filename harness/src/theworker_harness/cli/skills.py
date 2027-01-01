@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from . import skill_places
 from .context import load_engines, open_home
 from .output import NEEDS_YOU, OK, USAGE, CliError, clean, one_line, print_json, say, style, table
 from .parse import Commands, add
@@ -82,8 +83,8 @@ def register(commands: Commands) -> None:
         "publish",
     )
     publishing.add_argument("ref")
-    publishing.add_argument("location", help="a folder or git repository")
-    publishing.add_argument("--as", dest="publisher", required=True, help="your publisher name")
+    publishing.add_argument("location", help="a folder or git repository, or your own place")
+    publishing.add_argument("--as", dest="publisher", help="your publisher name")
     installing = command(
         "install",
         "Get a skill from an index.",
@@ -106,6 +107,7 @@ def register(commands: Commands) -> None:
         )
     logging_ = command("log", "What happened to skills.", "worker skills log tax", "log")
     logging_.add_argument("ref", nargs="?")
+    skill_places.register(sub)
 
 
 def _run(args: argparse.Namespace, work: Any) -> int:
@@ -173,10 +175,12 @@ def search(args: argparse.Namespace) -> int:
         from ..skills import index, registry
 
         if not args.source:
-            return _print_skills(
-                registry.search(home, args.query), args.json, "Nothing here matches."
-            )
-        offered = index.browse(home, args.source, trust_key=args.trust)
+            _print_skills(registry.search(home, args.query), args.json, "Nothing here matches.")
+            if not args.json:
+                _offers(home, args.query)
+            return OK
+        location, _ = skill_places.location_of(home, args.source)
+        offered = index.browse(home, location, trust_key=args.trust)
         words = args.query.lower().split()
         found = [
             e
@@ -196,6 +200,26 @@ def search(args: argparse.Namespace) -> int:
         return OK
 
     return _run(args, work)
+
+
+def _offers(home: Home, query: str) -> None:
+    """What the places that the person added have that is not here."""
+    from ..connect.shown import brief
+    from ..skills import places
+
+    offers, problems = places.search(home, query)
+    for problem in problems:
+        say(f"Not read: {brief(problem)}")
+    if new := [o for o in offers if not o.here]:
+        say("")
+        table(
+            [
+                [o.name, brief(o.version, 32), o.place.publisher, brief(o.description, 70)]
+                for o in new
+            ],
+            ["NAME", "VERSION", "PUBLISHER", "DESCRIPTION"],
+        )
+        say("Install one: worker skills install NAME --from PUBLISHER")
 
 
 def add_folder(args: argparse.Namespace) -> int:
@@ -333,6 +357,7 @@ def suspend(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import registry
 
+        registry.need_person()
         changed = registry.suspend(home, args.ref, args.reason)
         _wake_users(home, changed, args.reason)
         say(f"Suspended {args.ref}." if changed else f"{args.ref} was not in use. Nothing changed.")
@@ -345,6 +370,7 @@ def rollback(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import registry
 
+        registry.need_person()
         result = registry.rollback(home, args.name)
         _wake_users(home, result.suspended, "A skill this task used was rolled back.")
         say(f"{args.name} is back at {result.active.version} ({result.active.digest[:8]}).")
@@ -357,6 +383,7 @@ def revoke(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import registry
 
+        registry.need_person()
         gone = registry.revoke(home, args.ref, args.reason)
         _wake_users(home, gone, args.reason)
         say(f"Revoked: {', '.join(d[:8] for d in gone) or 'nothing'}. This cannot be undone.")
@@ -367,9 +394,15 @@ def revoke(args: argparse.Namespace) -> int:
 
 def publish(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
-        from ..skills import index, sign
+        from ..skills import publishing, sign
 
-        serial = index.publish(home, args.ref, args.location, args.publisher)
+        location, own = skill_places.location_of(home, args.location)
+        who = skill_places.publisher_of(args.publisher, own)
+        found = publishing.preview(home, args.ref, location, who)
+        say(f"Others will see the publisher name {who} and these files:")
+        for name, text in found.files.items():
+            say(f"  {clean(name)} ({len(text.encode())} bytes)")
+        serial = publishing.publish(home, found.digest, location, who)
         mark = sign.fingerprint(sign.public_text(sign.private_key(home)))
         say(f"Published to {args.location} (serial {serial}).")
         say(f"Tell people your key mark, so they can check it is you: {mark}")
@@ -382,7 +415,9 @@ def install(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import index, registry
 
-        digest = index.fetch(home, args.source, args.name, args.version, trust_key=args.trust)
+        registry.need_person()
+        location, _ = skill_places.location_of(home, args.source)
+        digest = index.fetch(home, location, args.name, args.version, trust_key=args.trust)
         skill = registry.show(home, digest)
         say(f"Installed {skill.name} {skill.version} ({digest[:8]}) as a candidate, not approved.")
         say(f"Scan: {skill.scan_summary}")
@@ -414,7 +449,9 @@ def _target(home: Home, args: argparse.Namespace) -> Literal["claude", "codex"]:
 def place(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import place as placing
+        from ..skills import registry
 
+        registry.need_person()
         result = placing.place(home, args.ref, _target(home, args), **_where(args))
         say(f"Placed in {result.path}")
         if result.withheld:
@@ -427,7 +464,9 @@ def place(args: argparse.Namespace) -> int:
 def unplace(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import place as placing
+        from ..skills import registry
 
+        registry.need_person()
         result = placing.remove(home, args.ref, _target(home, args), **_where(args))
         say(f"Removed {len(result.removed)} file(s).")
         for kept in result.kept:
