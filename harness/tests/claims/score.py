@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from theworker_harness.core import claim_log, claim_words, claims
+from theworker_harness.core import claim_log, claims
 
 from .world import SCENARIOS
 
@@ -96,7 +96,9 @@ def table(result: dict[str, Any]) -> str:
             f" {part(n('right'), n('said'))} | {part(n('right'), n('wanted'))} |"
         )
     total = sum(result["both"].values())
-    rows.append(f"\nOf the claims found and labelled, the same verdict: {part(result['verdicts_right'], total)}.")
+    rows.append(
+        f"\nOf the claims found and labelled, the same verdict: {part(result['verdicts_right'], total)}."  # noqa: E501
+    )
     return "\n".join(rows)
 
 

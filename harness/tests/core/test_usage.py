@@ -1,4 +1,4 @@
-"""Where the tokens went, and whether the week fits (HQ01 to HQ06). Every history here is made up."""
+"""Where the tokens went, and whether the week fits (HQ01 to HQ06). All made up."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import math
 import random
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from core_support import Clock, make
@@ -122,9 +123,7 @@ def made_up(home: Home, workspace: Path, clock: Clock, seed: int) -> tuple[int, 
             engine = rng.choice(["claude", "codex", "job"])
             if engine == "job":
                 count, cost = 0, 0
-            run_id = add_run(
-                home, clock, task_id, tokens=count, cost=cost, ago=ago, engine=engine
-            )
+            run_id = add_run(home, clock, task_id, tokens=count, cost=cost, ago=ago, engine=engine)
             if count and rng.random() < 0.5:
                 # A search can claim more than its run: it is still inside the run.
                 spent = None if cost is None else rng.randint(0, cost + 100)
@@ -156,15 +155,14 @@ def test_HQ02_what_was_not_reported_is_said_and_jobs_are_counted(
     task_id = make(home, workspace)
     add_run(home, clock, task_id, tokens=None)
     add_run(home, clock, task_id, tokens=0, cost=0, engine="job")
-    found = usage.report(home, home.owner, by="model")
-    assert found["total"]["unreported"] == 1 and found["total"]["tokens"] == 0  # type: ignore[index]
+    found: dict[str, Any] = usage.report(home, home.owner, by="model")
+    assert found["total"]["unreported"] == 1
+    assert found["total"]["tokens"] == 0
     assert found["jobs"] == 1
-    assert {r["name"] for r in found["rows"]} == {"not reported", "no model"}  # type: ignore[attr-defined]
+    assert {r["name"] for r in found["rows"]} == {"not reported", "no model"}
 
 
-def test_HQ03_purposes_and_the_day_of_the_person(
-    home: Home, workspace: Path, clock: Clock
-) -> None:
+def test_HQ03_purposes_and_the_day_of_the_person(home: Home, workspace: Path, clock: Clock) -> None:
     task_id = make(home, workspace)
     first = add_run(home, clock, task_id, tokens=1, ago=timedelta(hours=12))
     with home.db.tx() as tx:
@@ -228,9 +226,14 @@ def test_HQ05_fewer_than_five_runs_are_not_enough(
         assert one.rests_on == number
         occurrence = make(home, workspace, parent_id=task_id, engine="claude")
         with home.db.tx() as tx:
-            tx.execute("UPDATE tasks SET status = 'cancelled', next_wake_id = NULL, waiting_kind = NULL WHERE id = ?", (occurrence,))
+            tx.execute(
+                "UPDATE tasks SET status = 'cancelled', next_wake_id = NULL,"
+                " waiting_kind = NULL WHERE id = ?",
+                (occurrence,),
+            )
         add_run(home, clock, occurrence, tokens=1000)
-    assert week.not_counted == 0 and week.tokens is not None
+    assert week.not_counted == 0
+    assert week.tokens is not None
     low, high = week.tokens
     assert low <= 7000 <= high
 
@@ -242,12 +245,18 @@ def test_HQ06_what_will_not_fit_is_said_first_with_one_thing_to_do(
     for _ in range(6):
         occurrence = make(home, workspace, parent_id=task_id, engine="claude")
         with home.db.tx() as tx:
-            tx.execute("UPDATE tasks SET status = 'cancelled', next_wake_id = NULL, waiting_kind = NULL WHERE id = ?", (occurrence,))
+            tx.execute(
+                "UPDATE tasks SET status = 'cancelled', next_wake_id = NULL,"
+                " waiting_kind = NULL WHERE id = ?",
+                (occurrence,),
+            )
         add_run(home, clock, occurrence, tokens=50_000, ago=timedelta(days=3))
     caps.set_caps(home, home.owner, tokens=10_000, microusd=None)
     week = forecast.week(home, home.owner)
-    assert week.wont_fit and week.wont_fit[0].startswith("Will not fit,")
-    assert "Do the thing" in week.uses_most and "worker " in week.uses_most
+    assert week.wont_fit
+    assert week.wont_fit[0].startswith("Will not fit,")
+    assert "Do the thing" in week.uses_most
+    assert "worker " in week.uses_most
     assert week.limits == []  # no engine reported one, so none is named
     note = {
         "kind": "rate_limit",
@@ -274,7 +283,8 @@ def test_HQ07_worker_usage_says_the_totals_and_the_week(
     add_run(home, clock, task_id, tokens=None)
     assert main(["--home", str(home.path), "usage", "--by", "engine"]) == 0
     said = capsys.readouterr().out
-    assert "1,200 tokens" in said and "1 not reported" in said
+    assert "1,200 tokens" in said
+    assert "1 not reported" in said
     assert "not enough yet (0 of 5 finished runs)" in said
     assert main(["--home", str(home.path), "usage", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["spent"]["total"]["tokens"] == 1200

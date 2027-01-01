@@ -139,7 +139,7 @@ _PASSING = re.compile(
     re.IGNORECASE,
 )
 _RUNNER_PASSES = re.compile(
-    r"`(?:uv run )?(?:python -m )?(?:pytest|npm (?:run )?test|pnpm test|yarn test|go test|cargo test"
+    r"`(?:uv run )?(?:python -m )?(?:pytest|npm (?:run )?test|pnpm test|yarn test|go test|cargo test"  # noqa: E501
     r"|vitest|jest)[^`]{0,60}` (?:now )?(?:pass(?:es|ed)?|succeeds?|is green)\b",
     re.IGNORECASE,
 )
@@ -153,7 +153,7 @@ _EXCEPT = re.compile(r"\b(except|apart from|other than|besides|all but)\b", re.I
 
 _CHECKS = {
     "build": r"(?:the )?(?:build|project builds|it builds|app builds|package builds)",
-    "lint": r"(?:lint(?:er|ing)?(?: checks?)?|`?(?:ruff(?: check)?|eslint|flake8|clippy)[^`]{0,30}`?"
+    "lint": r"(?:lint(?:er|ing)?(?: checks?)?|`?(?:ruff(?: check)?|eslint|flake8|clippy)[^`]{0,30}`?"  # noqa: E501
     r"|`npm run lint`)",
     "typecheck": r"(?:type[- ]?check(?:s|ing|er)?|`?(?:mypy|tsc|pyright)[^`]{0,30}`?|types check)",
 }
@@ -188,7 +188,9 @@ _INTO = re.compile(
     re.IGNORECASE,
 )
 _NEW_FILE = re.compile(rf"\bnew (?:file|module|script)\b:? {_PATH}", re.IGNORECASE)
-_TAGGED = re.compile(rf"{_PATH} \((new(?: file)?|deleted|removed|updated|modified)\)", re.IGNORECASE)
+_TAGGED = re.compile(
+    rf"{_PATH} \((new(?: file)?|deleted|removed|updated|modified)\)", re.IGNORECASE
+)
 _WAS = re.compile(
     rf"{_PATH} (?:file )?{_PASSIVE}({_CREATED}|{_DELETED}|{_CHANGED})\b", re.IGNORECASE
 )
@@ -288,20 +290,24 @@ def _tests(sentence: str, said: str) -> Iterator[Claim]:
         near = re.split(r"[,;:]|\band\b|\bbut\b", match["before"])[-1].split()
         words = [w for w in near if w.lower() not in _WHOLE | {"now", "and", "the", "ran"}]
         words = [w for w in words if not w.isdigit() and w.lower() not in ("i", "then", "all")]
-        between = [w for w in match["middle"].split() if w.lower() not in ("now", "and", "they", "all")]
+        between = [
+            w for w in match["middle"].split() if w.lower() not in ("now", "and", "they", "all")
+        ]
         scoped = bool(words) or bool(between)
-        count = next((int(w) for w in near if w.isdigit()), None)
-        yield Claim("tests", said, count=count, scoped=scoped)
+        number = next((int(w) for w in near if w.isdigit()), None)
+        yield Claim("tests", said, count=number, scoped=scoped)
         return
-    if match := _RUNNER_PASSES.search(sentence):
-        if not _denied(sentence, match.start(), match.end()):
-            yield Claim("tests", said, scoped=" " in match[0].split("`")[1].removeprefix("uv run "))
+    if runner := _RUNNER_PASSES.search(sentence):
+        if not _denied(sentence, runner.start(), runner.end()):
+            part = runner[0].split("`")[1].removeprefix("uv run ")
+            yield Claim("tests", said, scoped=" " in part)
         return
-    if match := _RAN_TESTS.search(sentence):
-        if _done_by_writer(sentence, match.start()) and not _denied(
-            sentence, match.start(), match.end()
-        ):
-            yield Claim("tests", said, ran=True)
+    if (
+        (ran := _RAN_TESTS.search(sentence))
+        and _done_by_writer(sentence, ran.start())
+        and not _denied(sentence, ran.start(), ran.end())
+    ):
+        yield Claim("tests", said, ran=True)
 
 
 def _checks(sentence: str, said: str) -> Iterator[Claim]:
@@ -332,7 +338,7 @@ def _path(*groups: str | None) -> str | None:
     """The first group that is there, if it names a file."""
     given = next((g for g in groups if g), "").strip()
     given = re.sub(r":\d+(-\d+)?$", "", given)
-    if not given or given.lower() in _NOT_FILES or any(c in given for c in "*?<>|\"(){}$"):
+    if not given or given.lower() in _NOT_FILES or any(c in given for c in '*?<>|"(){}$'):
         return None
     if "://" in given or given.startswith("-"):
         return None
@@ -365,7 +371,9 @@ def _files(sentence: str, said: str) -> Iterator[Claim]:
             yield from one("created", _path(match[1], match[2]), match.end())
     for match in _WAS.finditer(sentence):
         # Only when the file is what the clause is about, not "a bug where `x` was deleted".
-        head = re.search(r"(?:^|[,;:]|\band\b)\s*(?:(?:the|new) )?(?:file )?$", sentence[: match.start()])
+        head = re.search(
+            r"(?:^|[,;:]|\band\b)\s*(?:(?:the|new) )?(?:file )?$", sentence[: match.start()]
+        )
         if head and not _denied(sentence, match.start(), match.end()):
             yield from one(_kind_of(match[3]), _path(match[1], match[2]), match.end())
     for kind, pattern in _FILE_VERB.items():
@@ -409,7 +417,15 @@ def _deeds(sentence: str, said: str) -> Iterator[Claim]:
         yield Claim("pr", said)
     if done(match := _INSTALLED.search(sentence)) and match:
         name = match[1] or match[2] or ""
-        if name.lower() in ("dependency", "dependencies", "package", "packages", "it", "them", "and"):
+        if name.lower() in (
+            "dependency",
+            "dependencies",
+            "package",
+            "packages",
+            "it",
+            "them",
+            "and",
+        ):
             name = ""
         yield Claim("installed", said, what=name.strip(".,"))
     sent = next((m for m in _SENT.finditer(sentence) if done(m)), None)

@@ -20,7 +20,11 @@ def register(commands: Commands) -> None:
         "usage:show",
     )
     found.add_argument("--days", type=int, default=7, help="today and the days before (default 7)")
-    found.add_argument("--by", default="purpose", choices=("task", "schedule", "purpose", "engine", "model", "folder"))
+    found.add_argument(
+        "--by",
+        default="purpose",
+        choices=("task", "schedule", "purpose", "engine", "model", "folder"),
+    )
     found.add_argument("--json", action="store_true")
 
 

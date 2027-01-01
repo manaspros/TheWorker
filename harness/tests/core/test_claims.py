@@ -4,6 +4,7 @@ import os
 import subprocess
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from core_support import Clock, Fake, has, make
@@ -30,7 +31,9 @@ pytest_plugins = ("core_fixtures",)
 class Steps(Fake):
     """An engine that reports these steps and then says `text`."""
 
-    def __init__(self, text: str, *steps: tuple[str, dict, bool, str], write: str = "") -> None:
+    def __init__(
+        self, text: str, *steps: tuple[str, dict[str, str], bool, str], write: str = ""
+    ) -> None:
         super().__init__(name="claude")
         self.text, self.steps, self.write = text, steps, write
 
@@ -54,13 +57,13 @@ async def run(home: Home, engine: Fake) -> None:
     await tick.tick(home, {engine.name: engine})
 
 
-def report(home: Home, task_id: str) -> dict:
+def report(home: Home, task_id: str) -> dict[str, Any]:
     found = claims.last(home.db.read(), task_id)
     assert found is not None
     return found
 
 
-def verdicts(found: dict) -> list[tuple[str, str]]:
+def verdicts(found: dict[str, Any]) -> list[tuple[str, str]]:
     return [(c["kind"], c["verdict"]) for c in found["claims"]]
 
 
@@ -81,7 +84,8 @@ async def test_HK11_a_report_is_compared_and_does_not_change_the_task(
     assert tasks.get(home, home.owner, task_id).status == "done"  # the checks decide, not the text
     assert verdicts(report(home, task_id)) == [("created", "not_shown"), ("tests", "contradicted")]
     [told] = notices_of(home, task_id)
-    assert "contradicts" in told and "worker show" in told
+    assert "contradicts" in told
+    assert "worker show" in told
 
 
 async def test_HK15_no_notice_when_all_is_shown_or_only_not_shown(
@@ -104,7 +108,8 @@ async def test_HK15_the_next_run_of_an_unfinished_task_is_told_what_is_contradic
     clock.move(hours=1)
     await run(home, engine)
     told = engine.requests[-1].prompt
-    assert "The log contradicts this" in told and '"All tests pass."' in told
+    assert "The log contradicts this" in told
+    assert '"All tests pass."' in told
     assert "The log contradicts this" not in engine.requests[0].prompt
 
 
@@ -213,7 +218,9 @@ def test_HK11_a_link_or_a_path_out_of_the_folder_is_not_looked_into(tmp_path: Pa
     seen = claims.Evidence("claude", folder=folder)
     said = [f"I created `{outside / 'secret.py'}`.", "I deleted `../outside/secret.py`."]
     if os.name == "nt":
-        subprocess.run(["cmd", "/c", "mklink", "/J", str(folder / "link"), str(outside)], check=True)
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(folder / "link"), str(outside)], check=True
+        )
     else:
         (folder / "link").symlink_to(outside)
     said.append("I created `link/secret.py`.")
@@ -247,7 +254,7 @@ def test_HK12_a_very_long_or_hostile_text_is_read_in_bounded_time() -> None:
 
 def test_HK14_cut_or_hidden_output_never_contradicts() -> None:
     cut = "test session starts\n" + "x" * 2_000 + " ..."
-    rows = [
+    rows: list[tuple[str, str, dict[str, Any]]] = [
         ("r", "tool_started", {"id": "1", "name": "Bash", "input": {"command": "pytest -v"}}),
         ("r", "tool_finished", {"id": "1", "ok": True, "output": cut}),
     ]
@@ -274,7 +281,7 @@ def test_HK14_a_hidden_exit_code_says_nothing(command: str) -> None:
 def test_HK11_commands_in_a_shell_are_read() -> None:
     for command in (
         "bash -lc 'pytest -q'",
-        "/bin/bash -lc \"cd app && uv run pytest\"",
+        '/bin/bash -lc "cd app && uv run pytest"',
         '"C:\\\\Windows\\\\powershell.exe" -NoProfile -Command "python -m pytest"',
     ):
         step = claim_log.Step("command", "command_execution", command=claim_log.unwrap(command))
@@ -301,7 +308,8 @@ async def test_HK15_worker_show_says_it_and_is_quiet_when_all_is_shown(
     await run(home, Steps("All tests pass.", RED))
     render.report(home, tasks.get(home, home.owner, task_id), full=True)
     said = capsys.readouterr().out
-    assert "Its report, against the log:" in said and 'contradicted: "All tests pass."' in said
+    assert "Its report, against the log:" in said
+    assert 'contradicted: "All tests pass."' in said
     second = make(home, workspace, engine="claude")
     await run(home, Steps("All tests pass.", GREEN))
     render.report(home, tasks.get(home, home.owner, second), full=True)

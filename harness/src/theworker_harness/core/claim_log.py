@@ -42,13 +42,13 @@ _KINDS: dict[str, str] = {
     "pr": r"gh\s+pr\s+create\b|glab\s+mr\s+create\b|hub\s+pull-request\b",
     "install": r"(?:pip3?|uv\s+pip|uv|poetry|pdm|npm|pnpm|yarn|bun|cargo|apt(?:-get)?|brew|gem|go"
     r"|winget|choco)\s+(?:-\S+\s+)*(?:install|add|i|get|ci|sync)\b",
-    "deploy": rf"(?:vercel)(?:$|\s+(?:deploy\b|--))|(?:netlify|flyctl|fly|wrangler|firebase|serverless)"
+    "deploy": rf"(?:vercel)(?:$|\s+(?:deploy\b|--))|(?:netlify|flyctl|fly|wrangler|firebase|serverless)"  # noqa: E501
     rf"\s+(?:deploy|publish)\b|kubectl\s+apply\b|helm\s+(?:upgrade|install)\b|terraform\s+apply\b"
     rf"|{_NPM}deploy[\w:-]*|(?:make|just)\s+deploy\b|gh\s+workflow\s+run\b|(?:\./)?deploy(?:\.sh)?\b",
 }
 _NOTHING_RUN = re.compile(r"(?:--version|--help|\s-h\b|--collect-only|--dry-run|--co\b)")
 _REFUSED = re.compile(
-    r"^(?:This command requires approval|Refused:|Permission to use \S+|Claude requested permissions"
+    r"^(?:This command requires approval|Refused:|Permission to use \S+|Claude requested permissions"  # noqa: E501
     r"|The user doesn't want to proceed)|haven't granted it",
 )
 _DID_NOT_RUN = re.compile(
@@ -101,10 +101,11 @@ def from_events(rows: Iterable[tuple[str, str, Mapping[str, Any]]]) -> list[Step
     steps: list[Step] = []
     for run_id, data in started:
         end = ended.get((run_id, str(data.get("id"))))
+        given = data.get("input")
         steps += _steps(
             run_id,
             str(data.get("name", "")),
-            data.get("input") if isinstance(data.get("input"), Mapping) else {},
+            given if isinstance(given, Mapping) else {},
             None if end is None else bool(end.get("ok")),
             "" if end is None else str(end.get("output", "")),
         )
@@ -115,7 +116,7 @@ def _steps(
     run_id: str, name: str, given: Mapping[str, Any], ok: bool | None, output: str
 ) -> list[Step]:
     low = name.lower()
-    common = {"name": name, "ok": ok, "output": output, "run_id": run_id}
+    common: dict[str, Any] = {"name": name, "ok": ok, "output": output, "run_id": run_id}
     if low in _COMMAND_TOOLS:
         argv = given.get("argv")
         command = " ".join(map(str, argv)) if isinstance(argv, list) else given.get("command")

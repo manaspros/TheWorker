@@ -21,7 +21,7 @@ import os
 import re
 import sqlite3
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -277,14 +277,21 @@ def _file(claim: Claim, seen: Evidence) -> Judged:
             if removed or mentions or in_deleted:
                 return Judged(claim, "shown", step=removed[-1].shown if removed else "git")
             return Judged(claim, "not_shown", "it is not there, but no step shows it was removed")
-        exact = (seen.folder / path).exists() and ("/" in claim.what or _norm(path) == _norm(claim.what))
+        exact = (seen.folder / path).exists() and (
+            "/" in claim.what or _norm(path) == _norm(claim.what)
+        )
         if not exact or removed or mentions or in_deleted:
             return Judged(claim, "not_shown", f"a file {claim.what} is still in the folder")
         return Judged(claim, "contradicted", f"{claim.what} is still in the folder")
 
     if not here:
         if removed or mentions:
-            return Judged(claim, "not_shown", "a later step removed or moved it", mentions[-1].shown if mentions else removed[-1].shown)
+            return Judged(
+                claim,
+                "not_shown",
+                "a later step removed or moved it",
+                mentions[-1].shown if mentions else removed[-1].shown,
+            )
         return Judged(claim, "contradicted", f"{claim.what} is not in the folder")
     if writes:
         return Judged(claim, "shown", step=writes[-1].shown)
@@ -318,7 +325,8 @@ def _committed(claim: Claim, seen: Evidence) -> Judged:
         return Judged(claim, "contradicted", "the commit did not go through", tried[-1][0].shown)
     # Anything that may commit without saying so keeps it open.
     hidden = any(
-        s.kind == "command" and re.search(r"commit|release|\.sh\b|\.ps1\b|make |just |run ", s.command)
+        s.kind == "command"
+        and re.search(r"commit|release|\.sh\b|\.ps1\b|make |just |run ", s.command)
         for s in seen.steps
     )
     if seen.git is not None and seen.reports and not hidden and not tried:
@@ -380,7 +388,9 @@ def _sent(claim: Claim, seen: Evidence) -> Judged:
 def _verified(claim: Claim, seen: Evidence) -> Judged:
     wanted = " ".join(claim.what.split()).lower()
     found = [
-        s for s in seen.steps if s.kind == "command" and wanted in " ".join(s.command.split()).lower()
+        s
+        for s in seen.steps
+        if s.kind == "command" and wanted in " ".join(s.command.split()).lower()
     ]
     if not found:
         return _no_steps(claim, seen, "such command")
@@ -475,12 +485,12 @@ def _git(folder: Path, since: str | None) -> Git | None:
         entries = iter(out.split("\0"))
         for entry in entries:
             if len(entry) > 3:
-                code = entry[:2].strip()
-                if code[:1] in ("R", "C"):
+                mark = entry[:2].strip()
+                if mark[:1] in ("R", "C"):
                     next(entries, None)  # the old name
-                add(code, entry[3:])
-        code, count, _ = git.run(repo.top, "rev-list", "--count", "--all", f"--since={start}")
-        commits = int(count) if code == 0 else 0
+                add(mark, entry[3:])
+        code, counted, _ = git.run(repo.top, "rev-list", "--count", "--all", f"--since={start}")
+        commits = int(counted) if code == 0 else 0
         if commits:
             shown = git.must(
                 repo.top,

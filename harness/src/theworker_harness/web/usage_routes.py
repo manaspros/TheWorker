@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 
 from ..core import forecast, usage
-from . import views, wording
+from . import wording
 from .deps import Ctx, Owner
 
 
@@ -29,7 +29,7 @@ def add_routes(app: FastAPI) -> None:
     def week(owner: Owner, state: Ctx) -> dict[str, Any]:
         found = forecast.week(state.home, owner)
         titles = [p.title for p in found.schedules]
-        say = partial(wording.for_page, theirs=titles)
+        say = partial(wording.for_page, theirs=lambda: titles)
         return {
             "wont_fit": [say(line) for line in found.wont_fit],
             "uses_most": say(found.uses_most),

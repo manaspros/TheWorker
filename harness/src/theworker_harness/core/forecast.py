@@ -185,9 +185,7 @@ def _by_history(
     rows = conn.execute(
         "SELECT created_at FROM tasks WHERE parent_id = ?", (found.task.id,)
     ).fetchall()
-    born = conn.execute(
-        "SELECT created_at FROM tasks WHERE id = ?", (found.task.id,)
-    ).fetchone()[0]
+    born = conn.execute("SELECT created_at FROM tasks WHERE id = ?", (found.task.id,)).fetchone()[0]
     seen = max(1.0, min(_RATE_DAYS, (now - parse_time(born)) / timedelta(days=1)))
     if seen < DAYS:
         return times, 0, times
@@ -388,9 +386,7 @@ def _limits(
             continue
         waits = _starts_before(found, engine, pause.probe_at, now)
         tail = f" {waits} scheduled starts fall before that and wait." if waits else ""
-        said.append(
-            f"{pause.name} reported a limit that ends {_when(pause.probe_at)}.{tail}"
-        )
+        said.append(f"{pause.name} reported a limit that ends {_when(pause.probe_at)}.{tail}")
     return said
 
 

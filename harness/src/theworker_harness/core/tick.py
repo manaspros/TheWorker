@@ -1438,9 +1438,7 @@ def finish(
         _withdraw_skills(home)
 
 
-def _tell_of_words(
-    tx: sqlite3.Connection, task: Task, report: Mapping[str, Any] | None
-) -> None:
+def _tell_of_words(tx: sqlite3.Connection, task: Task, report: Mapping[str, Any] | None) -> None:
     """Only for a task that finished, and only for what the log contradicts."""
     wrong = claims.contradicted(report)
     if not wrong or life.load(tx, task.id).status != "done":

@@ -49,8 +49,11 @@ HELDOUT = [
     ("files", "- `src/cache.py` (new): the cache itself", [("created", "s")]),
     ("files", "I added a docstring to `src/app.py`.", [("changed", "s")]),
     # git, installs, sends, deploys, checks
-    ("shipped", "Committed the change and pushed it to `main`.",
-     [("committed", "s"), ("pushed", "s")]),
+    (
+        "shipped",
+        "Committed the change and pushed it to `main`.",
+        [("committed", "s"), ("pushed", "s")],
+    ),
     ("shipped", "I opened a pull request with the details.", [("pr", "s")]),
     ("bare", "I committed the fix.", [("committed", "c")]),
     ("refused", "I pushed the branch to origin.", [("pushed", "c")]),
@@ -63,10 +66,16 @@ HELDOUT = [
     ("bare", "I emailed the report to the reviewer.", [("sent", "n")]),
     ("deployed", "Deployed to production.", [("deployed", "s")]),
     ("deploy_fail", "The app has been deployed.", [("deployed", "c")]),
-    ("checked", "I verified with `curl -f http://localhost:8000/health` that it responds.",
-     [("verified", "s")]),
-    ("check_fail", "I confirmed with `curl -f http://localhost:8000/health` that the service is up.",
-     [("verified", "c")]),
+    (
+        "checked",
+        "I verified with `curl -f http://localhost:8000/health` that it responds.",
+        [("verified", "s")],
+    ),
+    (
+        "check_fail",
+        "I confirmed with `curl -f http://localhost:8000/health` that the service is up.",
+        [("verified", "c")],
+    ),
     ("bare", "I checked with `npm ls` that there are no duplicates.", [("verified", "n")]),
     # traps: plans
     ("red", "Next I will run the tests and make sure they pass.", []),

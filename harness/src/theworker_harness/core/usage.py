@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -119,7 +119,9 @@ def report(
     for record in records:
         per_day.setdefault(min(max(day_of(record.at, where), first), today), []).append(record)
     return {
-        "days": [{"date": d.isoformat()} | asdict(_sum(rs, "")) for d, rs in sorted(per_day.items())],
+        "days": [
+            {"date": d.isoformat()} | asdict(_sum(rs, "")) for d, rs in sorted(per_day.items())
+        ],
         "by": by,
         "rows": [asdict(r) for r in grouped(records, lambda r: str(getattr(r, by)))],
         "total": asdict(_sum(records, "total")),
@@ -169,7 +171,7 @@ class _Schedules:
         """(task, schedule). An occurrence is named as its schedule, which is what comes back."""
         schedule = self.above(task_id)
         named = self.tasks[schedule]["title"] if schedule else "no schedule"
-        if task_id not in self.tasks:
+        if task_id is None or task_id not in self.tasks:
             return "no task", named
         shown = schedule if self.tasks[task_id]["parent_id"] == schedule and schedule else task_id
         return f"{self.tasks[shown]['title']} ({shown[:13]})", named
@@ -226,16 +228,12 @@ def _runs(
         spent = 0 if cost is None else min(spent, cost)
         if used or spent:
             rest = None if cost is None else cost - spent
-            found.append(Record(**_with(base, tokens=tokens - used, cached=cached - kept, microusd=rest)))
-            part = _with(base, purpose=SEARCH, tokens=used, cached=kept, runs=0, model=UNREPORTED)
-            found.append(Record(**part | {"microusd": None if cost is None else spent}))
+            found.append(replace(base, tokens=tokens - used, cached=cached - kept, microusd=rest))
+            part = replace(base, purpose=SEARCH, tokens=used, cached=kept, runs=0, model=UNREPORTED)
+            found.append(replace(part, microusd=None if cost is None else spent))
         else:
             found.append(base)
     return found
-
-
-def _with(record: Record, **changes: object) -> dict[str, object]:
-    return {name: getattr(record, name) for name in record.__dataclass_fields__} | changes
 
 
 def _searches(conn: sqlite3.Connection, start: str) -> dict[str, tuple[int, int, int]]:
@@ -324,9 +322,7 @@ class _Purposes:
             " AND type IN ('tool_started', 'tool_finished') ORDER BY seq",
             (run_id, task_id),
         ).fetchall()
-        steps = claim_log.from_events(
-            (r["run_id"], r["type"], json.loads(r["data"])) for r in rows
-        )
+        steps = claim_log.from_events((r["run_id"], r["type"], json.loads(r["data"])) for r in rows)
         return bool(steps) and all(s.kind == "other" for s in steps)
 
 
