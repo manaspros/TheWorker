@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from core_support import DONE, PERSON, Clock, Fake, check_rules, has, make
 
-from theworker_harness.core import forget, piece, saved, tasks, tick
+from theworker_harness.core import forget, model_counts, piece, saved, tasks, tick
 from theworker_harness.core.errors import Refused
 from theworker_harness.home import Home
 from theworker_harness.skills import registry as skills
@@ -440,3 +440,62 @@ async def test_HV26_a_piece_not_used_for_90_days_expires_and_can_be_made_again(
     say_yes(home)  # the very same script as before
     await days(home, clock, agent, 1)
     assert engines_of(home, occurrences(home, task_id)[-1].id) == ["saved"]
+
+
+async def test_HV13_the_value_of_a_named_variable_is_stored_nowhere(
+    home: Home, workspace: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value = "value-that-was-named-5521"
+    monkeypatch.setenv("REPORT_TOKEN", value)
+    script = "import os\nprint(os.environ['REPORT_TOKEN'])\nopen('done.txt', 'w').write('script')\n"
+    agent = Agent(home, script, env=["REPORT_TOKEN"])
+    schedule(home, workspace)
+    await days(home, clock, agent, 2)
+    say_yes(home)
+    await days(home, clock, agent, 1)
+    assert agent.runs == 2
+    assert value not in "\n".join(home.db.read().iterdump())
+    assert all(
+        value not in p.read_text("utf-8") for p in skills.root(home).rglob("*") if p.is_file()
+    )
+
+
+async def test_HV19_a_run_of_a_script_is_no_try_of_any_model(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    agent = Agent(home, "raise SystemExit(1)\n")
+    schedule(home, workspace)
+    await days(home, clock, agent, 2)
+    say_yes(home)
+    agent.script = None
+    before = len(model_counts.tries(home.db.read(), home, "local"))
+    await days(home, clock, agent, 1)
+    after = model_counts.tries(home.db.read(), home, "local")
+    assert len(after) == before + 1  # the engine that went on, and not the script
+    assert all(t.engine != "saved" for t in after)
+
+
+@pytest.mark.parametrize("runs", [1, 4])
+async def test_HV27_where_nothing_is_to_be_saved_the_prompt_is_as_before(
+    tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch, runs: int
+) -> None:
+    monkeypatch.setattr("secrets.token_hex", lambda size=8: "0" * (2 * size))
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    prompts: list[list[tuple[str, str]]] = []
+    for on in (True, False):
+        home = Home.open(tmp_path / f"home-{on}")
+        saved.switch(home, on)
+        start = clock.now
+        agent = Agent(home, None)  # asked, and saves nothing
+        schedule(home, folder)
+        await days(home, clock, agent, runs)
+        prompts.append([(r.system, r.prompt) for r in agent.engine.requests])
+        home.db.close()
+        clock.now = start
+        (folder / "done.txt").unlink()
+    with_it, without = prompts
+    assert with_it[0] == without[0]
+    assert [ASK in p for _, p in with_it].count(True) == (0 if runs == 1 else 2)
+    unasked = [(a, b) for a, b in zip(with_it, without, strict=True) if ASK not in a[1]]
+    assert all(a == b for a, b in unasked)

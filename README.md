@@ -102,6 +102,7 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 |---|---|
 | **Jobs** | A plain command at its times. It gets none of your keys except those you name, and waits for you if its script changed |
 | **Agent schedules** | The same for work that needs a model. Each time is a task with its own proof |
+| **Saved work** | A job that keeps coming back can leave a script. After your yes it runs with no model; if its checks fail, the agent takes over. The rule for when this pays was chosen by [simulation](harness/bench/RESULTS-SAVED.md), not on real jobs. [How](harness/docs/SAVED-WORK.md) |
 | **From agent to job** | `worker schedule suggest` finds agent schedules that do the same each time, and prints the job that replaces them |
 | **Proposals** | An agent can propose a schedule with its `schedule` tool. Nothing runs before your yes |
 | **History and calendar** | Every time that was due, why it was skipped, and what it used. A private link shows it all in your calendar app |

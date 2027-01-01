@@ -70,6 +70,8 @@ Every kind of schedule is on the calendar: the page, `worker calendar`, and the 
 subscribe to. A job shows there whether it worked the last time, but not its
 output, because a calendar program may keep its copy on another server.
 
+A job that an agent does can also come to leave a script of its own, which runs first with no model once you have said yes. See [saved work](SAVED-WORK.md).
+
 ## For people: `worker schedule`
 
 ```

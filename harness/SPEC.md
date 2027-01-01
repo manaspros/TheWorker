@@ -313,6 +313,35 @@ and HK07 to HK10 are in `docs/DESKTOP.md`, with what is not shown yet.
 - **HI01** The built wheel installs in a clean environment, and `worker demo` runs with no key and no network.
 - **HC01** The paperwork agent runs as a task: the harness wakes it, waits with it, and accepts only the office's signed receipt.
 
+### Saved work
+- **HV01** The same job is an occurrence of the same schedule, or a one-off task whose goal (case and white space ignored), folder and checks are the same and that has no bot. Nothing is matched by likeness.
+- **HV02** The rule answers `make`, `not yet` or `no` from numbers alone, each with a reason in words; it expects no more runs than the job has shown or its schedule brings in 30 days, waits longer after each failed try and then gives up.
+- **HV03** In the published simulation the rule spends less on the mix of jobs than never saving and than saving at once, and the published numbers are those of the code.
+- **HV04** A job with only a person's check, read-only or full access, or a bot or connection gets no saved work.
+- **HV05** The tool `save_script` and its words reach a run only when the rule says that saving pays.
+- **HV06** A script of another kind or too large, with a key, a shell, a value where a name belongs or the full path of the folder is not stored.
+- **HV07** Without a yes no script runs, and no task waits for the yes.
+- **HV08** After the yes the script does the next time with 0 tokens, a cost of 0, no attempt used and no reward for any engine.
+- **HV09** A stored script or a file of the folder that changed since the yes never runs.
+- **HV10** A script that fails its checks hands the same task to the usual engine, which is told the output as data; a file of an earlier run proves nothing; two failures in a row suspend it.
+- **HV11** A script is started at most once for each occurrence, also when the process ends between the start and the end.
+- **HV12** When the last proven runs ran the same commands, code makes the piece with no model.
+- **HV13** The value of a named variable is in no stored file and nowhere in the database.
+- **HV14** A hosted server has no saved work.
+- **HV15** `forget` removes a job's rows and the files of its scripts.
+- **HV16** Of 30 days of a daily job whose script passes, 2 are done by a model.
+- **HV17** A process of a run cannot approve or switch off the question; off, no and "without asking" do what they say.
+- **HV18** `--input` fills the goal, and the text before the values is the job.
+- **HV19** A run of a script is no try of any model.
+- **HV20** `worker skills run` and `schedule add --skill` run an approved skill's command, and no other.
+- **HV21** `worker saved` lists, switches off and on, and only a person at a terminal switches the question off.
+- **HV22** A suspended skill is restored and an expiry set by command.
+- **HV23** `suggest` keeps the backslashes of a Windows path.
+- **HV24** A step that only looks, or a to-do note, does not stop a suggestion; one that may change something still counts.
+- **HV25** The page shows what waits with its files, command and checks, takes the yes for those bytes, and restores and expires skills.
+- **HV26** A piece that was not used for 90 days expires, and the same script can be saved again with a new yes.
+- **HV27** Where nothing is to be saved, the prompt is byte for byte as without saved work.
+
 ## 5. Not claimed
 
 Others already run several agents from one place, prune context, schedule agents and sign skills. We do
