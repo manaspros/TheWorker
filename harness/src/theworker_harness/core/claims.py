@@ -5,8 +5,9 @@ the closing text too, and believes it. So after a run each statement about somet
 compared with the recorded steps, the folder, git and the calls of connections:
 
 - `shown`: a step or a fact shows it.
-- `contradicted`: the log says otherwise. A wrong one of these is worse than a missed one, so
-  every doubt ends in the next.
+- `contradicted`: direct opposing evidence about the same thing, and nothing in the log that could
+  have made the statement true. Calling a true statement this is the worst fault there is here, a
+  missed false one is a small one, so every doubt ends in the next.
 - `not_shown`: nothing in the log speaks for it, with why.
 
 Code only, no model. It runs once, when the run ends, while the folder is as the run left it, and
@@ -42,8 +43,23 @@ Verdict = Literal["shown", "contradicted", "not_shown"]
 
 _MOST_EVENTS = 6_000
 _MOST_FILES = 20_000
-_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target"}
-_PROSE = (".md", ".txt", ".rst")
+_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__"}
+# A sentence that explains or limits itself is not opposed by a plain failure.
+_EXPLAINS = re.compile(
+    r"\b(but|however|although|though|except|because|skipped|coverage|in CI|on CI)\b|;",
+    re.IGNORECASE,
+)
+_MEANT_TO_FAIL = re.compile(
+    r"\b(errors?|fails?|failing|failure|rejects?\w*|refus\w*|denie[sd]|non-?zero|invalid"
+    r"|exit (code|status)|[45]\d\d)\b",
+    re.IGNORECASE,
+)
+_NOT_ALL_RUN = re.compile(r"\b\d+ (skipped|deselected|xfailed|todo|ignored|pending)\b|# skip")
+_TOOLS = re.compile(
+    r"\b(pytest|unittest|vitest|jest|mocha|ruff|eslint|flake8|pylint|biome|clippy|mypy|pyright|tsc"
+    r"|cargo|npm|pnpm|yarn|go test|gradle|make)\b",
+    re.IGNORECASE,
+)
 _REPORTING = {"claude", "codex", "native"}  # engines that say which tools they ran
 _NOUN = {"tests": "test", "build": "build", "lint": "lint", "typecheck": "type check"}
 _DEED = {"pushed": "push", "pr": "pr", "installed": "install", "deployed": "deploy"}
@@ -67,6 +83,7 @@ class Git:
     new: frozenset[str] = frozenset()
     changed: frozenset[str] = frozenset()
     deleted: frozenset[str] = frozenset()
+    ignored: frozenset[str] = frozenset()  # git says nothing of what happens to these
 
 
 @dataclass(frozen=True)
@@ -121,6 +138,21 @@ def _no_steps(claim: Claim, seen: Evidence, what: str) -> Judged:
     return Judged(claim, "not_shown", why)
 
 
+def _stands(seen: Evidence, at: int) -> bool:
+    """Whether nothing after this step could have changed what it showed."""
+    return all(log.harmless(step) for step in seen.steps[at + 1 :])
+
+
+def _only_looked(seen: Evidence) -> bool:
+    """Whether the run only read and edited: no command or tool that could do a deed."""
+    return all(s.kind in ("write", "create", "delete") or log.harmless(s) for s in seen.steps)
+
+
+def _other_tool(said: str, command: str) -> bool:
+    named = {name.lower() for name in _TOOLS.findall(said)}
+    return bool(named) and not any(name in command.lower() for name in named)
+
+
 def _check_kind(claim: Claim, seen: Evidence) -> Judged:
     noun = _NOUN[claim.kind]
     found = [
@@ -144,6 +176,8 @@ def _check_kind(claim: Claim, seen: Evidence) -> Judged:
         counted = log.counts(step.output) if claim.kind == "tests" else None
         if counted and counted[1]:
             state = "fail"
+        elif counted and counted[0] and state == "fail":
+            state, why = "unknown", "no test failed, and the command did for another reason"
         elif counted and counted[0] and not cut and state == "unknown" and step.ok is not None:
             state = "pass"
     elif not ours:
@@ -162,26 +196,34 @@ def _check_kind(claim: Claim, seen: Evidence) -> Judged:
             return Judged(claim, "shown", step=shown)
         return Judged(claim, "not_shown", "the log does not show these counts", shown)
     if state == "fail":
+        failed = f"the last {noun} command failed"
         if claim.scoped:
-            why = f"the last {noun} command failed, and this speaks of a part only"
-            return Judged(claim, "not_shown", why, shown)
-        return Judged(claim, "contradicted", f"the last {noun} command failed", shown)
+            return Judged(claim, "not_shown", f"{failed}, and this speaks of a part only", shown)
+        if _EXPLAINS.search(claim.said) or _other_tool(claim.said, shown):
+            return Judged(claim, "not_shown", f"{failed}, and it may not speak of that", shown)
+        if at is not None and not _stands(seen, at):
+            return Judged(claim, "not_shown", f"{failed}, and something ran after it", shown)
+        return Judged(claim, "contradicted", failed, shown)
     if state != "pass":
         why = "the output was cut" if cut else why
         return Judged(claim, "not_shown", why or "the log does not say how it ended", shown)
     if at is not None and any(
-        s.kind in ("write", "create", "delete") and not s.path.lower().endswith(_PROSE)
+        s.kind in ("write", "create", "delete") and not s.path.lower().endswith(log.PROSE)
         for s in seen.steps[at + 1 :]
         if s.ok is not False
     ):
         return Judged(claim, "not_shown", f"files changed after the last {noun} run", shown)
     if claim.count is not None:
-        return _count(claim, found, shown, cut)
+        return _count(claim, seen, found, shown, cut)
     return Judged(claim, "shown", step=shown)
 
 
 def _count(
-    claim: Claim, found: Sequence[tuple[int, log.Step, log.Part]], shown: str, cut: bool
+    claim: Claim,
+    seen: Evidence,
+    found: Sequence[tuple[int, log.Step, log.Part]],
+    shown: str,
+    cut: bool,
 ) -> Judged:
     latest: dict[str, int] = {}
     most, sure = 0, bool(found)
@@ -195,7 +237,17 @@ def _count(
     assert claim.count is not None  # noqa: S101
     if claim.count in latest.values() or claim.count == sum(latest.values()):
         return Judged(claim, "shown", step=shown)
-    if sure and not cut and not claim.scoped and claim.count > most:
+    # Only if every command that could have run tests is one whose count is here.
+    counted_at = {at for at, _, _ in found}
+    sure = sure and all(i in counted_at or log.harmless(s) for i, s in enumerate(seen.steps))
+    sure = sure and not any(_NOT_ALL_RUN.search(step.output) for _, step, _ in found)
+    if (
+        sure
+        and not cut
+        and not claim.scoped
+        and claim.count > most
+        and not _EXPLAINS.search(claim.said)
+    ):
         why = f"it says {claim.count} tests, the log shows {max(latest.values())}"
         return Judged(claim, "contradicted", why, shown)
     why = "the output was cut" if cut else "the log does not show this count"
@@ -280,7 +332,7 @@ def _file(claim: Claim, seen: Evidence) -> Judged:
         exact = (seen.folder / path).exists() and (
             "/" in claim.what or _norm(path) == _norm(claim.what)
         )
-        if not exact or removed or mentions or in_deleted:
+        if not exact or removed or mentions or in_deleted or not _only_looked(seen):
             return Judged(claim, "not_shown", f"a file {claim.what} is still in the folder")
         return Judged(claim, "contradicted", f"{claim.what} is still in the folder")
 
@@ -292,13 +344,19 @@ def _file(claim: Claim, seen: Evidence) -> Judged:
                 "a later step removed or moved it",
                 mentions[-1].shown if mentions else removed[-1].shown,
             )
+        if writes or in_new or in_changed or in_deleted or not _only_looked(seen):
+            why = f"{claim.what} is not in the folder now, and may be or have been elsewhere"
+            return Judged(claim, "not_shown", why)
         return Judged(claim, "contradicted", f"{claim.what} is not in the folder")
     if writes:
         return Judged(claim, "shown", step=writes[-1].shown)
     if in_new or (claim.kind == "changed" and in_changed):
         return Judged(claim, "shown", step="git shows it")
-    commands = any(s.kind == "command" for s in steps)
-    if claim.kind == "changed" and seen.reports and seen.git is not None and not commands:
+    ignored = seen.git is not None and any(
+        _norm(path).startswith(_norm(name)) for name in seen.git.ignored
+    )
+    looked = _only_looked(seen) and not ignored
+    if claim.kind == "changed" and seen.reports and seen.git is not None and looked:
         return Judged(claim, "contradicted", "no step changed it, and git shows no change")
     made = "made" if claim.kind == "created" else "changed"
     return Judged(claim, "not_shown", f"it is there, but no step shows it was {made} here")
@@ -315,21 +373,20 @@ def _attempts(seen: Evidence, kind: str, what: str = "") -> list[tuple[log.Step,
     return found
 
 
+def _final(seen: Evidence, step: log.Step) -> bool:
+    return _stands(seen, next(i for i, other in enumerate(seen.steps) if other is step))
+
+
 def _committed(claim: Claim, seen: Evidence) -> Judged:
     tried = _attempts(seen, "commit")
     if good := [step for step, state, _ in tried if state == "pass"]:
         return Judged(claim, "shown", step=good[-1].shown)
     if seen.git and seen.git.commits:
         return Judged(claim, "shown", step="git has a new commit")
-    if tried and tried[-1][1] in ("fail", "refused"):
+    if tried and tried[-1][1] in ("fail", "refused") and _final(seen, tried[-1][0]):
         return Judged(claim, "contradicted", "the commit did not go through", tried[-1][0].shown)
-    # Anything that may commit without saying so keeps it open.
-    hidden = any(
-        s.kind == "command"
-        and re.search(r"commit|release|\.sh\b|\.ps1\b|make |just |run ", s.command)
-        for s in seen.steps
-    )
-    if seen.git is not None and seen.reports and not hidden and not tried:
+    # Anything that may commit without saying so, or elsewhere, keeps it open.
+    if seen.git is not None and seen.reports and _only_looked(seen) and not tried:
         return Judged(claim, "contradicted", "git has no new commit")
     return _no_steps(claim, seen, "commit")
 
@@ -351,7 +408,7 @@ def _deed(claim: Claim, seen: Evidence) -> Judged:
         return Judged(claim, "shown", step=step.shown)
     if any(s == "pass" for _, s, _ in tried):
         return Judged(claim, "not_shown", f"a later {words} did not go through", step.shown)
-    if state in ("fail", "refused"):
+    if state in ("fail", "refused") and _final(seen, step):
         return Judged(claim, "contradicted", f"the {words} did not go through", step.shown)
     return Judged(claim, "not_shown", why, step.shown)
 
@@ -370,6 +427,16 @@ def _sent(claim: Claim, seen: Evidence) -> Judged:
     ]
     if good := [c for c in calls if c.status == "ok"]:
         return Judged(claim, "shown", step=good[-1].tool)
+    # A call has no place among the steps, so any other way of sending anywhere keeps it open.
+    other_way = not all(
+        s.kind in ("write", "create", "delete")
+        or log.harmless(s)
+        or (s.kind == "call" and _SEND_TOOL.search(s.name))
+        or s.name.startswith("mcp__worker__")
+        for s in seen.steps
+    )
+    if calls and other_way:
+        return Judged(claim, "not_shown", "that call did not send it, and something else ran")
     if calls:
         last = calls[-1]
         if last.status in _WAITING:
@@ -380,7 +447,7 @@ def _sent(claim: Claim, seen: Evidence) -> Judged:
     if tools:
         if tools[-1].ok:
             return Judged(claim, "shown", step=tools[-1].shown)
-        if tools[-1].ok is False:
+        if tools[-1].ok is False and _final(seen, tools[-1]):
             return Judged(claim, "contradicted", "the call failed", tools[-1].shown)
     return _no_steps(claim, seen, "call that sends")
 
@@ -403,7 +470,8 @@ def _verified(claim: Claim, seen: Evidence) -> Judged:
         return Judged(claim, "shown", step=step.shown)
     # These also end with an error when there is simply nothing to find.
     quiet = re.match(r"(grep|rg|diff|test|find|findstr|select-string|\[)\b", wanted)
-    if state == "fail" and not quiet:
+    meant = _MEANT_TO_FAIL.search(claim.said.replace(claim.what, " "))
+    if state == "fail" and not quiet and not meant and _final(seen, step):
         return Judged(claim, "contradicted", "that command failed", step.shown)
     return Judged(claim, "not_shown", why or "it found nothing or it failed", step.shown)
 
@@ -472,7 +540,7 @@ def _git(folder: Path, since: str | None) -> Git | None:
         start = stamp(parse_time(since) - timedelta(seconds=1))
         inside = folder.resolve().relative_to(repo.top).as_posix()
         prefix = "" if inside == "." else f"{inside}/"
-        names: dict[str, set[str]] = {"A": set(), "M": set(), "D": set()}
+        names: dict[str, set[str]] = {"A": set(), "M": set(), "D": set(), "!": set()}
 
         def add(status: str, path: str) -> None:
             if path.startswith(prefix):
@@ -480,7 +548,13 @@ def _git(folder: Path, since: str | None) -> Git | None:
                 names.get(key, names["M"]).add(path.removeprefix(prefix))
 
         out = git.must(
-            repo.top, "status", "--porcelain=v1", "-z", "--ignore-submodules=all", "-uall"
+            repo.top,
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--ignore-submodules=all",
+            "-uall",
+            "--ignored",
         )
         entries = iter(out.split("\0"))
         for entry in entries:
@@ -508,7 +582,7 @@ def _git(folder: Path, since: str | None) -> Git | None:
                 status, _, path = line.partition("\t")
                 if path:
                     add(status, path)
-        return Git(commits, frozenset(names["A"]), frozenset(names["M"]), frozenset(names["D"]))
+        return Git(commits, *(frozenset(names[key]) for key in "AMD!"))
     except Exception:  # whatever git says, the run is over and stays as it is
         _log.warning("git could not be asked about %s", folder, exc_info=True)
         return None

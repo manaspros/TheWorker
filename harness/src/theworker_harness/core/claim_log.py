@@ -59,6 +59,19 @@ _DID_NOT_RUN = re.compile(
 _REMOVES = re.compile(r"^(?:rm|del|rmdir|erase|unlink|Remove-Item|git\s+rm)\b", re.IGNORECASE)
 _MOVES = re.compile(r"^(?:mv|move|ren|rename|Move-Item|Rename-Item|git\s+mv)\b", re.IGNORECASE)
 
+# Commands that cannot make a failed test, build or deed come out well. Anything not here may have.
+_HARMLESS = re.compile(
+    r"(?:ls|dir|cat|head|tail|less|grep|rg|wc|pwd|echo|printf|which|where|type|stat|file|tree|du"
+    r"|df|date|whoami|sort|uniq|cut|jq|true|sleep|diff|findstr|Get-Content|Get-ChildItem"
+    r"|Select-String|find(?!.*\s-(?:delete|exec))|sed\s+-n|git\s+(?:status|diff|log|show|rev-parse"
+    r"|ls-files|blame|add|commit|push|branch$|remote\s+-v)|mypy|pyright"
+    r"|ruff\s+check(?!.*--(?:fix|unsafe)))(?![\w-])"
+)
+_REDIRECT = re.compile(r"(?<![0-9&=-])>(?!&|\s*/dev/null|\s*\$null|\s*NUL\b)", re.IGNORECASE)
+_READ_TOOLS = {"read", "glob", "grep", "ls", "notebookread", "todowrite", "toolsearch"}
+_READ_TOOLS |= {"websearch", "webfetch", "read_file", "list_dir", "search"}
+PROSE = (".md", ".txt", ".rst")
+
 _WRITE_TOOLS = {"write", "write_file", "create_file"}
 _EDIT_TOOLS = {"edit", "multiedit", "edit_file", "notebookedit", "str_replace_editor"}
 _COMMAND_TOOLS = {"bash", "powershell", "command_execution", "run_command", "shell"}
@@ -209,6 +222,20 @@ def removes(step: Step) -> bool:
 
 def moves(step: Step) -> bool:
     return step.kind == "command" and any(_MOVES.match(p.text) for p in parts(step.command))
+
+
+def harmless(step: Step) -> bool:
+    """Whether nothing that was found wrong before this step can have been put right by it."""
+    if step.refused or (step.kind == "other" and step.name.lower() in _READ_TOOLS):
+        return True
+    if step.kind in ("write", "create", "delete"):
+        return step.path.lower().endswith(PROSE)
+    if step.kind != "command":
+        return False
+    bare = _QUOTES.sub('""', step.command)
+    if _REDIRECT.search(bare) or "$(" in bare or "`" in bare:
+        return False
+    return all(_HARMLESS.match(part.text) for part in parts(step.command))
 
 
 def outcome(step: Step, part: Part) -> tuple[Outcome, str]:

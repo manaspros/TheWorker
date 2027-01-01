@@ -40,6 +40,14 @@ _NOT_DONE_HEADING = re.compile(
     re.IGNORECASE,
 )
 _MARKS = re.compile(r"^\s*(?:[-*+•]|\d{1,2}[.)])\s+|^\s*(?:\[[ xX]\]\s+)")
+_UNTICKED = re.compile(r"^\s*(?:(?:[-*+•]|\d{1,2}[.)])\s+)?\[\s?\]")
+# What must be so, or what it takes, is not what was done.
+_CONDITION = re.compile(
+    r"\b(criteri(a|on)|acceptance|requirements?\s*:|definition of done|assuming|provided that"
+    r"|as long as|on CI|in CI)\b|^(with|given)\b[^,]{0,60}"
+    r"\b(running|installed|set|enabled|available|configured|started)\b",
+    re.IGNORECASE,
+)
 _EMOJI = re.compile(r"^\s*(?:[✅✔✓☑🎉🚀]️?\s*)+")
 _BOLD = re.compile(r"\*\*|__(?=\w)|(?<=\w)__")
 _END = re.compile(r"(?<=[.!?])\s+(?=[A-Z`✅✓(\[])")
@@ -92,7 +100,7 @@ def sentences(text: str) -> Iterator[str]:
         if _HEADING.match(raw):
             skipped = bool(_NOT_DONE_HEADING.search(line))
             continue
-        if skipped:
+        if skipped or _UNTICKED.match(line):
             continue
         line = _EMOJI.sub("", _MARKS.sub("", line))
         for sentence in _END.split(line):
@@ -120,6 +128,19 @@ _EXT = (
 _PATH = rf"(?:`([^`\n]{{1,200}})`|((?:[\w.@~-]+[/\\])*[\w@-][\w.@-]*\.{_EXT})\b)"
 _NOT_FILES = {"node.js", "next.js", "vue.js", "react.js", "d3.js", "chart.js", "express.js", "e.g"}
 _IS_PATH = re.compile(rf"^[\w.@~+/\\ :-]*[\w@-]\.{_EXT}(?::\d+(?:-\d+)?)?$", re.IGNORECASE)
+# `process.env` and `response.json` are code, whatever their last part looks like.
+_CODE_OWNERS: tuple[str, ...] = (
+    "process",
+    "response",
+    "res",
+    "request",
+    "req",
+    "resp",
+    "import.meta",
+    "os",
+    "self",
+)
+_CODE_OWNERS += ("this", "result", "data", "ctx", "r")
 _BARE_FILE = {"dockerfile", "makefile", "license", "readme", ".gitignore", ".env.example"}
 
 _TEST_NOUN = r"(?:tests?|test suite|test cases?|specs?|suite)"
@@ -183,7 +204,7 @@ _FILE_VERB = {
 }
 # "added a test to `x.py`", "removed the import from `x.py`": the file was changed.
 _INTO = re.compile(
-    rf"\b(?:{_CREATED}|{_DELETED}|{_CHANGED}|moved)\b(?P<what>[^.;]{{1,80}}?)"
+    rf"\b(?:{_CREATED}|{_DELETED}|{_CHANGED}|moved)\b(?P<what>(?:`[^`\n]*`|[^.;`]){{1,80}}?)"
     rf"\b(?:to|in|into|from|of|inside)\b (?:(?:the|a) )?{_PATH}",
     re.IGNORECASE,
 )
@@ -246,7 +267,7 @@ def extract(text: str) -> list[Claim]:
 def _of(sentence: str) -> Iterator[Claim]:
     plain = _QUOTED.sub(" … ", sentence)
     words = re.sub(r"`[^`]*`", " code ", plain)  # what stands in code marks is no English
-    if _OPEN.search(words) or _OTHERS.search(words) or _YOURS.search(words):
+    if any(p.search(words) for p in (_OPEN, _OTHERS, _YOURS, _CONDITION)):
         return
     said = sentence[:_SAID]
     yield from _tests(plain, said)
@@ -272,6 +293,13 @@ def _done_by_writer(sentence: str, start: int) -> bool:
 def _tests(sentence: str, said: str) -> Iterator[Claim]:
     if _EXCEPT.search(sentence):
         return
+    if some := re.search(
+        r"\b(\d{1,6}) (?:out )?of (?:the |all )?(\d{1,6}) (?:\w+ )?tests?\b", sentence
+    ):
+        whole, most = int(some[1]), int(some[2])
+        if whole < most and not _denied(sentence, some.start(), some.start() + 1):
+            yield Claim("tests", said, count=whole, failed=most - whole)
+            return
     for match in _PASSING.finditer(sentence):
         if _denied(sentence, match.start(), match.start() + 1):
             continue
@@ -342,6 +370,9 @@ def _path(*groups: str | None) -> str | None:
         return None
     if "://" in given or given.startswith("-"):
         return None
+    stem, _, _ = given.lower().rpartition(".")
+    if stem in _CODE_OWNERS:
+        return None
     if _IS_PATH.match(given) or given.rsplit("/", 1)[-1].lower() in _BARE_FILE:
         return given
     return None
@@ -352,6 +383,11 @@ def _kind_of(verb: str) -> str:
     if re.fullmatch(_CREATED, verb):
         return "created"
     return "deleted" if re.fullmatch(_DELETED, verb) else "changed"
+
+
+# "next.config.js support" is a feature, and "`x` to `.gitignore`" is a line of another file.
+_FEATURE = re.compile(r"\s+(support|handling|parsing|lookups?|usage|calls?|compatibility)\b", re.I)
+_LINE_OF = re.compile(rf"\s+(?:to|from|in)\s+(?:the )?{_PATH}", re.IGNORECASE)
 
 
 def _files(sentence: str, said: str) -> Iterator[Claim]:
@@ -383,6 +419,9 @@ def _files(sentence: str, said: str) -> Iterator[Claim]:
             if _denied(sentence, match.start(), match.end()):
                 continue
             path = _path(match[1], match[2])
+            after = sentence[match.end() :]
+            if _FEATURE.match(after) or (kind != "changed" and _LINE_OF.match(after)):
+                continue
             yield from one(kind, path, match.end())
             rest, at = sentence[match.end() :], match.end()
             while path and (more := _MORE.match(rest)):
