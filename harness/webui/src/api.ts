@@ -688,3 +688,19 @@ export const post = <T = { ok: boolean }>(path: string, body: unknown = {}) =>
     headers: { "Content-Type": "application/json", "X-Worker": "1" },
     body: JSON.stringify(body),
   });
+
+/** That files were put back, or that a run has no picture. */
+export interface UndoSaid {
+  at: string;
+  kind: string;
+  text: string;
+}
+/** What undo would change. `why` is set instead when there is nothing to do. */
+export interface UndoPreview {
+  why?: string;
+  folder?: string;
+  seen?: string;
+  busy?: boolean;
+  notes?: string[];
+  changes?: { name: string; action: "back" | "goes" | "changes"; conflict: string | null; forced: boolean }[];
+}
