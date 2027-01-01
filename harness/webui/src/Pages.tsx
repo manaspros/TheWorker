@@ -1,8 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { get, post, type Calendar, type EngineRow, type Skill } from "./api";
+import { get, post, type Calendar, type EngineRow } from "./api";
 import { cost, count } from "./format";
 import { useLoad, type Loaded } from "./hooks";
-import { useAction } from "./ProofPanel";
 import { when } from "./time";
 import { Point } from "./Line";
 
@@ -144,117 +143,6 @@ export function EnginesPage({ version }: { version: number }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/** The exact state is under "Which copy this is". */
-export const SKILL_STATE: Record<string, string> = {
-  draft: "New",
-  candidate: "Not proven yet",
-  supported: "Proven",
-  suspended: "Paused",
-  revoked: "Withdrawn",
-  expired: "Out of date",
-};
-
-const finding = (f: Skill["findings"][number]) =>
-  `${f.severity}: ${f.message} (${f.path}${f.line ? ` line ${f.line}` : ""})`;
-
-export function SkillsPage({ version }: { version: number }) {
-  const loaded = useLoad("skills", () => get<{ can_change: boolean; skills: Skill[] }>("/api/skills"), version);
-  const { run, busy, error } = useAction(loaded.reload);
-  return (
-    <div className="page">
-      <h1>Skills</h1>
-      <p>A skill is a written guide an agent follows. It is used only after you approve it, and any change to it needs your approval again.</p>
-      <State loaded={loaded} what="skills" />
-      {loaded.data && !loaded.data.can_change && (
-        <p className="muted">Whoever runs this server approves and suspends skills. You can read them here.</p>
-      )}
-      {loaded.data?.skills.length === 0 && (
-        <p className="muted">
-          No skill is installed. Add one with <code>worker skills add FOLDER</code>.
-        </p>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      <ul className="records">
-        {loaded.data?.skills.map((s) => (
-          <li key={s.digest}>
-            <h2>
-              {s.name} <span className="muted">{s.version}</span>{" "}
-              <span className={s.status === "supported" ? "tag pass" : s.status === "suspended" || s.status === "revoked" ? "tag fail" : "tag"}>
-                {SKILL_STATE[s.status] ?? s.status}
-              </span>
-            </h2>
-            <p>{s.description}</p>
-            <p className="muted">
-              {s.passed !== null && s.failed !== null ? `${s.passed} tasks passed, ${s.failed} failed with it. ` : ""}
-              {s.approved ? "Approved." : "Not approved."} {s.active ? "In use." : ""} {s.status_reason ?? ""}
-              {s.expires_at ? ` Used until ${s.expires_at.slice(0, 10)}.` : ""}
-            </p>
-            <details>
-              <summary>Which copy this is</summary>
-              <p className="muted">
-                State: {s.status}. <code>{s.digest.slice(0, 19)}</code>
-                {s.origin ? ` from ${s.origin}` : ""}
-              </p>
-            </details>
-            {s.findings.length > 0 ? (
-              <details>
-                <summary>
-                  {s.findings.length} {s.findings.length === 1 ? "warning" : "warnings"} from the safety scan
-                </summary>
-                <ul>
-                  {s.findings.map((f, i) => (
-                    <li key={i}>{finding(f)}</li>
-                  ))}
-                </ul>
-              </details>
-            ) : (
-              <p className="muted">The scan flagged nothing. That does not show the skill is safe.</p>
-            )}
-            {loaded.data?.can_change && (
-              <div className="actions">
-                {(!s.approved || !s.active) && (
-                  <button type="button" disabled={busy} onClick={() => { run(`/api/skills/${s.digest}/approve`); }}>
-                    Approve {s.name}
-                  </button>
-                )}
-                {s.status !== "suspended" && s.status !== "revoked" && (
-                  <button type="button" className="secondary" disabled={busy} onClick={() => { run(`/api/skills/${s.digest}/suspend`); }}>
-                    Suspend {s.name}
-                  </button>
-                )}
-                {s.status === "suspended" && (
-                  <button type="button" disabled={busy} onClick={() => { run(`/api/skills/${s.digest}/restore`); }}>
-                    Restore {s.name}
-                  </button>
-                )}
-                {s.status !== "revoked" && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => { run(`/api/skills/${s.digest}/expire`, { days: s.expires_at ? null : 30 }); }}
-                  >
-                    {s.expires_at ? `Keep ${s.name} for good` : `Stop using ${s.name} in 30 days`}
-                  </button>
-                )}
-                {s.active && (
-                  <button type="button" className="secondary" disabled={busy} onClick={() => { run(`/api/skills/${s.digest}/rollback`); }}>
-                    Go back a version of {s.name}
-                  </button>
-                )}
               </div>
             )}
           </li>

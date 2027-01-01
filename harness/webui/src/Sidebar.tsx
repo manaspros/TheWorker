@@ -39,6 +39,7 @@ const PAGES = [
   ["/search", "Search"],
   ["/bots", "Bots"],
   ["/schedules", "Schedules"],
+  ["/skills", "Skills"],
   ["/settings", "Settings"],
 ] as const;
 
@@ -49,7 +50,6 @@ const UNDER: Record<string, string> = {
   "/usage": "/schedules",
   "/engines": "/settings",
   "/models": "/settings",
-  "/skills": "/settings",
   "/signins": "/settings",
   "/people": "/settings",
 };

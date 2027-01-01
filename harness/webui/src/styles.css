@@ -571,8 +571,9 @@ button.row:hover {
 .foot {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--g1) var(--g3);
-  padding: var(--g3) var(--g4);
+  justify-content: space-between;
+  gap: var(--g1);
+  padding: var(--g3);
 }
 .foot a {
   display: inline-flex;
