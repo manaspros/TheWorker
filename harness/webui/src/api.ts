@@ -730,6 +730,7 @@ export interface SavedCard {
   env?: string[];
   inputs?: string[];
   reads?: string[];
+  network?: boolean;
   pinned?: { name: string; sha256: string; text: string }[];
   reason?: string;
   findings?: string[];

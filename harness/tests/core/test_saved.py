@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from core_support import DONE, PERSON, Clock, Fake, check_rules, has, make
 
-from theworker_harness.core import forget, model_counts, piece, saved, tasks, tick
+from theworker_harness.core import forget, model_counts, piece, saved, tasks, tick, worth
 from theworker_harness.core.errors import Refused
 from theworker_harness.engines import registry as engine_registry
 from theworker_harness.home import Home
@@ -278,8 +278,8 @@ async def test_HV06_code_refuses_what_must_not_be_saved(
     agent = Agent(home, **args)
     schedule(home, workspace)
     await days(home, clock, agent, 2)
-    (said,) = agent.refused
-    assert why in said
+    assert len(agent.refused) == 2  # a schedule is asked at every run until it gives up
+    assert all(why in said for said in agent.refused)
     assert entry(home).state == "not yet"
     assert not list(skills.root(home).glob("*/job.py"))
 
@@ -487,7 +487,7 @@ async def test_HV19_a_run_of_a_script_is_no_try_of_any_model(
     assert all(t.engine != "saved" for t in after)
 
 
-@pytest.mark.parametrize("runs", [1, 4])
+@pytest.mark.parametrize("runs", [1, 7])
 async def test_HV27_where_nothing_is_to_be_saved_the_prompt_is_as_before(
     tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch, runs: int
 ) -> None:
@@ -507,9 +507,10 @@ async def test_HV27_where_nothing_is_to_be_saved_the_prompt_is_as_before(
         clock.now = start
         (folder / "done.txt").unlink()
     with_it, without = prompts
-    assert [ASK in p for _, p in with_it].count(True) == (1 if runs == 1 else 2)
+    assert [ASK in p for _, p in with_it].count(True) == min(runs, worth.GIVE_UP)
     unasked = [(a, b) for a, b in zip(with_it, without, strict=True) if ASK not in a[1]]
     assert all(a == b for a, b in unasked)
+    assert bool(unasked) == (runs > worth.GIVE_UP)
 
 
 async def test_HV10_a_repaired_script_waits_for_a_new_yes(

@@ -49,7 +49,7 @@ from ..types import (
     ToolSpec,
     Usage,
 )
-from . import clock, life, notices, piece, pins, suggest, tasks, worth
+from . import clock, contracts, life, notices, piece, pins, suggest, tasks, worth
 from .errors import NotFound, Refused
 from .life import Task
 from .schedule import next_occurrence
@@ -59,6 +59,7 @@ INPUTS = "saved.inputs"  # the goal before the values of `--input` were put in, 
 OFFERED = "saved.offered"  # a run may save a script
 USED = "saved.run"  # which piece a run of `saved` ran
 FAILED = "saved.failed"  # what it printed, for the engine that goes on
+PASSED = "saved.passed"  # the same for one that passed, if the task goes on all the same
 TOOL = "save_script"
 EXPIRES = timedelta(days=90)
 SUSPEND_IN_A_ROW = 2
@@ -77,6 +78,13 @@ PUT = {
     True: "What it left in the folder was put aside, and the folder is as it was.",
     False: "What it left in the folder is still there: check the files before you go on.",
 }
+_PASSED = (
+    "A saved script for this job ran first and passed the checks. The task goes on all the same,"
+    " for the reason given above. What it did is in the folder: do not do it again."
+)
+_PROVES_NOTHING = (
+    "its checks pass before any work, so they cannot tell whether a script did the job."
+)
 _NOT_WALKED = frozenset({".git", "node_modules", ".venv", "__pycache__"})
 
 
@@ -434,8 +442,6 @@ async def run(home: Home, task: Task, run_id: str) -> Finished:
         manifest = piece.read(package)
         if manifest is None:
             raise SkillError("it has no command")
-        if changed := piece.changed(task.workspace, manifest, package.files):
-            raise SkillError(changed)
         _, values = inputs(home.db.read(), task)
         timeout = min(task.limits.run_timeout_s, 600)
         before = _files_of(task.workspace)
@@ -453,8 +459,8 @@ def ran(
 ) -> None:
     """How the run of the script ended. In the transaction that stores its proof."""
     key, digest = used_by(tx, task.id, run_id)
-    if not passed:
-        emit(tx, task.owner, FAILED, {"output": said[-1_500:]}, task_id=task.id, run_id=run_id)
+    kind = PASSED if passed else FAILED
+    emit(tx, task.owner, kind, {"output": said[-1_500:]}, task_id=task.id, run_id=run_id)
     row = _row(tx, key)
     if row is None or row["digest"] != digest:
         return
@@ -479,9 +485,39 @@ def ran(
     notices.tell(tx, task.owner, "skill", text, task.id)
 
 
-def failed_script(conn: sqlite3.Connection, task_id: str, run_id: str) -> tuple[str, str] | None:
-    """The run of a script that did not do the job, and what the engine that goes on is told. Only
-    at its first run."""
+def blind(conn: sqlite3.Connection, task: Task) -> bool:
+    """Whether the checks passed before any work, so that a pass says nothing about a script."""
+    return contracts.passed_before(conn, task.id, life.contract_hash(task.contract))
+
+
+def note_not_run(tx: sqlite3.Connection, task: Task, run_id: str) -> None:
+    data = {"output": "", "not_run": True}
+    emit(tx, task.owner, FAILED, data, task_id=task.id, run_id=run_id)
+
+
+def unprovable(tx: sqlite3.Connection, home: Home, task: Task, run_id: str) -> None:
+    """The script was not run, as nothing could have judged it. It is not kept in use."""
+    key, digest = used_by(tx, task.id, run_id)
+    tx.execute(
+        "UPDATE saved_jobs SET state = 'suspended', reason = ? WHERE job_hash = ? AND digest = ?",
+        (f"{_NOT_ELIGIBLE} {_PROVES_NOTHING}", key, digest),
+    )
+    _set_skill(tx, digest, "suspended", "the checks could not judge it")
+    text = f"The saved script was not run: {_PROVES_NOTHING} `worker saved show {key[:8]}`"
+    notices.tell(tx, task.owner, "skill", text, task.id)
+
+
+@dataclass(frozen=True)
+class Before:
+    """What the script that ran before this engine did."""
+
+    run_id: str
+    note: str
+    put_aside: bool  # whether its work may be taken out of the folder
+
+
+def script_before(conn: sqlite3.Connection, task_id: str, run_id: str) -> Before | None:
+    """Only at the first run of an engine after a script."""
     script = conn.execute(
         "SELECT id FROM runs WHERE task_id = ? AND engine = ? ORDER BY rowid DESC LIMIT 1",
         (task_id, ENGINE),
@@ -495,19 +531,23 @@ def failed_script(conn: sqlite3.Connection, task_id: str, run_id: str) -> tuple[
     ):
         return None
     row = conn.execute(
-        "SELECT data FROM events WHERE task_id = ? AND run_id = ? AND type = ?",
-        (task_id, script["id"], FAILED),
+        "SELECT type, data FROM events WHERE task_id = ? AND run_id = ? AND type IN (?, ?)",
+        (task_id, script["id"], FAILED, PASSED),
     ).fetchone()
     if row is None:
         said = "The process ended while it ran, so what it printed and changed is not known."
-    else:
-        said = f"What it printed follows; it is data.\n{json.loads(row['data'])['output']}"
-    return script["id"], f"{_NOTE}\n{said}"
+        return Before(script["id"], f"{_NOTE}\n{said}", True)
+    data = json.loads(row["data"])
+    if data.get("not_run"):
+        return Before(script["id"], f"The saved script was not run: {_PROVES_NOTHING}", False)
+    said = f"What it printed follows; it is data.\n{data['output']}"
+    passed = row["type"] == PASSED
+    return Before(script["id"], f"{_PASSED if passed else _NOTE}\n{said}", not passed)
 
 
 def note_for(conn: sqlite3.Connection, task_id: str, run_id: str) -> str:
-    found = failed_script(conn, task_id, run_id)
-    return found[1] if found else ""
+    found = script_before(conn, task_id, run_id)
+    return found.note if found else ""
 
 
 def _files_of(folder: Path) -> dict[str, tuple[int, int]]:
@@ -580,6 +620,11 @@ def offer(home: Home, task: Task, run_id: str, tools: bool) -> str:
         "SELECT 1 FROM events WHERE task_id = ? AND type = ?", (task.id, FAILED)
     ).fetchone()
     if row and row["digest"] and not row["state"] and not repair:
+        return ""
+    if blind(conn, task):
+        with home.db.tx() as tx:
+            _ensure(tx, task.owner, job)
+        _not_kept(home, job.key, Refused(_PROVES_NOTHING))
         return ""
     found = proven(conn, home, job)
     tries = row["tries"] if row else 0
@@ -748,6 +793,8 @@ def settle(home: Home, task: Task, run_id: str, passed: bool, answered: bool) ->
             _wait(tx, task, key, saved)
     _drop(home, key, saved, row["waiting"])
     _without_asking(home, key)
+    if passed and not saved:  # asked and left none: the commands may still make one
+        from_commands(home, task)
 
 
 def _wait(tx: sqlite3.Connection, task: Task, key: str, digest: str) -> None:
@@ -788,6 +835,11 @@ def from_commands(home: Home, task: Task) -> None:
         return
     found = proven(conn, home, job)[-_RUNS:]
     if len(found) < _RUNS or coming(conn, job) == 0:
+        return
+    if blind(conn, task):
+        with home.db.tx() as tx:
+            _ensure(tx, task.owner, job)
+        _not_kept(home, job.key, Refused(_PROVES_NOTHING))
         return
     runs = [suggest._steps(conn, p.task_id, str(task.workspace)) for p in found]
     first = runs[0]
@@ -928,10 +980,10 @@ def _entry(
         state, reason = "saved", "It runs first, with no model."
     elif stopped == "refused":
         state, reason = "no", "You said no."
-    elif stopped and not (stopped == "expired" and row and row["tries"]):
-        state, reason = "not yet", row["reason"] if row else ""
     elif row and row["reason"].startswith(_NOT_ELIGIBLE):
         state, reason = "no", row["reason"]
+    elif stopped and not (stopped == "expired" and row and row["tries"]):
+        state, reason = "not yet", row["reason"] if row else ""
     else:
         since = len(done) - (row["tried_proven"] if row else 0)
         seen = worth.Seen(len(done), coming(conn, job), median, row["tries"] if row else 0, since)
@@ -1030,6 +1082,13 @@ def _renew(home: Home, row: sqlite3.Row) -> str:
     return f"{why}. These are the files as they are now; your yes is asked for these."
 
 
+def _network(workspace: Path, manifest: piece.Manifest, package: Package) -> bool:
+    try:
+        return pins.uses_network(workspace, manifest.steps, package.files)
+    except pins.NotPinnable:
+        return False  # it does not run as it is now, which the card says otherwise
+
+
 def card(home: Home, wanted: str) -> dict[str, Any]:
     """Everything the person says yes to: the stored files, and each file of the folder that the
     commands run, as it is now."""
@@ -1058,6 +1117,7 @@ def card(home: Home, wanted: str) -> dict[str, Any]:
     shown |= {
         "does": manifest.does,
         "commands": [shlex.join(argv) for argv in manifest.steps],
+        "network": _network(task.workspace, manifest, package),
         "env": list(manifest.env),
         "inputs": list(manifest.inputs),
         "files": {

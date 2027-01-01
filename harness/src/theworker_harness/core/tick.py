@@ -1181,8 +1181,11 @@ async def _attempt(
             if claim.picked is not None and (failed := claim.picked.failed_run):
                 clean = await orchestrate.put_aside(home, task, failed)
                 told = replace(claim, reason=f"{claim.reason}\n{choices.NOTE[clean]}")
-            elif script := saved.failed_script(home.db.read(), task.id, claim.run_id):
-                clean = await orchestrate.put_aside(home, task, script[0])
+            # Never the work of a script that passed.
+            elif (
+                script := saved.script_before(home.db.read(), task.id, claim.run_id)
+            ) and script.put_aside:
+                clean = await orchestrate.put_aside(home, task, script.run_id)
                 told = replace(claim, reason=f"{claim.reason}\n{saved.PUT[clean]}")
             save = ""
             try:
@@ -1253,8 +1256,12 @@ async def _run_saved(
     same task, at once."""
     assert claim.run_id is not None  # noqa: S101
     assert claim.was is not None  # noqa: S101
-    finished = await saved.run(home, claim.task, claim.run_id)
     proof = None
+    blind = saved.blind(home.db.read(), claim.task)
+    if blind:  # nothing could judge it, so it is not run
+        finished = Finished("error", "", Usage(), 0, exit_code=1)
+    else:
+        finished = await saved.run(home, claim.task, claim.run_id)
     # A script that ended badly did not do the job, whatever the checks would say. Nothing lands.
     if finished.status == "ok":
         proof, blocked = await _prove_and_land(home, claim, finished)
@@ -1269,7 +1276,11 @@ async def _run_saved(
         _store_run(tx, claim, finished)
         if proof and proof.contract_hash == life.contract_hash(task.contract):
             suspended = reward.settle(tx, task, proof)
-        saved.ran(tx, home, task, claim.run_id, False, finished.text)
+        if blind:
+            saved.unprovable(tx, home, task, claim.run_id)
+            saved.note_not_run(tx, task, claim.run_id)
+        else:
+            saved.ran(tx, home, task, claim.run_id, False, finished.text)
         if news := _news(tx, claim):
             if news == "person":
                 tasks.new_round(tx, task.id)

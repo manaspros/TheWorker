@@ -16,9 +16,14 @@ server; subtasks; read-only or full access; its runs never needed a command or a
 ## Making it
 
 `core/worth.py` says `make`, `not yet` or `no`. A script costs about one run to write. A schedule is known to bring its job back, so it
-is asked at its first run if it brings it often enough within 30 days. Of a one-off job nobody knows, so it is asked once it has come
-back once. After failed tries it waits longer, then gives up after 5. The numbers come from a simulation
-([results](../bench/RESULTS-SAVED.md)), not from real jobs.
+is asked from the first run on. Of a one-off job nobody knows, so it is asked once it has come back once, and after a failed try it
+waits longer. Both give up after 5 tries.
+All the rule gains over asking at every run comes from one-off jobs that are done once: on schedules it does
+exactly what that does, and on one-off jobs that do come back it spends 17% more.
+The numbers come from a simulation ([results](../bench/RESULTS-SAVED.md)), not from real jobs.
+
+**Checks that passed already before the work** cannot tell whether a script did the job. Then no script is asked for or kept, and a
+saved one is not run; `worker saved` says why.
 
 - If the last 5 proven runs ran the same commands, code makes the piece. No model is used.
 - Otherwise, when the rule says `make`, one run is told so and gets the tool `save_script`. Other runs do not have the tool, and their
@@ -33,14 +38,26 @@ The files of the script, and every file of the folder that decides what its comm
 programs of the folder under the name that really runs, and the local imports of Python and JavaScript files, followed all the way.
 All of it is found again before each run, so a new file that would now be imported counts as a change.
 
-It is read from the text, and what cannot be told that way is **not eligible**, with the reason in `worker saved`: a dynamic import,
-`exec`, `subprocess` or a changed `sys.path`; `npm run`, `make`, `uv run`, pytest and other launchers; `python -m` of a module that
-is neither in the folder nor in the standard library; a batch file; a script in another language; a path that leads out of the
-folder, also through a link or junction; and a command that is held for a yes elsewhere ([UNDO.md](UNDO.md)), such as `git push`, or that runs on another computer.
+The card is made by reading the text, and what cannot be told that way is **not eligible**, with the reason in `worker saved`: a
+dynamic import, `exec`, `subprocess` or a changed `sys.path`, also under another name; `npm run`, `make`, `uv run`, pytest and other
+launchers; `python -m` of a module that is neither in the folder nor in the standard library; a batch file; a script in another
+language; a path that leads out of the folder, also through a link or junction; a variable named `PYTHON*`, `NODE_OPTIONS` or
+`NODE_PATH`; and a command that is held for a yes elsewhere ([UNDO.md](UNDO.md)), such as `git push`, that runs on another computer
+(`ssh`, `sftp`), or that changes a database with `psql` or `mysql`.
 
-**Not covered:** installed packages, programs on PATH, data files that a script reads, and what a script does that hides from such a
-reading. This guards against change and shows you what you say yes to; it is no sandbox. A script that sends with a library of
-Python is not recognised as one that acts outside.
+**Reading can never be complete, so it is also enforced while the script runs.** The files are hashed again right before each step. A
+Python step is started through a small watch (`core/guard.py`) with an audit hook: a file of your folder is executed only if your yes
+covers it and its bytes at that moment are the approved ones, no compiled file of the folder is used, and starting another program
+ends the script. A script that is stopped has failed, and the agent goes on.
+
+**This guards against change, not against a hostile script.** It is no sandbox: a script written to get around the watch can.
+
+**Not covered:** installed packages, programs on PATH, and data files that a script reads. Other languages than Python are hashed
+before each step and not watched while they run.
+
+**The network.** A script that fetches or sends (`requests`, `urllib`, `smtplib`, `socket`, `fetch`, `curl` and the like) is allowed,
+as fetching something each day is the most useful case. The card says so: *it uses the network and may send something; it will do so
+each time without asking*. The words are shown for what the reading finds, so read the script itself.
 
 ## The yes
 
@@ -56,9 +73,11 @@ only makes the file. The script runs with your own rights, and no sandbox limits
 ## Running it
 
 - The script goes first, as the engine `saved`, with 0 tokens. The checks judge it like any run.
-- It runs from the stored bytes, hashed again right before, in the task's folder, with only the variables it names. A file that
+- It runs from the stored bytes, hashed again right before each step, in the task's folder, with only the variables it names. A file that
   the yes covers must be as it was.
 - It is started at most once for each time the job is due, also after a crash.
+- If a script passed and the task goes on all the same, as when you write while it runs, the agent is told that it passed, and its
+  work is left in the folder.
 - If it exits with an error, is stopped, or the checks fail, it has failed, and the usual engine goes on in the same task. It is told
   that the script may already have sent, written or changed something outside, what it printed, and which files of the folder it
   changed. In a work folder of TheWorker's own the changes are put aside; in your folder they stay.

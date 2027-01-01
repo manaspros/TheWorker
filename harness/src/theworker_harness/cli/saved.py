@@ -12,6 +12,8 @@ from .parse import Commands, add
 from .signin import interactive, yes
 from .tasks import _guarded
 
+NETWORK = "It uses the network and may send something; it will do so each time without asking."
+
 if TYPE_CHECKING:
     from ..home import Home
 
@@ -118,6 +120,8 @@ def _card(home: Home, wanted: str) -> dict[str, Any]:
         say("This is a weak check: a script that only makes the file would pass it.")
     for finding in card["findings"]:
         say(f"scan       {clean(finding)}")
+    if card["network"]:
+        say(NETWORK)
     say("Installed packages, programs on PATH and data files are not covered.")
     for name, text in card["files"].items():
         say(f"\n--- {name} ---")
