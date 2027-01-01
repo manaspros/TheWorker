@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
+from ..engines import outward
 from ..home import Home
 from ..skills import registry as skills
 from ..types import (
@@ -23,7 +24,7 @@ from ..types import (
     ToolContext,
     ToolError,
 )
-from . import asking, life, orchestrate, schedule, schedules, tasks, trials, watches
+from . import asking, hold, life, orchestrate, schedule, schedules, tasks, trials, watches
 from .errors import CoreError
 
 
@@ -148,6 +149,18 @@ class EngineControls:
             f"Asked. {then} Tell them: `worker schedule show {name}` shows it, `worker approve"
             f" {name}` allows it."
         )
+
+    def held(self, context: ToolContext, argv: Sequence[str]) -> str | None:
+        """Why the built-in engine may not start this program now (`hold.py`), or None. Not a
+        tool: `native/files.py` asks before it starts one."""
+        found = outward.settings(self._home)
+        if not found.applies(context.access):
+            return None
+        hit = outward.held_argv(argv, found.patterns)
+        if hit is None:
+            return None
+        folder = str(context.workspace)
+        return hold.refusal(self._home, context.run_id, hit, list(argv), folder)
 
     def record_skill_use(self, context: ToolContext, digest: str) -> None:
         skills.record_use(self._home, context, digest)

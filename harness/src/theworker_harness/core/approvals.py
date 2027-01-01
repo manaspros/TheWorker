@@ -99,7 +99,11 @@ def decide(home: Home, owner: str, approval_id: str, yes: bool) -> None:
             schedules.decided(tx, task, row["action"], payload, yes)
         elif task.waiting_kind == "approval":
             said = "approved" if yes else "refused"
-            life.wake(tx, task, f"The person {said}: {row['action']}.")
+            what = row["action"]
+            if what == "run_command":  # the agent is told which one, to run it exactly once
+                command = json.loads(row["payload"])["command"]
+                what = f"{what}, once, exactly as it was: {command}"
+            life.wake(tx, task, f"The person {said}: {what}.")
 
 
 def consume(conn: sqlite3.Connection, task_id: str, action: str, payload: Mapping[str, Any]) -> str:

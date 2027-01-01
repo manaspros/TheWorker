@@ -678,6 +678,11 @@ def _branch(task: Task) -> str:
     return f"worker/{task.id}"
 
 
+def parent_folder(home: Home, task: Task) -> Path:
+    """The folder that a subtask's work is merged into."""
+    return _parent_folder(home, task)
+
+
 def _parent_folder(home: Home, task: Task) -> Path:
     if task.parent_id is None:
         raise ValueError("a worktree belongs to a subtask")

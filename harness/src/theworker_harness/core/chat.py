@@ -13,7 +13,7 @@ import json
 import secrets
 import sqlite3
 from collections.abc import AsyncGenerator, Callable, Collection, Mapping, Sequence
-from contextlib import aclosing, nullcontext, suppress
+from contextlib import AbstractAsyncContextManager, aclosing, nullcontext, suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -38,7 +38,18 @@ from ..types import (
     Started,
     Usage,
 )
-from . import caps, clock, halt, life, pauses, prompts, reward, tasks, unanswered
+from . import (
+    caps,
+    clock,
+    halt,
+    life,
+    pauses,
+    pictures,
+    prompts,
+    reward,
+    tasks,
+    unanswered,
+)
 from .errors import CoreError, NotFound, Refused
 from .stream import Recorder, drive, plain_error
 from .tasks import Message as Message
@@ -356,7 +367,11 @@ async def _reply(
         request = _request(home, chat, owner, run_id, prompt, access, ability)
         links = broker.offered(home, run_id) if chat["bot_id"] and ability.tools else nullcontext()
         reply = _until(halted, drive(engines[name], request))
-        async with links, aclosing(reply) as events:
+        pictured: AbstractAsyncContextManager[None] = nullcontext()
+        if access != "read_only":
+            folder = Path(chat["workspace"])
+            pictured = pictures.around(home, folder, run_id, owner, chat=chat_id)
+        async with pictured, links, aclosing(reply) as events:
             async for event in events:
                 if isinstance(event, Finished):
                     finished = event
