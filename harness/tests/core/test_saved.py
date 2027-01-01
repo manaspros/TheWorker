@@ -14,6 +14,7 @@ from core_support import DONE, PERSON, Clock, Fake, check_rules, has, make
 
 from theworker_harness.core import forget, model_counts, piece, saved, tasks, tick
 from theworker_harness.core.errors import Refused
+from theworker_harness.engines import registry as engine_registry
 from theworker_harness.home import Home
 from theworker_harness.skills import registry as skills
 from theworker_harness.store.events import emit
@@ -499,3 +500,30 @@ async def test_HV27_where_nothing_is_to_be_saved_the_prompt_is_as_before(
     assert [ASK in p for _, p in with_it].count(True) == (0 if runs == 1 else 2)
     unasked = [(a, b) for a, b in zip(with_it, without, strict=True) if ASK not in a[1]]
     assert all(a == b for a, b in unasked)
+
+
+async def test_HV10_a_repaired_script_waits_for_a_new_yes(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    agent = Agent(home, "raise SystemExit(1)\n")
+    task_id = schedule(home, workspace)
+    await days(home, clock, agent, 2)
+    say_yes(home)
+    old = entry(home).digest
+    agent.script = SCRIPT
+    await days(home, clock, agent, 1)  # fails, and the engine saves a better one
+    one = entry(home)
+    assert one.waiting
+    assert one.waiting != old
+    assert one.digest == old
+    say_yes(home)
+    await days(home, clock, agent, 1)
+    assert engines_of(home, occurrences(home, task_id)[-1].id) == ["saved"]
+    assert (workspace / "done.txt").read_text("utf-8") == "script"
+    assert not (skills.root(home) / str(old)).exists()
+
+
+def test_HV28_no_engine_of_a_person_may_take_the_name_of_a_kind_of_run(home: Home) -> None:
+    home.config_file.write_text('[engines.saved]\nargv = ["x"]\n', "utf-8")
+    with pytest.raises(engine_registry.ConfigError, match="name saved itself"):
+        engine_registry.load(home)

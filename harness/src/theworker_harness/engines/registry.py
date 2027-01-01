@@ -56,6 +56,11 @@ def load(
     engines: dict[str, Engine] = {}
     for name in dict.fromkeys(("native", *_AGENTS, *configured)):
         options = dict(configured.get(name, {}))
+        if name in ("job", "saved"):  # runs with no model (core/jobs.py, core/saved.py)
+            raise ConfigError(
+                f"[engines.{name}] in {home.config_file}: TheWorker uses the name {name} itself."
+                " Give the engine another."
+            )
         if not options.pop("enabled", True):
             continue
         # Claude Code, Codex and commands run on this computer, so they are never built hosted.

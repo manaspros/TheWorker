@@ -341,6 +341,7 @@ and HK07 to HK10 are in `docs/DESKTOP.md`, with what is not shown yet.
 - **HV25** The page shows what waits with its files, command and checks, takes the yes for those bytes, and restores and expires skills.
 - **HV26** A piece that was not used for 90 days expires, and the same script can be saved again with a new yes.
 - **HV27** Where nothing is to be saved, the prompt is byte for byte as without saved work.
+- **HV28** An engine of the person cannot be named `job` or `saved`.
 
 ## 5. Not claimed
 
