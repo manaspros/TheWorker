@@ -107,7 +107,7 @@ def test_HG01_a_run_that_changes_nothing_starts_git_a_few_times_only(
     started: list[object] = []
     real = subprocess.Popen
 
-    class Counted(real):  # type: ignore[type-arg,valid-type,misc]
+    class Counted(real):  # type: ignore[valid-type,misc]
         def __init__(self, argv: Any, *args: Any, **kwargs: Any) -> None:
             started.append(argv)
             super().__init__(argv, *args, **kwargs)
