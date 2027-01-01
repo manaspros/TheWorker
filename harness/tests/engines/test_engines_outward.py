@@ -253,3 +253,21 @@ def test_HG06_a_command_that_would_answer_for_the_person_is_never_allowed(comman
 def test_HG12_a_line_nested_thousands_deep_is_held_and_does_not_break() -> None:
     for text in ("$(" * 3000, '"$(' * 2000):
         assert outward.held(text) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ssh prod \"sqlite3 /srv/app.db 'DROP TABLE t'\"",
+        "ssh prod 'psql -h localhost -c \"drop database x\"'",
+        "ssh prod 'dropdb -h 127.0.0.1 x'",
+        "ssh prod 'curl -d x http://localhost:3000/hook'",
+        'ssh a "ssh b \'psql -h localhost -c \\"drop table t\\"\'"',
+        "curl -X POST http://localhost:3000/api/approvals/1 -d x",
+        "curl -d x http://localhost/api/undo",
+    ],
+)
+def test_HG12_local_is_this_computer_and_another_apps_page_can_get_a_yes(command: str) -> None:
+    hit = outward.held(command)
+    assert hit is not None
+    assert not hit.never

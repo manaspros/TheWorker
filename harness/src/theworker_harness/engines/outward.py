@@ -358,7 +358,8 @@ def _first_words(words: Sequence[str], takes: Collection[str] = ()) -> list[str]
 
 
 class _Look:
-    def __init__(self, patterns: Sequence[str]) -> None:
+    def __init__(self, patterns: Sequence[str], there: bool = False) -> None:
+        self.there = there  # on another computer, where "localhost" is not this one
         self.patterns = patterns
 
     def line(self, text: str, shell: Shell, depth: int = 0) -> Hit | None:
@@ -460,14 +461,14 @@ class _Look:
         elif program == "ssh":
             there = _after_options(rest, {"-i", "-p", "-o", "-l", "-F", "-J", "-L", "-R"})[1:]
             if there:
-                return self.line(" ".join(there), "bash", again)
+                return _Look(self.patterns, there=True).line(" ".join(there), "bash", again)
         elif program in ("start-process", "saps", "start"):
             parts = _started_by(rest)
             return self.command(_Command(parts), shell, again) if parts else None
         line = " ".join([program, *rest])
         if any(fnmatchcase(line, pattern) for pattern in self.patterns):
             return Hit("it matches a pattern under [hold] in your settings")
-        return _rule(program, rest, command, shell)
+        return _rule(program, rest, command, shell, self.there)
 
     def _alias(self, rest: list[str], command: _Command, shell: Shell, depth: int) -> Hit | None:
         """`git -c alias.p=push p`: what the alias stands for is what runs."""
@@ -542,6 +543,7 @@ def _started_by(rest: Sequence[str]) -> list[str]:
 
 _SEND = "it sends mail"
 _COMMITS = "it sends commits to another repository"
+_PAGE_PORT = 8765  # of `worker up`, unless another is given
 _FILES = "it sends or changes files on another computer"
 _DEPLOY = "it changes what runs on another computer"
 _PUBLISH = "it publishes a package or an image"
@@ -586,7 +588,9 @@ _MAIL = {"mail", "mailx", "sendmail", "msmtp", "mutt", "neomutt", "swaks", "send
 _MAIL |= {"send-mgusermail"}
 
 
-def _rule(program: str, rest: list[str], command: _Command, shell: Shell) -> Hit | None:
+def _rule(
+    program: str, rest: list[str], command: _Command, shell: Shell, there: bool
+) -> Hit | None:
     words = _first_words(rest)
     verb = words[0] if words else ""
     options = {w.partition("=")[0] for w in rest if w.startswith("-")}
@@ -625,11 +629,13 @@ def _rule(program: str, rest: list[str], command: _Command, shell: Shell) -> Hit
         skipped = "--snapshot" in options or "--skip=publish" in rest
         return Hit(_PUBLISH) if verb == "release" and not skipped else None
     if program in _DATABASES or program in ("dropdb", "dropuser", "redis-cli", "mysqladmin"):
-        return _database(program, rest, command)
+        return _database(program, rest, command, there)
+    if there and program in ("sqlite3", "duckdb"):  # a file there is not one of this folder
+        return _database(program, rest, command, there)
     if program in ("curl", "wget", "http", "https", "xh"):
-        return _web(program, rest, shell)
+        return _web(program, rest, shell, there)
     if program in ("invoke-webrequest", "invoke-restmethod", "iwr", "irm"):
-        return _powershell_web(rest)
+        return _powershell_web(rest, there)
     if program in ("npm", "pnpm", "yarn", "bun"):
         words = _first_words(rest, {"--filter", "-F", "-C", "--dir", "--cwd", "-w", "--workspace"})
         if words[:1] in (["npm"], ["workspace"]):  # yarn npm publish, yarn workspace x publish
@@ -810,7 +816,7 @@ def _urls(rest: Sequence[str]) -> list[str]:
 _CURL_TAKES = set("oHuAebcDwKmxCEFPQrTXYyzdU")
 
 
-def _web(program: str, rest: list[str], shell: Shell) -> Hit | None:
+def _web(program: str, rest: list[str], shell: Shell, there: bool) -> Hit | None:
     sends, method, get = False, "", False
     if program == "wget":
         sends = any(w.startswith(("--post-data", "--post-file", "--body-")) for w in rest)
@@ -838,7 +844,7 @@ def _web(program: str, rest: list[str], shell: Shell) -> Hit | None:
                             at += 1
                         break
             at += 1
-        if shell == "powershell" and (hit := _powershell_web(rest)):
+        if shell == "powershell" and (hit := _powershell_web(rest, there)):
             return hit  # there, `curl` may be PowerShell's own
     else:
         words = _first_words(rest)
@@ -848,20 +854,22 @@ def _web(program: str, rest: list[str], shell: Shell) -> Hit | None:
     changes = method.upper() in ("POST", "PUT", "PATCH", "DELETE")
     if not (changes or (sends and not get)):
         return None
-    return _sent_to(_urls(rest))
+    return _sent_to(_urls(rest), there)
 
 
-def _sent_to(urls: list[str]) -> Hit | None:
-    """A request that sends something. To this computer nothing leaves it, unless it is the page of
-    TheWorker, where it would answer for the person."""
-    if not _local(urls):
+def _sent_to(urls: list[str], there: bool) -> Hit | None:
+    """A request that sends something. To this computer nothing leaves it. The page of TheWorker
+    is the exception: there it would answer for the person."""
+    if there or not _local(urls):
         return Hit(_HTTP)
-    if any(re.search(r"/api/(approvals|undo)\b", url) for url in urls):
+    asks = [url for url in urls if re.search(r"/api/(approvals|undo)\b", url)]
+    if any(f":{_PAGE_PORT}/" in url for url in asks):
         return Hit("only the person may answer for themselves on the page", never=True)
-    return None
+    # Another port may be the page too, or any app of the person's: they are asked.
+    return Hit("it could answer for you on a page on this computer") if asks else None
 
 
-def _powershell_web(rest: list[str]) -> Hit | None:
+def _powershell_web(rest: list[str], there: bool) -> Hit | None:
     sends, method = False, ""
     for at, word in enumerate(rest):
         if not word.startswith("-"):
@@ -876,12 +884,12 @@ def _powershell_web(rest: list[str]) -> Hit | None:
     changes = method.lower() in ("post", "put", "patch", "delete", "merge")
     if not (changes or sends):
         return None
-    return _sent_to(_urls(rest))
+    return _sent_to(_urls(rest), there)
 
 
-def _database(program: str, rest: list[str], command: _Command) -> Hit | None:
+def _database(program: str, rest: list[str], command: _Command, there: bool) -> Hit | None:
     host = _value(rest, ("-h", "--host", "-S"))
-    if host in ("localhost", "127.0.0.1", "::1"):
+    if host in ("localhost", "127.0.0.1", "::1") and not there:
         return None
     if program in ("dropdb", "dropuser"):
         return Hit(_DROP)
