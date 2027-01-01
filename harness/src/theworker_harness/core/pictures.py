@@ -227,10 +227,21 @@ class Found:
     secret: list[str] = field(default_factory=list)  # may hold keys, so never stored
     unseen: list[str] = field(default_factory=list)  # could not be read; folders end with "/"
     ignored: list[str] = field(default_factory=list)  # folders end with "/"
+    # Whether anything was left out only because an earlier picture left it out.
+    forced: bool = False
 
 
 def _is_link(entry: os.DirEntry[str]) -> bool:
     return entry.is_symlink() or entry.is_junction()
+
+
+def _ask(folder: Path, name: str, entry: os.DirEntry[str]) -> os.stat_result:
+    """Size and time from the file itself. The listing of a folder on Windows holds the old ones
+    while a handle that writes is open, and after a write through another name of the file."""
+    try:
+        return os.stat(long(folder / name), follow_symlinks=False)
+    except OSError:
+        return entry.stat(follow_symlinks=False)
 
 
 def find(home: Home, folder: Path, limits: Settings, *, hidden: Sequence[str] = ()) -> Found:
@@ -272,9 +283,6 @@ def find(home: Home, folder: Path, limits: Settings, *, hidden: Sequence[str] = 
                         continue
                 elif not entry.is_file(follow_symlinks=False):
                     continue
-                if name in before:
-                    found.ignored.append(name)
-                    continue
                 if is_secret(name.rstrip("/")):
                     found.secret.append(name)
                     found.ignored.append(name)
@@ -283,12 +291,15 @@ def find(home: Home, folder: Path, limits: Settings, *, hidden: Sequence[str] = 
         skipped = ignore.among([name for name, _ in seen])
         level = []
         for name, entry in seen:
-            if name in skipped:
+            if name in before:
+                found.ignored.append(name)
+                found.forced = found.forced or name not in skipped
+            elif name in skipped:
                 found.ignored.append(name)
             elif name.endswith("/"):
                 level.append(name)
             else:
-                info = entry.stat(follow_symlinks=False)
+                info = _ask(folder, name, entry)
                 found.files[name] = [info.st_size, info.st_mtime_ns]
                 size += info.st_size
                 if not info.st_mode & stat.S_IWRITE:
@@ -307,6 +318,7 @@ def find(home: Home, folder: Path, limits: Settings, *, hidden: Sequence[str] = 
             raise NoPicture("Reading the folder took too long.")
     for name in ignore.tracked():  # ignored, but the person keeps them in git
         path = folder / name
+        found.forced = found.forced or name in before
         if (
             name not in found.files
             and name not in before
@@ -562,7 +574,7 @@ def _last(repo: Path) -> dict[str, Any] | None:
     """What the last picture of this folder held. None while an index is being written."""
     try:
         kept = json.loads((repo / "last").read_text("utf-8"))
-        return kept if isinstance(kept, dict) and "tree" in kept and "unseen" in kept else None
+        return kept if isinstance(kept, dict) and "tree" in kept and "plain" in kept else None
     except (OSError, ValueError):
         return None
 
@@ -616,7 +628,10 @@ def _as_before(folder: Path, last: Mapping[str, Any], limits: Settings) -> bool:
                 else:
                     level.append(name + "/")
             elif name in files:
+                # The listing first, which costs nothing; then the file itself.
                 if not unchanged(name, entry.stat(follow_symlinks=False)):
+                    return False
+                if not unchanged(name, _ask(folder, name, entry)):
                     return False
                 seen.add(name)
             elif name not in ignored and entry.is_file(follow_symlinks=False):
@@ -740,6 +755,16 @@ def take(
         head = _head(folder)
         rules = _rules(folder)
         again = last is not None and last["rules"] == rules and _as_before(folder, last, limits)
+        # A listing that an earlier picture shaped stands only where that one left out the same.
+        if again and last is not None and last["ref"] != f"{entry}/before":
+            again = last["plain"]
+            if again and phase == "after":
+                first = read(repo, entry, "before")
+                again = first is not None and all(
+                    first.meta.get(name, []) == last[name] for name in _LISTS
+                )
+        elif again and last is not None and phase == "before":
+            again = last["plain"]
         # The second picture of a run that changed nothing is the first one.
         if (
             again
@@ -753,9 +778,9 @@ def take(
         if again and last is not None:
             made, kept = last["tree"], last["files"]
             listed = {name: last[name] for name in _LISTS}
-            started = last["at"]
+            started, plain = last["at"], last["plain"]
         else:
-            made, kept, listed = _look(home, folder, repo, entry, phase, limits, last)
+            made, kept, listed, plain = _look(home, folder, repo, entry, phase, limits, last)
         meta = {
             "entry": entry,
             "phase": phase,
@@ -771,7 +796,7 @@ def take(
         }
         ref = f"{entry}/{phase}"
         now = {"at": started, "files": kept, "tree": made, "ref": ref, "rules": rules, **listed}
-        now |= {"head": head, "commit": commit(repo, made, meta, ref)}
+        now |= {"head": head, "commit": commit(repo, made, meta, ref), "plain": plain}
         (repo / "last").write_text(json.dumps(now), "utf-8")
 
 
@@ -783,8 +808,9 @@ def _look(
     phase: str,
     limits: Settings,
     last: Mapping[str, Any] | None,
-) -> tuple[str, dict[str, list[int]], dict[str, list[str]]]:
-    """Read the folder: the tree, the files of it, and what else a picture says."""
+) -> tuple[str, dict[str, list[int]], dict[str, list[str]], bool]:
+    """Read the folder: the tree, the files of it, what else a picture says, and whether a look
+    without any earlier picture would have found the same."""
     held: Iterable[str] = ()
     hidden: list[str] = []
     if phase == "after":
@@ -809,10 +835,11 @@ def _look(
                 and not os.path.islink(long(path))
             ):
                 names.add(name)
+                found.forced = True  # ignored now
     made, kept, unread = _write_index(repo, folder, sorted(names), found.files, last)
     listed = {name: getattr(found, name) for name in _LISTS}
     listed["unseen"] = sorted({*listed["unseen"], *unread})
-    return made, kept, listed
+    return made, kept, listed, not found.forced
 
 
 # --- Reading them ---------------------------------------------------------------------------------
