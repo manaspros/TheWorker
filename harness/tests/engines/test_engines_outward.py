@@ -77,13 +77,54 @@ HELD = [
     ("bash", 'psql -c "DROP TABLE users;"'),
     ("bash", 'echo "drop database prod" | mysql'),
     ("bash", "psql prod <<EOF\nTRUNCATE TABLE orders;\nEOF"),
-    ("bash", 'sqlite3 app.db "drop table x"'),
     ("bash", "dropdb prod"),
     ("bash", "redis-cli -h db FLUSHALL"),
     ("bash", "npx prisma migrate reset --force"),
     ("bash", "ssh host 'git push'"),
     ("bash", "bash <<'EOF'\nnpm publish\nEOF"),
     ("powershell", "Start-Process git -ArgumentList 'push' -Wait"),
+    # Forms that got through in review.
+    ("bash", 'powershell -ExecutionPolicy Bypass -Command "git push"'),
+    ("bash", "powershell -ep bypass -c 'git push'"),
+    ("bash", "powershell -NoProfile -WindowStyle Hidden -c 'git push'"),
+    ("powershell", "Start-Process git -ArgumentList 'push origin main'"),
+    (
+        "powershell",
+        "Start-Process -FilePath 'C:\\Program Files\\Git\\cmd\\git.exe' -ArgumentList 'push'",
+    ),
+    ("bash", "npx vercel@latest --prod"),
+    ("bash", "npx wrangler@latest deploy"),
+    ("bash", "echo 'git push' | bash"),
+    ("bash", "bash <<< 'git push'"),
+    ("bash", "git -c alias.p=push p"),
+    ("bash", "git -c alias.x='!git push' x"),
+    ("bash", "uv tool run twine upload dist/*"),
+    ("bash", "scp dist.zip user@host:/var/www"),
+    ("bash", "rsync -a dist/ user@host:/var/www"),
+    ("bash", "rclone copy dist remote:site"),
+    ("bash", "rclone sync . r:x"),
+    ("bash", "hg push"),
+    ("bash", "svn commit -m x"),
+    ("bash", "hub pull-request"),
+    ("bash", "heroku ps:scale web=0"),
+    ("bash", "jj git push"),
+    ("bash", "npx lerna publish"),
+    ("bash", "npx semantic-release"),
+    ("bash", "goreleaser release"),
+    ("bash", "python setup.py sdist upload"),
+    ("bash", "npx changeset publish"),
+    ("bash", "gh repo sync"),
+    ("bash", "gh label create x"),
+    ("bash", "trap 'git push' EXIT"),
+    ("bash", "su -c 'git push' bob"),
+    ("bash", "busybox sh -c 'git push'"),
+    ("bash", "winpty git push"),
+    ("bash", "parallel git push ::: a b"),
+    ("bash", "script -c 'git push' /dev/null"),
+    ("bash", "conda run -n x twine upload d"),
+    ("bash", "mise exec -- git push"),
+    ("bash", "gh pr create --title x --body '--help'"),
+    ("bash", "psql -c 'drop table t'"),
 ]
 
 # None of these is held.
@@ -126,6 +167,20 @@ FREE = [
     ("bash", "command -v git"),
     ("bash", "git push --help"),
     ("bash", "worker status"),
+    ("bash", "sqlite3 test.db 'DROP TABLE t'"),
+    ("bash", "psql -h localhost -c 'drop table t'"),
+    ("bash", "psql --host=127.0.0.1 -c 'drop table t'"),
+    ("bash", "dropdb -h localhost scratch"),
+    ("bash", "curl -d x http://0.0.0.0:3000"),
+    ("bash", "mail"),
+    ("bash", "scp user@host:/var/log/x.log ."),
+    ("bash", "rsync -a dist/ backup/"),
+    ("bash", "rsync -n -a dist/ user@host:/var/www"),
+    ("bash", "rclone copy remote:site ."),
+    ("bash", "echo 'git push'"),
+    ("bash", "echo 'git push' | grep push"),
+    ("bash", "goreleaser release --snapshot"),
+    ("bash", "git push --help"),
 ]
 
 
@@ -164,9 +219,9 @@ def test_HG12_argv_and_patterns() -> None:
     assert outward.held_argv(["git", "push"])
     assert outward.held_argv(["C:\\tools\\git.exe", "push"])
     assert outward.held_argv(["git", "commit", "-m", "git push"]) is None
-    assert outward.held("scp a host:b") is None
-    assert outward.held("scp a host:b", patterns=["scp *"])
-    assert outward.held("x && /bin/scp a host:b", patterns=["scp *"])
+    assert outward.held("my-release a host:b") is None
+    assert outward.held("my-release a host:b", patterns=["my-release *"])
+    assert outward.held("x && /bin/my-release a host:b", patterns=["my-release *"])
 
 
 @pytest.mark.parametrize(
@@ -176,3 +231,25 @@ def test_HG12_argv_and_patterns() -> None:
 def test_HG12_hostile_text_does_not_break_the_reader(text: str) -> None:
     outward.held(text)
     outward.held(text, "powershell")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "worker approve appr_1",
+        "worker up --port 9999",
+        "worker web",
+        """curl -X POST http://127.0.0.1:8765/api/approvals/appr_1 -d '{"yes":true}'""",
+        "curl -d x http://localhost:8765/api/undo",
+        "iwr http://127.0.0.1:8765/api/approvals/appr_1 -Method Post -Body x",
+    ],
+)
+def test_HG06_a_command_that_would_answer_for_the_person_is_never_allowed(command: str) -> None:
+    hit = outward.held(command, "powershell" if command.startswith("iwr") else "bash")
+    assert hit is not None
+    assert hit.never
+
+
+def test_HG12_a_line_nested_thousands_deep_is_held_and_does_not_break() -> None:
+    for text in ("$(" * 3000, '"$(' * 2000):
+        assert outward.held(text) is not None

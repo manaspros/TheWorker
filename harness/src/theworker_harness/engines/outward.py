@@ -17,6 +17,7 @@ import tomllib
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+from itertools import pairwise
 from typing import Literal
 
 from ..home import Home
@@ -80,14 +81,17 @@ class _Reader:
     def read(self) -> list[_Command]:
         command, word, started = _Command(), "", False
         heredocs: list[tuple[str, _Command]] = []
-        skip_next = False
+        skip_next = here = False
         text, n = self.text, len(self.text)
         escape = {"bash": "\\", "powershell": "`", "cmd": "^"}[self.shell]
 
         def end_word() -> None:
-            nonlocal word, started, skip_next
+            nonlocal word, started, skip_next, here
             if started:
-                if skip_next:
+                if here:  # `<<< 'text'` gives the program that text to read
+                    command.bodies.append(word)
+                    here = False
+                elif skip_next:
                     skip_next = False
                 else:
                     command.words.append(word)
@@ -150,6 +154,10 @@ class _Reader:
                     self.at = match.end()
                 else:
                     self.at += 2
+            elif self.shell == "bash" and text.startswith("<<<", self.at):
+                end_word()
+                here = True
+                self.at += 3
             elif char in "<>":
                 if word.isdigit():
                     word, started = "", False
@@ -269,6 +277,8 @@ _KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!", "time", 
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "ash"}
 _POWERSHELLS = {"powershell", "pwsh"}
 _ENDINGS = (".exe", ".cmd", ".bat", ".com", ".ps1")
+_VERSION = re.compile(r"(?<=[\w-])@(latest|next|beta|canary|[\d^~][\w.-]*)$")  # `vercel@latest`
+_GIT_TAKES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 # Programs that start the program named after their own options: their options that take a word.
 _WRAPPERS: dict[str, set[str]] = {
     "sudo": {"-u", "-g", "-h", "-p", "-C", "-r", "-t", "-U", "-D"},
@@ -287,6 +297,9 @@ _WRAPPERS: dict[str, set[str]] = {
     "watch": {"-n", "-d"},
     "call": set(),
     "corepack": set(),
+    "busybox": set(),
+    "winpty": set(),
+    "parallel": {"-j", "-n"},
     "npx": {"-p", "--package", "-c"},
     "bunx": set(),
     "uvx": {"--from", "--with", "--python", "-p"},
@@ -304,12 +317,15 @@ _RUNNERS: dict[str, tuple[set[str], set[str]]] = {
     "yarn": ({"dlx", "exec"}, {"--cwd"}),
     "npm": ({"exec", "x"}, {"--prefix", "-w", "--workspace"}),
     "bun": ({"x"}, {"--cwd"}),
+    "conda": ({"run"}, {"-n", "--name", "-p", "--prefix"}),
+    "mise": ({"exec", "x"}, set()),
 }
 _TOOLS_BY_NAME = {"vercel", "netlify", "firebase", "wrangler", "serverless", "sst", "cdk", "prisma"}
 
 
 def _program(word: str) -> str:
     name = word.replace("\\", "/").rstrip("/").rpartition("/")[2].lower()
+    name = _VERSION.sub("", name)
     for ending in _ENDINGS:
         if name.endswith(ending) and len(name) > len(ending):
             return name.removesuffix(ending)
@@ -379,6 +395,9 @@ class _Look:
             if program in _RUNNERS:
                 verbs, takes = _RUNNERS[program]
                 after = _after_options(rest, takes)
+                if program == "uv" and after[:2] == ["tool", "run"]:
+                    words = _after_options(after[2:], takes | {"--from"})
+                    continue
                 if after and after[0] in verbs:
                     words = _after_options(after[1:], takes)
                     continue
@@ -395,6 +414,8 @@ class _Look:
                 if script := next((w for w in rest if w.endswith("manage.py")), None):
                     words = ["manage.py", *rest[rest.index(script) + 1 :]]
                     program, rest = "manage.py", words[1:]
+                if "upload" in rest and any(_program(w) == "setup.py" for w in rest):
+                    return Hit(_PUBLISH)
             return self._started(program, rest, command, shell, depth)
         return None
 
@@ -406,9 +427,16 @@ class _Look:
             for at, word in enumerate(rest):
                 if re.fullmatch(r"-[a-z]*c[a-z]*", word) and at + 1 < len(rest):
                     return self.line(rest[at + 1], "bash", again)
-            for body in command.bodies:
-                if hit := self.line(body, "bash", again):
+            echoed = re.match(r"(?:echo|printf)\s+(?:-\w+\s+)*(.*)", command.piped, re.DOTALL)
+            for text in [*command.bodies, *([echoed.group(1)] if echoed else [])]:
+                if hit := self.line(text, "bash", again):
                     return hit
+        elif program == "git" and (hit := self._alias(rest, command, shell, again)):
+            return hit
+        elif program == "trap" and rest:
+            return self.line(rest[0], "bash", again)
+        elif program in ("su", "runuser", "script") and "-c" in rest[:-1]:
+            return self.line(rest[rest.index("-c") + 1], "bash", again)
         elif program in _POWERSHELLS:
             return self._powershell(program, rest, again)
         elif program == "cmd":
@@ -434,22 +462,32 @@ class _Look:
             if there:
                 return self.line(" ".join(there), "bash", again)
         elif program in ("start-process", "saps", "start"):
-            parts = [
-                part
-                for word in rest
-                if word.lower() not in ("-filepath", "-argumentlist", "-args", "-wait", "/wait")
-                and not word.lower().startswith("-nonew")
-                for part in word.split(",")
-                if part
-            ]
+            parts = _started_by(rest)
             return self.command(_Command(parts), shell, again) if parts else None
         line = " ".join([program, *rest])
         if any(fnmatchcase(line, pattern) for pattern in self.patterns):
             return Hit("it matches a pattern under [hold] in your settings")
         return _rule(program, rest, command, shell)
 
+    def _alias(self, rest: list[str], command: _Command, shell: Shell, depth: int) -> Hit | None:
+        """`git -c alias.p=push p`: what the alias stands for is what runs."""
+        aliases = {}
+        for option, value in pairwise(rest):
+            if option == "-c" and value.startswith("alias."):
+                name, _, means = value.removeprefix("alias.").partition("=")
+                aliases[name] = means
+        after = _after_options(rest, _GIT_TAKES)
+        if not after or after[0] not in aliases or depth > _DEPTH:
+            return None
+        means = aliases[after[0]]
+        if means.startswith("!"):
+            return self.line(" ".join([means[1:], *after[1:]]), "bash", depth)
+        return self._started("git", [*means.split(), *after[1:]], command, shell, depth)
+
     def _powershell(self, program: str, rest: list[str], depth: int) -> Hit | None:
-        for at, word in enumerate(rest):
+        at = 0
+        while at < len(rest):
+            word = rest[at]
             flag = word.lower().lstrip("/-")
             if not word.startswith(("-", "/")):
                 if program == "powershell":  # the old one takes a bare command
@@ -463,12 +501,48 @@ class _Look:
                 except (binascii.Error, UnicodeDecodeError, ValueError):
                     return Hit("it runs an encoded command that cannot be read")
                 return self.line(said, "powershell", depth)
+            takes = flag in ("ep", "wd") or any(n.startswith(flag) for n in _POWERSHELL_TAKES)
+            at += 2 if flag and takes else 1
         return None
+
+
+_POWERSHELL_TAKES = (
+    "executionpolicy",
+    "windowstyle",
+    "workingdirectory",
+    "inputformat",
+    "outputformat",
+    "version",
+    "configurationname",
+)
+
+
+def _started_by(rest: Sequence[str]) -> list[str]:
+    """The program and words of `Start-Process`. Its arguments may be one text or a list."""
+    program, arguments, at = "", [], 0
+    while at < len(rest):
+        word = rest[at]
+        lower = word.lower()
+        if lower in ("-filepath", "-argumentlist", "-args"):
+            at += 1
+        elif lower in ("-workingdirectory", "-verb", "-windowstyle", "-credential"):
+            at += 2
+        elif (word.startswith("-") and not program) or lower in ("-wait", "/wait", "-nonewwindow"):
+            at += 1
+        else:
+            if program:
+                arguments += [part for part in re.split(r"[,\s]+", word) if part]
+            else:
+                program = word
+            at += 1
+    return [program, *arguments] if program else []
 
 
 # --- The list -------------------------------------------------------------------------------------
 
 _SEND = "it sends mail"
+_COMMITS = "it sends commits to another repository"
+_FILES = "it sends or changes files on another computer"
 _DEPLOY = "it changes what runs on another computer"
 _PUBLISH = "it publishes a package or an image"
 _DROP = "it deletes data in a database"
@@ -478,11 +552,14 @@ _SQL = re.compile(
     r"|\bdropDatabase\b|\.drop\(\s*\)|\bflush(all|db)\b",
     re.IGNORECASE,
 )
-_DATABASES = {"psql", "mysql", "mariadb", "sqlite3", "sqlcmd", "clickhouse-client", "cockroach"}
-_DATABASES |= {"mongosh", "mongo", "bq", "duckdb", "invoke-sqlcmd"}
+# Not sqlite3 or duckdb: their data is a file here.
+_DATABASES = {"psql", "mysql", "mariadb", "sqlcmd", "clickhouse-client", "cockroach"}
+_DATABASES |= {"mongosh", "mongo", "bq", "invoke-sqlcmd"}
 # Program -> words that start what cannot be undone, and what that is.
 _VERBS: dict[str, tuple[set[str], str]] = {
     "twine": ({"upload"}, _PUBLISH),
+    "lerna": ({"publish"}, _PUBLISH),
+    "changeset": ({"publish"}, _PUBLISH),
     "poetry": ({"publish"}, _PUBLISH),
     "uv": ({"publish"}, _PUBLISH),
     "flit": ({"publish"}, _PUBLISH),
@@ -513,12 +590,14 @@ def _rule(program: str, rest: list[str], command: _Command, shell: Shell) -> Hit
     words = _first_words(rest)
     verb = words[0] if words else ""
     options = {w.partition("=")[0] for w in rest if w.startswith("-")}
-    if options & {"--help", "--version"}:
+    asks = ("--help", "--version")
+    # Not when it is what an option is given, as in `--body '--help'`.
+    if any(w in asks and not (n and rest[n - 1].startswith("-")) for n, w in enumerate(rest)):
         return None
     dry = "--dry-run" in options
     if program == "worker":
         words = _first_words(rest, {"--home"})
-        if words and words[0] in ("approve", "deny", "undo", "redo", "forget"):
+        if words and words[0] in ("approve", "deny", "undo", "redo", "forget", "up", "web"):
             return Hit("only the person may run this command", never=True)
         return None
     if program == "git":
@@ -526,7 +605,25 @@ def _rule(program: str, rest: list[str], command: _Command, shell: Shell) -> Hit
     if program in ("gh", "glab"):
         return _github(rest)
     if program in _MAIL:
-        return Hit(_SEND)
+        reads = program in ("mail", "mailx") and not (words or command.piped or command.bodies)
+        return None if reads else Hit(_SEND)
+    if program in ("scp", "rsync", "rclone"):
+        return _copy(program, rest, words, dry)
+    if program == "jj":
+        return Hit(_COMMITS) if words[:2] == ["git", "push"] and not dry else None
+    if program == "hg":
+        return Hit(_COMMITS) if verb == "push" else None
+    if program == "svn":
+        return Hit(_COMMITS) if verb == "commit" else None
+    if program == "hub" and verb in ("pull-request", "release", "create", "fork", "delete"):
+        return Hit("it changes what others see on the code host")
+    if program == "hub":
+        return _git(rest)
+    if program == "semantic-release":
+        return None if dry or "-d" in rest else Hit(_PUBLISH)
+    if program == "goreleaser":
+        skipped = "--snapshot" in options or "--skip=publish" in rest
+        return Hit(_PUBLISH) if verb == "release" and not skipped else None
     if program in _DATABASES or program in ("dropdb", "dropuser", "redis-cli", "mysqladmin"):
         return _database(program, rest, command)
     if program in ("curl", "wget", "http", "https", "xh"):
@@ -597,7 +694,7 @@ def _rule(program: str, rest: list[str], command: _Command, shell: Shell) -> Hit
         return _aws(rest)
     if program == "heroku":
         risky = ("apps:destroy", "releases:rollback", "container:release", "pg:reset")
-        return Hit(_DEPLOY) if verb in risky else None
+        return Hit(_DEPLOY) if verb in risky or (verb.startswith("ps:") and verb != "ps:") else None
     if program == "supabase":
         remote = words[:2] in (["db", "push"], ["functions", "deploy"], ["functions", "delete"])
         remote = remote or (words[:2] == ["db", "reset"] and "--linked" in options)
@@ -612,9 +709,20 @@ def _rule(program: str, rest: list[str], command: _Command, shell: Shell) -> Hit
     return None
 
 
+def _copy(program: str, rest: list[str], words: list[str], dry: bool) -> Hit | None:
+    """A copy to another computer: where it goes is the last word."""
+    if dry or (program != "scp" and "-n" in rest) or not words:
+        return None
+    if program == "rclone":
+        changes = ("copy", "sync", "move", "copyto", "moveto", "purge", "delete", "deletefile")
+        there = words[-1]
+        remote = ":" in there and not re.match(r"[A-Za-z]:[\\/]", there)
+        return Hit(_FILES) if words[0] in changes and remote else None
+    return Hit(_FILES) if re.match(r"rsync://|[^/\\:]{2,}:", words[-1]) else None
+
+
 def _git(rest: list[str]) -> Hit | None:
-    takes = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
-    after = _after_options(rest, takes)
+    after = _after_options(rest, _GIT_TAKES)
     if not after:
         return None
     verb, args = after[0], after[1:]
@@ -627,7 +735,7 @@ def _git(rest: list[str]) -> Hit | None:
     options = args[: args.index("--")] if "--" in args else args
     if any(a == "--dry-run" or re.fullmatch(r"-[a-zA-Z46]*n[a-zA-Z46]*", a) for a in options):
         return None
-    return Hit("it sends commits to another repository")
+    return Hit(_COMMITS)
 
 
 def _github(rest: list[str]) -> Hit | None:
@@ -639,7 +747,8 @@ def _github(rest: list[str]) -> Hit | None:
         "pr": {"create", "merge", "close", "comment", "review", "edit", "ready", "reopen"},
         "mr": {"create", "merge", "close", "note", "approve", "update"},
         "release": {"create", "delete", "upload", "edit", "delete-asset"},
-        "repo": {"create", "delete", "rename", "edit", "archive", "fork"},
+        "repo": {"create", "delete", "rename", "edit", "archive", "fork", "sync"},
+        "label": {"create", "delete", "edit", "clone"},
         "issue": {"create", "comment", "close", "edit", "delete", "reopen", "transfer"},
         "gist": {"create", "delete", "edit"},
         "workflow": {"run", "enable", "disable"},
@@ -682,7 +791,8 @@ def _local(urls: Sequence[str]) -> bool:
         if host == "localhost":
             continue
         try:
-            if not ipaddress.ip_address(host).is_loopback:
+            address = ipaddress.ip_address(host)
+            if not (address.is_loopback or address.is_unspecified):
                 return False
         except ValueError:
             return False
@@ -738,7 +848,17 @@ def _web(program: str, rest: list[str], shell: Shell) -> Hit | None:
     changes = method.upper() in ("POST", "PUT", "PATCH", "DELETE")
     if not (changes or (sends and not get)):
         return None
-    return None if _local(_urls(rest)) else Hit(_HTTP)
+    return _sent_to(_urls(rest))
+
+
+def _sent_to(urls: list[str]) -> Hit | None:
+    """A request that sends something. To this computer nothing leaves it, unless it is the page of
+    TheWorker, where it would answer for the person."""
+    if not _local(urls):
+        return Hit(_HTTP)
+    if any(re.search(r"/api/(approvals|undo)\b", url) for url in urls):
+        return Hit("only the person may answer for themselves on the page", never=True)
+    return None
 
 
 def _powershell_web(rest: list[str]) -> Hit | None:
@@ -756,10 +876,13 @@ def _powershell_web(rest: list[str]) -> Hit | None:
     changes = method.lower() in ("post", "put", "patch", "delete", "merge")
     if not (changes or sends):
         return None
-    return None if _local(_urls(rest)) else Hit(_HTTP)
+    return _sent_to(_urls(rest))
 
 
 def _database(program: str, rest: list[str], command: _Command) -> Hit | None:
+    host = _value(rest, ("-h", "--host", "-S"))
+    if host in ("localhost", "127.0.0.1", "::1"):
+        return None
     if program in ("dropdb", "dropuser"):
         return Hit(_DROP)
     words = [w.lower() for w in _first_words(rest, {"-h", "-p", "-n", "-a", "-u", "-P"})]
@@ -791,7 +914,10 @@ def _aws(rest: list[str]) -> Hit | None:
 
 def held(command: str, shell: Shell = "bash", patterns: Sequence[str] = ()) -> Hit | None:
     """What a shell line would do that cannot be undone, or None."""
-    return _Look(patterns).line(command, shell)
+    try:
+        return _Look(patterns).line(command, shell)
+    except RecursionError:
+        return Hit("it is nested too deeply to be read")
 
 
 def held_argv(argv: Sequence[str], patterns: Sequence[str] = ()) -> Hit | None:
