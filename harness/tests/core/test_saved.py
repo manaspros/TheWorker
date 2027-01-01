@@ -421,3 +421,22 @@ async def test_HV16_a_month_of_a_daily_job(home: Home, workspace: Path, clock: C
     await days(home, clock, agent, 28)
     assert len(occurrences(home, task_id)) == 30
     assert agent.runs == 2  # 30 without saved work: test_HV07 shows that the engine runs each time
+
+
+async def test_HV26_a_piece_not_used_for_90_days_expires_and_can_be_made_again(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    agent = Agent(home)
+    task_id = schedule(home, workspace)
+    await days(home, clock, agent, 2)
+    say_yes(home)
+    digest = str(entry(home).digest)
+    clock.move(days=91)
+    saved.expire_due(home)
+    assert not (skills.root(home) / digest).exists()
+    assert "90 days" in entry(home).reason
+    await days(home, clock, agent, 1)
+    assert engines_of(home, occurrences(home, task_id)[-1].id) == ["fake"]
+    say_yes(home)  # the very same script as before
+    await days(home, clock, agent, 1)
+    assert engines_of(home, occurrences(home, task_id)[-1].id) == ["saved"]

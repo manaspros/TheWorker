@@ -46,6 +46,7 @@ from . import (
     model_routes,
     people_routes,
     record_routes,
+    saved_routes,
     schedule_routes,
     views,
     wording,
@@ -162,6 +163,10 @@ class Decision(Body):
 
 class Reason(Body):
     reason: Annotated[str, Field(max_length=500)] = ""
+
+
+class Expiry(Body):
+    days: Annotated[int, Field(ge=1, le=3650)] | None = None
 
 
 def _set_cookie(request: Request, response: Response, token: str) -> None:
@@ -425,6 +430,7 @@ def create_app(
         machine_routes.add_routes(app)
         ask_routes.add_local_routes(app)
         model_routes.add_routes(app)
+        saved_routes.add_routes(app)
     _page_routes(app, static_dir)
     app.add_middleware(Guard, hosts={*LOOPBACK, *allowed_hosts}, hosted=hosted)
     return app
@@ -841,6 +847,7 @@ def _manage_routes(app: FastAPI) -> None:
                     "status_reason": None if state.hosted else skill.status_reason,
                     "approved": skill.approved,
                     "active": skill.active,
+                    "expires_at": skill.expires_at,
                     # These say something about the machine and about other people's work.
                     "origin": None if state.hosted else skill.origin,
                     "passed": None if state.hosted else skill.counts.passed,
@@ -871,6 +878,18 @@ def _manage_routes(app: FastAPI) -> None:
     def rollback(digest: str, owner: Owner, state: Ctx) -> dict[str, bool]:
         may_change(state)
         backend.rollback_skill(state.home, digest)
+        return {"ok": True}
+
+    @app.post("/api/skills/{digest}/restore")
+    def restore(digest: str, owner: Owner, state: Ctx) -> dict[str, bool]:
+        may_change(state)
+        backend.restore_skill(state.home, digest)
+        return {"ok": True}
+
+    @app.post("/api/skills/{digest}/expire")
+    def expire(digest: str, body: Expiry, owner: Owner, state: Ctx) -> dict[str, bool]:
+        may_change(state)
+        backend.expire_skill(state.home, digest, body.days)
         return {"ok": True}
 
     def feed_path(state: State, owner: str) -> dict[str, str]:

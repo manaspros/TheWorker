@@ -7,6 +7,7 @@ import { count } from "./format";
 import { JobChange } from "./JobChange";
 import { go, useLoad, useSend } from "./hooks";
 import { Proposal, scheduleAsks } from "./ProofPanel";
+import { SavedWork } from "./SavedWork";
 import { splitCommand, TaskForm } from "./TaskForm";
 import { when } from "./time";
 import { Listing, useDesk, type Sheet } from "./Desk";
@@ -110,6 +111,7 @@ export function SchedulesPage({ me, version, onChanged }: { me: Me; version: num
           </Point>
         ))}
       </ul>
+      {!me.hosted && <SavedWork version={version} />}
       {calendar.data && (
         <>
           <CalendarLink path={calendar.data.path} onNew={calendar.reload} />

@@ -498,6 +498,7 @@ export interface Skill {
   status_reason: string | null;
   approved: boolean;
   active: boolean;
+  expires_at: string | null;
   origin: string | null;
   passed: number | null;
   failed: number | null;
@@ -688,3 +689,32 @@ export const post = <T = { ok: boolean }>(path: string, body: unknown = {}) =>
     headers: { "Content-Type": "application/json", "X-Worker": "1" },
     body: JSON.stringify(body),
   });
+
+export interface SavedJobs {
+  enabled: boolean;
+  jobs: {
+    key: string;
+    task_id: string;
+    title: string;
+    state: string;
+    reason: string;
+    digest: string | null;
+    waiting: string | null;
+    runs: number;
+    saved_tokens: number | null;
+  }[];
+}
+export interface SavedCard {
+  folder: string;
+  digest: string | null;
+  waiting: boolean;
+  checks: string[];
+  weak: boolean;
+  does?: string;
+  commands?: string[];
+  env?: string[];
+  inputs?: string[];
+  reads?: string[];
+  findings?: string[];
+  files?: Record<string, string>;
+}

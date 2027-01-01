@@ -204,6 +204,8 @@ BODIES: dict[str, dict[str, Any]] = {
     "/api/skills/{digest}/approve": {},
     "/api/skills/{digest}/suspend": {},
     "/api/skills/{digest}/rollback": {},
+    "/api/skills/{digest}/restore": {},
+    "/api/skills/{digest}/expire": {},
     "/api/bots/{bot_id}": {"instructions": "take over"},
     "/api/people/{person}/disable": {},
     "/api/bots/{bot_id}/members": {"name": "intruder", "role": "admin"},
@@ -292,6 +294,11 @@ LOCAL_ONLY = {
     ("GET", "/api/models"),
     ("POST", "/api/models/{choice_id}"),
     ("POST", "/api/models/{choice_id}/stop"),
+    ("GET", "/api/saved"),
+    ("GET", "/api/saved/{key}"),
+    ("POST", "/api/saved/{key}/yes"),
+    ("POST", "/api/saved/{key}/no"),
+    ("POST", "/api/saved/{key}/off"),
 }
 # Says nothing but whether this server knows a key that only this user can read.
 OPEN_LOCALLY = {"/api/proof"}

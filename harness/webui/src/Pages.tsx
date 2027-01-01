@@ -200,6 +200,7 @@ export function SkillsPage({ version }: { version: number }) {
             <p className="muted">
               {s.passed !== null && s.failed !== null ? `${s.passed} tasks passed, ${s.failed} failed with it. ` : ""}
               {s.approved ? "Approved." : "Not approved."} {s.active ? "In use." : ""} {s.status_reason ?? ""}
+              {s.expires_at ? ` Used until ${s.expires_at.slice(0, 10)}.` : ""}
             </p>
             <details>
               <summary>Which copy this is</summary>
@@ -232,6 +233,21 @@ export function SkillsPage({ version }: { version: number }) {
                 {s.status !== "suspended" && s.status !== "revoked" && (
                   <button type="button" className="secondary" disabled={busy} onClick={() => { run(`/api/skills/${s.digest}/suspend`); }}>
                     Suspend {s.name}
+                  </button>
+                )}
+                {s.status === "suspended" && (
+                  <button type="button" disabled={busy} onClick={() => { run(`/api/skills/${s.digest}/restore`); }}>
+                    Restore {s.name}
+                  </button>
+                )}
+                {s.status !== "revoked" && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => { run(`/api/skills/${s.digest}/expire`, { days: s.expires_at ? null : 30 }); }}
+                  >
+                    {s.expires_at ? `Keep ${s.name} for good` : `Stop using ${s.name} in 30 days`}
                   </button>
                 )}
                 {s.active && (

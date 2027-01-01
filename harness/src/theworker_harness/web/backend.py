@@ -45,6 +45,7 @@ from ..core import (
     jobs,
     model_counts,
     replays,
+    saved,
     schedules,
     stream,
     tasks,
@@ -568,6 +569,36 @@ def rollback_skill(home: Home, digest: str) -> None:
     result = skills.rollback(home, _digest(home, digest).name)
     for suspended in result.suspended:
         tasks.wake_tasks_using(home, suspended, "A skill this task used was rolled back.")
+
+
+def restore_skill(home: Home, digest: str) -> None:
+    _digest(home, digest)
+    skills.restore(home, digest, "Restored from the web page.")
+
+
+def expire_skill(home: Home, digest: str, days: int | None) -> None:
+    _digest(home, digest)
+    skills.set_expiry(home, digest, None if days is None else clock.now() + timedelta(days=days))
+
+
+def saved_jobs(home: Home) -> dict[str, Any]:
+    return {"enabled": saved.enabled(home), "jobs": [asdict(e) for e in saved.listing(home)]}
+
+
+def saved_card(home: Home, key: str) -> dict[str, Any]:
+    return saved.card(home, key)
+
+
+def saved_yes(home: Home, key: str, digest: str) -> None:
+    saved.yes(home, key, digest)
+
+
+def saved_no(home: Home, key: str) -> None:
+    saved.no(home, key)
+
+
+def saved_off(home: Home, key: str) -> None:
+    saved.off(home, key)
 
 
 # --- Bots, connections and sign-ins. `connect` checks membership and roles itself. ----------------

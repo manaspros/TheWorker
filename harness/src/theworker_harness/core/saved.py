@@ -318,16 +318,19 @@ def _drop(home: Home, key: str, *digests: str | None) -> None:
         skills.delete_files(home, digest)
 
 
-def _lapse(tx: sqlite3.Connection, row: sqlite3.Row) -> bool:
-    """A piece that was not used for 90 days expires."""
+def _lapse(home: Home, tx: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    """A piece that was not used for 90 days expires. Its bytes go, so that the same script can
+    be saved again and gets a new yes."""
     last = parse_time(row["used_at"] or row["made_at"])
     if not row["digest"] or row["stopped"] or clock.now() - last < EXPIRES:
         return False
     tx.execute(
-        "UPDATE saved_jobs SET stopped = 'expired', reason = ?, tries = 0 WHERE key = ?",
+        "UPDATE saved_jobs SET stopped = 'expired', reason = ?, tries = 0, digest = NULL"
+        " WHERE key = ?",
         ("It was not used for 90 days.", row["key"]),
     )
-    _set_skill(tx, row["digest"], "expired", "not used for 90 days")
+    if skills.discard(tx, row["digest"]):
+        skills.delete_files(home, row["digest"])
     return True
 
 
@@ -341,7 +344,7 @@ def expire_due(home: Home) -> None:
     for row in rows:
         with home.db.tx() as tx:
             if (fresh := _row(tx, row["key"])) is not None:
-                _lapse(tx, fresh)
+                _lapse(home, tx, fresh)
 
 
 # --- Running it -----------------------------------------------------------------------------------
@@ -358,7 +361,7 @@ def next_piece(tx: sqlite3.Connection, home: Home, task: Task) -> tuple[str, str
     job = job_of(tx, home, task)
     if isinstance(job, str) or (row := _row(tx, job.key)) is None:
         return None
-    if not row["digest"] or row["stopped"] or _lapse(tx, row):
+    if not row["digest"] or row["stopped"] or _lapse(home, tx, row):
         return None
     try:
         skill = skills.show(home, row["digest"])
