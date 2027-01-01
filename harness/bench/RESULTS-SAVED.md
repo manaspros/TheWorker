@@ -19,10 +19,10 @@ So the rule did not spend less than saving at once. Two reasons. It waited too l
 run. And every try counted against it for good, also one whose script had worked for weeks before it went stale, so on drifting jobs it
 gave up for nothing.
 
-## Round 2 (bench/PROTOCOL-SAVED-2.md): it passes
+## Round 2 (bench/PROTOCOL-SAVED-2.md): passed its protocol, but see round 3
 
 Same jobs and shares, new test seeds 201 to 220. Chosen on the tuning seeds: `K` = 1, wait 1, give up after 5 tries; and a script that
-did 2 runs is no failed try. Numbers: `results/saved.json`.
+did 2 runs is no failed try. Numbers: `results/saved.json` of that commit.
 
 | population | never | at once | the rule | rule below never | rule below at once |
 |---|---:|---:|---:|---:|---:|
@@ -33,13 +33,25 @@ did 2 runs is no failed try. Numbers: `results/saved.json`.
 | drifting | 2,960,125 | 1,231,984 | 1,537,988 | 20 of 20 | 0 of 20 |
 | **mix** | 859,907 | 579,734 | 457,590 | 20 of 20 | 20 of 20 |
 
-## What this does and does not say
+## Round 3 (bench/PROTOCOL-SAVED-3.md): the rule is kept
 
-- The rule wins the mix because it stops paying for jobs that no script can do. On each of the other four populations alone, saving at
-  once spends less, as it does not wait for a first proof.
-- On jobs that need judgement, never saving is cheapest. The rule loses 13% to it there, saving at once 81%.
-- All three chosen numbers are at the edge of the ranges that were tried.
-- The shares of the populations are assumed. With fewer jobs that need judgement, saving at once would do better; with more jobs that
-  never come back (a job done once is not in these numbers: its mean is 3), the rule would do better.
-- The simulation counts a script that passes as right. A script that passes its checks and does the wrong thing is not in it.
+Round 2's comparison was unfair and is withdrawn as a reason for the rule: given the same limit of 5 tries, "at once" spent less than
+that rule on every seed (a review measured this), so its waiting only cost. The simulation also counted runs of the script as proven
+runs, counted the wait after a try one run short, and had no job that is done once. Round 3 counts as the code does.
+
+The rule now: a schedule is asked from its first run; a one-off job once it has come back once; both give up. Chosen on mix A, tuning
+seeds 1 to 5: `K` = 1, wait 1, give up after 5. Test seeds 301 to 320. Numbers: `results/saved.json`.
+
+| mix | never | at once | at once, limited | the rule | rule below limited | seeds below limited |
+|---|---:|---:|---:|---:|---:|---:|
+| A | 352,942 | 237,821 | 202,389 | 177,120 | 12.5% | 20 of 20 |
+| B | 926,153 | 443,034 | 354,496 | 350,088 | 1.2% | 19 of 20 |
+| C | 539,934 | 680,879 | 493,515 | 469,988 | 4.8% | 20 of 20 |
+
+- A is mostly one-off work and chose the numbers; B (mostly schedules) and C (hard judgement) did not.
+- On mix B the rule is nearly the simple policy: only 1.2% below it, just over the 1% asked. Almost all that is won there or elsewhere
+  comes from giving up; the rest from not writing a script for a one-off job that may never come back.
+- `K` = 1 and wait 1 are the lowest of the choices, so for a schedule whose runs are not cheap the rule is "ask at the first run".
+- Each kind of job is not tuned alone, and the shares are assumed. A script that passes its checks and does the wrong thing is not in it.
 - Made-up jobs. Nothing here is a measurement with a real model.
+
