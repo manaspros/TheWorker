@@ -29,6 +29,7 @@ About = Literal[  # two of connect
     "forget",
     "name",
     "claim",
+    "undo",
 ]
 _TYPE = "notice"
 

@@ -29,6 +29,8 @@ Synchronous unless marked. `Db` comes from `store/db.py`.
 | `core/models.py`, `core/model_counts.py` | core | which model an engine would use and which one answered; counts by kind of work, folder and model, first tries only |
 | `core/cheaper.py`, `core/choices.py`, `core/suggestions.py` | core | the rule for a cheaper model first (numbers only), the person's choice with its draw and account, the suggestion |
 | `core/drops.py`, `core/replays.py` | core | a model that is proven less often than before; which ended tasks could be done again |
+| `core/pictures.py`, `core/undo.py` | core | `around(home, folder, run_id, owner)` pictures a folder before and after; `plan`, `diff`, `apply` (person only), `recover`; `forget`, `tidy`. See `docs/UNDO.md` |
+| `engines/outward.py`, `core/hold.py`, `hold_hook.py` | engines, core | `held(command, shell)` says which commands cannot be undone; `refusal(...)` asks the person and lets one run once; the hook that Claude Code asks |
 | `core/orchestrate.py` | core | subtasks, git worktrees, merge after proof |
 | `core/chat.py` | core | `create_chat`, `async send(home, engines, owner, chat_id, text)` yields `EngineEvent`, stores messages and events; `to_task(...)` |
 | `core/asking.py` | core | `Asker`, `Other`, `listing`, `open_task(home, asker, wanted) -> Other`, `state`, `ask(home, asker, wanted, question)` (for the tool; waits for the process that holds the run), `must_know`, `told(other, ask)`. See `docs/ASK.md` |

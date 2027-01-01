@@ -7,7 +7,7 @@ import contextlib
 import os
 import tempfile
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -23,13 +23,21 @@ _MAX_COMMAND_SECONDS = 900
 _OUTPUT_CHARS = 12_000
 
 
+Gate = Callable[[ToolContext, Sequence[str]], str | None]
+
+
 def file_tools(
-    access: Access, *, commands: bool = False, stop: threading.Event | None = None
+    access: Access,
+    *,
+    commands: bool = False,
+    stop: threading.Event | None = None,
+    gate: Gate | None = None,
 ) -> list[ToolSpec]:
     """Reading always; writing unless read-only; commands only when asked for and not read-only.
 
     A command is a program with arguments, run without a shell. Unlike the file tools it is not
-    confined to the workspace. Setting `stop` kills a running command and all it started.
+    confined to the workspace. Setting `stop` kills a running command and all it started. `gate`
+    may refuse a command: it returns why, or None.
     """
     tools = look_tools()
     if access == "read_only":
@@ -61,6 +69,8 @@ def file_tools(
 
         def run(ctx: ToolContext, args: Mapping[str, Any]) -> str:
             argv, seconds = _command(args)
+            if gate is not None and (why := gate(ctx, argv)):
+                raise ToolError(why)
             return asyncio.run(_run(ctx.workspace, argv, seconds, halt))
 
         tools.append(

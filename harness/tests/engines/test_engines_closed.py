@@ -57,7 +57,14 @@ async def test_claude_refuses_messages_of_other_sessions(
     fake.replay("claude_tools")
     request = fake.request(access, session_id=session, tool_env=tools)
     assert finish_of(await collect(fake.engine("claude").run(request))).status == "ok"
-    assert fake.seen["settings"] == {"crossSessionInbound": "refuse"}
+    settings = dict(fake.seen["settings"])
+    # With full access there is also the hook that holds what cannot be undone, and nothing else.
+    hooks = settings.pop("hooks", None)
+    assert (hooks is not None) == (access == "full")
+    if hooks is not None:
+        assert [entry["matcher"] for entry in hooks["PreToolUse"]] == ["Bash|PowerShell|Monitor"]
+        assert "theworker_harness.hold_hook" in hooks["PreToolUse"][0]["hooks"][0]["args"]
+    assert settings == {"crossSessionInbound": "refuse"}
     assert fake.seen["args"].count("--settings") == 1
 
 

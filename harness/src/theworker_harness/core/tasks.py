@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from ..connect import bots
 from ..connect import rows as connect_rows
+from ..connect.person import is_a_run
 from ..context import records
 from ..home import Home
 from ..store.db import canonical, new_id, parse_time, stamp
@@ -430,6 +431,13 @@ def answer(home: Home, owner: str, task_id: str, text: str, *, by_program: bool 
             life.wake(tx, task, "You answered.")
 
 
+def need_person() -> None:
+    """A run may not say that its own work is done, accept what it changed in the files that judge
+    it, or give itself more to spend. Also not through a page that it served itself."""
+    if is_a_run():
+        raise Refused("A process of a run or a job cannot do this. Only a person can.")
+
+
 def confirm_done(
     home: Home,
     owner: str,
@@ -447,6 +455,7 @@ def confirm_done(
     they run again first, so the task is due now. A no is a failed proof, and its note goes to the
     next run.
     """
+    need_person()
     before = get(home, owner, task_id)
     _confirmable(home.db.read(), before)
     try:
@@ -555,6 +564,7 @@ def protected_changes(task: Task) -> tuple[Contract, list[tuple[str, str | None,
 def accept_protected(home: Home, owner: str, task_id: str, contract: Contract) -> None:
     """The person takes the protected files of `contract` as the right ones. A schedule that made
     the task takes them too, or each of its next tasks would stop for the same files."""
+    need_person()
     task = get(home, owner, task_id)
     set_contract(home, owner, task_id, contract)
     if task.parent_id is None:
@@ -567,6 +577,7 @@ def accept_protected(home: Home, owner: str, task_id: str, contract: Contract) -
 
 def raise_limits(home: Home, owner: str, task_id: str, **changes: object) -> Limits:
     """Change limits by name, for example `max_attempts=30`. None removes a token or money limit."""
+    need_person()
     with home.db.tx() as tx:
         task = _open(tx, owner, task_id)
         old = task.limits

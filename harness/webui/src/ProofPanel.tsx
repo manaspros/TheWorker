@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { post, type Approval, type Check, type TaskDetail } from "./api";
 import { Asking } from "./Asking";
+import { Undo } from "./Undo";
 import { cost, count, next, state, tokens } from "./format";
 import { toInput, when } from "./time";
 import { LimitsForm } from "./WaysOut";
@@ -44,7 +45,10 @@ export const scheduleAsks = (action: string) =>
   action === "schedule" ? "An agent asks to start a schedule" : "An agent asks to change a schedule";
 
 /** An action by the name a person reads. An agent's own names stay as they are: they are what runs. */
-const ACTION: Record<string, string> = { full_access: "full access to your computer" };
+const ACTION: Record<string, string> = {
+  full_access: "full access to your computer",
+  run_command: "a command that cannot be undone",
+};
 
 /** The one line in the conversation and the title of the sheet: what is asked, or what became of it. */
 export function approvalWords(a: Approval): string {
@@ -83,7 +87,11 @@ export function ApprovalCard({ approval, from, onDone }: { approval: Approval; f
         <dt>For the task</dt>
         <dd>{from.task}</dd>
         <dt>Account</dt>
-        <dd>{approval.action === "full_access" ? "Your user on this computer" : "No service account is named"}</dd>
+        <dd>
+          {approval.action === "full_access" || approval.action === "run_command"
+            ? "Your user on this computer"
+            : "No service account is named"}
+        </dd>
         <dt>{open ? "Open until" : "Was open until"}</dt>
         <dd>{when(approval.expires_at)}</dd>
         {!open && (
@@ -223,6 +231,8 @@ export function ProofPanel({ task, hosted, onDone }: { task: TaskDetail; hosted:
       <NextWake task={task} onDone={onDone} />
 
       <Asking taskId={task.id} />
+
+      {!hosted && <Undo id={task.id} version={task.updated_at} onDone={onDone} />}
 
       <section aria-labelledby="h-proof">
         <h2 id="h-proof">Proof</h2>

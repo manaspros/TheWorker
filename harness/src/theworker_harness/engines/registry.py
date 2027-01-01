@@ -141,4 +141,9 @@ def _native(home: Home, options: dict[str, Any], controls: Controls | None) -> E
                 async for event in events:
                     yield event
 
-    return Native(home, extra_tools=task_tools(home, controls), **options)
+    return Native(
+        home,
+        extra_tools=task_tools(home, controls),
+        gate=getattr(controls, "held", None),
+        **options,
+    )

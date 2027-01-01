@@ -241,6 +241,7 @@ def test_HF12_every_place_in_the_home_folder_is_known() -> None:
     found = {m for f in source.rglob("*.py") for m in named.findall(f.read_text("utf-8"))}
     assert found == {
         "sessions",  # deleted with the task or chat, or with a service or answer that it repeats
+        "pictures",  # of folders, for undo: removed with the task, chat or folder they are of
         "worktrees",  # deleted with the task
         "programs",  # deleted with the connection
         "workspaces",  # deleted with the person

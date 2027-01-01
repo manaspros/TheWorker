@@ -2167,3 +2167,20 @@ ul.report {
   height: 0.5em;
   background: var(--ink);
 }
+
+/* The files that a task or a reply changed, and putting them back */
+.undo ul {
+  list-style: none;
+  margin: 0 0 var(--g2);
+  padding: 0;
+  max-height: 18rem;
+  overflow: auto;
+}
+.undo summary {
+  overflow-wrap: anywhere;
+}
+.undo .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g2);
+}

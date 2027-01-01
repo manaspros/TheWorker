@@ -47,6 +47,7 @@ from . import (
     people_routes,
     record_routes,
     schedule_routes,
+    undo_routes,
     usage_routes,
     views,
     wording,
@@ -427,6 +428,7 @@ def create_app(
         machine_routes.add_routes(app)
         ask_routes.add_local_routes(app)
         model_routes.add_routes(app)
+        undo_routes.add_routes(app)
     _page_routes(app, static_dir)
     app.add_middleware(Guard, hosts={*LOOPBACK, *allowed_hosts}, hosted=hosted)
     return app

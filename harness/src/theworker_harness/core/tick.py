@@ -46,7 +46,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Callable, Mapping
-from contextlib import nullcontext, suppress
+from contextlib import AbstractAsyncContextManager, nullcontext, suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -87,6 +87,7 @@ from . import (
     contracts,
     forget,
     halt,
+    hold,
     holder,
     jobs,
     life,
@@ -95,6 +96,7 @@ from . import (
     notices,
     orchestrate,
     pauses,
+    pictures,
     prompts,
     replays,
     reward,
@@ -104,6 +106,7 @@ from . import (
     tasks,
     trials,
     unanswered,
+    undo,
     watches,
     work,
 )
@@ -297,6 +300,7 @@ async def _probe(engines: Mapping[str, Engine]) -> dict[str, Capabilities]:
 async def sweep(home: Home) -> None:
     """Repair what dead workers left, end what has expired, and withdraw skills."""
     for step in (
+        undo.recover,
         recover,
         chat.recover,
         unanswered.drop_all_old,
@@ -321,6 +325,10 @@ async def _tidy(home: Home) -> None:
         await orchestrate.tidy(home)
     except Exception:
         _log.exception("could not clean up worktrees")
+    try:
+        await asyncio.to_thread(pictures.tidy, home)
+    except Exception:
+        _log.exception("could not remove old pictures")
     try:
         await asyncio.to_thread(forget.sweep, home)  # what a forget could not do yet
     except Exception:
@@ -1084,6 +1092,8 @@ def _not_finished(
     """Whether a pass must not end the task. If the checks passed before the first run, as they do
     for a refactor, they cannot tell that the work is done. Then what else the run left counts: it
     broke, it asked for something or for more time, or the person wrote while it worked."""
+    if hold.open_(conn, claim.task):
+        return True  # what the task was to do has not happened yet
     if not contracts.passed_before(conn, proof.task_id, proof.contract_hash):
         return False
     if claim.before is not None:
@@ -1128,7 +1138,8 @@ async def _attempt(
             fenced(tx, claim)
             emit(tx, task.owner, watches.SAW, saw, task_id=task.id, run_id=claim.run_id)
     if claim.engine == jobs.JOB and claim.run_id is not None:
-        await jobs.run(home, claim)
+        async with pictures.around(home, task.workspace, claim.run_id, task.owner, task=task.id):
+            await jobs.run(home, claim)
         return None
     blocked = await orchestrate.prepare(home, task)
     if blocked is None and not task.workspace.is_dir():
@@ -1138,52 +1149,59 @@ async def _attempt(
         nothing = Finished(status="error", text="", error=blocked.text, cost_microusd=0)
         finish(home, claim, nothing, None, blocked)
         return None
-    if task.owner == home.owner:  # nobody else's checks can be commands
-        await asyncio.to_thread(steering.remember_first, home, task.owner, task.id, task.workspace)
-        await asyncio.to_thread(replays.note_start, home, task)
-    finished = None
-    if claim.run_id is not None:
-        await contracts.look_before(home, task, _LOOK_S)
-        ability = abilities.get(claim.engine)
-        tools = ability is not None and ability.tools
-        told = claim
-        if claim.picked is not None and (failed := claim.picked.failed_run):
-            clean = await orchestrate.put_aside(home, task, failed)
-            told = replace(claim, reason=f"{claim.reason}\n{choices.NOTE[clean]}")
-        request = _request(home, told, tools=tools)
-        paused = pauses.find(home.db.read(), _engine_of(claim)) is not None
+    # Also around the checks, as they run what the engine wrote.
+    pictured: AbstractAsyncContextManager[None] = nullcontext()
+    if claim.run_id is not None and (task.access != "read_only"):
+        pictured = pictures.around(home, task.workspace, claim.run_id, task.owner, task=task.id)
+    async with pictured:
+        if task.owner == home.owner:  # nobody else's checks can be commands
+            await asyncio.to_thread(
+                steering.remember_first, home, task.owner, task.id, task.workspace
+            )
+            await asyncio.to_thread(replays.note_start, home, task)
+        finished = None
+        if claim.run_id is not None:
+            await contracts.look_before(home, task, _LOOK_S)
+            ability = abilities.get(claim.engine)
+            tools = ability is not None and ability.tools
+            told = claim
+            if claim.picked is not None and (failed := claim.picked.failed_run):
+                clean = await orchestrate.put_aside(home, task, failed)
+                told = replace(claim, reason=f"{claim.reason}\n{choices.NOTE[clean]}")
+            request = _request(home, told, tools=tools)
+            paused = pauses.find(home.db.read(), _engine_of(claim)) is not None
 
-        def current(conn: sqlite3.Connection) -> Task:
-            return fenced(conn, claim)
+            def current(conn: sqlite3.Connection) -> Task:
+                return fenced(conn, claim)
 
-        def able() -> dict[str, Engine]:
-            there = {name for name, found in abilities.items() if found.available}
-            return {name: engine for name, engine in engines.items() if name in there}
+            def able() -> dict[str, Engine]:
+                there = {name for name, found in abilities.items() if found.available}
+                return {name: engine for name, engine in engines.items() if name in there}
 
-        def pays(tx: sqlite3.Connection) -> Purse:
-            return _purse(tx, fenced(tx, claim))
+            def pays(tx: sqlite3.Connection) -> Purse:
+                return _purse(tx, fenced(tx, claim))
 
-        async with (
-            trials.offered(home, claim.run_id, current) if tools else nullcontext(),
-            broker.offered(home, claim.run_id) if tools and task.bot_id else nullcontext(),
-            answering.offered(home, claim.run_id, able, pays) if tools else nullcontext(),
-        ):
-            async for event in drive(engines[claim.engine], request):
-                if isinstance(event, Note) and event.kind == "usage":
-                    _note_usage(home, claim, event)
-                    continue
-                recorder.add(event)
-                if paused and isinstance(event, ToolStarted):
-                    paused = False
-                    _note_answer(home, claim)
-                if isinstance(event, Started):
-                    _note_start(home, claim, event)
-                if isinstance(event, Note) and event.kind == "another_model":
-                    _note_mixed(home, claim)
-                if isinstance(event, Finished):
-                    finished = event
-        recorder.flush()
-    proof, blocked = await _prove_and_land(home, claim, finished)
+            async with (
+                trials.offered(home, claim.run_id, current) if tools else nullcontext(),
+                broker.offered(home, claim.run_id) if tools and task.bot_id else nullcontext(),
+                answering.offered(home, claim.run_id, able, pays) if tools else nullcontext(),
+            ):
+                async for event in drive(engines[claim.engine], request):
+                    if isinstance(event, Note) and event.kind == "usage":
+                        _note_usage(home, claim, event)
+                        continue
+                    recorder.add(event)
+                    if paused and isinstance(event, ToolStarted):
+                        paused = False
+                        _note_answer(home, claim)
+                    if isinstance(event, Started):
+                        _note_start(home, claim, event)
+                    if isinstance(event, Note) and event.kind == "another_model":
+                        _note_mixed(home, claim)
+                    if isinstance(event, Finished):
+                        finished = event
+            recorder.flush()
+        proof, blocked = await _prove_and_land(home, claim, finished)
     report = await asyncio.to_thread(_checked_words, home, claim, finished, proof)
     if (
         claim.before is not None
@@ -1340,7 +1358,10 @@ async def _prove_and_land(
         # The last look before something outside the database changes.
         if life.contract_hash(renew(home, claim).contract) != proof.contract_hash:
             return proof, None  # `finish` sees this too, and starts again with the new checks
-        landed = await orchestrate.land(home, task, commit)
+        async with pictures.around(
+            home, orchestrate.parent_folder(home, task), run_id or "", task.owner, task=task.id
+        ):
+            landed = await orchestrate.land(home, task, commit)
         if not isinstance(landed, orchestrate.Moved):
             return proof, landed
     return proof, orchestrate.Blocked(
@@ -1559,6 +1580,22 @@ def _next(
         return
     if on := approvals.open_request(tx, task.id):
         life.wait_on(tx, task, on)
+        return
+    if allowed := hold.after_run(tx, task, claim.run_id):
+        command, missed = allowed
+        if stopped := _limit_reached(tx, task) or (
+            On(
+                "person",
+                f"You allowed this command, but the run did not run it: {command}. Answer to let"
+                " it try again, or cancel the task.",
+            )
+            if missed
+            else None
+        ):
+            emit(tx, task.owner, tasks.RECHECK, {"why": stopped.text}, task_id=task.id)
+            life.wait_on(tx, task, stopped)
+        else:
+            life.wake(tx, task, f"The person approved: run_command, once, exactly: {command}.")
         return
     if life.open_subtasks(tx, task.id):
         life.wait_on(tx, task, On("subtasks", "Waiting for its subtasks."))

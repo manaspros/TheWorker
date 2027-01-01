@@ -674,6 +674,17 @@ your caps. The page is under Schedules. See [USAGE.md](USAGE.md).
 A run's closing text is also compared with its log: `worker show` names what it says was done and the
 log contradicts or does not show. See [REPORTS.md](REPORTS.md).
 
+## Undo, and commands that wait
+
+```powershell
+worker undo              # put back what the last run changed in this folder; it shows the list first
+worker redo              # take that back
+```
+
+Before and after each run that may write, TheWorker takes a picture of the folder. Commands that
+cannot be undone, such as `git push`, wait for your yes in runs with full access. [UNDO.md](UNDO.md)
+says what is covered and what is not.
+
 ## What is stored and where
 
 The data folder is `%LOCALAPPDATA%\worker` on Windows. On other systems it is the usual per-user data
@@ -686,6 +697,7 @@ network drives.
 | `worker.db` | tasks, runs, proofs, messages, wake-ups, approvals, skill counts, web sessions |
 | `worker.db.version-5` | the copy made before an update changed the data; delete it when all works |
 | `registry.db` | a copy of the official registry of services; can be deleted |
+| `pictures/` | pictures of folders, by which `worker undo` goes; the exact bytes of your files, not redacted |
 | `programs/` | installed packages and a folder for each program that a bot uses |
 | `skills/` | each skill's bytes, by digest |
 | `publisher.key` | your signing key, after you publish a skill; keep it private |

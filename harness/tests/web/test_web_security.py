@@ -280,6 +280,11 @@ CHECKED_POSTS = {
 OPEN_TO_ALL = {"/api/about", "/api/me", "/api/login", "/api/logout", "/api/signup"}
 # What concerns the computer itself. A hosted server does not have these routes at all.
 LOCAL_ONLY = {
+    # Undo changes files of this computer.
+    ("GET", "/api/undo"),
+    ("GET", "/api/undo/diff"),
+    ("GET", "/api/undo/said"),
+    ("POST", "/api/undo"),
     ("POST", "/api/ask-pairs"),
     ("POST", "/api/proof"),
     ("GET", "/api/work"),

@@ -21,6 +21,7 @@ from . import (
     skills,
     system,
     tasks,
+    undo,
     usage,
 )
 from .output import ERROR, USAGE, CliError, complain, setup
@@ -49,6 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     for group in (
         init,
         tasks,
+        undo,
         ask,
         memory,
         schedule,

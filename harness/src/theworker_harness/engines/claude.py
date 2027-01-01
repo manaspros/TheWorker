@@ -51,6 +51,7 @@ from ..types import (
     ToolStarted,
     Usage,
 )
+from . import outward
 from .claude_copy import NOT_SHOWN, ClaudeCopy, last_request, session_file, shown, too_old
 from .claude_reader import ClaudeReader
 from .process import clean_env, output_of, resolve_program
@@ -105,11 +106,27 @@ _NO_TOOLS = {
 }
 
 
-def closed(folder: Path, *, refuse_tools: bool = False) -> list[str]:
+def _hold(home: Home, run_id: str) -> dict[str, Any]:
+    """Asked before every command. It refuses what cannot be undone until the person says yes."""
+    hook = {
+        "type": "command",
+        "command": sys.executable,
+        "args": ["-I", "-m", "theworker_harness.hold_hook", str(home.path), run_id],
+        "timeout": 60,
+        "onFailure": "block",
+    }
+    matched = {"matcher": "Bash|PowerShell|Monitor", "hooks": [hook]}
+    return {"hooks": {"PreToolUse": [matched]}}
+
+
+def closed(
+    folder: Path, *, refuse_tools: bool = False, extra: dict[str, Any] | None = None
+) -> list[str]:
     """What every start of Claude Code gets, so that nothing of the person's own set-up and other
     sessions reaches it. The folder is ours and lasts as long as the process."""
     settings = folder / "settings.json"
-    settings.write_text(json.dumps(_SETTINGS | (_NO_TOOLS if refuse_tools else {})), "utf-8")
+    own = _NO_TOOLS if refuse_tools else (extra or {})
+    settings.write_text(json.dumps(_SETTINGS | own), "utf-8")
     return [
         "--setting-sources",
         "",
@@ -255,7 +272,7 @@ class ClaudeEngine:
             "stream-json",
             "--verbose",
             "--include-partial-messages",
-            *closed(folder),
+            *closed(folder, extra=self._holding(request)),
             "--max-turns",
             str(request.max_turns),
         ]
@@ -287,6 +304,13 @@ class ClaudeEngine:
         if request.session_id:
             argv += ["--resume", request.session_id]
         return argv
+
+    def _holding(self, request: RunRequest) -> dict[str, Any] | None:
+        if self._home is None or request.access == "read_only":
+            return None
+        if not outward.settings(self._home).applies(request.access):
+            return None
+        return _hold(self._home, request.run_id)
 
     def _access_args(self, request: RunRequest) -> list[str]:
         harness = [f"mcp__{MCP_NAME}"] if request.tool_env else []

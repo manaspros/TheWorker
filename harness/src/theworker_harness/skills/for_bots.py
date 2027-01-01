@@ -222,8 +222,8 @@ def decide(home: Home, by: str, bot_id: str, name: str, digest: str, yes: bool) 
     rows.need_admin(conn, bot_id, by)
     if _state(conn, bot_id, name, "waits") != digest:
         raise SkillError(f"another version of {name} waits now. Look at it again.")
+    need_person()
     if yes:
-        need_person()
         if not _known(conn, digest):
             raise SkillError(f"the files of {name} are not on this computer. Add the skill again.")
         registry.stored(home, digest)

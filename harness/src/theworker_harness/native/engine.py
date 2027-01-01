@@ -45,7 +45,7 @@ from ..types import (
 )
 from .config import cheap_first, load_limit, load_model, load_scout
 from .copied import ANSWER_TOKENS, NativeCopy, last_request
-from .files import file_tools
+from .files import Gate, file_tools
 from .http import ModelError
 from .models import Brief, ChatModel, Reply
 from .reader import NativeReader
@@ -133,6 +133,7 @@ class NativeEngine:
         commands: bool = False,
         files: bool = True,
         max_tokens: int | None = None,
+        gate: Gate | None = None,  # may refuse a command that cannot be undone
     ) -> None:
         if search not in get_args(Search):
             raise ValueError(f"search must be auto, find or keep, not {search!r}")
@@ -149,6 +150,7 @@ class NativeEngine:
         self._commands = commands
         self._files = files
         self._max_tokens = max_tokens
+        self._gate = gate
         self._watch: Callable[[ChatModel], ChatModel] = lambda model: model
         self._findings = Findings(home.db)
         self._blobs = Blobs(home.db)
@@ -417,7 +419,9 @@ class NativeEngine:
         if self._search != "find":
             tools.pop("find", None)
         if self._files:
-            for tool in file_tools(request.access, commands=self._commands, stop=stop):
+            for tool in file_tools(
+                request.access, commands=self._commands, stop=stop, gate=self._gate
+            ):
                 tools.setdefault(tool.name, tool)
             if self._search == "find" and "find" in tools:
                 tools.pop("search_text")

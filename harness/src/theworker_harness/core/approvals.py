@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
+from ..connect.person import is_a_run
 from ..home import Home
 from ..store.db import canonical, new_id, parse_time, stamp
 from ..store.events import emit
@@ -76,6 +77,9 @@ def decide(home: Home, owner: str, approval_id: str, yes: bool) -> None:
         ).fetchone()
         if row is None:
             raise NotFound("approval")
+        if is_a_run():
+            # Also for a page that a run served itself: what a run started cannot answer.
+            raise Refused("A process of a run or a job cannot do this. Only a person can.")
         if row["status"] != "asked" or row["expires_at"] <= clock.stamp():
             raise Refused(
                 "This request was already decided or has expired. It will be asked again."
@@ -97,9 +101,15 @@ def decide(home: Home, owner: str, approval_id: str, yes: bool) -> None:
             if yes:
                 consume(tx, task.id, row["action"], payload)
             schedules.decided(tx, task, row["action"], payload, yes)
-        elif task.waiting_kind == "approval":
+        elif task.waiting_kind == "approval" or (
+            row["action"] == "run_command" and yes and task.waiting_kind == "person"
+        ):
             said = "approved" if yes else "refused"
-            life.wake(tx, task, f"The person {said}: {row['action']}.")
+            what = row["action"]
+            if what == "run_command":  # the agent is told which one, to run it exactly once
+                command = json.loads(row["payload"])["command"]
+                what = f"{what}, once, exactly as it was: {command}"
+            life.wake(tx, task, f"The person {said}: {what}.")
 
 
 def consume(conn: sqlite3.Connection, task_id: str, action: str, payload: Mapping[str, Any]) -> str:

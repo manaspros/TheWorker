@@ -21,6 +21,7 @@ import { when } from "./time";
 import { count, state } from "./format";
 import { go, useLoad } from "./hooks";
 import { Markdown } from "./Markdown";
+import { Undo } from "./Undo";
 import { ApprovalCard, approvalWords, ProofPanel, RunsAsYou, useAction } from "./ProofPanel";
 import { TaskForm } from "./TaskForm";
 import { CardBox, cardTitle, OthersTurn, othersAsk } from "./Connect";
@@ -719,6 +720,9 @@ export function ChatView({
         <Lines lines={linesOf(items, asks, front, show, chat?.waiting?.messages)} front={front} show={show} />
         {streaming && <Streaming text={streaming} />}
         {chat && <KeptBox chat={chat} onChanged={onChanged} />}
+        {chat && !me.hosted && !busy && events.some((e) => e.type === "tool_started") && (
+          <Undo key={chat.id} id={chat.id} version={events.length} onDone={onChanged} />
+        )}
         {busy && !streaming && (
           <p className="thinking" role="status">
             {slow ? "It did not answer a moment ago. Trying now…" : "Working…"}

@@ -259,11 +259,13 @@ def autostart(args: argparse.Namespace) -> int:
 
 
 def status(args: argparse.Namespace) -> int:
-    from ..core import work
+    from ..core import pictures, undo, work
     from ..store.db import stamp
     from . import render
 
     home = open_home(args)
+    for said in undo.recover(home):
+        say(style(said, "yellow"))
     found, awake = work.status(home), work.may_stay_awake(home)
     if args.json:
         since, due = found.since, found.next_due
@@ -275,6 +277,7 @@ def status(args: argparse.Namespace) -> int:
                 "next_due": stamp(due) if due else None,
                 "starts_due_work": render.nothing_will_wake_it(home) is None,
                 "awake": awake,
+                "pictures_bytes": pictures.size(home),
             }
         )
         return OK
@@ -286,9 +289,20 @@ def status(args: argparse.Namespace) -> int:
     say(f"Running now: {found.running}")
     say(f"Next: {render.away(found.next_due) if found.next_due else 'nothing is planned'}")
     say(f"Keeps this computer awake for work: {'on' if awake else 'off'}")
+    say(_pictures(home))
     if found.state != "stopped" and (warning := render.nothing_will_wake_it(home)):
         say(style(warning, "yellow"))
     return OK
+
+
+def _pictures(home: Home) -> str:
+    from ..core import pictures
+
+    limits = pictures.settings(home)
+    kept = f"{pictures.size(home) / 1024**2:.1f} MB"
+    if not limits.enabled:
+        return f"Pictures for undo: off; {kept} kept from before"
+    return f"Pictures for undo: {kept}, kept {limits.days:g} days, at most {limits.max_gb:g} GB"
 
 
 def pause(args: argparse.Namespace) -> int:
@@ -443,6 +457,7 @@ def _checks(home: Home) -> Iterator[Finding]:
     yield from _timer(home)
     yield from _use_and_pauses(home)
     yield from _memory(home)
+    yield Finding("undo", "ok", _pictures(home))
     yield _skill_log(home)
     if shutil.which("git"):
         yield Finding("git", "ok", "found")
