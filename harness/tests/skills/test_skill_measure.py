@@ -143,15 +143,16 @@ def test_HS14_tasks_that_cannot_prove_anything_are_refused(
     unproven = tasks.create(home, home.owner, "x", folder("d"), contract=done)
     with pytest.raises(SkillError, match="never proven"):
         measure.plan(home, digest, [unproven])
-    asked = proven(home, folder("e"))
-    for change, said in (
-        ("access = 'full'", "full access"),
-        (f"contract = '{Contract(checks=[PersonCheck()]).model_dump_json()}'", "decide alone"),
-    ):
-        with home.db.tx() as tx:
-            tx.execute(f"UPDATE tasks SET {change} WHERE id = ?", (asked,))
-        with pytest.raises(SkillError, match=said):
-            measure.plan(home, digest, [asked])
+    full = proven(home, folder("e"))
+    with home.db.tx() as tx:
+        tx.execute("UPDATE tasks SET access = 'full' WHERE id = ?", (full,))
+    with pytest.raises(SkillError, match="full access"):
+        measure.plan(home, digest, [full])
+    asked = tasks.create(
+        home, home.owner, "x", folder("f"), contract=Contract(checks=[PersonCheck()])
+    )
+    with pytest.raises(SkillError, match="decide alone"):
+        measure.plan(home, digest, [asked])
     assert copies(home) == []
 
 
