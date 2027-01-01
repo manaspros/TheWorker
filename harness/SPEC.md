@@ -313,8 +313,8 @@ and HK07 to HK10 are in `docs/DESKTOP.md`, with what is not shown yet.
 What a run changed in its folder can be put back, and a command that cannot be undone waits for the person (`docs/UNDO.md`).
 What the pictures cost is measured by `bench/undo_cost.py` and written there; no test holds a time.
 
-- **HG01** After seeded damage (deleted, overwritten, renamed, emptied and new files; binary, CRLF, unicode names, read-only files, long paths, a tracked and an untracked file) every covered file is byte for byte back, also when the run was stopped. Ignored files are in no picture.
-- **HG02** Nothing that the person changed afterwards is lost: it is listed and left alone unless they ask for it, and a folder that changed after the preview is not touched.
+- **HG01** After seeded damage (deleted, overwritten, renamed, emptied and new files; binary, CRLF, unicode names, read-only files, long paths, a tracked and an untracked file) every covered file is byte for byte back, also when the run was stopped. Ignored files and files that may hold keys are in no picture. What could not be read is never removed or replaced, and neither is a folder that was there.
+- **HG02** Nothing that the person changed afterwards is lost: it is listed and left alone unless they ask for it, a folder that changed after the preview is not touched, and a save while undo works is not lost.
 - **HG03** The person's `.git` is byte for byte the same before and after pictures, and none of their hooks, filters or fsmonitor runs.
 - **HG04** Nothing outside the folder is read or written through a link or a junction.
 - **HG05** A crash at every step of an undo leaves the folder either as before or as after, never mixed without the person being told.
@@ -325,7 +325,7 @@ What the pictures cost is measured by `bench/undo_cost.py` and written there; no
 - **HG10** Runs of tasks, chats and jobs can be undone, a run that may not write takes no picture, a done task stays done, and commits stay and are named.
 - **HG11** Pictures older than the limit or over the size go, oldest first, and `off` takes none.
 - **HG12** A table of at least 60 command lines gives the wanted answer: held or not, also inside `&&`, `;`, `bash -c`, PowerShell, `env` and full paths, with no alarm for `git push --dry-run`, a search for the words or a commit message that holds them.
-- **HG13** A yes is for one exact command, once; the task is not done while one waits; a no is not asked again; the off switches work; Claude Code and the built-in engine ask before they run a command.
+- **HG13** A yes is for one exact command, once; the task is not done while one waits or an allowed one has not run; a no is not asked again; the off switches work; Claude Code and the built-in engine ask before they run a command.
 - **HG14** The page shows the same preview, changes only what the person confirmed, and a hosted server has no undo.
 
 ### Install and case study
