@@ -570,6 +570,13 @@ def withdraw_placed(home: Home, digests: Iterable[str]) -> None:
         place.withdraw(home, digest)
 
 
+def left_out_for(conn: sqlite3.Connection, engine: str, model: str | None) -> set[str]:
+    """The versions that the person agreed not to offer to this model, after a measurement."""
+    label = f"{engine}:{model}" if model else engine
+    rows = conn.execute("SELECT digest FROM skill_left_out WHERE model = ?", (label,))
+    return {r["digest"] for r in rows}
+
+
 # --- Uses -----------------------------------------------------------------------------------------
 
 

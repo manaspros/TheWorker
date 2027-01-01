@@ -1,0 +1,86 @@
+"""Of many skills a run is told only of those that fit (docs/SKILLS.md)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from skill_helpers import approved
+
+from theworker_harness.core import prompts, tasks
+from theworker_harness.home import Home
+from theworker_harness.skills import offer
+from theworker_harness.skills.tools import skill_tools
+from theworker_harness.store.db import now
+from theworker_harness.types import ToolContext
+
+
+def add(home: Home, tmp_path: Path, name: str, description: str) -> str:
+    folder = tmp_path / "in" / name
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: {description}\n---\nDo it.\n", "utf-8"
+    )
+    return approved(home, folder)
+
+
+def listed(home: Home, workspace: Path, goal: str, arm: tuple[str, str | None]) -> str:
+    task = tasks.create(home, home.owner, goal, workspace)
+    _, prompt = prompts.build(
+        home, tasks.get(home, home.owner, task), reason="", tools=True, arm=arm
+    )
+    start = prompt.index("Skills you can load with skill_load")
+    return prompt[start : prompt.index("</data-", start)]
+
+
+NAMES = {
+    "csv-cleanup": "Clean a CSV spreadsheet.",
+    "dockerfile": "Build a container image.",
+    "email-reply": "Draft a reply to an email.",
+    "git-untangle": "Repair a git history.",
+    "log-triage": "Read server logs for the first error.",
+    "pdf-forms": "Fill in a PDF form.",
+}
+
+
+def test_HS16_with_few_the_list_is_as_before(home: Home, tmp_path: Path, workspace: Path) -> None:
+    for name in list(NAMES)[: offer.FEW]:
+        add(home, tmp_path, name, NAMES[name])
+    found = listed(home, workspace, "Build a container image", ("native", None))
+    assert all(f"{name}: " in found for name in list(NAMES)[: offer.FEW])
+    assert "not listed" not in found
+
+
+def test_HS16_of_many_only_those_that_fit_and_the_others_are_counted(
+    home: Home, tmp_path: Path, workspace: Path
+) -> None:
+    for name, description in NAMES.items():
+        add(home, tmp_path, name, description)
+    found = listed(home, workspace, "Build a container image for the service", ("native", None))
+    assert "dockerfile: " in found
+    assert "email-reply" not in found
+    assert "(5 other skills are not listed. skill_search finds them.)" in found
+    # Words fail for another language: the list of before.
+    found = listed(home, workspace, "Исправь сборку", ("native", None))
+    assert all(f"{name}: " in found for name in NAMES)
+
+
+def test_HS16_a_left_out_skill_is_not_offered_to_that_model(
+    home: Home, tmp_path: Path, workspace: Path
+) -> None:
+    digest = add(home, tmp_path, "dockerfile", NAMES["dockerfile"])
+    add(home, tmp_path, "log-triage", NAMES["log-triage"])
+    with home.db.tx() as tx:
+        tx.execute("INSERT INTO skill_left_out VALUES (?,?,?)", (digest, "claude:haiku", now()))
+    assert "dockerfile" not in listed(home, workspace, "image", ("claude", "haiku"))
+    assert "dockerfile" in listed(home, workspace, "image", ("claude", None))
+    assert "dockerfile" in listed(home, workspace, "image", ("codex", "haiku"))
+    task = tasks.create(home, home.owner, "x", workspace)
+    with home.db.tx() as tx:
+        tx.execute(
+            "INSERT INTO runs(id, task_id, engine, status, started_at) VALUES ('r',?,?,?,?)",
+            (task, "claude", "running", now()),
+        )
+        tx.execute("INSERT INTO run_models(run_id, asked) VALUES ('r','haiku')")
+    tools = {t.name: t for t in skill_tools(home)}
+    context = ToolContext("r", home.owner, workspace, "read_only", task_id=task)
+    assert "dockerfile" not in tools["skill_search"].handler(context, {"query": "image"})

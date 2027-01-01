@@ -25,8 +25,16 @@ _NOTE = (
 
 
 def _of_run(home: Home, context: ToolContext) -> dict[str, str]:
+    """The skills this run has: not those the person agreed to leave out for its model."""
     conn = home.db.read()
-    return for_bots.in_use(conn, for_bots.bot_of(conn, context.run_id))
+    mine = for_bots.in_use(conn, for_bots.bot_of(conn, context.run_id))
+    row = conn.execute(
+        "SELECT r.engine, m.asked FROM runs r LEFT JOIN run_models m ON m.run_id = r.id"
+        " WHERE r.id = ?",
+        (context.run_id,),
+    ).fetchone()
+    left_out = registry.left_out_for(conn, row["engine"], row["asked"]) if row else set()
+    return {name: digest for name, digest in mine.items() if digest not in left_out}
 
 
 def skill_tools(home: Home, record_use: RecordUse | None = None) -> list[ToolSpec]:

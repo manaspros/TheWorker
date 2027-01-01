@@ -22,7 +22,7 @@ from ..context import clean, findings
 from ..context.messages import tokens
 from ..context.tools import NOTES_TOKENS, told_notes
 from ..home import Home
-from ..skills import for_bots
+from ..skills import for_bots, offer, registry
 from ..types import (
     Check,
     CommandCheck,
@@ -74,10 +74,18 @@ CANNOT: the reason"""
 
 
 def build(
-    home: Home, task: Task, *, reason: str, tools: bool, news: Sequence[str] = (), save: str = ""
+    home: Home,
+    task: Task,
+    *,
+    reason: str,
+    tools: bool,
+    news: Sequence[str] = (),
+    save: str = "",
+    arm: tuple[str, str | None] = ("", None),
 ) -> tuple[str, str]:
     """The system text and the prompt. `news` is how calls ended that the last run left waiting.
-    `save`: the words that ask this run to leave a script (core/saved.py)."""
+    `save`: the words that ask this run to leave a script (core/saved.py). `arm`: the engine and
+    the model that was asked for."""
     mark = f"data-{secrets.token_hex(8)}"
 
     def data(label: str, text: str) -> str:
@@ -109,7 +117,7 @@ def build(
         label = "Already found out about this folder"
         room = findings.TOLD_TOKENS - tokens(data(label, ""))
         parts.append(data(label, findings.told(found, more, room, recall=tools)))
-    if tools and (known := _skills(home, task.bot_id)):
+    if tools and (known := _skills(home, task.bot_id, task.goal, arm)):
         parts.append(data("Skills you can load with skill_load", known))
     if done := broker.made(conn, task.id):
         parts.append(data("Calls made for this task already. Do not repeat them", "\n".join(done)))
@@ -262,13 +270,23 @@ def _results(conn: sqlite3.Connection, task_id: str) -> str:
     return "\n\n".join(reversed(shown))
 
 
-def _skills(home: Home, bot_id: str | None) -> str:
-    """The bot's own first, so that a long list of the installation does not push them out."""
+def _skills(home: Home, bot_id: str | None, goal: str, arm: tuple[str, str | None]) -> str:
+    """The bot's own first, so that a long list of the installation does not push them out. Of
+    many, only those whose words fit the goal (`skills/offer.py`)."""
     everywhere = set(for_bots.in_use(home.db.read(), None).values())
     usable = sorted(for_bots.usable(home, bot_id), key=lambda s: s.digest in everywhere)
-    return "\n".join(
-        f"{s.name}: {' '.join(s.description.split())[:200]}" for s in usable[:_MAX_SKILLS]
-    )
+    left_out = registry.left_out_for(home.db.read(), *arm)
+    usable = [s for s in usable if s.digest not in left_out]
+    chosen, others = usable[:_MAX_SKILLS], 0
+    if len(usable) > offer.FEW:
+        found = offer.choose(goal, [(s.name, s.description) for s in usable])
+        if found is not None:
+            chosen = [usable[at] for at in found]
+            others = len(usable) - len(chosen)
+    lines = [f"{s.name}: {' '.join(s.description.split())[:200]}" for s in chosen]
+    if others:
+        lines.append(f"({others} other skills are not listed. skill_search finds them.)")
+    return "\n".join(lines)
 
 
 def ending(text: str) -> tuple[str, dict[str, str]] | None:

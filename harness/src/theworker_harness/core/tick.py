@@ -1355,7 +1355,10 @@ def _request(home: Home, claim: Claim, *, tools: bool, save: str = "") -> RunReq
     reason = claim.reason
     if failed := saved.note_for(home.db.read(), task.id, claim.run_id):
         reason = f"{reason}\n{failed}"
-    system, prompt = prompts.build(home, task, reason=reason, tools=tools, news=news, save=save)
+    arm = (claim.engine, claim.picked.model if claim.picked else None)
+    system, prompt = prompts.build(
+        home, task, reason=reason, tools=tools, news=news, save=save, arm=arm
+    )
     tool_env: dict[str, str] = {}
     if tools and task.owner == home.owner:
         from ..mcp_server import tool_env as run_token  # slow to import, and only needed here
