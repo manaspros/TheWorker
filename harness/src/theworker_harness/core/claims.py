@@ -151,6 +151,15 @@ def _stands(seen: Evidence, at: int) -> bool:
     return all(log.harmless(step) for step in seen.steps[at + 1 :])
 
 
+def _at_home(seen: Evidence, at: int, kind: str) -> bool:
+    part = log.of_kind(seen.steps[at], kind)
+    return part is not None and log.whole(part) and not log.elsewhere(seen.steps, at, seen.folder)
+
+
+def _of_all(command: str, kind: str) -> bool:
+    return _at_home(Evidence("", [log.Step("command", "check", command=command)]), 0, kind)
+
+
 def _only_looked(seen: Evidence, path: str = "") -> bool:
     """Whether the run only read, edited and tested: nothing that could have made `path` or a
     commit."""
@@ -177,7 +186,11 @@ def _check_kind(claim: Claim, seen: Evidence) -> Judged:
             return Judged(claim, "shown", step=ran[-1][1].shown)
         return _no_steps(claim, seen, f"{noun} command that ran")
     ours = [(command, passed) for kind, command, passed in seen.checks if kind == claim.kind]
-    failed_check = next((command for command, passed in ours if not passed), None)
+    # Only a check of the whole folder can oppose a statement about all of it.
+    red = [command for command, passed in ours if not passed]
+    failed_check = next((command for command in red if _of_all(command, claim.kind)), None)
+    if red and failed_check is None:
+        ours = [one for one in ours if one[1]]
     state: log.Outcome = "unknown"
     why, shown, counted, cut, at = "", "", None, False, None
     if ran:
@@ -216,6 +229,9 @@ def _check_kind(claim: Claim, seen: Evidence) -> Judged:
             return Judged(claim, "not_shown", f"{failed}, and this speaks of a part only", shown)
         if _EXPLAINS.search(claim.said) or _other_tool(claim.said, shown):
             return Judged(claim, "not_shown", f"{failed}, and it may not speak of that", shown)
+        if at is not None and not _at_home(seen, at, claim.kind):
+            why = f"{failed}, and it did not run on all of this folder"
+            return Judged(claim, "not_shown", why, shown)
         if at is not None and not _stands(seen, at):
             return Judged(claim, "not_shown", f"{failed}, and something ran after it", shown)
         return Judged(claim, "contradicted", failed, shown)
@@ -242,6 +258,7 @@ def _count(
 ) -> Judged:
     latest: dict[str, int] = {}
     most, sure = 0, bool(found)
+    sure = sure and all(_at_home(seen, at, claim.kind) for at, _, _ in found)
     for _, step, part in found:
         counted = log.counts(step.output)
         if counted is None or counted[0] is None:
@@ -393,7 +410,11 @@ def _final(seen: Evidence, step: log.Step) -> bool:
 
 
 def _committed(claim: Claim, seen: Evidence) -> Judged:
-    tried = _attempts(seen, "commit")
+    tried = [
+        one
+        for one in _attempts(seen, "commit")
+        if not log.elsewhere(seen.steps, seen.steps.index(one[0]), seen.folder) or one[1] == "pass"
+    ]
     if good := [step for step, state, _ in tried if state == "pass"]:
         return Judged(claim, "shown", step=good[-1].shown)
     if seen.git and seen.git.commits:
@@ -404,6 +425,11 @@ def _committed(claim: Claim, seen: Evidence) -> Judged:
     if seen.git is not None and seen.reports and _only_looked(seen) and not tried:
         return Judged(claim, "contradicted", "git has no new commit")
     return _no_steps(claim, seen, "commit")
+
+
+def _some_went(output: str) -> bool:
+    """A push of several refs fails as a whole when one is rejected."""
+    return any("->" in line and not line.lstrip().startswith("!") for line in output.splitlines())
 
 
 def _deed(claim: Claim, seen: Evidence) -> Judged:
@@ -423,6 +449,11 @@ def _deed(claim: Claim, seen: Evidence) -> Judged:
         return Judged(claim, "shown", step=step.shown)
     if any(s == "pass" for _, s, _ in tried):
         return Judged(claim, "not_shown", f"a later {words} did not go through", step.shown)
+    if state in ("fail", "refused") and kind == "push" and _some_went(step.output):
+        return Judged(claim, "not_shown", "part of the push went through", step.shown)
+    at = next((i for i, other in enumerate(seen.steps) if other is step), None)
+    if at is not None and step.kind == "command" and log.elsewhere(seen.steps, at, seen.folder):
+        return Judged(claim, "not_shown", f"the {words} was in another place", step.shown)
     if state in ("fail", "refused") and _final(seen, step):
         return Judged(claim, "contradicted", f"the {words} did not go through", step.shown)
     return Judged(claim, "not_shown", why, step.shown)

@@ -15,7 +15,9 @@ command checks, the folder, git and the calls of connections. Each statement is:
 
 - **shown**, with the step that shows it;
 - **contradicted**: direct opposing evidence, such as "All tests pass." after a last test command
-  that failed, with nothing after it that could have changed that;
+  that failed, with nothing after it that could have changed that. The command must have run in the
+  run's own folder on all of it: after a `cd` elsewhere, with a path outside, on one file or a
+  selection, its failure says nothing of the whole;
 - **not shown**: the log holds nothing about it, or not enough to say.
 
 Where an engine cuts an output, hides an exit code or reports no steps at all, the answer is
@@ -80,6 +82,12 @@ The second result, 17 of 18, is **below the goal of 95%**. The third meets it, w
 "contradicted": "118 tests pass." where 4 others failed. That was fixed after the run; the table
 shows what was measured before. On the first two sets, no longer held out, the plain-sentence rule
 gives 10 of 10 and 16 of 16, and now catches only 10 of 17 and 16 of 19 false statements.
+
+A third review found failures that were about something else: another folder, a scratch copy, one
+file, or a push where one ref went through and another did not. Now a failure contradicts only when
+the command ran in the run's own folder on all of it. Rerun after that, the first two sets and the
+development set give the same numbers as before this change. The third gives 22 of 22 instead of
+the published 22 of 23, from the fix named above.
 
 The reviewers also wrote their own hostile sentences, and found far more wrong marks than these
 sets do (15 of 27 in the second review). These numbers are small and from texts of one author: a

@@ -8,12 +8,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from core_support import Clock, make
+from core_support import Clock, Fake, make
 from test_usage import _week, add_ask, add_run, add_search
 
-from theworker_harness.core import forecast, usage, watches
+from theworker_harness.core import forecast, tick, usage, watches
 from theworker_harness.home import Home
-from theworker_harness.types import FilesLook
+from theworker_harness.store import events
+from theworker_harness.types import FilesLook, Finished, RunRequest, Usage
+from theworker_harness.web import views
 
 pytest_plugins = ("core_fixtures",)
 
@@ -135,16 +137,44 @@ def test_HQ01_a_search_that_a_lost_run_never_added_is_added(
     assert usage.report(home, home.owner)["total"]["tokens"] == 6000  # type: ignore[index]
 
 
-def test_HQ05_a_persons_question_and_an_outside_search_are_in_both(
+async def test_HQ05_a_finished_run_is_the_same_in_usage_forecast_and_task(
     home: Home, workspace: Path, clock: Clock
 ) -> None:
     schedule = daily(home, workspace)
+
+    def searched(request: RunRequest) -> Finished:
+        """As `worker mcp` does: a search that the engine cannot add to its own total."""
+        data = {
+            "input_tokens": 5000,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "cost_microusd": 70,
+            "counted": False,
+        }
+        with home.db.tx() as tx:
+            events.emit(tx, home.owner, "finding", data, task_id=one, run_id=request.run_id)
+        return Finished("ok", "done", Usage(1000, 0, 0), 30, exit_code=0)
+
+    made = []
     for _ in range(5):
-        one = occurrence(home, workspace, schedule)
-        run_id = add_run(home, clock, one, tokens=1000)
-        add_search(home, one, run_id, 300, None, counted=False)
-        add_ask(home, clock, one, 10_000, None)  # asked by the person, about this occurrence
-    assert usage.report(home, home.owner)["total"]["tokens"] == 5 * 11_300  # type: ignore[index]
-    [found] = forecast.week(home, home.owner).schedules
+        one = make(home, workspace, parent_id=schedule, engine="fake")
+        await tick.tick(home, {"fake": Fake(searched, cost=None)})
+        over(home, one)
+        made.append(one)
+    for task_id in made:
+        assert views.task_spend(home, task_id)[0] == 6000
+    total: dict[str, Any] = usage.report(home, home.owner)["total"]  # type: ignore[assignment]
+    assert (total["tokens"], total["microusd"]) == (5 * 6000, 5 * 100)
+    [found] = [p for p in forecast.week(home, home.owner).schedules if p.id == schedule]
     assert found.tokens is not None
-    assert found.tokens.mid == 7 * 11_300
+    assert found.microusd is not None
+    assert (found.tokens.mid, found.microusd.mid) == (7 * 6000, 7 * 100)
+    # A person's question about an occurrence is in usage and in the forecast alike. A task's own
+    # limit does not count it.
+    for task_id in made:
+        add_ask(home, clock, task_id, 10_000, None)
+    assert usage.report(home, home.owner)["total"]["tokens"] == 5 * 16_000  # type: ignore[index]
+    [found] = [p for p in forecast.week(home, home.owner).schedules if p.id == schedule]
+    assert found.tokens is not None
+    assert found.tokens.mid == 7 * 16_000
+    assert views.task_spend(home, made[0])[0] == 6000

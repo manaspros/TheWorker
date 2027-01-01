@@ -232,7 +232,7 @@ def _runs(
             running=r["status"] == "running",
         )
         # The searches of a run are inside its totals. They are taken out, not added.
-        (used, kept, spent), more = _within(r["status"], tokens, searches.get(r["id"], {}))
+        (used, kept, spent), more = _within(r, tokens, searches.get(r["id"], {}))
         if any(more):
             extra = replace(base, purpose=SEARCH, tokens=more[0], cached=more[1], runs=0)
             cost_of = None if cost is None and not more[2] else more[2]
@@ -258,7 +258,7 @@ def _searches(conn: sqlite3.Connection, where: str, value: str) -> dict[str, dic
     """Run to what a second model used to search for it, by whether the run added that to its own
     total."""
     rows = conn.execute(
-        "SELECT e.run_id, coalesce(json_extract(e.data, '$.counted'), 1) AS counted,"  # noqa: S608
+        "SELECT e.run_id, coalesce(json_extract(e.data, '$.counted'), 0) AS counted,"  # noqa: S608
         " sum(coalesce(json_extract(e.data, '$.input_tokens'), 0)"
         "   + coalesce(json_extract(e.data, '$.output_tokens'), 0)) AS tokens,"
         " sum(coalesce(json_extract(e.data, '$.cached_tokens'), 0)) AS cached,"
@@ -274,20 +274,36 @@ def _searches(conn: sqlite3.Connection, where: str, value: str) -> dict[str, dic
     return found
 
 
-def _within(status: str, tokens: int, found: dict[bool, _Spent]) -> tuple[_Spent, _Spent]:
-    """What is inside the run's total, and what is beside it. A run that was lost or cancelled has
-    the count of before: a search larger than that is not in it."""
-    inside, beside = found.get(True, (0, 0, 0)), found.get(False, (0, 0, 0))
-    if status in ("lost", "cancelled") and inside[0] > tokens:
-        beside = (beside[0] + inside[0], beside[1] + inside[1], beside[2] + inside[2])
-        inside = (0, 0, 0)
+def _ended_by_itself(run: sqlite3.Row) -> bool:
+    """Whether the run stored its own end, which adds the searches it could not count
+    (`with_searches`). One closed from outside, lost or cancelled, never got there."""
+    if run["status"] == "cancelled":
+        return run["summary"] not in (None, "TheWorker was stopped.")
+    return run["status"] not in ("lost", "running")
+
+
+def _within(run: sqlite3.Row, tokens: int, found: dict[bool, _Spent]) -> tuple[_Spent, _Spent]:
+    """What of a run's searches is inside its total, and what is beside it."""
+    counted, other = found.get(True, (0, 0, 0)), found.get(False, (0, 0, 0))
+    none = (0, 0, 0)
+    ended = _ended_by_itself(run)
+    inside, beside = (_plus(counted, other), none) if ended else (counted, other)
+    # A run that was stopped has the count of before: a search larger than that is not in it.
+    own = tokens - (other[0] if ended else 0)
+    if run["status"] in ("lost", "cancelled") and counted[0] > own:
+        inside, beside = (other if ended else none), _plus(counted, none if ended else other)
     return inside, beside
 
 
-def beside(conn: sqlite3.Connection, run_id: str, status: str, tokens: int) -> tuple[int, int]:
-    """Tokens and money of a run's searches that its own total does not hold."""
-    found = _searches(conn, "r.id = ?", run_id).get(run_id, {})
-    more = _within(status, tokens, found)[1]
+def _plus(a: _Spent, b: _Spent) -> _Spent:
+    return a[0] + b[0], a[1] + b[1], a[2] + b[2]
+
+
+def beside(conn: sqlite3.Connection, run: sqlite3.Row, tokens: int) -> tuple[int, int]:
+    """Tokens and money of a run's searches that its own total does not hold. `run` has its id,
+    status and summary."""
+    found = _searches(conn, "r.id = ?", run["id"]).get(run["id"], {})
+    more = _within(run, tokens, found)[1]
     return more[0], more[2]
 
 
