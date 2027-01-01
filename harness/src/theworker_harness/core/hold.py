@@ -7,6 +7,7 @@ are. Nothing here is offered to an engine.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
@@ -78,15 +79,32 @@ def _denied(tx: sqlite3.Connection, task_id: str, payload: dict[str, Any]) -> bo
 
 
 def open_(conn: sqlite3.Connection, task: life.Task) -> bool:
-    """Whether a command of the task waits for the person. The task is not done before that."""
+    """Whether a command of the task waits: for the person's answer, or, allowed, to be run. The
+    task is not done before that."""
     return (
         conn.execute(
-            "SELECT 1 FROM approvals WHERE task_id = ? AND action = ? AND status = 'asked'"
-            " AND expires_at > ?",
+            "SELECT 1 FROM approvals WHERE task_id = ? AND action = ?"
+            " AND status IN ('asked','approved') AND expires_at > ?",
             (task.id, ACTION, clock.stamp()),
         ).fetchone()
         is not None
     )
+
+
+def after_run(
+    conn: sqlite3.Connection, task: life.Task, run_id: str | None
+) -> tuple[str, bool] | None:
+    """The command that the person allowed and that has not run, and whether the run that just
+    ended could have run it: it began after the yes."""
+    row = conn.execute(
+        "SELECT payload, decided_at FROM approvals WHERE task_id = ? AND action = ?"
+        " AND status = 'approved' AND expires_at > ? ORDER BY rowid LIMIT 1",
+        (task.id, ACTION, clock.stamp()),
+    ).fetchone()
+    if row is None:
+        return None
+    run = conn.execute("SELECT started_at FROM runs WHERE id = ?", (run_id,)).fetchone()
+    return words(json.loads(row["payload"])), run is not None and run[0] > row["decided_at"]
 
 
 def words(payload: dict[str, Any]) -> str:

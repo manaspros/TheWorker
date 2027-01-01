@@ -1541,6 +1541,22 @@ def _next(
     if on := approvals.open_request(tx, task.id):
         life.wait_on(tx, task, on)
         return
+    if allowed := hold.after_run(tx, task, claim.run_id):
+        command, missed = allowed
+        if stopped := _limit_reached(tx, task) or (
+            On(
+                "person",
+                f"You allowed this command, but the run did not run it: {command}. Answer to let"
+                " it try again, or cancel the task.",
+            )
+            if missed
+            else None
+        ):
+            emit(tx, task.owner, tasks.RECHECK, {"why": stopped.text}, task_id=task.id)
+            life.wait_on(tx, task, stopped)
+        else:
+            life.wake(tx, task, f"The person approved: run_command, once, exactly: {command}.")
+        return
     if life.open_subtasks(tx, task.id):
         life.wait_on(tx, task, On("subtasks", "Waiting for its subtasks."))
         return
