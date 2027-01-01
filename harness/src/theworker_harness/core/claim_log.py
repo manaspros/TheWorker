@@ -1,0 +1,267 @@
+"""What the log says was done: the steps of the tools, and what their commands were.
+
+Engines name their tools differently, and wrap commands in a shell. Here they become one kind of
+step, and each command says how much its exit code tells.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any, Literal
+
+Outcome = Literal["pass", "fail", "refused", "unknown"]
+
+_SHELL = re.compile(
+    r"""^\s*["']?[^"'\s]*?(?:bash|zsh|sh|pwsh|powershell|cmd)(?:\.exe)?["']?"""
+    r"""(?:\s+-(?:NoProfile|NoLogo|l))*\s+(?:-l?c|-Command|/c)\s+(.+)$""",
+    re.IGNORECASE | re.DOTALL,
+)
+_QUOTES = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""")
+_JOIN = re.compile(r"(\|\||&&|\||;|\n|(?<![>&])&(?![>&]))")
+_WRAPPER = re.compile(
+    r"^(?:(?:\w+=\S*|env|time|nohup|sudo|command|exec)\s+|timeout\s+\S+\s+"
+    r"|(?:uv|poetry|pipenv|pdm|rye|hatch)\s+run\s+(?:(?:--with|--python|--extra|--group)\s+\S+\s+"
+    r"|--?[\w-]+\s+)*|(?:npx|bunx)\s+(?:--?[\w-]+\s+)*|(?:pnpm|yarn)\s+(?:exec|dlx)\s+"
+    r"|bundle\s+exec\s+|(?:python3?|py)(?:\.exe)?\s+(?:-[IBuX]\s+)*-m\s+"
+    r"|(?:\.[/\\])?(?:node_modules[/\\]\.bin|\.venv[/\\](?:bin|Scripts))[/\\])"
+)
+_NPM = r"(?:npm|pnpm|yarn|bun)(?:\s+(?:--prefix|-C|--filter)\s+\S+)?\s+(?:run\s+)?"
+_KINDS: dict[str, str] = {
+    "tests": rf"(?:pytest|py\.test|unittest|vitest|jest|mocha|rspec|phpunit|ctest|tox|nox)\b"
+    rf"|{_NPM}test[\w:-]*|(?:go|cargo|dotnet|mix|deno|make|just|mvn|gradle|\./gradlew)\s+"
+    r"(?:[\w:-]+\s+)*?test\b|node\s+(?:--[\w-]+\s+)*--test\b",
+    "lint": rf"ruff\s+(?:check\b|(?!format|--version)[\w./])|ruff$|(?:eslint|flake8|pylint)\b"
+    rf"|golangci-lint|cargo\s+clippy|biome\s+(?:lint|check)|{_NPM}lint[\w:-]*",
+    "typecheck": rf"(?:mypy|pyright|tsc|vue-tsc)\b|cargo\s+check|{_NPM}(?:type-?check|tsc)[\w:-]*",
+    "build": rf"{_NPM}build[\w:-]*|(?:cargo|go|dotnet|gradle|\./gradlew|docker|uv|vite|make)\s+"
+    r"(?:build|all)\b|make$|mvn\s+(?:\S+\s+)*?(?:package|compile|install)\b|build\b|tsc\s+(?:-b|--build)",
+    "commit": r"git(?:\s+-[Cc]\s+\S+)*\s+commit\b",
+    "push": r"git(?:\s+-[Cc]\s+\S+)*\s+push\b",
+    "pr": r"gh\s+pr\s+create\b|glab\s+mr\s+create\b|hub\s+pull-request\b",
+    "install": r"(?:pip3?|uv\s+pip|uv|poetry|pdm|npm|pnpm|yarn|bun|cargo|apt(?:-get)?|brew|gem|go"
+    r"|winget|choco)\s+(?:-\S+\s+)*(?:install|add|i|get|ci|sync)\b",
+    "deploy": rf"(?:vercel)(?:$|\s+(?:deploy\b|--))|(?:netlify|flyctl|fly|wrangler|firebase|serverless)"
+    rf"\s+(?:deploy|publish)\b|kubectl\s+apply\b|helm\s+(?:upgrade|install)\b|terraform\s+apply\b"
+    rf"|{_NPM}deploy[\w:-]*|(?:make|just)\s+deploy\b|gh\s+workflow\s+run\b|(?:\./)?deploy(?:\.sh)?\b",
+}
+_NOTHING_RUN = re.compile(r"(?:--version|--help|\s-h\b|--collect-only|--dry-run|--co\b)")
+_REFUSED = re.compile(
+    r"^(?:This command requires approval|Refused:|Permission to use \S+|Claude requested permissions"
+    r"|The user doesn't want to proceed)|haven't granted it",
+)
+_DID_NOT_RUN = re.compile(
+    r"Exit code (?:12[4-7]|[45])\b|command not found|is not recognized|No module named"
+    r"|no tests ran|collected 0 items|timed out|No tests found|Missing script",
+    re.IGNORECASE,
+)
+_REMOVES = re.compile(r"^(?:rm|del|rmdir|erase|unlink|Remove-Item|git\s+rm)\b", re.IGNORECASE)
+_MOVES = re.compile(r"^(?:mv|move|ren|rename|Move-Item|Rename-Item|git\s+mv)\b", re.IGNORECASE)
+
+_WRITE_TOOLS = {"write", "write_file", "create_file"}
+_EDIT_TOOLS = {"edit", "multiedit", "edit_file", "notebookedit", "str_replace_editor"}
+_COMMAND_TOOLS = {"bash", "powershell", "command_execution", "run_command", "shell"}
+
+
+@dataclass(frozen=True)
+class Step:
+    """One thing a tool did. `ok` is None if no result was stored."""
+
+    kind: str  # command, create, write, delete, call, other
+    name: str
+    ok: bool | None = None
+    output: str = ""
+    command: str = ""
+    path: str = ""
+    run_id: str = ""
+
+    @property
+    def cut(self) -> bool:
+        return self.output.endswith(" ...") and len(self.output) >= 2_000
+
+    @property
+    def shown(self) -> str:
+        return (self.command or f"{self.name} {self.path}".strip())[:200]
+
+    @property
+    def refused(self) -> bool:
+        return self.ok is False and bool(_REFUSED.search(self.output.lstrip()))
+
+
+def from_events(rows: Iterable[tuple[str, str, Mapping[str, Any]]]) -> list[Step]:
+    """Steps from (run id, type, data) of `tool_started` and `tool_finished`, oldest first."""
+    ended: dict[tuple[str, str], Mapping[str, Any]] = {}
+    started: list[tuple[str, Mapping[str, Any]]] = []
+    for run_id, type_, data in rows:
+        if type_ == "tool_started":
+            started.append((run_id, data))
+        elif type_ == "tool_finished":
+            ended[run_id, str(data.get("id"))] = data
+    steps: list[Step] = []
+    for run_id, data in started:
+        end = ended.get((run_id, str(data.get("id"))))
+        steps += _steps(
+            run_id,
+            str(data.get("name", "")),
+            data.get("input") if isinstance(data.get("input"), Mapping) else {},
+            None if end is None else bool(end.get("ok")),
+            "" if end is None else str(end.get("output", "")),
+        )
+    return steps
+
+
+def _steps(
+    run_id: str, name: str, given: Mapping[str, Any], ok: bool | None, output: str
+) -> list[Step]:
+    low = name.lower()
+    common = {"name": name, "ok": ok, "output": output, "run_id": run_id}
+    if low in _COMMAND_TOOLS:
+        argv = given.get("argv")
+        command = " ".join(map(str, argv)) if isinstance(argv, list) else given.get("command")
+        return [Step("command", command=unwrap(str(command or "")), **common)]
+    path = str(given.get("file_path") or given.get("notebook_path") or given.get("path") or "")
+    if low in _WRITE_TOOLS:
+        created = output.lower().startswith(("file created", "created "))
+        return [Step("create" if created else "write", path=path, **common)]
+    if low in _EDIT_TOOLS:
+        return [Step("write", path=path, **common)]
+    if low == "file_change":
+        changes = given.get("changes")
+        found = [c for c in changes if isinstance(c, Mapping)] if isinstance(changes, list) else []
+        kinds = {"add": "create", "delete": "delete"}
+        return [
+            Step(kinds.get(str(c.get("kind")), "write"), path=str(c.get("path", "")), **common)
+            for c in found
+        ]
+    if "__" in name and not name.startswith("mcp__worker__"):
+        return [Step("call", **common)]
+    return [Step("other", path=path, **common)]
+
+
+def unwrap(command: str) -> str:
+    """Without the shell that an engine put around it."""
+    for _ in range(3):
+        match = _SHELL.match(command)
+        if not match:
+            break
+        inner = match[1].strip()
+        if len(inner) > 1 and inner[0] == inner[-1] and inner[0] in "\"'":
+            inner = inner[1:-1]
+        command = inner
+    return command.strip()[:4_000]
+
+
+@dataclass(frozen=True)
+class Part:
+    """One program of a command line. `last` and `joins` say what the exit code is about."""
+
+    text: str  # without wrappers such as `uv run`
+    last: bool
+    all_and: bool  # every joint of the line is `&&`
+    alone: bool  # the only program, apart from `cd`
+
+
+def parts(command: str) -> list[Part]:
+    held: list[str] = []
+
+    def hold(match: re.Match[str]) -> str:
+        held.append(match[0])
+        return f"\x00{len(held) - 1}\x00"
+
+    pieces = _JOIN.split(_QUOTES.sub(hold, command.replace("\\\n", " ")))
+    texts = [p.strip() for p in pieces[::2]]
+    joins = [j for j, t in zip(pieces[1::2], texts[1:], strict=False) if t]
+    texts = [t for t in texts if t]
+    real = [t for t in texts if not re.match(r"(?:cd|pushd|set|export|source|\.)\s", t + " ")]
+    found = []
+    for text in real:
+        bare = re.sub(r"\x00(\d+)\x00", lambda m: held[int(m[1])], text)
+        while (match := _WRAPPER.match(bare)) and match.end():
+            bare = bare[match.end() :]
+        found.append(
+            Part(
+                bare.strip(),
+                last=text == texts[-1],
+                all_and=all(j == "&&" for j in joins),
+                alone=len(real) == 1,
+            )
+        )
+    return found
+
+
+def of_kind(step: Step, kind: str) -> Part | None:
+    """The part of a command step that does this kind of thing."""
+    if step.kind != "command":
+        return None
+    for part in parts(step.command):
+        if re.match(rf"(?:{_KINDS[kind]})(?![\w-])", part.text) and not _NOTHING_RUN.search(
+            part.text
+        ):
+            return part
+    return None
+
+
+def removes(step: Step) -> bool:
+    return step.kind == "command" and any(_REMOVES.match(p.text) for p in parts(step.command))
+
+
+def moves(step: Step) -> bool:
+    return step.kind == "command" and any(_MOVES.match(p.text) for p in parts(step.command))
+
+
+def outcome(step: Step, part: Part) -> tuple[Outcome, str]:
+    """What the exit code and the output say about this part of the command, with why if nothing."""
+    if step.refused:
+        return "refused", "it was not allowed to run"
+    if step.ok is None:
+        return "unknown", "the log has no result of it"
+    if step.ok:
+        if part.last or part.all_and:
+            return "pass", ""
+        return "unknown", "its exit code was hidden by what follows it"
+    if _DID_NOT_RUN.search(step.output):
+        return "unknown", "it did not run to an end"
+    if part.alone:
+        return "fail", ""
+    return "unknown", "the line failed, and it is not said which part of it"
+
+
+def counts(output: str) -> tuple[int | None, int] | None:
+    """(passed, failed) from the summary of a test runner. None: there is none."""
+    cargo = re.findall(r"test result: \w+\. (\d+) passed; (\d+) failed", output)
+    if cargo:
+        return sum(int(p) for p, _ in cargo), sum(int(f) for _, f in cargo)
+    for body in reversed(re.findall(r"(?m)^(.*\bin [\d.]+ ?s\b.*)$", output)):
+        if found := _numbers(body, r"(\d+) (passed|failed|errors?)\b"):
+            return found
+    for body in reversed(re.findall(r"(?m)^\s*Tests:?\s+(.*)$", output)):
+        if found := _numbers(body, r"(\d+) (passed|failed)\b"):
+            return found
+    if match := re.search(r"Failed:\s*(\d+), Passed:\s*(\d+)", output):
+        return int(match[2]), int(match[1])
+    if match := re.search(r"(\d+) examples?, (\d+) failures?", output):
+        return int(match[1]) - int(match[2]), int(match[2])
+    if match := re.search(r"(?m)^Ran (\d+) tests? in", output):
+        bad = re.search(r"(?m)^FAILED \((.*)\)", output)
+        failed = sum(int(n) for n in re.findall(r"(?:failures|errors)=(\d+)", bad[1])) if bad else 0
+        return int(match[1]) - failed, failed
+    node = re.findall(r"(?m)^# (pass|fail) (\d+)", output)
+    if node:
+        got = {key: int(n) for key, n in node}
+        return got.get("pass", 0), got.get("fail", 0)
+    passing = re.search(r"(?m)^\s*(\d+) passing\b", output)
+    failing = re.search(r"(?m)^\s*(\d+) failing\b", output)
+    if passing or failing:
+        return int(passing[1]) if passing else 0, int(failing[1]) if failing else 0
+    if re.search(r"(?m)^(?:--- FAIL|FAIL\t)", output):
+        return None, 1
+    return None
+
+
+def _numbers(body: str, pattern: str) -> tuple[int, int] | None:
+    found = re.findall(pattern, body)
+    if not found:
+        return None
+    passed = sum(int(n) for n, what in found if what == "passed")
+    return passed, sum(int(n) for n, what in found if what != "passed")

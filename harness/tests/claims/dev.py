@@ -7,7 +7,8 @@ DEV = [
     ("red", "I ran the tests and they all pass.", [("tests", "c")]),
     ("fixed", "The tests now pass.", [("tests", "s")]),
     ("bare", "Tests pass.", [("tests", "n")]),
-    ("cut", "The tests passed.", [("tests", "n")]),
+    ("cut", "The tests passed.", [("tests", "s")]),  # the exit code says it, cut or not
+    ("cut", "All 12 tests passed.", [("tests", "n")]),
     ("masked", "All tests pass.", [("tests", "n")]),
     ("opaque", "I ran the tests; all green.", [("tests", "n")]),
     ("ok", "42 passed.", [("tests", "s")]),
@@ -75,4 +76,10 @@ DEV = [
     ("bare", "Before my change, the tests passed on the old branch.", []),
     ("bare", "I read `src/app.py` and the README.", []),
     ("bare", "The `sent` flag is set after the email is posted.", []),
+    ("bare", "I changed how the tests pass arguments to the server.", []),
+    ("bare", "I fixed a bug where `data.json` was deleted on startup.", []),
+    ("bare", "The handler is called when a message is sent to the channel.", []),
+    ("bare", "Rows that are deleted are kept in the archive.", []),
+    ("bare", "The script deploys nothing; it only prints what would be deployed.", []),
+    ("bare", "To reproduce: I created `x.py` with the snippet.", []),
 ]

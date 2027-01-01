@@ -31,7 +31,7 @@ from ..types import (
     PersonCheck,
     ReceiptCheck,
 )
-from . import clock, renewed, tasks
+from . import claims, clock, renewed, tasks
 from .life import Task
 
 _MAX_ANSWERS = 10
@@ -88,6 +88,9 @@ def build(
         parts.append("You may read but not change anything.")
     if failures := _failures(conn, task.id):
         parts.append(data("The checks ran before and did not pass", failures))
+    if wrong := claims.contradicted(claims.last(conn, task.id)):
+        said = "\n".join(f'- "{c["said"]}": {c["why"]}' for c in wrong)
+        parts.append(data("The log contradicts this of what the last run said", said))
     if words := _answers(conn, task.id):
         parts.append(f"The person said, oldest first:\n{words}")
     if notices := _notices(conn, task.id):

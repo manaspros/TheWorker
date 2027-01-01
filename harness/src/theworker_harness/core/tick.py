@@ -51,7 +51,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from ..connect import broker
 from ..context.records import Records
@@ -82,6 +82,7 @@ from . import (
     caps,
     chat,
     choices,
+    claims,
     clock,
     contracts,
     forget,
@@ -91,6 +92,7 @@ from . import (
     life,
     links,
     models,
+    notices,
     orchestrate,
     pauses,
     prompts,
@@ -1182,6 +1184,7 @@ async def _attempt(
                     finished = event
         recorder.flush()
     proof, blocked = await _prove_and_land(home, claim, finished)
+    report = await asyncio.to_thread(_checked_words, home, claim, finished, proof)
     if (
         claim.before is not None
         and blocked is None
@@ -1190,8 +1193,27 @@ async def _attempt(
     ):
         return _after_the_checks(home, abilities, claim, claim.before, proof)
     progress = await asyncio.to_thread(_progress, task, proof)
-    finish(home, claim, finished, proof, blocked, progress)
+    finish(home, claim, finished, proof, blocked, progress, report)
     return None
+
+
+def _checked_words(
+    home: Home, claim: Claim, finished: Finished | None, proof: Proof
+) -> dict[str, Any] | None:
+    """What the closing text says was done, against the log. It changes nothing of the task."""
+    if finished is None or claim.run_id is None or not finished.text.strip():
+        return None
+    task = claim.task
+    return claims.look(
+        home,
+        text=finished.text,
+        run_id=claim.run_id,
+        engine=claim.engine,
+        folder=task.workspace,
+        task_id=task.id,
+        contract=task.contract,
+        results=proof.results,
+    )
 
 
 def _after_the_checks(
@@ -1368,6 +1390,7 @@ def finish(
     proof: Proof | None,
     blocked: orchestrate.Blocked | None = None,
     progress: str | None = None,
+    report: Mapping[str, Any] | None = None,
 ) -> None:
     """One transaction for everything a run leads to. Raises LeaseLost and stores nothing if the
     task is not this worker's any more."""
@@ -1403,13 +1426,32 @@ def finish(
         ran = claim.run_id is not None and finished is not None and finished.stopped is None
         if ran and proof is not None and not outdated:
             schedules.note_asked(tx, task, claim.run_id or "", proof.passed)
+        if report is not None and claim.run_id is not None:
+            claims.store(tx, task.owner, report, run_id=claim.run_id, task_id=task.id)
         if outdated:
             life.wake(tx, task, "You changed what done means.")
         else:
             _next(tx, claim, task, finished, proof, blocked)
+            _tell_of_words(tx, task, report)
         tasks.recall_skills(tx, suspended)
     if suspended:
         _withdraw_skills(home)
+
+
+def _tell_of_words(
+    tx: sqlite3.Connection, task: Task, report: Mapping[str, Any] | None
+) -> None:
+    """Only for a task that finished, and only for what the log contradicts."""
+    wrong = claims.contradicted(report)
+    if not wrong or life.load(tx, task.id).status != "done":
+        return
+    more = f" and {len(wrong) - 1} more" if len(wrong) > 1 else ""
+    text = (
+        f"{task.title!r} is done, but its report says something that the log contradicts"
+        f" ({wrong[0]['why']}{more}). `worker show {_name(task)}`"
+    )
+    said = "\n".join(claim["said"] for claim in wrong[:3])
+    notices.tell(tx, task.owner, "claim", text, task.id, theirs=said)
 
 
 def _store_run(tx: sqlite3.Connection, claim: Claim, finished: Finished) -> None:

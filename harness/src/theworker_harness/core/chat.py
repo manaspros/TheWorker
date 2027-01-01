@@ -38,7 +38,7 @@ from ..types import (
     Started,
     Usage,
 )
-from . import caps, clock, halt, life, pauses, prompts, reward, tasks, unanswered
+from . import caps, claims, clock, halt, life, pauses, prompts, reward, tasks, unanswered
 from .errors import CoreError, NotFound, Refused
 from .stream import Recorder, drive, plain_error
 from .tasks import Message as Message
@@ -528,8 +528,11 @@ def _end(
     """Store how it ended. Returns that, with the words for the person if the message is kept."""
     engine = chat["engine"]
     recorder.add(finished)
+    report = _checked_words(home, chat, run_id, finished, recorder)
     with home.db.tx() as tx:
         recorder.flush_in(tx)
+        if report is not None:
+            claims.store(tx, chat["owner"], report, run_id=run_id, chat_id=chat["id"])
         finished = with_searches(tx, run_id, finished)
         why = plain_error(finished.status, finished.stopped, finished.error)
         summary = why or finished.text
@@ -591,6 +594,23 @@ def _end(
         )
         tx.execute("DELETE FROM settings WHERE key = ?", (_ALIVE + run_id,))
     return finished
+
+
+def _checked_words(
+    home: Home, chat: Row, run_id: str, finished: Finished, recorder: Recorder
+) -> dict[str, Any] | None:
+    """What the reply says was done, against the log."""
+    if finished.status != "ok" or not finished.text.strip():
+        return None
+    recorder.flush()  # its tool steps must be in the log
+    return claims.look(
+        home,
+        text=finished.text,
+        run_id=run_id,
+        engine=chat["engine"],
+        folder=Path(chat["workspace"]),
+        chat_id=chat["id"],
+    )
 
 
 # --- Signs of life --------------------------------------------------------------------------------
