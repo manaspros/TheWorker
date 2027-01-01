@@ -175,7 +175,7 @@ def say_continues(home: Home, task_id: str, done: str) -> None:
 
 def report(home: Home, task: Task, *, full: bool = False, warn: bool = True) -> int:
     """Say plainly where a task stands: proven done, what happens next, or what it needs."""
-    from ..core import contracts, schedules, tasks
+    from ..core import claims, contracts, schedules, tasks
 
     proofs = tasks.proofs(home, task.owner, task.id)
     results = proofs[-1].results if proofs else ()
@@ -219,6 +219,10 @@ def report(home: Home, task: Task, *, full: bool = False, warn: bool = True) -> 
             say(f"It continues by itself: {clock(task.wake.due_at)}, {away(task.wake.due_at)}.")
             if task.status == "waiting_wake":
                 say(f"Why then: {clean(task.wake.reason)}")
+    if found := claims.lines(claims.last(home.db.read(), task.id)):
+        say("Its report, against the log:")
+        for line in found:
+            say(f"  {clean(line)}")
     if warn and task.status in ("waiting_wake", "waiting_on"):
         warning = nothing_will_wake_it(home)
         if warning:

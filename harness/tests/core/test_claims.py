@@ -290,3 +290,19 @@ def test_HK13_the_development_statements_keep_their_goals() -> None:
 
 def test_HK11_the_made_up_logs_can_be_built(tmp_path: Path) -> None:
     assert evidence("files", tmp_path).folder is not None
+
+
+async def test_HK15_worker_show_says_it_and_is_quiet_when_all_is_shown(
+    home: Home, workspace: Path, clock: Clock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from theworker_harness.cli import render
+
+    task_id = make(home, workspace, engine="claude")
+    await run(home, Steps("All tests pass.", RED))
+    render.report(home, tasks.get(home, home.owner, task_id), full=True)
+    said = capsys.readouterr().out
+    assert "Its report, against the log:" in said and 'contradicted: "All tests pass."' in said
+    second = make(home, workspace, engine="claude")
+    await run(home, Steps("All tests pass.", GREEN))
+    render.report(home, tasks.get(home, home.owner, second), full=True)
+    assert "against the log" not in capsys.readouterr().out
