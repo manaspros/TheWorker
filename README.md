@@ -79,6 +79,7 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 |---|---|
 | **Checks you choose** | A command, a file with a text in it, a web address, a receipt signed with a key, or your own word |
 | **Locked files** | `--protect "tests/*"` stops the task if the agent changes them. Known files that can steer a check, such as `conftest.py`, ask for your yes |
+| **What the report says** | What an agent says it did, such as "all tests pass", is [compared with the log](harness/docs/REPORTS.md). Code only, English only. On invented statements, 16 of 16 "contradicted" were right |
 | **No old results** | A file from an earlier run does not prove the next one. A check that had passed before the work is shown as "Done, but not checked" |
 | **Questions** | An agent can ask you, and the task goes on when you answer |
 | **Limits** | 12 attempts, 3 runs without progress and 30 minutes for each run, unless you change them. Tokens and money too, where the engine reports them |
@@ -105,6 +106,7 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 | **From agent to job** | `worker schedule suggest` finds agent schedules that do the same each time, and prints the job that replaces them |
 | **Proposals** | An agent can propose a schedule with its `schedule` tool. Nothing runs before your yes |
 | **History and calendar** | Every time that was due, why it was skipped, and what it used. A private link shows it all in your calendar app |
+| **Where the tokens went** | `worker usage` adds up [every run, search and question](harness/docs/USAGE.md) once, and says whether your schedules fit your caps in the next 7 days |
 
 #### Engines
 

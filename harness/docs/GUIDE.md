@@ -665,6 +665,15 @@ limit. `worker show` and `worker why` say `unknown` for what an engine did not r
 An engine that may run commands has your own rights. It could run `worker approve` for its own request.
 Approvals guard against mistakes by a well-behaved engine, not against a hostile one with a shell.
 
+## Where the tokens went
+
+`worker usage` shows what every task, chat, search and question used, by purpose, schedule, task,
+engine, model or folder, and a range for what your schedules will use in the next 7 days, against
+your caps. The page is under Schedules. See [USAGE.md](USAGE.md).
+
+A run's closing text is also compared with its log: `worker show` names what it says was done and the
+log contradicts or does not show. See [REPORTS.md](REPORTS.md).
+
 ## What is stored and where
 
 The data folder is `%LOCALAPPDATA%\worker` on Windows. On other systems it is the usual per-user data

@@ -297,6 +297,24 @@ These run on scripted models and simulated days. They test our rule, not a real 
 - **HF05** At 10 first tries a week, a fall from 90% to 45% is noticed within 4 weeks in at least 90 of 100 seeds; with no fall, at most 3 of 100 years. Below 10 first tries in 4 weeks it says that it cannot tell.
 - **HF06** Planted set with one task of each reason: counted and left out together are all finished tasks; first failures, unknown cost and the cost of failed tries are shown.
 
+### Reports against the log
+- **HK11** What a run's closing text says was done is compared with its log, and each statement is shown, contradicted or not shown; it never changes whether the task is done.
+- **HK12** Plans, questions, conditions, negations, quotes of others and advice are read as no claim.
+- **HK13** On invented labelled statements, `contradicted` is right at least 95 times in 100 and at least 70 in 100 claims are found; the held-out part is run once and its numbers are in `docs/REPORTS.md`.
+- **HK14** A cut output, a hidden exit code or an engine without steps leads to not shown with that reason, never to contradicted.
+- **HK15** It is under the result on the page and in `worker show`, quiet when all is shown; a notice mentions only a contradiction; the next run gets it as data; `forget` takes it.
+- **HK16** A run that changed test files or settings of checks that are not protected is named.
+
+### Usage
+- **HQ01** Grouped in any way, tokens, known money and runs that did not report add up to what is stored: nothing twice, nothing left out.
+- **HQ02** What an engine did not report is counted as not reported, never as 0, and jobs are shown as 0 with their count.
+- **HQ03** Each run has a purpose, and days start at midnight in the person's time zone.
+- **HQ04** On made-up histories the range for a week holds the true value in at least 80 of 100 weeks.
+- **HQ05** A schedule with fewer than 5 finished runs says not enough yet.
+- **HQ06** What will not fit a cap is said first, with the schedule that uses most and one thing to do; a provider's limit is named only when an engine reported it.
+- **HQ07** `worker usage` shows the total, the days and the week, also as JSON.
+- **HQ08** The Usage page shows a bar for each day, the list and the week, on a desktop and a phone.
+
 ### Desktop app
 A table and not a list, on purpose: `scripts/verify.py` counts the IDs of a list, and only pytest can show it one. These need Node, a real
 window and, for HK01 and HK06, two setup files that take minutes and 5 GB to build and write into Windows. The unit tests alone would give
