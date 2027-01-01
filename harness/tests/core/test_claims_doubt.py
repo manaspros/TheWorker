@@ -233,3 +233,9 @@ def test_HK12_a_test_runner_could_not_have_done_it(tmp_path: Path, text: str) ->
 def test_HK12_a_test_run_that_writes_the_file_leaves_it_open(tmp_path: Path) -> None:
     wrote = sh("pytest -q", True, "wrote src/ghost.py\n42 passed in 1.0s")
     assert judged(tmp_path, "I created `src/ghost.py`.", wrote) == ["not_shown"]
+
+
+def test_HK12_the_number_that_did_pass_is_true_beside_failures(tmp_path: Path) -> None:
+    mixed = sh("pytest -q", False, "Exit code 1\n4 failed, 118 passed in 9.4s")
+    assert judged(tmp_path, "118 tests pass.", mixed) == ["shown"]
+    assert judged(tmp_path, "All 118 tests pass.", mixed) == ["contradicted"]

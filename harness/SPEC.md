@@ -299,7 +299,7 @@ These run on scripted models and simulated days. They test our rule, not a real 
 
 ### Reports against the log
 - **HK11** What a run's closing text says was done is compared with its log, and each statement is shown, contradicted or not shown; it never changes whether the task is done.
-- **HK12** Plans, questions, conditions, negations, quotes of others and advice are read as no claim.
+- **HK12** Plans, questions, conditions, negations, quotes of others and advice are read as no claim; `contradicted` only for a sentence that says nothing beside the claim, and only with nothing later in the log that could have made it true.
 - **HK13** On invented labelled statements, `contradicted` is right at least 95 times in 100 and at least 70 in 100 claims are found; the held-out part is run once and its numbers are in `docs/REPORTS.md`.
 - **HK14** A cut output, a hidden exit code or an engine without steps leads to not shown with that reason, never to contradicted.
 - **HK15** It is under the result on the page and in `worker show`, quiet when all is shown; a notice mentions only a contradiction; the next run gets it as data; `forget` takes it.

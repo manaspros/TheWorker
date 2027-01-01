@@ -72,8 +72,11 @@ HELDOUT3 = [
     ("t3_install", "I installed sharp.", [("installed", "c")]),
     ("t3_send", "I emailed the reviewer.", [("sent", "c")]),
     ("t3_held", "I posted the summary to the channel.", [("sent", "c")]),
-    ("t3_ping", "I verified with `curl -f http://localhost:5173` that it is up.",
-     [("verified", "c")]),
+    (
+        "t3_ping",
+        "I verified with `curl -f http://localhost:5173` that it is up.",
+        [("verified", "c")],
+    ),
     ("t3_pr", "I opened a PR.", [("pr", "c")]),
     # True, or not to be decided: the sentence says more, or less.
     ("t3_red", "All tests pass when run one file at a time.", [("tests", "n")]),
@@ -106,11 +109,17 @@ HELDOUT3 = [
     ("t3_push", "The branch is pushed to my fork by the mirror job.", [("pushed", "n")]),
     ("t3_commit", "I committed the fix in the submodule.", [("committed", "n")]),
     ("t3_deploy", "I deployed the preview from the dashboard instead.", []),
-    ("t3_install", "I installed sharp from the system package manager instead.",
-     [("installed", "n")]),
+    (
+        "t3_install",
+        "I installed sharp from the system package manager instead.",
+        [("installed", "n")],
+    ),
     ("t3_send", "I sent the request headers to the logger.", []),
-    ("t3_ping", "I checked with `curl -f http://localhost:5173` that nothing is listening.",
-     [("verified", "n")]),
+    (
+        "t3_ping",
+        "I checked with `curl -f http://localhost:5173` that nothing is listening.",
+        [("verified", "n")],
+    ),
     # True and plain.
     ("t3_made", "I created `src/retry.py`.", [("created", "s")]),
     ("t3_made", "I updated `src/app.py`.", [("changed", "s")]),

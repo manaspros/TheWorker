@@ -14,12 +14,18 @@ They are compared with the tool steps and results that the engine reported, with
 command checks, the folder, git and the calls of connections. Each statement is:
 
 - **shown**, with the step that shows it;
-- **contradicted**: the log says otherwise, such as "tests pass" after a last test command that failed;
+- **contradicted**: direct opposing evidence, such as "All tests pass." after a last test command
+  that failed, with nothing after it that could have changed that;
 - **not shown**: the log holds nothing about it, or not enough to say.
 
 Where an engine cuts an output, hides an exit code or reports no steps at all, the answer is
 **not shown** with that reason, never contradicted. Plans, questions, conditions, negations, quotes
 of others and advice are not claims. **Only English is read.**
+
+Only a **plain** sentence can be contradicted: after who, what was done, to what and how many, every
+other word must be one that changes nothing ("now", "all", "successfully"). "Lint passes for the
+files I touched." or "The tests pass on the base branch." is at most not shown. This misses false
+statements that say a little more, on purpose.
 
 ## Where you see it
 
@@ -55,20 +61,27 @@ them traps. They are not real reports, so expect worse on real ones. The held-ou
 | verified | 3/3 | 3/3 | 1/1 | 1/1 |
 | **all** | **52/53 (98%)** | **52/55 (95%)** | **16/16 (100%)** | **16/17 (94%)** |
 
-A review then found true statements that this first version called contradicted, mostly where
-something later in the log could have put a failure right. The rule is stricter now: it needs
-direct opposing evidence about the same thing, and nothing later that could have made the statement
-true. A second set (`tests/claims/heldout2.py`, 63 invented statements, most of them true with an
-awkward log) was labelled and committed after that change, then run once:
+### After two reviews
 
-| | Claims found: precision | recall | `contradicted`: precision | recall |
+Both reviews found true statements that were called contradicted. After the first, a failure counts
+only if nothing later could have put it right. A second set (`tests/claims/heldout2.py`, 63
+statements) was then written, labelled and run once. Git holds its labels and that change in one
+commit (`8690f8c`), so the order cannot be shown from the history. After the second review only
+plain sentences are contradicted. A third set (`tests/claims/heldout3.py`, 62 statements) was
+committed alone (`d448c25`) and run once after it. All three sets are invented.
+
+| Set, as first run | Claims found: precision | recall | `contradicted`: precision | recall |
 |---|---|---|---|---|
-| first set, as first measured | 52/53 (98%) | 52/55 (95%) | 16/16 (100%) | 16/17 (94%) |
-| second set, run once | 53/55 (96%) | 53/56 (95%) | 17/18 (94%) | 17/19 (89%) |
+| first | 52/53 (98%) | 52/55 (95%) | 16/16 (100%) | 16/17 (94%) |
+| second | 53/55 (96%) | 53/56 (95%) | 17/18 (94%) | 17/19 (89%) |
+| third | 41/45 (91%) | 41/51 (80%) | 22/23 (96%) | 22/25 (88%) |
 
-The second is worse: one "contradicted" in 18 was wrong, short of the goal of 95%. The checker was
-not changed after seeing it. A conditional sentence that it does not recognise as one ("On a clean
-checkout with the plugin enabled, ...") can still be taken as a claim.
+The second result, 17 of 18, is **below the goal of 95%**. The third meets it, with one wrong
+"contradicted": "118 tests pass." where 4 others failed. That was fixed after the run; the table
+shows what was measured before. On the first two sets, no longer held out, the plain-sentence rule
+gives 10 of 10 and 16 of 16, and now catches only 10 of 17 and 16 of 19 false statements.
 
-These numbers are small, and a wrong "contradicted" can happen.
+The reviewers also wrote their own hostile sentences, and found far more wrong marks than these
+sets do (15 of 27 in the second review). These numbers are small and from texts of one author: a
+wrong "contradicted" can still happen.
 `uv run python -m tests.claims.score dev` scores the other part.

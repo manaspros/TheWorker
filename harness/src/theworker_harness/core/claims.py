@@ -207,6 +207,10 @@ def _check_kind(claim: Claim, seen: Evidence) -> Judged:
             return Judged(claim, "shown", step=shown)
         return Judged(claim, "not_shown", "the log does not show these counts", shown)
     if state == "fail":
+        # "118 tests pass" is true beside failures. "All 118" is not.
+        passed = counted[0] if counted else None
+        if passed and passed == claim.count and not re.search(r"\ball\b", claim.said, re.I):
+            return Judged(claim, "shown", step=shown)
         failed = f"the last {noun} command failed"
         if claim.scoped:
             return Judged(claim, "not_shown", f"{failed}, and this speaks of a part only", shown)

@@ -11,13 +11,14 @@ from typing import Any
 from theworker_harness.core import claim_log, claims
 
 from .heldout2 import AWKWARD
+from .heldout3 import SCENARIOS3
 from .world import SCENARIOS
 
 _VERDICTS = {"s": "shown", "c": "contradicted", "n": "not_shown"}
 
 
 def evidence(name: str, root: Path) -> claims.Evidence:
-    spec = (SCENARIOS | AWKWARD)[name]
+    spec = (SCENARIOS | AWKWARD | SCENARIOS3)[name]
     folder = root / name
     for file in spec["files"]:
         path = folder / file
@@ -107,9 +108,11 @@ def main() -> int:
     from .dev import DEV
     from .heldout import HELDOUT
     from .heldout2 import HELDOUT2
+    from .heldout3 import HELDOUT3
 
     which = sys.argv[1] if len(sys.argv) > 1 else "dev"
-    result = score({"heldout": HELDOUT, "heldout2": HELDOUT2}.get(which, DEV))
+    sets = {"heldout": HELDOUT, "heldout2": HELDOUT2, "heldout3": HELDOUT3}
+    result = score(sets.get(which, DEV))
     print(table(result))
     if which == "dev":
         print("\n".join(result["wrong"]))
