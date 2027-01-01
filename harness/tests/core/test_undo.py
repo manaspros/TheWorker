@@ -392,14 +392,14 @@ def test_HG05_a_file_that_cannot_be_written_takes_all_back(
 
     run(home, workspace, act)
     damaged = snapshot(workspace)
-    real = os.replace
+    real = os.rename
 
     def held(source: object, target: object) -> None:
-        if str(target).endswith("b.txt"):
-            raise PermissionError(13, "Access is denied", str(target))
+        if str(source).endswith("b.txt"):  # a held file cannot be moved aside
+            raise PermissionError(13, "Access is denied", str(source))
         real(source, target)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(os, "replace", held)
+    monkeypatch.setattr(os, "rename", held)
     with pytest.raises(Refused, match=r"Nothing was changed: b\.txt"):
         put_back(home, workspace)
     assert snapshot(workspace) == damaged

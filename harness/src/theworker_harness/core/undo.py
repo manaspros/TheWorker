@@ -21,7 +21,7 @@ import stat
 import sys
 import time
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -39,7 +39,8 @@ _log = logging.getLogger(__name__)
 
 Kind = Literal["undo", "redo"]
 Action = Literal["back", "goes", "changes"]
-State = tuple[str, str] | str | None  # (mode, object), "link", "folder", "outside" or nothing
+# (mode, object), "link", "folder", "outside", "unreadable" or nothing
+State = tuple[str, str] | str | None
 
 RESTORED = "files.restored"
 _DIFF_LINES = 40
@@ -75,6 +76,7 @@ class Plan:
     folders_gone: tuple[str, ...] = ()  # empty folders that the run made
     notes: tuple[str, ...] = ()
     at: float = 0
+    keep: tuple[str, ...] = ()  # folders that were there before, which stay
 
     @property
     def digest(self) -> str:
@@ -103,18 +105,6 @@ def _linked(folder: Path, name: str) -> bool:
     return pictures.leads_out(folder, name)
 
 
-def _exact(path: Path) -> bool:
-    """Whether the name is there with these capitals. A file system that ignores them says that
-    `Notes.txt` is there when `notes.txt` is."""
-    if sys.platform.startswith("linux"):
-        return True
-    try:
-        with os.scandir(long(path.parent)) as entries:
-            return any(entry.name == path.name for entry in entries)
-    except OSError:
-        return False
-
-
 def _state(folder: Path, name: str) -> State:
     if _linked(folder, name):
         return "outside"
@@ -123,18 +113,27 @@ def _state(folder: Path, name: str) -> State:
         info = os.lstat(long(path))
     except (FileNotFoundError, NotADirectoryError):
         return None
-    if not _exact(path):
+    if not pictures.there(folder, name):
         return None
     if stat.S_ISLNK(info.st_mode) or os.path.isjunction(long(path)):
         return "link"
     if stat.S_ISDIR(info.st_mode):
         return "folder"
-    total = hashlib.sha1(b"blob %d\0" % info.st_size, usedforsecurity=False)
+    try:
+        ident = _blob_of(path)
+    except PermissionError:
+        return "unreadable"
+    mode = "100755" if _EXEC and info.st_mode & stat.S_IXUSR else "100644"
+    return (mode, ident)
+
+
+def _blob_of(path: Path) -> str:
+    """The name git gives these bytes."""
     with open(long(path), "rb") as file:
+        total = hashlib.sha1(b"blob %d\0" % os.fstat(file.fileno()).st_size, usedforsecurity=False)
         while piece := file.read(1 << 20):
             total.update(piece)
-    mode = "100755" if _EXEC and info.st_mode & stat.S_IXUSR else "100644"
-    return (mode, total.hexdigest())
+    return total.hexdigest()
 
 
 def _same(one: State, other: State) -> bool:
@@ -233,6 +232,8 @@ def _plan(home: Home, kind: Kind, group: list[Entry]) -> Plan:
     empty_after: set[str] = set()
     trees_before: set[str] = set()
     notes: list[str] = []
+    unsure: set[str] = set()  # what a picture could not see for certain; folders end with "/"
+    secret: set[str] = set()
     for entry in group:
         before = pictures.tree(repo, entry.before.tree)
         if entry.after is not None:
@@ -259,10 +260,24 @@ def _plan(home: Home, kind: Kind, group: list[Entry]) -> Plan:
         if entry.after is not None:
             empty_after |= set(entry.after.meta.get("empty", ()))
         trees_before |= {above for name in before for above in _above(name)}
-        if nested := entry.meta.get("nested"):
-            notes.append(f"Not covered, as it is a repository of its own: {', '.join(nested)}.")
+        for picture in (entry.before, entry.after):
+            if picture is not None:
+                unsure |= set(picture.meta.get("unseen", ()))
+                unsure |= {f"{name}/" for name in picture.meta.get("nested", ())}
+                secret |= set(picture.meta.get("secret", ()))
+    unsure |= {f"{name}/" for name in _repositories(folder, first)}
+    if secret:
+        notes.append(f"Not covered, as it may hold keys: {_few(secret)}.")
+    if unsure:
+        notes.append(
+            "Not covered and left as it is, as it could not be read or is a repository of its"
+            f" own: {_few(unsure)}."
+        )
     changes = []
+    folders = tuple(n for n in unsure if n.endswith("/"))
     for name in sorted(first):
+        if name in unsure or name.startswith(folders):
+            continue
         to, after_state = first[name], last[name]
         now = _state(folder, name)
         if now == "folder" and to is None:
@@ -272,6 +287,8 @@ def _plan(home: Home, kind: Kind, group: list[Entry]) -> Plan:
         conflict, forced = None, True
         if now == "outside":
             conflict, forced = "a folder on the way to it is a link now", False
+        elif now == "unreadable":
+            conflict, forced = "it cannot be read now", False
         elif now == "folder" and not _emptied(folder, name, first, last):
             conflict, forced = "a folder stands there now", False
         elif name in mixed:
@@ -282,6 +299,7 @@ def _plan(home: Home, kind: Kind, group: list[Entry]) -> Plan:
             conflict = "changed since that run"
         action: Action = "goes" if to is None else "back" if after_state is None else "changes"
         changes.append(Change(name, action, to, now, name in readonly, conflict, forced))
+    changes = _other_capitals(folder, changes)
     head = group[0].meta.get("head")
     tail = group[-1].after.meta.get("head") if group[-1].after else None
     if kind == "undo" and head and tail and head != tail:
@@ -289,9 +307,9 @@ def _plan(home: Home, kind: Kind, group: list[Entry]) -> Plan:
             "Commits made during the run stay; only the files go back. To see them:"
             f' git -C "{folder}" log {head[:12]}..{tail[:12]}'
         )
-    back = tuple(
-        sorted(n for n in empty_before - empty_after if not os.path.lexists(long(folder / n)))
-    )
+    back = tuple(sorted(n for n in empty_before - empty_after if not pictures.there(folder, n)))
+    keep = trees_before | empty_before
+    keep |= {above for name in empty_before for above in _above(name)}
     gone = tuple(
         sorted(
             n
@@ -312,7 +330,37 @@ def _plan(home: Home, kind: Kind, group: list[Entry]) -> Plan:
         gone,
         tuple(dict.fromkeys(notes)),
         meta["at"],
+        tuple(sorted(keep)),
     )
+
+
+def _few(names: set[str]) -> str:
+    listed = sorted(names)
+    more = f" and {len(listed) - 10} more" if len(listed) > 10 else ""
+    return ", ".join(listed[:10]) + more
+
+
+def _repositories(folder: Path, names: Iterable[str]) -> set[str]:
+    """Folders on the way to these files that are repositories of their own now."""
+    above = {part for name in names for part in _above(name)}
+    return {part for part in above if os.path.lexists(long(folder / part / ".git"))}
+
+
+def _other_capitals(folder: Path, changes: list[Change]) -> list[Change]:
+    """A file that comes back where one stands whose name differs only in capitals would overwrite
+    it. That one has to go first, as part of the same undo."""
+    going = {c.name: c for c in changes if c.to is None}
+    found = []
+    for change in changes:
+        if change.to is not None and change.now is None:
+            there = pictures.real_name(folder, change.name)
+            if there is not None and there != change.name:
+                other = going.get(there)
+                if other is None or other.conflict:
+                    why = f"{there} is there, which has the same name in other capitals"
+                    change = replace(change, conflict=why, forced=bool(other and other.forced))
+        found.append(change)
+    return found
 
 
 def _as_now(home: Home, entry: Entry, before: dict[str, tuple[str, str]]) -> dict[str, Any]:
@@ -417,13 +465,14 @@ def apply(home: Home, owner: str, made: Plan, *, also_changed: bool = False) -> 
             "task": made.task,
             "chat": made.chat,
             "ops": ops,
+            "keep": list(made.keep),
             "back": list(made.folders_back),
             "gone": list(made.folders_gone),
         }
         _write_journal(made.repo, journal)
         _step("journal")
         try:
-            _carry(made.repo, journal, forward=True)
+            foreign = _carry(made.repo, journal, forward=True)
         except (OSError, pictures.NoPicture) as error:
             why = getattr(error, "strerror", None) or str(error)
             name = Path(str(getattr(error, "filename", "") or "a file")).name
@@ -441,8 +490,9 @@ def apply(home: Home, owner: str, made: Plan, *, also_changed: bool = False) -> 
                 " and try again."
             ) from error
         _end(made.repo, entry, keep=True)
-    _tell(home, made, len(ops))
-    return Result(len(ops), left)
+    done = len(ops) - len(foreign)
+    _tell(home, made, done)
+    return Result(done, left + foreign)
 
 
 def _keep(made: Plan, chosen: list[Change], entry: str) -> list[dict[str, Any]]:
@@ -464,6 +514,11 @@ def _keep(made: Plan, chosen: list[Change], entry: str) -> list[dict[str, Any]]:
         if "\n" in change.name:
             with open(long(folder / change.name), "rb") as file:
                 pictures.run(repo, "hash-object", "-w", "--stdin", given=file.read())
+    if files:
+        idents = sorted({change.now[1] for change in files if isinstance(change.now, tuple)})
+        said = pictures.run(repo, "cat-file", "--batch-check", given=_lines(idents))
+        if b" missing" in said:
+            raise Stale("The folder has changed since you looked. Look again.")
     ops: list[dict[str, Any]] = []
     for change in chosen:
         was = list(change.now) if isinstance(change.now, tuple) else None
@@ -513,6 +568,10 @@ def _keep(made: Plan, chosen: list[Change], entry: str) -> list[dict[str, Any]]:
     return ops
 
 
+def _lines(words: Iterable[str]) -> bytes:
+    return "".join(f"{word}\n" for word in words).encode()
+
+
 def _write_journal(repo: Path, journal: dict[str, Any]) -> None:
     new = repo / "journal.new"
     with new.open("w", encoding="utf-8") as file:
@@ -530,27 +589,40 @@ def _end(repo: Path, entry: str, *, keep: bool) -> None:
 
 
 def _stage(repo: Path, idents: Sequence[str]) -> dict[str, Path]:
-    """Every file that will be written, whole, before the first one is."""
+    """Every file that will be written, whole, before the first one is. One git reads them all."""
     staging = repo / "staging"
     staging.mkdir(exist_ok=True)
-    found = {}
-    for ident in dict.fromkeys(idents):
+    wanted = list(dict.fromkeys(idents))
+    said = pictures.run(repo, "cat-file", "--batch", given=_lines(wanted)) if wanted else b""
+    found, at = {}, 0
+    for ident in wanted:
+        end = said.index(b"\n", at)
+        head = said[at:end].split()
+        if len(head) != 3:
+            raise pictures.NoPicture("A file of the picture is not in the store any more.")
+        size = int(head[2])
         path = staging / ident
-        path.write_bytes(pictures.blob(repo, ident))
+        path.write_bytes(said[end + 1 : end + 1 + size])
         found[ident] = path
+        at = end + size + 2
     return found
 
 
 def _carry(repo: Path, journal: dict[str, Any], *, forward: bool) -> list[str]:
-    """Take the folder to the new state, or back to the old one. A file that is neither has been
-    changed by somebody else meanwhile: it is left, and its name returned. Doing it again does
-    nothing more."""
+    """Take the folder to the new state, or back to the old one.
+
+    No byte leaves the folder that the store does not hold: a file is first moved aside, then read,
+    and only thrown away when it is what was expected. What somebody else changed meanwhile is left
+    or put back, and its name returned. Doing it again does nothing more."""
     folder, entry = Path(journal["folder"]), journal["entry"]
     want, other = ("to", "from") if forward else ("from", "to")
-    todo: list[tuple[int, dict[str, Any]]] = []
+    keep = set(journal.get("keep", ()))
+    todo: list[tuple[int, dict[str, Any], State]] = []
     foreign: list[str] = []
     for number, op in enumerate(journal["ops"]):
         _temp(folder / op["name"], entry, number).unlink(missing_ok=True)
+        if left := _settle_aside(folder, entry, number, op):
+            foreign.append(left)
         now = _state(folder, op["name"])
         target = None if op[want] is None else tuple(op[want])
         source = None if op[other] is None else tuple(op[other])
@@ -559,36 +631,107 @@ def _carry(repo: Path, journal: dict[str, Any], *, forward: bool) -> list[str]:
                 _readonly(folder / op["name"], op[f"{want}_readonly"])
         elif _same(now, source) or now in ("link", "folder") or (now is None and target):
             # Removed and not yet written is a state of our own work.
-            todo.append((number, op))
+            todo.append((number, op, source))
         else:
             foreign.append(op["name"])
-    staged = _stage(repo, [op[want][1] for _, op in todo if op[want] is not None])
-    removals = sorted((op for _, op in todo if op[want] is None), key=lambda o: -len(o["name"]))
-    for op in removals:
-        _step(f"remove {op['name']}")
-        _remove(folder / op["name"])
-        _prune(folder, op["name"])
+    staged = _stage(repo, [op[want][1] for _, op, _ in todo if op[want] is not None])
+    taken: list[tuple[Path, str, str]] = []  # where it is now, what it held, its name
+    removals = sorted((t for t in todo if t[1][want] is None), key=lambda t: -len(t[1]["name"]))
+    for number, op, was in removals:
+        name = op["name"]
+        _step(f"remove {name}")
+        now = _state(folder, name)
+        if now == "link":
+            _remove(folder / name)
+        elif now is not None:
+            aside = _aside(folder, entry, number)
+            if not isinstance(was, tuple) or not _take(folder / name, aside, was[1]):
+                foreign.append(name)
+                continue
+            taken.append((aside, was[1], name))
+        _prune(folder, name, keep)
     for name in journal["gone" if forward else "back"]:
         with contextlib.suppress(OSError):
             os.rmdir(long(folder / name))
-            _prune(folder, name)
-    for number, op in todo:
+            _prune(folder, name, keep)
+    for number, op, was in todo:
         if op[want] is None:
             continue
-        _step(f"write {op['name']}")
-        _write(
-            folder,
-            op["name"],
-            staged[op[want][1]],
-            entry,
-            number,
-            op[want][0],
-            op[f"{want}_readonly"],
-        )
+        name = op["name"]
+        _step(f"write {name}")
+        if _state(folder, name) not in (None, "link", "folder"):
+            aside = _aside(folder, entry, number)
+            if not isinstance(was, tuple) or not _take(folder / name, aside, was[1]):
+                foreign.append(name)
+                continue
+            taken.append((aside, was[1], name))
+        try:
+            mode, readonly = op[want][0], op[f"{want}_readonly"]
+            _write(folder, name, staged[op[want][1]], entry, number, mode, readonly)
+        except FileExistsError:  # made by somebody else just now: theirs stays
+            foreign.append(name)
     for name in journal["back" if forward else "gone"]:
         if not _linked(folder, name + "/x"):
             os.makedirs(long(folder / name), exist_ok=True)
+    for aside, ident, name in taken:
+        # Looked at once more: a program that had it open may have written to it since.
+        if _blob_of(aside) == ident:
+            _remove(aside)
+        else:
+            foreign.append(f"{name} (what was saved there is in {aside.name})")
     return foreign
+
+
+def _aside(folder: Path, entry: str, number: int) -> Path:
+    """In the folder itself, so that a folder that empties can go."""
+    return folder / f".worker-{entry}-{number}.old"
+
+
+def _place(source: Path, target: Path) -> None:
+    """Move, and never over something: `FileExistsError` instead."""
+    if sys.platform == "win32":
+        os.rename(long(source), long(target))
+        return
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        raise
+    except OSError:  # a file system without hard links
+        if os.path.lexists(target):
+            raise FileExistsError(str(target)) from None
+        os.rename(source, target)
+    else:
+        os.unlink(source)
+
+
+def _take(path: Path, aside: Path, ident: str) -> bool:
+    """Move the file aside and say whether it holds what was expected. If not, it goes back."""
+    try:
+        os.rename(long(path), long(aside))
+    except FileNotFoundError:
+        return False
+    if _blob_of(aside) == ident:
+        return True
+    with contextlib.suppress(FileExistsError):  # then it stays aside, and is named
+        _place(aside, path)
+    return False
+
+
+def _settle_aside(folder: Path, entry: str, number: int, op: dict[str, Any]) -> str | None:
+    """A file that a cut-off undo had moved aside. It goes back where nothing is; else it is thrown
+    away only if the store holds it."""
+    aside = _aside(folder, entry, number)
+    if not os.path.lexists(long(aside)):
+        return None
+    path = folder / op["name"]
+    if pictures.real_name(folder, op["name"]) is None:
+        os.makedirs(long(path.parent), exist_ok=True)
+        _place(aside, path)
+        return None
+    if _blob_of(aside) in {op[side][1] for side in ("from", "to") if op[side] is not None}:
+        _remove(aside)
+        return None
+    return f"{op['name']} (what was there is in {aside.name})"
 
 
 def _temp(path: Path, entry: str, number: int) -> Path:
@@ -614,10 +757,10 @@ def _remove(path: Path) -> None:
         os.unlink(name)
 
 
-def _prune(folder: Path, name: str) -> None:
+def _prune(folder: Path, name: str, keep: set[str]) -> None:
     """Folders that this left empty, and that were made for what has gone."""
     parts = name.split("/")[:-1]
-    while parts:
+    while parts and "/".join(parts) not in keep:
         try:
             os.rmdir(long(folder.joinpath(*parts)))
         except OSError:
@@ -643,9 +786,7 @@ def _write(
     if _EXEC:
         os.chmod(temp, 0o755 if mode == "100755" else 0o644)
     try:
-        if os.path.lexists(long(path)):
-            _readonly(path, False)  # Windows replaces no file that is read-only
-        os.replace(temp, long(path))
+        _place(temp, path)
     finally:
         temp.unlink(missing_ok=True)
     if readonly:
@@ -684,6 +825,14 @@ def recover(home: Home) -> list[str]:
             with home.db.tx() as tx:
                 notices.tell(tx, home.owner, "undo", text)
     return said
+
+
+def settle(repo: Path, folder: Path) -> None:
+    """For `forget`: finish or take back a cut-off undo, and drop its journal either way, as the
+    person asked for nothing to stay. The caller holds the lock."""
+    _recover(repo, folder)
+    (repo / "journal.json").unlink(missing_ok=True)
+    shutil.rmtree(long(repo / "staging"), ignore_errors=True)
 
 
 def _recover(repo: Path, folder: Path) -> str | None:
