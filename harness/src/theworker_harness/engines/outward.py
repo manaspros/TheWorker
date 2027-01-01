@@ -420,6 +420,15 @@ class _Look:
             return self.line(said, shell, again)
         elif program == "wsl":
             return self.line(shlex.join(_after_options(rest, {"-d", "-u"})), "bash", again)
+        elif program == "find":
+            for at, word in enumerate(rest):
+                if word in ("-exec", "-execdir", "-ok", "-okdir"):
+                    end = next(
+                        (i for i in range(at + 1, len(rest)) if rest[i] in (";", "+")), len(rest)
+                    )
+                    found = self.command(_Command(rest[at + 1 : end]), shell, again)
+                    if found is not None:
+                        return found
         elif program == "ssh":
             there = _after_options(rest, {"-i", "-p", "-o", "-l", "-F", "-J", "-L", "-R"})[1:]
             if there:

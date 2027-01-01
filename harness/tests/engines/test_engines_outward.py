@@ -14,6 +14,7 @@ _ENCODED = base64.b64encode("git push".encode("utf-16-le")).decode()
 HELD = [
     ("bash", "git push"),
     ("bash", "git push origin main"),
+    ("bash", "find . -name package.json -execdir npm publish \\;"),
     ("bash", "git push --force-with-lease"),
     ("bash", "git -C ../other -c user.name=x push"),
     ("bash", "cd /tmp && git push"),

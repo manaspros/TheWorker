@@ -84,6 +84,8 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 | **Limits** | 12 attempts, 3 runs without progress and 30 minutes for each run, unless you change them. Tokens and money too, where the engine reports them |
 | **Memory of a run** | An engine that uses too much memory is stopped with all it started. The work is kept and a new run goes on. After two in a row it asks you |
 | **Many agents** | Subtasks run in order or at the same time, each in a git worktree of its own. Work is merged only after its proof passed |
+| **Undo** | `worker undo` puts back what a run changed in its folder, and shows the list first. What you changed since is left alone. Files that git ignores are not covered ([what is](harness/docs/UNDO.md)) |
+| **Commands that wait** | In runs with full access, `git push`, publishing, deploying and the like wait for your yes, once for exactly that command. It protects from mistakes, not from an attacker. Claude Code and the built-in engine only |
 
 #### Going on by itself
 

@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 import tomllib
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -702,8 +702,21 @@ async def around(
         yield
     finally:
         if taken:
-            # Without a thread: also a run that is being stopped gets its second picture.
-            _try(home, folder, run_id, "after", owner, task, chat)
+            await _to_the_end(_try, home, folder, run_id, "after", owner, task, chat)
+
+
+async def _to_the_end(act: Callable[..., object], *args: object) -> None:
+    """In a thread, and waited for also when the run is being stopped: it gets its second
+    picture."""
+    work = asyncio.ensure_future(asyncio.to_thread(act, *args))
+    stopped = None
+    while not work.done():
+        try:
+            await asyncio.shield(work)
+        except asyncio.CancelledError as error:
+            stopped = error
+    if stopped is not None:
+        raise stopped
 
 
 def last_none(home: Home, folder: Path) -> dict[str, Any] | None:

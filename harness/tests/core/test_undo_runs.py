@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import sys
@@ -277,3 +278,26 @@ def test_HG13_the_built_in_engine_asks_before_it_starts_a_program(
         run.handler(ctx, {"argv": ["git", "push"]})
     home.config_file.write_text("[hold]\nenabled = false\n", "utf-8")
     assert EngineControls(home).held(ctx, ["git", "push"]) is None
+
+
+async def test_HG01_a_run_that_is_stopped_still_gets_its_second_picture(
+    home: Home, workspace: Path
+) -> None:
+    (workspace / "a.txt").write_bytes(b"before")
+    inside = asyncio.Event()
+
+    async def work() -> None:
+        async with pictures.around(home, workspace, "run_s", home.owner, task="task_s"):
+            (workspace / "a.txt").write_bytes(b"after")
+            inside.set()
+            await asyncio.sleep(60)
+
+    running = asyncio.create_task(work())
+    await inside.wait()
+    running.cancel()
+    await asyncio.sleep(0)
+    running.cancel()  # and stopped again while the picture is taken
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    (entry,) = pictures.entries(pictures.repo_of(home, workspace))
+    assert entry.after is not None

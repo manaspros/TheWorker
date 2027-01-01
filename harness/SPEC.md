@@ -309,6 +309,25 @@ and HK07 to HK10 are in `docs/DESKTOP.md`, with what is not shown yet.
 | HK05 | The page of a server, also a hostile one, has no bridge, no way to a port of this computer, and a storage of its own. A bad certificate is refused. |
 | HK06 | An update without a right proof is refused. A right one waits for the running task, also while the harness is just starting, keeps the data and copies the database when its form changes. A swap that fails leaves the old version. |
 
+### Undo, and commands that wait
+What a run changed in its folder can be put back, and a command that cannot be undone waits for the person (`docs/UNDO.md`).
+What the pictures cost is measured by `bench/undo_cost.py` and written there; no test holds a time.
+
+- **HG01** After seeded damage (deleted, overwritten, renamed, emptied and new files; binary, CRLF, unicode names, read-only files, long paths, a tracked and an untracked file) every covered file is byte for byte back, also when the run was stopped. Ignored files are in no picture.
+- **HG02** Nothing that the person changed afterwards is lost: it is listed and left alone unless they ask for it, and a folder that changed after the preview is not touched.
+- **HG03** The person's `.git` is byte for byte the same before and after pictures, and none of their hooks, filters or fsmonitor runs.
+- **HG04** Nothing outside the folder is read or written through a link or a junction.
+- **HG05** A crash at every step of an undo leaves the folder either as before or as after, never mixed without the person being told.
+- **HG06** A run cannot undo, and nothing is undone while a run works in the folder.
+- **HG07** `worker forget` of a task, chat or folder leaves no byte of its pictures.
+- **HG08** An undo can be undone byte for byte, and done again.
+- **HG09** A folder over the limits has no picture: the run goes on, and the person is told in the task and at `worker undo`. Repositories inside are named as not covered.
+- **HG10** Runs of tasks, chats and jobs can be undone, a run that may not write takes no picture, a done task stays done, and commits stay and are named.
+- **HG11** Pictures older than the limit or over the size go, oldest first, and `off` takes none.
+- **HG12** A table of at least 60 command lines gives the wanted answer: held or not, also inside `&&`, `;`, `bash -c`, PowerShell, `env` and full paths, with no alarm for `git push --dry-run`, a search for the words or a commit message that holds them.
+- **HG13** A yes is for one exact command, once; the task is not done while one waits; a no is not asked again; the off switches work; Claude Code and the built-in engine ask before they run a command.
+- **HG14** The page shows the same preview, changes only what the person confirmed, and a hosted server has no undo.
+
 ### Install and case study
 - **HI01** The built wheel installs in a clean environment, and `worker demo` runs with no key and no network.
 - **HC01** The paperwork agent runs as a task: the harness wakes it, waits with it, and accepts only the office's signed receipt.

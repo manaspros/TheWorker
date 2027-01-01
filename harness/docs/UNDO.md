@@ -1,0 +1,98 @@
+# Undo, and commands that wait for you
+
+## Undo
+
+Before a run that may write, and after it, TheWorker takes a picture of the folder. Tasks, chats and
+jobs, with every engine.
+
+```powershell
+worker undo                  # the last run that changed something in this folder
+worker undo 3f9a             # a task, a run or a chat
+worker undo --diff           # what changes in each file
+worker redo                  # take the undo back
+```
+
+It first shows which files come back, are removed or change, and asks. The page has the same in a
+task ("Proof and limits", "Files") and in a chat.
+
+- Only files that the run changed are touched.
+- A file that you, or another run, changed since is listed and left alone. `--also-changed` takes it too.
+- What the folder holds now is pictured first, so an undo can be undone.
+- All or nothing, as far as the file system allows. An undo that was cut off is finished or taken back
+  at the next start, and says which.
+- Only you. A process of a run is refused, and nothing is undone while a run works in the folder.
+- A task that was done stays done. Its page says that files were put back.
+- Commits that an agent made stay. The files go back, and you are told the command that shows the commits.
+
+**Not covered**
+
+- Files that git ignores, so `.env` files and build output stay out of the pictures. In a folder
+  without git, a short list of names is left out the same way (`.env`, caches, `node_modules`).
+- What is behind a link or a junction, and repositories inside the folder.
+- A folder over the limits. The run goes on, and you are told in the task and by `worker undo`.
+- Changes during a run are counted as the run's, also yours, and those of another chat or task that
+  writes in the same folder at the same time. The list that you see before says which files.
+
+**Where the pictures are.** A private git repository for each folder, under the data folder. Your
+`.git`, its index, refs and settings are never written, and your hooks and filters never run. The
+pictures hold the exact bytes of your files, without redaction. They are local: a hosted server has
+no undo.
+
+They are kept for 14 days and up to 2 GB, oldest first. `worker forget` removes those of a task, a
+chat or a folder completely. `worker status` shows their size.
+
+```toml
+[undo]
+enabled = true          # false: take none
+days = 14
+max_gb = 2              # all pictures
+max_files = 100000      # a larger folder gets none
+max_folder_gb = 2
+```
+
+## Commands that cannot be undone
+
+`git push`, opening or merging a pull request, publishing a package, deploying, sending mail, a web
+request that sends data, and dropping a database are held. The agent is told to stop, you are asked
+with the exact command, and your yes lets exactly that command run once. A no is not asked again
+until you write to the task. A chat has nobody to wait for, so the agent tells you the command.
+
+This is on for runs with full access.
+
+```toml
+[hold]
+enabled = true          # false: hold nothing
+every_run = false       # true: also runs without full access
+patterns = ["terraform", "my-release-script *"]   # more commands to hold
+```
+
+| Engine | Held |
+|---|---|
+| Claude Code | yes, by a hook of TheWorker that is asked before each command |
+| built-in engine | yes, at its `run_command` tool |
+| Codex | no. In `workspace_write` its sandbox has no network, so a push or a publish fails there. With full access nothing holds it |
+| your own command as engine | no |
+
+**What this is.** It recognises known commands, also after `&&` and `;`, inside `bash -c` and
+PowerShell, behind `env X=1` and with a full path. It protects from mistakes, not from an attacker: a
+script that hides a command, a variable that holds its name, or an agent with full access that
+changes the settings gets through.
+
+## What it costs
+
+Measured on one Windows 11 computer with `uv run python bench/undo_cost.py FOLDER`: 20,000 files,
+45 MB. A run waits for one picture before it and one after it.
+
+| | git repository | plain folder |
+|---|---|---|
+| first picture of a folder | 35 s | 30 s |
+| a later picture, nothing changed | 3 to 4 s | 2.5 to 3 s |
+| a later picture, 20 files changed | 4.4 s | 3.8 s |
+| list of what an undo would change (20 files) | 1.7 s | 1.0 s |
+| undo of 20 files | 7.5 s | 6.7 s |
+| disk, for all pictures of that folder | 26 MB | 26 MB |
+
+A folder of 100 small files took 1 to 1.4 s for a picture, mostly the time to start git. The first
+picture of 2.7 s was the slowest there. The times were taken after every file had been read once. On
+files that were just made, the virus scanner looks at each one as it is first opened, and the first
+picture took more than three minutes.
