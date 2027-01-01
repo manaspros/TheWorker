@@ -55,5 +55,20 @@ them traps. They are not real reports, so expect worse on real ones. The held-ou
 | verified | 3/3 | 3/3 | 1/1 | 1/1 |
 | **all** | **52/53 (98%)** | **52/55 (95%)** | **16/16 (100%)** | **16/17 (94%)** |
 
-With 16 of 16, the numbers are too small to say that a wrong "contradicted" cannot happen.
+A review then found true statements that this first version called contradicted, mostly where
+something later in the log could have put a failure right. The rule is stricter now: it needs
+direct opposing evidence about the same thing, and nothing later that could have made the statement
+true. A second set (`tests/claims/heldout2.py`, 63 invented statements, most of them true with an
+awkward log) was labelled and committed after that change, then run once:
+
+| | Claims found: precision | recall | `contradicted`: precision | recall |
+|---|---|---|---|---|
+| first set, as first measured | 52/53 (98%) | 52/55 (95%) | 16/16 (100%) | 16/17 (94%) |
+| second set, run once | 53/55 (96%) | 53/56 (95%) | 17/18 (94%) | 17/19 (89%) |
+
+The second is worse: one "contradicted" in 18 was wrong, short of the goal of 95%. The checker was
+not changed after seeing it. A conditional sentence that it does not recognise as one ("On a clean
+checkout with the plugin enabled, ...") can still be taken as a claim.
+
+These numbers are small, and a wrong "contradicted" can happen.
 `uv run python -m tests.claims.score dev` scores the other part.

@@ -8,6 +8,7 @@ interface Amount {
   runs: number;
   tokens: number;
   unreported: number;
+  running: number;
   microusd: number;
 }
 interface Spent {
@@ -127,6 +128,7 @@ export function UsagePage({ version, hosted }: { version: number; hosted: boolea
                   <span>
                     {count(d.tokens)}
                     {d.unreported > 0 && `, ${String(d.unreported)} not reported`}
+                    {d.running > 0 && `, ${String(d.running)} running`}
                   </span>
                 </li>
               ))}
@@ -146,7 +148,10 @@ export function UsagePage({ version, hosted }: { version: number; hosted: boolea
                   <tr key={r.name}>
                     <td>{r.name}</td>
                     <td>{count(r.tokens)}</td>
-                    <td>{r.runs || ""}</td>
+                    <td>
+                      {r.runs || ""}
+                      {r.running > 0 && ` (${String(r.running)} running)`}
+                    </td>
                     <td>{r.unreported || ""}</td>
                     <td>
                       <Money row={r} />

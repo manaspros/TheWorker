@@ -11,6 +11,7 @@ import json
 import math
 import sqlite3
 import statistics
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
@@ -99,6 +100,17 @@ def together(parts: Sequence[Span]) -> tuple[int, int]:
 # --- One schedule ---------------------------------------------------------------------------------
 
 
+# An occurrence with its subtasks and their questions, as a limit counts it (views.task_spend).
+_TREE = """WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL
+ SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id)
+ SELECT r.usage, r.cost_microusd AS cost FROM runs r JOIN tree ON r.task_id = tree.id
+ UNION ALL SELECT coalesce(a.usage, '{"known": false}'), a.cost_microusd FROM asks a
+ JOIN tree ON a.task_id = tree.id WHERE a.engine IS NOT NULL AND a.ended_at IS NOT NULL
+ UNION ALL SELECT json_object('input_tokens', f.tokens,
+ 'known', json(iif(f.known, 'true', 'false'))), f.cost_microusd
+ FROM forgotten_use f JOIN tree ON f.task_id = tree.id"""
+
+
 def _past(conn: sqlite3.Connection, task_id: str) -> tuple[list[int], list[int | None], int]:
     """Tokens and money of the last finished occurrences, and how many did not report."""
     rows = conn.execute(
@@ -111,16 +123,13 @@ def _past(conn: sqlite3.Connection, task_id: str) -> tuple[list[int], list[int |
     money: list[int | None] = []
     unreported = 0
     for row in rows:
-        used, cost, sure = 0, 0, True
-        priced = True
-        for run in conn.execute(
-            "SELECT usage, cost_microusd FROM runs WHERE task_id = ?", (row["id"],)
-        ):
-            count, _, known = usage._usage(run["usage"])
+        used, cost, sure, priced = 0, 0, True, True
+        for one in conn.execute(_TREE, (row["id"],)):
+            count, _, known = usage._usage(one["usage"])
             used += count
-            cost += run["cost_microusd"] or 0
-            priced = priced and run["cost_microusd"] is not None
-            sure = sure and known and (count > 0 or run["cost_microusd"] is not None)
+            cost += one["cost"] or 0
+            priced = priced and one["cost"] is not None
+            sure = sure and known and (count > 0 or one["cost"] is not None)
         if sure:
             tokens.append(used)
             money.append(cost if priced else None)
@@ -206,6 +215,11 @@ def week(home: Home, owner: str) -> Forecast:
     conn = home.db.read()
     found = [s for s in schedules.list_(home, owner) if s.state == "on"]
     planned = [_planned(conn, s, now) for s in found]
+    titles = Counter(p.title for p in planned)
+    planned = [
+        replace(p, title=f"{p.title} ({schedules.short(p.id)})") if titles[p.title] > 1 else p
+        for p in planned
+    ]
     counted = [p for p in planned if p.tokens is not None and p.kind != "job"]
     priced = [p.microusd for p in counted if p.microusd is not None]
     not_counted = sum(p.tokens is None for p in planned)

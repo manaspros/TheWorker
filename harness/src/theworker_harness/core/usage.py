@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
@@ -49,6 +50,7 @@ class Record:
     task: str
     schedule: str
     folder: str
+    running: bool = False  # at work, so it has not said yet
 
 
 @dataclass(frozen=True)
@@ -57,7 +59,8 @@ class Row:
     runs: int = 0
     tokens: int = 0  # what was reported
     cached: int = 0
-    unreported: int = 0  # runs that did not report
+    unreported: int = 0  # ended runs that did not report
+    running: int = 0  # runs at work that have not reported yet
     microusd: int = 0  # what is known
     unpriced: int = 0  # runs of unknown cost
 
@@ -88,7 +91,8 @@ def _sum(rows: Iterable[Record], name: str) -> Row:
         runs=sum(r.runs for r in found),
         tokens=sum(r.tokens for r in found),
         cached=sum(r.cached for r in found),
-        unreported=sum(r.runs for r in found if not r.reported),
+        unreported=sum(r.runs for r in found if not r.reported and not r.running),
+        running=sum(r.runs for r in found if not r.reported and r.running),
         microusd=sum(r.microusd or 0 for r in found),
         unpriced=sum(r.runs for r in found if r.microusd is None),
     )
@@ -157,6 +161,8 @@ class _Schedules:
         self.repeating = {
             r[0] for r in conn.execute("SELECT DISTINCT task_id FROM wakes WHERE rule IS NOT NULL")
         }
+        titles = Counter(self.tasks[t]["title"] for t in self.repeating if t in self.tasks)
+        self.twice = {title for title, count in titles.items() if count > 1}
 
     def above(self, task_id: str | None) -> str | None:
         seen = set()
@@ -171,6 +177,8 @@ class _Schedules:
         """(task, schedule). An occurrence is named as its schedule, which is what comes back."""
         schedule = self.above(task_id)
         named = self.tasks[schedule]["title"] if schedule else "no schedule"
+        if schedule and named in self.twice:
+            named = f"{named} ({schedule[:13]})"
         if task_id is None or task_id not in self.tasks:
             return "no task", named
         shown = schedule if self.tasks[task_id]["parent_id"] == schedule and schedule else task_id
@@ -221,16 +229,19 @@ def _runs(
             task=task,
             schedule=schedule,
             folder=r["folder"] or UNREPORTED,
+            running=r["status"] == "running",
         )
         # The searches of a run are inside its totals. They are taken out, not added.
         used, kept, spent = searches.get(r["id"], (0, 0, 0))
-        used, kept = min(used, tokens), min(kept, cached)
-        spent = 0 if cost is None else min(spent, cost)
+        if reported:  # a run that ended without a count cannot hold what its search said
+            used, kept = min(used, tokens), min(kept, cached)
+            spent = spent if cost is None else min(spent, cost)
         if used or spent:
-            rest = None if cost is None else cost - spent
-            found.append(replace(base, tokens=tokens - used, cached=cached - kept, microusd=rest))
+            rest = None if cost is None else max(0, cost - spent)
+            left, cold = max(0, tokens - used), max(0, cached - kept)
+            found.append(replace(base, tokens=left, cached=cold, microusd=rest))
             part = replace(base, purpose=SEARCH, tokens=used, cached=kept, runs=0, model=UNREPORTED)
-            found.append(replace(part, microusd=None if cost is None else spent))
+            found.append(replace(part, microusd=None if cost is None and not spent else spent))
         else:
             found.append(base)
     return found
@@ -348,6 +359,7 @@ def _asks(
                 tokens=tokens,
                 cached=cached,
                 reported=known and a["usage"] not in (None, "", "{}"),
+                running=a["ended_at"] is None,
                 microusd=a["cost_microusd"],
                 runs=1,
                 engine=a["engine"],

@@ -70,16 +70,20 @@ def add_chat(home: Home, workspace: Path, clock: Clock) -> str:
     return chat_id
 
 
-def add_ask(home: Home, clock: Clock, task_id: str, tokens: int, cost: int | None) -> None:
+def add_ask(
+    home: Home, clock: Clock, task_id: str, tokens: int, cost: int | None, by: str | None = None
+) -> None:
+    """A question about a task, asked by the person, or by the task `by`."""
     at = stamp(clock() - timedelta(hours=2))
     with home.db.tx() as tx:
         tx.execute(
-            "INSERT INTO asks(id, owner, asked_by, about_task, question, status, engine, usage,"
-            " cost_microusd, created_at, until, ended_at)"
-            " VALUES (?,?,'person',?,'q','answered','claude',?,?,?,?,?)",
+            "INSERT INTO asks(id, owner, asked_by, task_id, about_task, question, status, engine,"
+            " usage, cost_microusd, created_at, until, ended_at)"
+            " VALUES (?,?,'person',?,?,'q','answered','claude',?,?,?,?,?)",
             (
                 new_id("ask"),
                 home.owner,
+                by,
                 task_id,
                 json.dumps({"input_tokens": tokens, "output_tokens": 0}),
                 cost,

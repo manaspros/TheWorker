@@ -26,16 +26,18 @@ computer's time zone, the page uses your browser's.
 | job (no model) | 0 tokens, shown with its count |
 | forgotten work | What `worker forget` keeps so that your limits stay true |
 
-A search of a run is taken out of that run's tokens, not added to them.
+A search of a run is taken out of that run's tokens, not added to them. A run still at work is
+counted as running, not as not reported.
 
 ## The next 7 days
 
 For each schedule that is on: the times its rule names, and the middle and the spread of what its
 last finished runs used (at most 20). The result is a range, with the number of runs it rests on.
 With fewer than 5 it says **not enough yet**. A watch starts an engine only on a change, so the
-number of starts comes from the last 28 days. The range is meant to hold the real week about 9 times
-in 10; in a test with made-up runs it held it at least 80 times in 100. Real work that changes
-its size will fall outside.
+number of starts comes from the last 28 days. The range aims to hold the real week about 9 times
+in 10. Measured on made-up runs through the forecast itself, 100 schedules each: 93 of 100 with
+steady runs, 93 with widely spread ones, 86 with now and then a much larger one. Real work will do
+worse where it changes its size.
 
 It is compared with your own caps and the day limit of each schedule. What will not fit is said
 first, with the schedule that uses most and one thing you can do. A limit of a provider is named

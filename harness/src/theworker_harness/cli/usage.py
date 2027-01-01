@@ -69,6 +69,8 @@ def _amount(row: dict[str, Any]) -> str:
         said += f", ${row['microusd'] / 1e6:,.2f} known"
     if row["unreported"]:
         said += f", and {row['unreported']} not reported"
+    if row["running"]:
+        said += f", {row['running']} running"
     return said
 
 
