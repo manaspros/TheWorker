@@ -397,6 +397,9 @@ def start(home: Home, made: Plan, *, say: Callable[[str], None] = lambda _: None
 def _run_all(home: Home, made: Plan, say: Callable[[str], None]) -> str:
     if why := work.held(home):
         raise SkillError(why)
+    # It may have been withdrawn or suspended since the yes.
+    if problem := registry.unusable(registry.show(home, made.digest)):
+        raise SkillError(f"{made.name} cannot be measured: {problem}.")
     _sweep(home)
     measure = new_id("measure")
     with home.db.tx() as tx:

@@ -13,6 +13,7 @@ from theworker_harness.core import forget, tasks, usage
 from theworker_harness.home import Home
 from theworker_harness.skills import measure, registry, verdict
 from theworker_harness.skills.package import SkillError
+from theworker_harness.store.locks import held
 from theworker_harness.types import Contract, FileCheck, PersonCheck
 
 
@@ -184,3 +185,45 @@ def test_HS14_forgetting_the_task_takes_its_runs(
     forget.forget(home, "task", task)
     assert home.db.read().execute("SELECT count(*) FROM skill_trials").fetchone()[0] == 0
 
+
+
+def test_HS14_a_second_process_cannot_start_one_meanwhile(
+    home: Home, workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = proven(home, workspace)
+    skill(home, tmp_path)
+    engines(monkeypatch, Tools(writes_when(told)))
+    made = measure.plan(home, "tidy-notes", [task], times=1)
+    with held(home.path / "locks" / "skill-measure", 0):
+        with pytest.raises(SkillError, match="running already"):
+            measure.start(home, made)
+        assert measure.running(home)
+
+
+def test_HS14_a_skill_withdrawn_after_the_plan_is_not_measured(
+    home: Home, workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = proven(home, workspace)
+    digest = skill(home, tmp_path)
+    engine = Tools(writes_when(told))
+    engines(monkeypatch, engine)
+    made = measure.plan(home, "tidy-notes", [task], times=1)
+    registry.revoke(home, digest, "bad")
+    with pytest.raises(SkillError, match="cannot be measured"):
+        measure.start(home, made)
+    assert engine.requests == []
+
+
+def test_HS14_one_that_was_cut_off_is_said_to_be_stopped(
+    home: Home, workspace: Path, tmp_path: Path
+) -> None:
+    digest = skill(home, tmp_path)
+    with home.db.tx() as tx:
+        tx.execute(
+            "INSERT INTO skill_measures(id, owner, digest, state, planned, limit_tokens, made_at)"
+            " VALUES ('m1',?,?,'running',4,100,'2027-01-01T00:00:00.000000Z')",
+            (home.owner, digest),
+        )
+    found = measure.result(home, digest)
+    assert found is not None
+    assert (found.state, found.why) == ("stopped", "It was cut off.")
