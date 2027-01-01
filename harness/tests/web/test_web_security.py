@@ -304,6 +304,23 @@ LOCAL_ONLY = {
     ("POST", "/api/saved/{key}/yes"),
     ("POST", "/api/saved/{key}/no"),
     ("POST", "/api/saved/{key}/off"),
+    # The places of skills, publishing and measuring belong to this computer (docs/SKILLS.md).
+    ("GET", "/api/registry"),
+    ("GET", "/api/registry/search"),
+    ("GET", "/api/registry/updates"),
+    ("POST", "/api/registry/places"),
+    ("POST", "/api/registry/places/remove"),
+    ("POST", "/api/registry/install"),
+    ("POST", "/api/registry/update"),
+    ("POST", "/api/registry/daily"),
+    ("POST", "/api/registry/measure/plan"),
+    ("POST", "/api/registry/measure/start"),
+    ("GET", "/api/skills/{digest}/text"),
+    ("GET", "/api/skills/{digest}/publish"),
+    ("POST", "/api/skills/{digest}/publish"),
+    ("POST", "/api/skills/{digest}/unpublish"),
+    ("GET", "/api/skills/{digest}/measure"),
+    ("POST", "/api/skills/{digest}/leave-out"),
 }
 # Says nothing but whether this server knows a key that only this user can read.
 OPEN_LOCALLY = {"/api/proof"}

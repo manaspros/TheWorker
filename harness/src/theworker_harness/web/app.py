@@ -48,6 +48,7 @@ from . import (
     record_routes,
     saved_routes,
     schedule_routes,
+    skill_routes,
     undo_routes,
     usage_routes,
     views,
@@ -435,6 +436,7 @@ def create_app(
         model_routes.add_routes(app)
         saved_routes.add_routes(app)
         undo_routes.add_routes(app)
+        skill_routes.add_routes(app)
     _page_routes(app, static_dir)
     app.add_middleware(Guard, hosts={*LOOPBACK, *allowed_hosts}, hosted=hosted)
     return app
@@ -854,6 +856,8 @@ def _manage_routes(app: FastAPI) -> None:
                     "expires_at": skill.expires_at,
                     # These say something about the machine and about other people's work.
                     "origin": None if state.hosted else skill.origin,
+                    # A script that a run saved for a job of the person (docs/SAVED-WORK.md).
+                    "saved": None if state.hosted else skill.origin == "saved",
                     "passed": None if state.hosted else skill.counts.passed,
                     "failed": None if state.hosted else skill.counts.failed,
                     "findings": [asdict(f) for f in skill.findings],
