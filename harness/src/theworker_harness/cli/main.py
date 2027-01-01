@@ -21,6 +21,7 @@ from . import (
     skills,
     system,
     tasks,
+    usage,
 )
 from .output import ERROR, USAGE, CliError, complain, setup
 from .parse import Parser
@@ -59,6 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
         bots,
         signin,
         demo,
+        usage,
     ):
         group.register(commands)
     return parser

@@ -2136,3 +2136,34 @@ input[type="file"] {
 .models .kind th {
   padding-top: var(--g3);
 }
+
+ul.report li {
+  display: block;
+  border: 0;
+  padding: 0 0 var(--g1);
+}
+ul.report {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.usage table {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.bars {
+  list-style: none;
+  padding: 0;
+  font-size: var(--t-s);
+}
+.bars li {
+  display: grid;
+  grid-template-columns: 3.5em minmax(0, 1fr) 11em;
+  gap: var(--g3);
+  align-items: center;
+}
+.bars i {
+  height: 0.5em;
+  background: var(--ink);
+}

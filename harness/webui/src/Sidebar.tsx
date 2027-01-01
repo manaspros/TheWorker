@@ -46,6 +46,7 @@ const PAGES = [
 const UNDER: Record<string, string> = {
   "/bot": "/bots",
   "/calendar": "/schedules",
+  "/usage": "/schedules",
   "/engines": "/settings",
   "/models": "/settings",
   "/skills": "/settings",

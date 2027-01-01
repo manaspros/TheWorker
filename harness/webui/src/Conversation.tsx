@@ -16,7 +16,7 @@ import {
   type WaitingCall,
   type Check,
 } from "./api";
-import { timeline, type Item, type Kept, type Tool } from "./events";
+import { timeline, type Item, type Kept, type Said, type Tool } from "./events";
 import { when } from "./time";
 import { count, state } from "./format";
 import { go, useLoad } from "./hooks";
@@ -225,6 +225,7 @@ function said(
     };
   }
   if (item.kind === "approval") return { id, at, kind: "tools", body: null };
+  if (item.kind === "report") return { id, at, kind: "tools", body: <Report claims={item.claims} touched={item.touched} /> };
   if (item.kind === "notice")
     return { id, at, kind: "tools", body: <p className={item.bad ? "error" : "muted"}>{item.text}</p> };
   return {
@@ -337,6 +338,31 @@ function Lines({
         );
       })}
     </>
+  );
+}
+
+/** The report of a run against its log: a line for each statement that the log does not show. */
+function Report({ claims, touched }: { claims: Said[]; touched: string[] }) {
+  return (
+    <ul className="report" aria-label="The report against the log">
+      {claims.map((c, i) => (
+        <li key={i}>
+          <span className={c.verdict === "contradicted" ? "verdict" : "muted"}>
+            {c.verdict === "contradicted" ? "Contradicted" : "Not shown"}
+          </span>{" "}
+          &ldquo;{c.said}&rdquo;{" "}
+          <span className="muted">
+            {c.why}
+            {c.verdict === "contradicted" && c.step ? <> (<code>{c.step}</code>)</> : null}
+          </span>
+        </li>
+      ))}
+      {touched.length > 0 && (
+        <li className="muted">
+          Changed, and not protected: <code>{touched.join(", ")}</code>
+        </li>
+      )}
+    </ul>
   );
 }
 

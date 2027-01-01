@@ -14,6 +14,7 @@ import { SchedulesPage } from "./Schedules";
 import { SearchPage } from "./Search";
 import { looseCards, Sidebar } from "./Sidebar";
 import { SignInsPage } from "./SignIns";
+import { UsagePage } from "./Usage";
 import { CallbackPage, ConnectPage } from "./SignPages";
 
 /** "Larger text" is a remembered choice. The denser size is the usual one. */
@@ -321,6 +322,8 @@ function Shell({
           />
         ) : section === "schedules" ? (
           <SchedulesPage me={me} version={stream.version} onChanged={changed} />
+        ) : section === "usage" ? (
+          <UsagePage version={stream.version} hosted={me.hosted} />
         ) : section === "search" ? (
           <SearchPage version={stream.version} />
         ) : section === "calendar" ? (

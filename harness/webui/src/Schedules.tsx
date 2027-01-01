@@ -110,6 +110,9 @@ export function SchedulesPage({ me, version, onChanged }: { me: Me; version: num
           </Point>
         ))}
       </ul>
+      <p>
+        <a href="#/usage">Where the tokens went, and whether the week fits</a>
+      </p>
       {calendar.data && (
         <>
           <CalendarLink path={calendar.data.path} onNew={calendar.reload} />

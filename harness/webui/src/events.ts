@@ -37,7 +37,16 @@ export type Item = { seq: number; at: string } & (
       /** A check result: the newest one opens the proof. */
       proof?: true;
     }
+  /** Where the log does not show, or says otherwise than, what a run's closing text says was done. */
+  | { kind: "report"; claims: Said[]; touched: string[] }
 );
+
+export interface Said {
+  said: string;
+  verdict: "contradicted" | "not_shown";
+  why: string;
+  step: string;
+}
 
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 const num = (v: unknown) => (typeof v === "number" ? v : null);
@@ -159,6 +168,13 @@ export function timeline(events: StoredEvent[]): { items: Item[]; streaming: str
       const said = CALL_ENDED[status] ?? status;
       const why = status === "ok" ? "" : ` ${text(data.detail)}`;
       items.push({ kind: "notice", seq, at, text: `${text(data.tool)}: ${said}.${why}`, bad: status === "error" || status === "unknown" });
+    } else if (type === "claims") {
+      // Quiet when everything that was said is shown.
+      const claims = (Array.isArray(data.claims) ? (data.claims as (Said | { verdict: "shown" })[]) : []).filter(
+        (c): c is Said => c.verdict !== "shown",
+      );
+      const touched = Array.isArray(data.touched) ? data.touched.map(text) : [];
+      if (claims.length || touched.length) items.push({ kind: "report", seq, at, claims, touched });
     } else if (type === "proof") {
       const verdict = text(data.verdict);
       items.push({
