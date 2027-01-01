@@ -51,6 +51,14 @@ _REWRITES = [
             rf" `worker wake {_ID}`\.",
             "Look at what changed, then accept it, or put the file back and press Run now.",
         ),
+        # The week's forecast.
+        (r" \(`worker schedule suggest`\)", " (see Schedules)"),
+        (
+            rf": `worker schedule edit {_ID} --if-changed FILES`\.",
+            " (edit it on the Schedules page).",
+        ),
+        (rf" \(`worker models`, `worker show {_ID}`\)", ""),
+        (rf": `worker schedule pause {_ID}`\.", ", on the Schedules page."),
         # Names that mean the same.
         (
             rf": `worker names yes {_ID}`\. To see them: `worker names`\.",

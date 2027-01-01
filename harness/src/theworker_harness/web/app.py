@@ -47,6 +47,7 @@ from . import (
     people_routes,
     record_routes,
     schedule_routes,
+    usage_routes,
     views,
     wording,
 )
@@ -416,6 +417,7 @@ def create_app(
     _manage_routes(app)
     connect_routes.add_routes(app)
     schedule_routes.add_routes(app)
+    usage_routes.add_routes(app)
     people_routes.add_routes(app)
     codemode_routes.add_routes(app)
     ask_routes.add_routes(app)
