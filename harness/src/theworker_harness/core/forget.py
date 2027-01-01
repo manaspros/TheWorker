@@ -40,6 +40,7 @@ from . import (
     leftover,
     notices,
     orchestrate,
+    pictures,
     used_up,
 )
 from .errors import NotFound, Refused
@@ -220,6 +221,8 @@ def plan(home: Home, kind: Kind, ident: str) -> Plan:
             said.append(f"{still_open} of the tasks have not ended, or come back at set times")
         files = [f for f in _files(home, tx, found) if Path(f["path"]).exists()]
         said += _of_files(files)
+        if kept := pictures.count(home, **_pictured(kind, ident, found)):
+            said.append(f"{kept} pictures of folders, which undo goes by")
         stays = _stays(home, tx, kind, ident, found)
         name = _name(tx, kind, ident)
         raise _Undo
@@ -239,6 +242,7 @@ def forget(home: Home, kind: Kind, ident: str) -> Done:
             _check(home, tx, found)
             words = leftover.phrases(_texts(tx, found))
             files = _files(home, tx, found)
+            files += _of_pictures(home, _pictured(kind, ident, found))
             _note_entries(files)
             lines = _lines_with_words(home, tx, found, words)
             _keep_amounts(home, tx, found)
@@ -828,6 +832,17 @@ def _files(home: Home, tx: sqlite3.Connection, found: _Set) -> list[dict[str, An
     return files
 
 
+def _pictured(kind: Kind, ident: str, found: _Set) -> dict[str, Any]:
+    """Which pictures of folders go (`pictures.py`)."""
+    work = sorted(found.of("task") | found.of("chat"))
+    return {"work": work} | ({"folder": ident} if kind == "project" else {})
+
+
+def _of_pictures(home: Home, which: dict[str, Any]) -> list[dict[str, Any]]:
+    there = pictures.root(home)
+    return [{"path": str(there), "note": which}] if there.is_dir() else []
+
+
 def _note_entries(files: list[dict[str, Any]]) -> None:
     """Which entry of git each work folder has, noted with the forget itself. So a later try, also
     after a crash, removes that one only."""
@@ -843,7 +858,7 @@ def _note_entries(files: list[dict[str, Any]]) -> None:
 
 def _of_files(files: list[dict[str, Any]]) -> list[str]:
     trees = sum("repo" in f for f in files)
-    others = len(files) - trees
+    others = len(files) - trees - sum(Path(f["path"]).name == "pictures" for f in files)
     said = []
     if trees:
         said.append(f"{trees} work folders of subtasks, with what was never merged")
@@ -1001,6 +1016,13 @@ def _delete_file(
     left = [] if left is None else left
     if path.parent == home.path / "memory":
         return _delete_memory(home, path)
+    if path == pictures.root(home):
+        which = json.loads((row["ids"] if row else None) or "{}")
+        try:
+            pictures.forget(home, which.get("work", ()), which.get("folder"))
+        except (OSError, TimeoutError, pictures.NoPicture) as error:
+            return f"Pictures of folders: {error}"
+        return None
     try:
         if repo is None:
             deleting.patiently(partial(deleting.delete, home.path, path))
