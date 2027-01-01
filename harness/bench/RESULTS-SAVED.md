@@ -81,3 +81,5 @@ exactly what that does, and on one-off jobs that do come back it spends 17% more
 - Whether a one-off job comes back is not known beforehand. How much is gained depends on the share that does, and that share is assumed.
 - On drifting jobs the limit of 5 tries costs: "at once" with no limit spends less there.
 - Made-up jobs. Nothing here is a measurement with a real model.
+- The simulation does not model the expiry: in the code a script that is not used for 90 days is gone, and a schedule whose times are
+  that far apart is not asked at all. Nor does it model a day on which the checks pass before any work, when the script is skipped.

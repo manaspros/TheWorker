@@ -221,7 +221,7 @@ def _watched(
     )  # Python then puts no folder of the script on the path
     told = {"root": str(workspace.resolve()), "own": str(own.resolve()), "path": not safe}
     config.write_bytes(marshal.dumps(told | {"pins": dict(manifest.reads)}))
-    quiet = ["-E", "-B", "-X", f"pycache_prefix={beside / 'pycache'}"]
+    quiet = ["-E", "-B", "-X", "utf8", "-X", f"pycache_prefix={beside / 'pycache'}"]
     return [argv[0], *options, *quiet, str(launcher), str(config), mode, target, *rest]
 
 

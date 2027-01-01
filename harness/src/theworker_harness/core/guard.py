@@ -82,7 +82,10 @@ class _Watch:
         if event == "exec":
             path = getattr(args[0], "co_filename", "")
             if path and not path.startswith("<") and self.name(path) is not None:
-                self.verified(path)
+                # A template of the folder that an installed package runs is data, not covered.
+                source = path.lower().endswith((".py", ".pyw"))
+                if source or self.from_folder(sys._getframe(1)):
+                    self.verified(path)
         elif event == "import" and args[1]:  # an extension module
             self.verified(args[1])
         elif event == "open" and isinstance(args[0], str) and args[0].endswith(".pyc"):

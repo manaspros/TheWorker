@@ -1277,8 +1277,7 @@ async def _run_saved(
         if proof and proof.contract_hash == life.contract_hash(task.contract):
             suspended = reward.settle(tx, task, proof)
         if blind:
-            saved.unprovable(tx, home, task, claim.run_id)
-            saved.note_not_run(tx, task, claim.run_id)
+            saved.skipped(tx, home, task, claim.run_id)
         else:
             saved.ran(tx, home, task, claim.run_id, False, finished.text)
         if news := _news(tx, claim):
@@ -1286,7 +1285,8 @@ async def _run_saved(
                 tasks.new_round(tx, task.id)
             life.wake(tx, task, "There was a message while a saved script ran.")
         elif work.held(home) or (money := _allowance(tx, task, 1)) == 0:
-            life.wake(tx, task, "The saved script did not pass.", "retry")
+            why = "was not run" if blind else "did not pass"
+            life.wake(tx, task, f"The saved script {why}.", "retry")
         else:
             waited = replace(
                 task,

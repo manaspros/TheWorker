@@ -23,6 +23,7 @@ WAIT = 1  # proven runs before the second try; twice as many before each later o
 GIVE_UP = 5
 PAID = 2  # runs after which a script has paid for its making, and its try was no failed one
 HORIZON_DAYS = 30
+EXPIRE_DAYS = 90  # a saved script that is not used for so long is gone
 
 Answer = Literal["make", "not yet", "no"]
 
@@ -34,6 +35,7 @@ class Seen:
     tokens: int | None  # of a run; None: not known, then counted in runs
     tries: int = 0  # to make a script that stayed
     since_try: int = 0  # proven runs since the last of them
+    rare: bool = False  # its schedule comes less often than a script lasts
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,9 @@ def judge(seen: Seen, numbers: Numbers | None = None) -> Verdict:
     """A schedule is known to come back, so it is asked until it gives up. Of a one-off job nobody
     knows, so it waits until it has come back once, and longer after each try."""
     n = numbers or Numbers(WAIT, GIVE_UP)
+    if seen.rare:
+        why = f"A script that is not used for {EXPIRE_DAYS} days is gone, and its schedule comes"
+        return Verdict("no", f"{why} less often than that.")
     if seen.tries >= n.give_up:
         return Verdict("no", f"{seen.tries} tries gave no script that stayed, so there is no more.")
     if seen.coming is not None:

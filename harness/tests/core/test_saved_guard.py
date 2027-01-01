@@ -317,8 +317,8 @@ async def test_HV10_a_saved_script_is_not_judged_by_checks_that_pass_already(
     say_yes(home)
     agent.script = None
     await days(home, clock, agent, 1)
-    assert entry(home).state != "saved"
-    assert "pass before any work" in entry(home).reason
+    assert entry(home).state == "saved"  # skipped this time, and kept
+    assert "before any work" in entry(home).reason
     assert entry(home).runs == 0
     assert engines_of(home, occurrences(home, task_id)[-1].id)[-1] == "fake"
     told = agent.engine.requests[-1].prompt

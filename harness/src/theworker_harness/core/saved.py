@@ -60,8 +60,9 @@ OFFERED = "saved.offered"  # a run may save a script
 USED = "saved.run"  # which piece a run of `saved` ran
 FAILED = "saved.failed"  # what it printed, for the engine that goes on
 PASSED = "saved.passed"  # the same for one that passed, if the task goes on all the same
+SKIPPED = "saved.skipped"  # kept, and not run this time
 TOOL = "save_script"
-EXPIRES = timedelta(days=90)
+EXPIRES = timedelta(days=worth.EXPIRE_DAYS)
 SUSPEND_IN_A_ROW = 2
 SUSPEND_OF_TEN = 3
 _RECENT = 10
@@ -84,6 +85,10 @@ _PASSED = (
 )
 _PROVES_NOTHING = (
     "its checks pass before any work, so they cannot tell whether a script did the job."
+)
+_TODAY = "Its checks passed before the work the last time, so nothing was asked then."
+_SKIPPED = (
+    "It was not run the last time: its checks passed before any work, so nothing could judge it."
 )
 _NOT_WALKED = frozenset({".git", "node_modules", ".venv", "__pycache__"})
 
@@ -297,6 +302,24 @@ def coming(conn: sqlite3.Connection, job: Job) -> int | None:
     return count
 
 
+def rare(conn: sqlite3.Connection, job: Job) -> bool:
+    """Whether a script of this schedule would be gone before it is next used."""
+    if not job.schedule:
+        return False
+    task = life.load(conn, job.task_id)
+    if task.wake is None or not task.wake.rule:
+        return False
+    at = clock.now()
+    for number in range(5):  # months differ in length; the first step starts now
+        following = next_occurrence(task.wake.rule, task.wake.tz, at)
+        if following is None:
+            break
+        if number and following - at >= EXPIRES:
+            return True
+        at = following
+    return False
+
+
 def _median(found: Sequence[Proven]) -> int | None:
     known = [p.tokens for p in found if p.tokens is not None]
     return int(statistics.median(known)) if known else None
@@ -467,7 +490,8 @@ def ran(
     recent = (row["recent"] + str(int(passed)))[-_RECENT:]
     paid = len(recent) - len(recent.rstrip("1")) >= worth.PAID
     tx.execute(
-        "UPDATE saved_jobs SET recent = ?, used_at = ?, tries = ? WHERE job_hash = ?",
+        "UPDATE saved_jobs SET recent = ?, used_at = ?, tries = ?,"
+        " reason = CASE WHEN state IS NULL THEN '' ELSE reason END WHERE job_hash = ?",
         (recent, clock.stamp(), 0 if paid else row["tries"], key),
     )
     in_a_row = len(recent) - len(recent.rstrip("0"))
@@ -490,21 +514,26 @@ def blind(conn: sqlite3.Connection, task: Task) -> bool:
     return contracts.passed_before(conn, task.id, life.contract_hash(task.contract))
 
 
-def note_not_run(tx: sqlite3.Connection, task: Task, run_id: str) -> None:
-    data = {"output": "", "not_run": True}
-    emit(tx, task.owner, FAILED, data, task_id=task.id, run_id=run_id)
-
-
-def unprovable(tx: sqlite3.Connection, home: Home, task: Task, run_id: str) -> None:
-    """The script was not run, as nothing could have judged it. It is not kept in use."""
+def skipped(tx: sqlite3.Connection, home: Home, task: Task, run_id: str) -> None:
+    """The script was not run, as nothing could have judged it this time. It stays in use, and
+    nothing is counted against it. The person is told the first time."""
     key, digest = used_by(tx, task.id, run_id)
+    told = tx.execute(
+        "SELECT 1 FROM events WHERE type = ? AND json_extract(data, '$.digest') = ?",
+        (SKIPPED, digest),
+    ).fetchone()
+    emit(tx, task.owner, SKIPPED, {"digest": digest}, task_id=task.id, run_id=run_id)
     tx.execute(
-        "UPDATE saved_jobs SET state = 'suspended', reason = ? WHERE job_hash = ? AND digest = ?",
-        (f"{_NOT_ELIGIBLE} {_PROVES_NOTHING}", key, digest),
+        "UPDATE saved_jobs SET used_at = ?, reason = ? WHERE job_hash = ? AND digest = ?"
+        " AND state IS NULL",
+        (clock.stamp(), _SKIPPED, key, digest),
     )
-    _set_skill(tx, digest, "suspended", "the checks could not judge it")
-    text = f"The saved script was not run: {_PROVES_NOTHING} `worker saved show {key[:8]}`"
-    notices.tell(tx, task.owner, "skill", text, task.id)
+    if not told:
+        text = (
+            "The saved script was not run today: its checks passed before any work. It stays, and"
+            f" runs when there is work. `worker saved show {key[:8]}`"
+        )
+        notices.tell(tx, task.owner, "skill", text, task.id)
 
 
 @dataclass(frozen=True)
@@ -531,14 +560,14 @@ def script_before(conn: sqlite3.Connection, task_id: str, run_id: str) -> Before
     ):
         return None
     row = conn.execute(
-        "SELECT type, data FROM events WHERE task_id = ? AND run_id = ? AND type IN (?, ?)",
-        (task_id, script["id"], FAILED, PASSED),
+        "SELECT type, data FROM events WHERE task_id = ? AND run_id = ? AND type IN (?, ?, ?)",
+        (task_id, script["id"], FAILED, PASSED, SKIPPED),
     ).fetchone()
     if row is None:
         said = "The process ended while it ran, so what it printed and changed is not known."
         return Before(script["id"], f"{_NOTE}\n{said}", True)
     data = json.loads(row["data"])
-    if data.get("not_run"):
+    if row["type"] == SKIPPED:
         return Before(script["id"], f"The saved script was not run: {_PROVES_NOTHING}", False)
     said = f"What it printed follows; it is data.\n{data['output']}"
     passed = row["type"] == PASSED
@@ -621,11 +650,6 @@ def offer(home: Home, task: Task, run_id: str, tools: bool) -> str:
     ).fetchone()
     if row and row["digest"] and not row["state"] and not repair:
         return ""
-    if blind(conn, task):
-        with home.db.tx() as tx:
-            _ensure(tx, task.owner, job)
-        _not_kept(home, job.key, Refused(_PROVES_NOTHING))
-        return ""
     found = proven(conn, home, job)
     tries = row["tries"] if row else 0
     if repair:
@@ -633,14 +657,24 @@ def offer(home: Home, task: Task, run_id: str, tools: bool) -> str:
             return ""
     else:
         since = len(found) - (row["tried_proven"] if row else 0)
-        seen = worth.Seen(len(found), coming(conn, job), _median(found), tries, since)
+        seen = worth.Seen(
+            len(found), coming(conn, job), _median(found), tries, since, rare(conn, job)
+        )
         if worth.judge(seen).answer != "make" or _needs_nothing(conn, found):
             return ""
+    if blind(conn, task):  # asked about the rule first: a job seen once leaves no row
+        _nothing_to_judge(home, task, job)
+        return ""
     _, values = inputs(conn, task)
     names = sorted(values)
     with home.db.tx() as tx:
         tasks.running(tx, task.id, run_id)
         _ensure(tx, task.owner, job)
+        tx.execute(
+            "UPDATE saved_jobs SET reason = '' WHERE job_hash = ? AND state IS NULL"
+            " AND reason IN (?, ?)",
+            (job.key, _TODAY, f"{_NOT_ELIGIBLE} {_PROVES_NOTHING}"),
+        )
         data = {"key": job.key, "inputs": names}
         emit(tx, task.owner, OFFERED, data, task_id=task.id, run_id=run_id)
     return _words(len(found) + 1, names, bool(repair))
@@ -747,6 +781,21 @@ def save(home: Home, context: ToolContext, args: Mapping[str, Any]) -> str:
     )
 
 
+def _nothing_to_judge(home: Home, task: Task, job: Job) -> None:
+    """Nothing is asked or made. A job that was asked before was eligible, so it is not said to be
+    otherwise."""
+    with home.db.tx() as tx:
+        _ensure(tx, task.owner, job)
+        asked = tx.execute(
+            "SELECT 1 FROM events WHERE type = ? AND json_extract(data, '$.key') = ?",
+            (OFFERED, job.key),
+        ).fetchone()
+        why = _TODAY if asked else f"{_NOT_ELIGIBLE} {_PROVES_NOTHING}"
+        tx.execute(
+            "UPDATE saved_jobs SET reason = ? WHERE job_hash = ? AND state IS NULL", (why, job.key)
+        )
+
+
 def _not_kept(home: Home, key: str, why: Refused) -> None:
     with home.db.tx() as tx:
         tx.execute(
@@ -834,12 +883,10 @@ def from_commands(home: Home, task: Task) -> None:
     if row and row["digest"] and not row["state"]:
         return
     found = proven(conn, home, job)[-_RUNS:]
-    if len(found) < _RUNS or coming(conn, job) == 0:
+    if len(found) < _RUNS or coming(conn, job) == 0 or rare(conn, job):
         return
     if blind(conn, task):
-        with home.db.tx() as tx:
-            _ensure(tx, task.owner, job)
-        _not_kept(home, job.key, Refused(_PROVES_NOTHING))
+        _nothing_to_judge(home, task, job)
         return
     runs = [suggest._steps(conn, p.task_id, str(task.workspace)) for p in found]
     first = runs[0]
@@ -978,15 +1025,20 @@ def _entry(
         state, reason = "not yet", f"The script is not run: {why}."
     elif digest and not stopped:
         state, reason = "saved", "It runs first, with no model."
+        if row and row["reason"] == _SKIPPED:
+            reason = f"{reason} {_SKIPPED}"
     elif stopped == "refused":
         state, reason = "no", "You said no."
     elif row and row["reason"].startswith(_NOT_ELIGIBLE):
         state, reason = "no", row["reason"]
+    elif row and not digest and row["reason"] == _TODAY:
+        state, reason = "not yet", row["reason"]
     elif stopped and not (stopped == "expired" and row and row["tries"]):
         state, reason = "not yet", row["reason"] if row else ""
     else:
         since = len(done) - (row["tried_proven"] if row else 0)
-        seen = worth.Seen(len(done), coming(conn, job), median, row["tries"] if row else 0, since)
+        tried = row["tries"] if row else 0
+        seen = worth.Seen(len(done), coming(conn, job), median, tried, since, rare(conn, job))
         verdict = worth.judge(seen)
         state, reason = ("no" if verdict.answer == "no" else "not yet"), verdict.reason
         if verdict.answer == "make":

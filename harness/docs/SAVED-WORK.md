@@ -22,8 +22,12 @@ All the rule gains over asking at every run comes from one-off jobs that are don
 exactly what that does, and on one-off jobs that do come back it spends 17% more.
 The numbers come from a simulation ([results](../bench/RESULTS-SAVED.md)), not from real jobs.
 
-**Checks that passed already before the work** cannot tell whether a script did the job. Then no script is asked for or kept, and a
-saved one is not run; `worker saved` says why.
+**Checks that passed already before the work** cannot tell whether a script did the job. Then nothing is asked for or made, and
+`worker saved` says why. A script that already has your yes is only not run that time: the agent goes on as usual, the script stays in
+use, nothing is counted against it, and you are told the first time. A day with nothing to clean up is such a day.
+
+**A schedule whose times are 90 days or more apart** gets the answer `no`: a script that is not used for 90 days is gone, so it would
+never run.
 
 - If the last 5 proven runs ran the same commands, code makes the piece. No model is used.
 - Otherwise, when the rule says `make`, one run is told so and gets the tool `save_script`. Other runs do not have the tool, and their
@@ -42,13 +46,19 @@ The card is made by reading the text, and what cannot be told that way is **not 
 dynamic import, `exec`, `subprocess` or a changed `sys.path`, also under another name; `npm run`, `make`, `uv run`, pytest and other
 launchers; `python -m` of a module that is neither in the folder nor in the standard library; a batch file; a script in another
 language; a path that leads out of the folder, also through a link or junction; a variable named `PYTHON*`, `NODE_OPTIONS` or
-`NODE_PATH`; and a command that is held for a yes elsewhere ([UNDO.md](UNDO.md)), such as `git push`, that runs on another computer
+`NODE_PATH`; `multiprocessing` and `ProcessPoolExecutor`, which start other processes; and a command that is held for a yes elsewhere ([UNDO.md](UNDO.md)), such as `git push`, that runs on another computer
 (`ssh`, `sftp`), or that changes a database with `psql` or `mysql`.
 
 **Reading can never be complete, so it is also enforced while the script runs.** The files are hashed again right before each step. A
 Python step is started through a small watch (`core/guard.py`) with an audit hook: a file of your folder is executed only if your yes
 covers it and its bytes at that moment are the approved ones, no compiled file of the folder is used, and starting another program
 ends the script. A script that is stopped has failed, and the agent goes on.
+
+A Python step runs with `-X utf8`: what it reads and prints is UTF-8 unless it names another encoding.
+
+A file of your folder that is not Python source and that an installed package runs, as a template engine runs a template, is a data
+file and is let pass. If code of your folder runs such a file itself, it is checked like any other. A package of your folder that is
+installed editable (`src/` and the like) is pinned with the script.
 
 **This guards against change, not against a hostile script.** It is no sandbox: a script written to get around the watch can.
 

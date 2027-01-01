@@ -10,8 +10,9 @@ from __future__ import annotations
 import ast
 import os
 import re
+import shutil
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 
@@ -137,6 +138,7 @@ class _Reading:
         self.shown = 0
         self.read: set[tuple[str, Path]] = set()
         self.network = False
+        self.extra: list[Path] = []  # folders of the workspace that an editable install puts on
         self.folders: set[Path] = set()
 
     def find(self, base: Path, part: str) -> Path | None:
@@ -266,8 +268,16 @@ class _Reading:
             for alias in node.names
         }
 
+        def processes() -> NotPinnable:
+            return NotPinnable(
+                f"{name} starts other processes (`multiprocessing`, `ProcessPoolExecutor`),"
+                " which a saved script may not."
+            )
+
         def imports(module: str, names: Iterable[str]) -> None:
             top = module.split(".")[0]
+            if top == "multiprocessing" or "ProcessPoolExecutor" in names:
+                raise processes()
             self.network = self.network or top in _NETWORK
             if top in _LOADERS and not module.startswith(("importlib.metadata", "importlib.res")):
                 raise untold(f"`{top}`")
@@ -280,13 +290,17 @@ class _Reading:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     imports(alias.name, ())
-                    if search is not None:
-                        self.module(alias.name, search, search)
+                    for at in [*([search] if search else []), *self.extra]:
+                        self.module(alias.name, at, at)
             elif isinstance(node, ast.ImportFrom):
                 named = [a.name for a in node.names]
                 module = node.module or ""
                 if not node.level:
                     imports(module, named)
+                if not node.level:
+                    for at in self.extra:
+                        for one in [module, *(f"{module}.{n}" for n in named)]:
+                            self.module(one, at, at)
                 if folder is None or search is None:
                     continue
                 base = search
@@ -309,6 +323,8 @@ class _Reading:
                     raise untold(f"`os.{node.attr}`")
                 if owner == "sys" and node.attr in _SYS_LOADS:
                     raise untold(f"`sys.{node.attr}`")
+                if node.attr == "ProcessPoolExecutor":
+                    raise processes()
                 if node.attr.startswith("create_subprocess_"):
                     raise untold(f"`{node.attr}`")
 
@@ -457,9 +473,47 @@ def _text(data: bytes) -> str:
         return ""
 
 
+def _editable(root: Path, steps: Sequence[Sequence[str]]) -> list[Path]:
+    """The folders of the workspace that an editable install of a step's Python imports from. Read
+    from its `.pth` files and finders: nothing is run."""
+    found: set[Path] = set()
+    for argv in steps:
+        if not _PYTHON.fullmatch(_program(argv[0])):
+            continue
+        named = root / argv[0] if Path(argv[0]).name != argv[0] else None
+        program = named or Path(shutil.which(argv[0]) or argv[0])
+        for base in (program.parent, program.parent.parent):
+            sites = [base / "Lib" / "site-packages", *base.glob("lib/python*/site-packages")]
+            for site in (s for s in sites if s.is_dir()):
+                for path in _put_on_the_path(site):
+                    real = path.resolve()
+                    inside = real == root or root in real.parents
+                    if inside and "site-packages" not in real.parts and real.is_dir():
+                        found.add(real)
+    return sorted(found)
+
+
+def _put_on_the_path(site: Path) -> Iterator[Path]:
+    for file in site.glob("*.pth"):
+        for line in file.read_text("utf-8", errors="replace").splitlines():
+            if line.strip() and not line.startswith(("#", "import ", "import\t")):
+                yield site / line.strip()
+    for file in site.glob("__editable___*_finder.py"):  # setuptools: name to folder of a package
+        try:
+            tree = ast.parse(file.read_bytes())
+        except (SyntaxError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Dict):
+                for value in node.values:
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                        yield Path(value.value).parent
+
+
 def _read(workspace: Path, steps: Sequence[Sequence[str]], own: Mapping[str, bytes]) -> _Reading:
     reading = _Reading(workspace, own)
     try:
+        reading.extra = _editable(reading.root, steps)
         for name, data in own.items():
             if name != "SKILL.md":
                 reading.follow(name, data, None)
