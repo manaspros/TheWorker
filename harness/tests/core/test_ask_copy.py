@@ -248,6 +248,7 @@ async def test_a_copy_only_while_the_provider_keeps_the_conversation(
     engine = Native(on, KNOWS)
     clock.now = datetime.now(UTC)  # what an agent does is stored with the real time
     task_id = await worked(on, workspace, engine)
+    clock.now = datetime.now(UTC)  # again: on a busy computer the work took longer than the margin
     clock.move(minutes=3, seconds=30)
     assert "port 4001" in await person_asks(on, task_id, engine)
     clock.move(seconds=31)
