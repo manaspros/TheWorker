@@ -101,6 +101,9 @@ TABLES: dict[str, Table] = {
     "connections": Table("id IN {connection}"),
     "bot_members": Table("bot_id IN {bot} OR person IN {person}"),
     "bot_skills": Table("bot_id IN {bot}"),
+    "skill_trials": Table("task_id IN {task}"),
+    "skill_measures": Table(stays="a digest, numbers and our own words"),
+    "skill_left_out": Table(stays="a digest and the name of a model"),
     "blobs": Table(stays="a text goes when nothing refers to it any more: `_delete`"),
     "events": Table(
         # What a person said in another task stays there, also when it names an id of this work.

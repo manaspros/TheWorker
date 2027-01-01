@@ -530,6 +530,7 @@ def discard(conn: sqlite3.Connection, digest: str) -> bool:
     conn.execute("DELETE FROM skill_active WHERE digest = ?", (digest,))
     conn.execute("DELETE FROM skill_uses WHERE digest = ?", (digest,))
     conn.execute("DELETE FROM bot_skills WHERE digest = ?", (digest,))
+    conn.execute("DELETE FROM skill_left_out WHERE digest = ?", (digest,))
     conn.execute("DELETE FROM skills WHERE digest = ?", (digest,))
     _log(conn, digest, "discarded", by="harness")
     return True

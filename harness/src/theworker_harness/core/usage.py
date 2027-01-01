@@ -32,6 +32,7 @@ CHAT = "chat"
 SEARCH = "searching"
 ASKS = "questions between agents"
 FORGOTTEN = "forgotten work"
+MEASURING = "measuring skills"
 _MOST_DAYS = 400
 _UNWRITTEN = "schedule.unwritten"
 
@@ -144,6 +145,7 @@ def load(home: Home, owner: str | None, since: datetime) -> list[Record]:
     return [
         *_runs(conn, owner, start, schedules),
         *_asks(conn, owner, start, schedules),
+        *_measures(conn, owner, start, schedules),
         *_forgotten(conn, owner, start),
     ]
 
@@ -412,6 +414,39 @@ def _asks(
                 task=task,
                 schedule=schedule,
                 folder=folder,
+            )
+        )
+    return found
+
+
+def _measures(
+    conn: sqlite3.Connection, owner: str | None, start: str, schedules: _Schedules
+) -> list[Record]:
+    """Runs that did a task again in a copy, to see whether a skill helps."""
+    rows = conn.execute(
+        "SELECT t.* FROM skill_trials t JOIN skill_measures m ON m.id = t.measure_id"
+        " WHERE t.at >= ? AND (? IS NULL OR m.owner = ?) ORDER BY t.rowid",
+        (start, owner, owner),
+    )
+    found = []
+    for r in rows:
+        engine, _, model = r["model"].partition(":")
+        task, schedule = schedules.names(r["task_id"])
+        known = schedules.tasks.get(r["task_id"])
+        found.append(
+            Record(
+                at=parse_time(r["at"]),
+                purpose=MEASURING,
+                tokens=r["tokens"],
+                cached=r["cached"],
+                reported=bool(r["reported"]),
+                microusd=r["microusd"],
+                runs=1,
+                engine=engine,
+                model=model or UNREPORTED,
+                task=task,
+                schedule=schedule,
+                folder=known["workspace"] if known else UNREPORTED,
             )
         )
     return found
