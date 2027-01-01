@@ -35,7 +35,7 @@ def waiting(home: Home, workspace: Path) -> tuple[str, str]:
     digest = registry.add_package(home, package, origin="saved")
     with home.db.tx() as tx:
         tx.execute(
-            "INSERT INTO saved_jobs(key, owner, task_id, waiting, made_at)"
+            "INSERT INTO saved_jobs(job_hash, owner, task_id, waiting, made_at)"
             " VALUES (?,?,?,?, '2027-01-01T00:00:00Z')",
             (job.key, home.owner, task_id, digest),
         )

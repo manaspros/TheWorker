@@ -33,7 +33,7 @@ function SavedJob({ job, onChanged }: { job: SavedJobs["jobs"][number]; onChange
   const [open, setOpen] = useState(false);
   const waits = job.waiting !== null;
   return (
-    <li aria-label={job.title}>
+    <li aria-label={`Saved work of ${job.title}`}>
       <h3>
         {waits && <span className="dot" aria-hidden="true" />}
         {job.title} <span className="tag">{job.state}</span>

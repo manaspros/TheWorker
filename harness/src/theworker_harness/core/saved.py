@@ -287,17 +287,17 @@ def _needs_nothing(conn: sqlite3.Connection, found: Sequence[Proven]) -> bool:
 
 def _row(conn: sqlite3.Connection, key: str) -> sqlite3.Row | None:
     found: sqlite3.Row | None = conn.execute(
-        "SELECT * FROM saved_jobs WHERE key = ?", (key,)
+        "SELECT * FROM saved_jobs WHERE job_hash = ?", (key,)
     ).fetchone()
     return found
 
 
 def _ensure(tx: sqlite3.Connection, owner: str, job: Job) -> sqlite3.Row:
     tx.execute(
-        "INSERT OR IGNORE INTO saved_jobs(key, owner, task_id, made_at) VALUES (?,?,?,?)",
+        "INSERT OR IGNORE INTO saved_jobs(job_hash, owner, task_id, made_at) VALUES (?,?,?,?)",
         (job.key, owner, job.task_id, clock.stamp()),
     )
-    tx.execute("UPDATE saved_jobs SET task_id = ? WHERE key = ?", (job.task_id, job.key))
+    tx.execute("UPDATE saved_jobs SET task_id = ? WHERE job_hash = ?", (job.task_id, job.key))
     row = _row(tx, job.key)
     assert row is not None  # noqa: S101
     return row
@@ -322,12 +322,12 @@ def _lapse(home: Home, tx: sqlite3.Connection, row: sqlite3.Row) -> bool:
     """A piece that was not used for 90 days expires. Its bytes go, so that the same script can
     be saved again and gets a new yes."""
     last = parse_time(row["used_at"] or row["made_at"])
-    if not row["digest"] or row["stopped"] or clock.now() - last < EXPIRES:
+    if not row["digest"] or row["state"] or clock.now() - last < EXPIRES:
         return False
     tx.execute(
-        "UPDATE saved_jobs SET stopped = 'expired', reason = ?, tries = 0, digest = NULL"
-        " WHERE key = ?",
-        ("It was not used for 90 days.", row["key"]),
+        "UPDATE saved_jobs SET state = 'expired', reason = ?, tries = 0, digest = NULL"
+        " WHERE job_hash = ?",
+        ("It was not used for 90 days.", row["job_hash"]),
     )
     if skills.discard(tx, row["digest"]):
         skills.delete_files(home, row["digest"])
@@ -340,10 +340,10 @@ def _set_skill(tx: sqlite3.Connection, digest: str, status: str, reason: str) ->
 
 
 def expire_due(home: Home) -> None:
-    rows = home.db.read().execute("SELECT * FROM saved_jobs WHERE stopped IS NULL").fetchall()
+    rows = home.db.read().execute("SELECT * FROM saved_jobs WHERE state IS NULL").fetchall()
     for row in rows:
         with home.db.tx() as tx:
-            if (fresh := _row(tx, row["key"])) is not None:
+            if (fresh := _row(tx, row["job_hash"])) is not None:
                 _lapse(home, tx, fresh)
 
 
@@ -361,7 +361,7 @@ def next_piece(tx: sqlite3.Connection, home: Home, task: Task) -> tuple[str, str
     job = job_of(tx, home, task)
     if isinstance(job, str) or (row := _row(tx, job.key)) is None:
         return None
-    if not row["digest"] or row["stopped"] or _lapse(home, tx, row):
+    if not row["digest"] or row["state"] or _lapse(home, tx, row):
         return None
     try:
         skill = skills.show(home, row["digest"])
@@ -375,7 +375,7 @@ def next_piece(tx: sqlite3.Connection, home: Home, task: Task) -> tuple[str, str
     if name := piece.changed(task.workspace, manifest):
         why = f"{name} is not as it was when you said yes, so the saved script did not run."
         tx.execute(
-            "UPDATE saved_jobs SET stopped = 'suspended', reason = ? WHERE key = ?",
+            "UPDATE saved_jobs SET state = 'suspended', reason = ? WHERE job_hash = ?",
             (why, job.key),
         )
         _set_skill(tx, row["digest"], "suspended", "a file that it runs changed")
@@ -430,7 +430,7 @@ def ran(
     recent = (row["recent"] + str(int(passed)))[-_RECENT:]
     paid = len(recent) - len(recent.rstrip("1")) >= worth.PAID
     tx.execute(
-        "UPDATE saved_jobs SET recent = ?, used_at = ?, tries = ? WHERE key = ?",
+        "UPDATE saved_jobs SET recent = ?, used_at = ?, tries = ? WHERE job_hash = ?",
         (recent, clock.stamp(), 0 if paid else row["tries"], key),
     )
     in_a_row = len(recent) - len(recent.rstrip("0"))
@@ -439,8 +439,8 @@ def ran(
     why = f"The saved script failed {recent.count('0')} of its last {len(recent)} runs."
     done = len(proven(tx, home, Job(key, row["task_id"], _has_rule(tx, row["task_id"]))))
     tx.execute(
-        "UPDATE saved_jobs SET stopped = 'suspended', reason = ?, tries = max(tries, 1),"
-        " tried_proven = ? WHERE key = ?",
+        "UPDATE saved_jobs SET state = 'suspended', reason = ?, tries = max(tries, 1),"
+        " tried_proven = ? WHERE job_hash = ?",
         (why, done, key),
     )
     _set_skill(tx, digest, "suspended", "it failed too often")
@@ -490,7 +490,7 @@ async def run_skill(
 async def run_now(home: Home, wanted: str) -> tuple[bool, str]:
     """The script of a job, in the job's folder, outside its schedule. No check judges it."""
     row = find(home, wanted)
-    if not row["digest"] or row["stopped"]:
+    if not row["digest"] or row["state"]:
         raise Refused("This job has no script in use.")
     conn = home.db.read()
     task = life.load(conn, row["task_id"])
@@ -510,15 +510,15 @@ def offer(home: Home, task: Task, run_id: str, tools: bool) -> str:
     if isinstance(job, str):
         return ""
     row = _row(conn, job.key)
-    if not tools or (row and (row["stopped"] == "refused" or row["waiting"])):
+    if not tools or (row and (row["state"] == "refused" or row["waiting"])):
         return ""
     repair = conn.execute(
         "SELECT 1 FROM events WHERE task_id = ? AND type = ?", (task.id, FAILED)
     ).fetchone()
-    if row and row["digest"] and not row["stopped"] and not repair:
+    if row and row["digest"] and not row["state"] and not repair:
         return ""
     found = proven(conn, home, job)
-    tries = row["tries"] if row and row["stopped"] != "expired" else 0
+    tries = row["tries"] if row and row["state"] != "expired" else 0
     if repair:
         if tries >= worth.GIVE_UP:
             return ""
@@ -638,7 +638,7 @@ def _keep(home: Home, key: str, package: Package, task: Task, run_id: str) -> No
         row = _row(tx, key)
         before = row["pending"] if row else None
         tx.execute(
-            "UPDATE saved_jobs SET pending = ?, pending_run = ?, made_in = ? WHERE key = ?",
+            "UPDATE saved_jobs SET pending = ?, pending_run = ?, made_in = ? WHERE job_hash = ?",
             (digest, run_id, task.id, key),
         )
     _drop(home, key, before)
@@ -663,7 +663,7 @@ def settle(home: Home, task: Task, run_id: str, passed: bool, answered: bool) ->
         done = len(proven(tx, home, Job(key, row["task_id"], _has_rule(tx, row["task_id"]))))
         tx.execute(
             "UPDATE saved_jobs SET tries = tries + 1, tried_proven = ?, pending = NULL,"
-            " pending_run = NULL WHERE key = ?",
+            " pending_run = NULL WHERE job_hash = ?",
             (done, key),
         )
         if saved and passed and saved != row["digest"]:
@@ -673,7 +673,7 @@ def settle(home: Home, task: Task, run_id: str, passed: bool, answered: bool) ->
 
 
 def _wait(tx: sqlite3.Connection, task: Task, key: str, digest: str) -> None:
-    tx.execute("UPDATE saved_jobs SET waiting = ? WHERE key = ?", (digest, key))
+    tx.execute("UPDATE saved_jobs SET waiting = ? WHERE job_hash = ?", (digest, key))
     text = (
         f"A script that could do {task.title!r} without a model waits for your yes:"
         f" `worker saved show {key[:8]}`"
@@ -701,9 +701,9 @@ def from_commands(home: Home, task: Task) -> None:
     if isinstance(job, str) or inputs(conn, task)[1]:
         return
     row = _row(conn, job.key)
-    if row and (row["waiting"] or row["stopped"] == "refused"):
+    if row and (row["waiting"] or row["state"] == "refused"):
         return
-    if row and row["digest"] and not row["stopped"]:
+    if row and row["digest"] and not row["state"]:
         return
     found = proven(conn, home, job)[-_RUNS:]
     if len(found) < _RUNS or coming(conn, job) == 0:
@@ -730,7 +730,9 @@ def from_commands(home: Home, task: Task) -> None:
         fresh = _ensure(tx, task.owner, job)
         if fresh["waiting"]:
             return
-        tx.execute("UPDATE saved_jobs SET made_in = ? WHERE key = ?", (found[-1].task_id, job.key))
+        tx.execute(
+            "UPDATE saved_jobs SET made_in = ? WHERE job_hash = ?", (found[-1].task_id, job.key)
+        )
         _wait(tx, task, job.key, digest)
     _without_asking(home, job.key)
 
@@ -799,7 +801,7 @@ def _entry(conn: sqlite3.Connection, home: Home, task: Task, job: Job) -> Entry:
     median = _median(done)
     digest = row["digest"] if row else None
     waiting = row["waiting"] if row else None
-    stopped = row["stopped"] if row else None
+    stopped = row["state"] if row else None
     if waiting:
         state, reason = "waiting for your yes", "Nothing waits for it: the agent goes on as before."
         if digest and not stopped:
@@ -834,7 +836,7 @@ def find(home: Home, wanted: str) -> sqlite3.Row:
     for r in rows.fetchall():
         short = r["task_id"].removeprefix("task_")
         if r["task_id"] == wanted or (
-            wanted and (r["key"].startswith(wanted) or short.startswith(wanted))
+            wanted and (r["job_hash"].startswith(wanted) or short.startswith(wanted))
         ):
             found.append(r)
     if len(found) != 1:
@@ -867,11 +869,11 @@ def card(home: Home, wanted: str) -> dict[str, Any]:
     task = life.load(conn, row["task_id"])
     digest = row["waiting"] or row["digest"]
     shown: dict[str, Any] = {
-        "key": row["key"],
+        "key": row["job_hash"],
         "title": task.title,
         "digest": digest,
         "waiting": bool(row["waiting"]),
-        "stopped": row["stopped"],
+        "stopped": row["state"],
         "reason": row["reason"],
         "folder": str(task.workspace),
         "checks": _checks_shown(task),
@@ -906,7 +908,7 @@ def yes(home: Home, wanted: str, digest: str) -> None:
     row = find(home, wanted)
     if not row["waiting"] or not digest or not row["waiting"].startswith(digest):
         raise Refused("These are not the bytes that wait now. Look at them again.")
-    _accept(home, row["key"], row["waiting"])
+    _accept(home, row["job_hash"], row["waiting"])
 
 
 def _accept(home: Home, key: str, digest: str) -> None:
@@ -920,8 +922,8 @@ def _accept(home: Home, key: str, digest: str) -> None:
         if row is None or row["waiting"] != digest:
             raise Refused("It changed while you looked. Look again.")
         tx.execute(
-            "UPDATE saved_jobs SET digest = ?, waiting = NULL, stopped = NULL, reason = '',"
-            " recent = '', used_at = NULL, made_at = ? WHERE key = ?",
+            "UPDATE saved_jobs SET digest = ?, waiting = NULL, state = NULL, reason = '',"
+            " recent = '', used_at = NULL, made_at = ? WHERE job_hash = ?",
             (digest, clock.stamp(), key),
         )
     _drop(home, key, row["digest"])
@@ -931,10 +933,12 @@ def no(home: Home, wanted: str) -> None:
     """No to what waits. The one in use, if there is one, stays. With nothing waiting: stop."""
     need_person()
     row = find(home, wanted)
-    if row["waiting"] and row["digest"] and not row["stopped"]:
+    if row["waiting"] and row["digest"] and not row["state"]:
         with home.db.tx() as tx:
-            tx.execute("UPDATE saved_jobs SET waiting = NULL WHERE key = ?", (row["key"],))
-        _drop(home, row["key"], row["waiting"])
+            tx.execute(
+                "UPDATE saved_jobs SET waiting = NULL WHERE job_hash = ?", (row["job_hash"],)
+            )
+        _drop(home, row["job_hash"], row["waiting"])
     else:
         off(home, wanted)
 
@@ -944,11 +948,11 @@ def off(home: Home, wanted: str) -> None:
     row = find(home, wanted)
     with home.db.tx() as tx:
         tx.execute(
-            "UPDATE saved_jobs SET stopped = 'refused', waiting = NULL, reason = 'You said no.'"
-            " WHERE key = ?",
-            (row["key"],),
+            "UPDATE saved_jobs SET state = 'refused', waiting = NULL, reason = 'You said no.'"
+            " WHERE job_hash = ?",
+            (row["job_hash"],),
         )
-    _drop(home, row["key"], row["waiting"])
+    _drop(home, row["job_hash"], row["waiting"])
 
 
 def again(home: Home, wanted: str) -> None:
@@ -957,9 +961,9 @@ def again(home: Home, wanted: str) -> None:
     row = find(home, wanted)
     with home.db.tx() as tx:
         tx.execute(
-            "UPDATE saved_jobs SET stopped = CASE WHEN digest IS NULL THEN NULL ELSE 'expired' END,"
-            " tries = 0, reason = 'Taken back.' WHERE key = ? AND stopped = 'refused'",
-            (row["key"],),
+            "UPDATE saved_jobs SET state = CASE WHEN digest IS NULL THEN NULL ELSE 'expired' END,"
+            " tries = 0, reason = 'Taken back.' WHERE job_hash = ? AND state = 'refused'",
+            (row["job_hash"],),
         )
 
 
