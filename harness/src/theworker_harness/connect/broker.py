@@ -44,6 +44,7 @@ from ..store.events import emit
 from ..types import ToolContext, ToolError
 from . import bots, connections, keep, late, names, rows, signin, site, vault
 from .model import FOR_AN_ADMIN, UNSAID, CallRecord, CallStatus, Card, NotFound, Refused, Stopped
+from .person import is_a_run
 from .rows import RESULT, RUN, Link
 from .shown import shown_text as shown_text
 from .vault import Vault
@@ -1164,6 +1165,8 @@ def decide(
 ) -> None:
     """Approve or refuse exactly this call. The actor for their own account, an admin for the
     bot's. `sign_in_id` is that of the `Card` they saw: their yes is for that account only."""
+    if is_a_run():
+        raise Refused("A process of a run or a job cannot do this. Only a person can.")
     with home.db.tx() as tx:
         call = _theirs(tx, person, call_id)
         if call["status"] != "needs_approval":

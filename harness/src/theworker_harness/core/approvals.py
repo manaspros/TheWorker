@@ -77,8 +77,8 @@ def decide(home: Home, owner: str, approval_id: str, yes: bool) -> None:
         ).fetchone()
         if row is None:
             raise NotFound("approval")
-        if row["action"] == "run_command" and is_a_run():
-            # Also for a page that a run served itself: what a run started cannot say yes.
+        if is_a_run():
+            # Also for a page that a run served itself: what a run started cannot answer.
             raise Refused("A process of a run or a job cannot do this. Only a person can.")
         if row["status"] != "asked" or row["expires_at"] <= clock.stamp():
             raise Refused(
