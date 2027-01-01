@@ -6,9 +6,11 @@ step, and each command says how much its exit code tells.
 
 from __future__ import annotations
 
+import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 Outcome = Literal["pass", "fail", "refused", "unknown"]
@@ -133,7 +135,11 @@ def _steps(
     if low in _COMMAND_TOOLS:
         argv = given.get("argv")
         command = " ".join(map(str, argv)) if isinstance(argv, list) else given.get("command")
-        return [Step("command", command=unwrap(str(command or "")), **common)]
+        command = unwrap(str(command or ""))
+        where = given.get("cwd") or given.get("workdir")
+        if isinstance(where, str) and where:
+            command = f'cd "{where}" && {command}'
+        return [Step("command", command=command, **common)]
     path = str(given.get("file_path") or given.get("notebook_path") or given.get("path") or "")
     if low in _WRITE_TOOLS:
         created = output.lower().startswith(("file created", "created "))
@@ -214,6 +220,51 @@ def of_kind(step: Step, kind: str) -> Part | None:
         ):
             return part
     return None
+
+
+_CD = re.compile(
+    r"(?:^|[;&|(\n])\s*(?:cd|pushd|chdir|Set-Location|sl)\s+(?:/d\s+)?(\"[^\"]*\"|'[^']*'|[^\s;&|)]+)",
+    re.IGNORECASE,
+)
+_AWAY = re.compile(
+    r"(?:^|\s|=)(?:\.\.(?:[/\\\s]|$)|~)|\s(?:-C|--prefix|--cwd|--directory|--rootdir|--manifest-path)\b"
+)
+# What may follow a program and still leave it run on everything here.
+_ALL_OF_IT = re.compile(
+    r"-q|-v+|-x|-s|--quiet|--verbose|--tb=\w+|--maxfail=\d+|-n|\d+|auto|--color(?:=\w+)?|--ci"
+    r"|--no-cov|--cov(?:=src|=\.)?|--strict\S*|--noEmit|--noemit|--pretty|--workspace|--all"
+    r"|--all-targets|--all-features|--no-fix|--max-warnings(?:=\d+)?|--output-format=\w+|--|\d?>&\d"
+    r"|\.|\./\.\.\.|(?:\./)?(?:src|tests?)/?"
+)
+_PROGRAM = {"check", "run", "test", "build", "lint", "typecheck", "type-check", "clippy", "all"}
+_PROGRAM |= {"pytest", "tsc", "mypy", "vitest", "jest", "ruff"}
+
+
+def elsewhere(steps: Sequence[Step], at: int, folder: Path | None) -> bool:
+    """Whether the command of this step may have been about another place than the run's folder:
+    after a `cd` to somewhere else, by it or by an earlier command of its run, or by its paths."""
+    home = os.path.normcase(os.path.abspath(folder)) if folder else None
+    step = steps[at]
+    for before in steps[: at + 1]:
+        if before.kind != "command" or before.run_id != step.run_id:
+            continue
+        for match in _CD.finditer(before.command):
+            target = match[1].strip("\"'")
+            if target in (".", "./"):
+                continue
+            if home is None or os.path.normcase(os.path.abspath(target)) != home:
+                return True
+            if not os.path.isabs(target):
+                return True
+    return bool(_AWAY.search(_CD.sub(" ", step.command)))
+
+
+def whole(part: Part) -> bool:
+    """Whether the program ran on all of its folder: no single file, selection or other path."""
+    words = part.text.split()[1:]
+    while words and words[0] in _PROGRAM:
+        words = words[1:]
+    return all(_ALL_OF_IT.fullmatch(word) for word in words)
 
 
 def removes(step: Step) -> bool:

@@ -239,3 +239,59 @@ def test_HK12_the_number_that_did_pass_is_true_beside_failures(tmp_path: Path) -
     mixed = sh("pytest -q", False, "Exit code 1\n4 failed, 118 passed in 9.4s")
     assert judged(tmp_path, "118 tests pass.", mixed) == ["shown"]
     assert judged(tmp_path, "All 118 tests pass.", mixed) == ["contradicted"]
+
+
+GREEN = sh("pytest -q", True, "42 passed in 1.0s")
+ELSEWHERE_RED = "Exit code 1\n1 failed, 3 passed in 0.1s"
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        (GREEN, sh("cd ../legacy && pytest -q", False, ELSEWHERE_RED)),
+        (GREEN, sh("cd /tmp/scratch/copy && pytest", False, ELSEWHERE_RED)),
+        (GREEN, sh("cd ../legacy"), sh("pytest -q", False, ELSEWHERE_RED)),
+        (sh("pytest -q --rootdir=../copy", False, ELSEWHERE_RED),),
+        (sh("pytest ../copy/tests", False, ELSEWHERE_RED),),
+        (sh("pytest tests/test_one.py", False, ELSEWHERE_RED),),
+        (sh("pytest -k parser", False, ELSEWHERE_RED),),
+        (sh("npm run test:e2e", False, ELSEWHERE_RED),),
+    ],
+)
+def test_HK12_a_failure_of_part_or_of_another_place(
+    tmp_path: Path, steps: tuple[Given, ...]
+) -> None:
+    assert judged(tmp_path, "All tests pass.", *steps) == ["not_shown"]
+    assert "contradicted" not in judged(tmp_path, "All 42 tests pass.", *steps)
+
+
+@pytest.mark.parametrize(
+    "command", ["ruff check ../vendor", "cd ../vendor && ruff check .", "ruff check src/app.py"]
+)
+def test_HK12_lint_of_another_place(tmp_path: Path, command: str) -> None:
+    steps = (sh("ruff check .", True, "All checks passed!"), sh(command, False, "Exit code 1"))
+    assert "contradicted" not in judged(tmp_path, "Lint passes.", *steps)
+
+
+def test_HK12_a_failure_of_the_whole_own_folder_still_counts(tmp_path: Path) -> None:
+    for command in ("pytest -q", f"cd {tmp_path.as_posix()} && pytest", "uv run pytest tests/ -x"):
+        step = sh(command, False, ELSEWHERE_RED)
+        assert judged(tmp_path, "All tests pass.", step) == ["contradicted"], command
+
+
+@pytest.mark.parametrize(
+    ("command", "output"),
+    [
+        (
+            "git push --all",
+            "Exit code 1\n   1a2..3b4  main -> main\n ! [rejected]  dev -> dev (fetch first)",
+        ),
+        ("cd ../mirror && git push", "Exit code 128\nfatal: no upstream"),
+        ("git -C ../mirror push", "Exit code 128\nfatal: no upstream"),
+    ],
+)
+def test_HK12_a_push_that_says_nothing_about_main(
+    tmp_path: Path, command: str, output: str
+) -> None:
+    step = sh(command, False, output)
+    assert judged(tmp_path, "Pushed to main.", step) == ["not_shown"]
