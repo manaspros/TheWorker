@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -46,6 +47,8 @@ _GIT_S = 600
 _WALK_S = 120
 _MANY = 200  # new files
 _RACY_NS = 2_000_000_000
+_TICK_NS = 50_000_000  # the clock behind file times moves in steps of up to this
+_LISTS = ("readonly", "empty", "links", "nested", "ignored")
 _PACKED = 16 * 1024 * 1024  # bytes of one file that goes through the pack
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 # What is left out of a folder that no git repository says anything about.
@@ -409,6 +412,24 @@ def _write_excludes(repo: Path, folder: Path) -> None:
 
 
 def _global_excludes() -> Path | None:
+    """The person's own exclude file. Git is asked once, and again when their settings change."""
+    at_home = Path.home()
+    base = os.environ.get("XDG_CONFIG_HOME") or str(at_home / ".config")
+    own = os.environ.get("GIT_CONFIG_GLOBAL") or str(at_home / ".gitconfig")
+    return _asked_for_excludes(
+        own, _changed_at(own), _changed_at(os.path.join(base, "git", "config"))
+    )
+
+
+def _changed_at(path: str) -> int | None:
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+
+
+@functools.lru_cache(maxsize=8)
+def _asked_for_excludes(*_settings: object) -> Path | None:
     done = subprocess.run(
         [*_program(), "config", "--global", "--type=path", "--get", "core.excludesFile"],
         env=clean_env(),
@@ -426,63 +447,205 @@ def _global_excludes() -> Path | None:
 # --- Taking one -----------------------------------------------------------------------------------
 
 
-def commit(repo: Path, tree: str, meta: Mapping[str, Any], ref: str) -> None:
+def commit(repo: Path, tree: str, meta: Mapping[str, Any], ref: str) -> str:
     said = json.dumps(meta, sort_keys=True).encode()
     made = run(repo, "commit-tree", tree, "-F", "-", given=said).decode().strip()
     run(repo, "update-ref", _REFS + ref, made)
+    return made
 
 
-def _head(folder: Path) -> str | None:
-    """The commit the person's repository stands at."""
-    with contextlib.suppress(git.Unsafe, OSError, RuntimeError, subprocess.SubprocessError):
-        if repo := git.find(folder):
-            code, out, _ = git.run(repo.top, "rev-parse", "--verify", "--quiet", "HEAD")
-            return out if code == 0 else None
+def _git_dirs(folder: Path) -> tuple[Path, Path, Path] | None:
+    """The repository around a folder: its top, the folder of its HEAD and index, and the folder of
+    its branches. Only read here, so nothing has to be checked first."""
+    top = next((p for p in (folder, *folder.parents) if os.path.lexists(p / ".git")), None)
+    if top is None:
+        return None
+    own = top / ".git"
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        if own.is_file():
+            own = top / own.read_text("utf-8").partition(":")[2].strip()
+        shared = own / "commondir"
+        common = own / shared.read_text("utf-8").strip() if shared.is_file() else own
+        return top, own, common
     return None
 
 
-def _write_index(repo: Path, folder: Path, names: list[str], stats: Mapping[str, list[int]]) -> str:
-    """The tree of exactly these files. The index is kept, and only a file whose size or time has
-    changed is read again, as git itself decides it. Asking git to look at each file takes seconds
-    for a large folder on Windows."""
+def _head(folder: Path) -> str | None:
+    """The commit the person's repository stands at. Read from its files: asking git twice for it
+    was a fifth of the cost of a picture."""
+    dirs = _git_dirs(folder)
+    if dirs is None:
+        return None
+    _, own, common = dirs
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        said = (own / "HEAD").read_text("utf-8").strip()
+        if not said.startswith("ref: "):
+            return said or None
+        ref = said.removeprefix("ref: ")
+        if (common / ref).is_file():
+            return (common / ref).read_text("utf-8").strip() or None
+        if (common / "packed-refs").is_file():
+            for line in (common / "packed-refs").read_text("utf-8").splitlines():
+                ident, _, name = line.partition(" ")
+                if name == ref:
+                    return ident
+    return None
+
+
+# --- Nothing changed since the last one -----------------------------------------------------------
+
+
+def _settled(changed: int, looked: int) -> bool:
+    """Whether a file changed long enough before it was looked at that a later change would show in
+    its time. A file system that keeps whole seconds or two needs seconds; NTFS and ext4 do not."""
+    fine = changed % 100_000_000 != 0
+    return changed < looked - (_TICK_NS if fine else _RACY_NS)
+
+
+def _rules(folder: Path) -> list[list[Any]]:
+    """The size and time of what can change which files are covered, besides the files of the
+    folder: the person's index and exclude files, and the ignore files above the folder."""
+    paths: list[Path] = []
+    everywhere = _global_excludes()
+    if everywhere is not None:
+        paths.append(everywhere)
+    dirs = _git_dirs(folder)
+    if dirs is not None:
+        top, own, common = dirs
+        paths += [own / "index", common / "info" / "exclude", common / "config"]
+        paths += [p / ".gitignore" for p in folder.parents if p == top or p.is_relative_to(top)]
+    found: list[list[Any]] = []
+    for path in paths:
+        try:
+            info = os.stat(long(path))
+            found.append([str(path), info.st_size, info.st_mtime_ns])
+        except OSError:
+            found.append([str(path), None, None])
+    return found
+
+
+def _last(repo: Path) -> dict[str, Any] | None:
+    """What the last picture of this folder held. None while an index is being written."""
+    try:
+        kept = json.loads((repo / "last").read_text("utf-8"))
+        return kept if isinstance(kept, dict) and "tree" in kept else None
+    except (OSError, ValueError):
+        return None
+
+
+def _as_before(folder: Path, last: Mapping[str, Any], limits: Settings) -> bool:
+    """Whether the folder holds what `last` held: the same files by size and time, and nothing new.
+    No git is started. A file written just before that picture does not count as the same, as it may
+    have changed within the same tick of the clock."""
+    files: dict[str, list[int]] = last["files"]
+    known = set(files)
+    ignored, nested = set(last["ignored"]), set(last["nested"])
+    readonly, links, empty = set(last["readonly"]), set(), set()
+    then = last["at"]
+    size = sum(stat_[0] for stat_ in files.values())
+    if len(files) > limits.max_files or size > limits.max_folder_gb * 1024**3:
+        return False
+
+    def unchanged(name: str, info: os.stat_result) -> bool:
+        return (
+            files[name] == [info.st_size, info.st_mtime_ns]
+            and _settled(info.st_mtime_ns, then)
+            and (not info.st_mode & stat.S_IWRITE) == (name in readonly)
+        )
+
+    seen: set[str] = set()
+    level = [""]
+    deadline = time.monotonic() + _WALK_S
+    while level:
+        inner = level.pop()
+        try:
+            with os.scandir(long(folder / inner)) as entries:
+                listed = list(entries)
+        except OSError:
+            return False
+        if not listed and inner:
+            empty.add(inner.rstrip("/"))
+        for entry in listed:
+            name = inner + entry.name
+            if entry.name.casefold() in _NEVER:
+                if inner and entry.name.casefold() == ".git":
+                    return False  # it is now a repository of its own, which is not covered
+                continue
+            if _is_link(entry):
+                links.add(name)
+            elif entry.is_dir(follow_symlinks=False):
+                if name + "/" in ignored:
+                    continue
+                if name in nested:
+                    if not os.path.lexists(long(folder / name / ".git")):
+                        return False
+                else:
+                    level.append(name + "/")
+            elif name in files:
+                if not unchanged(name, entry.stat(follow_symlinks=False)):
+                    return False
+                seen.add(name)
+            elif name not in ignored and entry.is_file(follow_symlinks=False):
+                return False
+        if time.monotonic() > deadline:
+            return False
+    for name in known - seen:  # tracked files inside a folder that is ignored
+        try:
+            if leads_out(folder, name) or not unchanged(name, os.lstat(long(folder / name))):
+                return False
+        except OSError:
+            return False
+    return links == set(last["links"]) and empty == set(last["empty"])
+
+
+def _write_index(
+    repo: Path,
+    folder: Path,
+    names: list[str],
+    stats: Mapping[str, list[int]],
+    last: Mapping[str, Any] | None,
+) -> tuple[str, dict[str, list[int]]]:
+    """The tree of exactly these files, and what the index now holds. The index is kept, and only a
+    file whose size or time has changed is read again, as git itself decides it. Asking git to look
+    at each file takes seconds for a large folder on Windows."""
     index = repo / "index"
     (repo / "index.lock").unlink(missing_ok=True)  # of a process that died; we hold our own lock
-    try:
-        had = set(_names(run(repo, "ls-files", "-z", "--cached", index=index)))
-        known = json.loads((repo / "stats").read_text("utf-8"))
-        then, seen = int(known["at"]), dict(known["files"])
-    except (NoPicture, OSError, ValueError, KeyError, TypeError):
+    if last is None or not index.is_file():
         index.unlink(missing_ok=True)
-        had, then, seen = set(), 0, {}
+        then, seen, made = 0, {}, ""
+    else:
+        then, seen, made = last["at"], last["files"], last["tree"]
     there = set(names)
-    started = time.time_ns()
     # One written just before the last picture may have changed within the same tick of the clock.
     changed = [
         name
         for name in names
-        if name not in had
+        if name not in seen
         or stats.get(name) is None
-        or seen.get(name) != stats[name]
-        or stats[name][1] > then - _RACY_NS
+        or seen[name] != stats[name]
+        or not _settled(stats[name][1], then)
     ]
-    if len(new := there - had) > _MANY:
+    gone = sorted(set(seen) - there)
+    (repo / "last").unlink(missing_ok=True)  # until the index is whole again
+    if len(new := there - set(seen)) > _MANY:
         _pack(repo, folder, sorted(new))
-    if gone := sorted(had - there):
+    if gone:
         stale = ("update-index", "-z", "--force-remove", "--stdin")
         run(repo, *stale, work=folder, index=index, given=_given(gone))
-    add = ("update-index", "-z", "--add", "--replace", "--stdin")
-    (repo / "stats").unlink(missing_ok=True)
-    try:
-        run(repo, *add, work=folder, index=index, given=_given(changed))
-    except NoPicture:
-        readable = [name for name in changed if _readable(folder / name)]
-        if len(readable) == len(changed):
-            raise
-        run(repo, *add, work=folder, index=index, given=_given(readable))
-    made = run(repo, "write-tree", index=index).decode().strip()
-    kept = {name: stats[name] for name in names if name in stats}
-    (repo / "stats").write_text(json.dumps({"at": started, "files": kept}), "utf-8")
-    return made
+    added = changed
+    if changed or not made:
+        add = ("update-index", "-z", "--add", "--replace", "--stdin")
+        try:
+            run(repo, *add, work=folder, index=index, given=_given(changed))
+        except NoPicture:
+            added = [name for name in changed if _readable(folder / name)]
+            if len(added) == len(changed):
+                raise
+            run(repo, *add, work=folder, index=index, given=_given(added))
+    if changed or gone or not made:
+        made = run(repo, "write-tree", index=index).decode().strip()
+    unread = set(changed) - set(added)
+    return made, {name: stats[name] for name in names if name in stats and name not in unread}
 
 
 def _pack(repo: Path, folder: Path, names: Sequence[str]) -> None:
@@ -524,23 +687,36 @@ def take(
     chat: str | None = None,
     run_id: str | None = None,
 ) -> None:
-    """A picture of the folder as `phase` of `entry`. Raises `NoPicture`."""
+    """A picture of the folder as `phase` of `entry`. Raises `NoPicture`.
+
+    When nothing changed since the last one, that one is used again, and no git looks at the
+    folder."""
     folder = place(folder)
     limits = settings(home)
     repo = repo_of(home, folder)
     with lock(home, repo):
         _make(repo, folder)
-        before = read(repo, entry, "before") if phase == "after" else None
-        hidden = [] if before is None else [*before.meta["ignored"]]
-        found = find(home, folder, limits, hidden=hidden)
-        names = set(found.files)
-        if before is not None:
-            # What the first picture held is looked at in the second, also if it is ignored now.
-            for name in tree(repo, before.tree):
-                if name not in names and not leads_out(folder, name):
-                    path = folder / name
-                    if os.path.isfile(long(path)) and not os.path.islink(long(path)):
-                        names.add(name)
+        started = time.time_ns()
+        last = _last(repo)
+        head = _head(folder)
+        rules = _rules(folder)
+        again = last is not None and last["rules"] == rules and _as_before(folder, last, limits)
+        # The second picture of a run that changed nothing is the first one.
+        if (
+            again
+            and last is not None
+            and last["ref"] == f"{entry}/before"
+            and phase == "after"
+            and last["head"] == head
+        ):
+            run(repo, "update-ref", f"{_REFS}{entry}/after", last["commit"])
+            return
+        if again and last is not None:
+            made, kept = last["tree"], last["files"]
+            listed = {name: last[name] for name in _LISTS}
+            started = last["at"]
+        else:
+            made, kept, listed = _look(home, folder, repo, entry, phase, limits, last)
         meta = {
             "entry": entry,
             "phase": phase,
@@ -551,15 +727,42 @@ def take(
             "at": time.time(),
             "n": time.time_ns(),
             "folder": str(folder),
-            "head": _head(folder),
-            "readonly": found.readonly,
-            "empty": found.empty,
-            "links": found.links,
-            "nested": found.nested,
-            "ignored": found.ignored,
+            "head": head,
+            **listed,
         }
-        made = _write_index(repo, folder, sorted(names), found.files)
-        commit(repo, made, meta, f"{entry}/{phase}")
+        ref = f"{entry}/{phase}"
+        now = {"at": started, "files": kept, "tree": made, "ref": ref, "rules": rules, **listed}
+        now |= {"head": head, "commit": commit(repo, made, meta, ref)}
+        (repo / "last").write_text(json.dumps(now), "utf-8")
+
+
+def _look(
+    home: Home,
+    folder: Path,
+    repo: Path,
+    entry: str,
+    phase: str,
+    limits: Settings,
+    last: Mapping[str, Any] | None,
+) -> tuple[str, dict[str, list[int]], dict[str, list[str]]]:
+    """Read the folder: the tree, the files of it, and what else a picture says."""
+    held: Iterable[str] = ()
+    hidden: list[str] = []
+    if phase == "after":
+        if last is not None and last["ref"] == f"{entry}/before":
+            held, hidden = last["files"], last["ignored"]
+        elif before := read(repo, entry, "before"):
+            held, hidden = tree(repo, before.tree), before.meta["ignored"]
+    found = find(home, folder, limits, hidden=hidden)
+    names = set(found.files)
+    # What the first picture held is looked at in the second, also if it is ignored now.
+    for name in held:
+        if name not in names and not leads_out(folder, name):
+            path = folder / name
+            if os.path.isfile(long(path)) and not os.path.islink(long(path)):
+                names.add(name)
+    made, kept = _write_index(repo, folder, sorted(names), found.files, last)
+    return made, kept, {name: getattr(found, name) for name in _LISTS}
 
 
 # --- Reading them ---------------------------------------------------------------------------------
@@ -758,7 +961,7 @@ def drop(repo: Path, names: Iterable[str]) -> None:
     if not next(_pictures(repo), None) and not (repo / "journal.json").exists():
         delete_repo(repo)
         return
-    for name in ("index", "stats"):  # they name files
+    for name in ("index", "last"):  # they name files
         (repo / name).unlink(missing_ok=True)
     (repo / "none").unlink(missing_ok=True)
     run(repo, "repack", "-a", "-d", "-q")  # what nothing refers to is left behind
