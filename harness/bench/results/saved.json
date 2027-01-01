@@ -1,0 +1,527 @@
+{
+ "jobs": 2000,
+ "numbers": {
+  "often": 1,
+  "wait": 1,
+  "give_up": 5
+ },
+ "tuning": {
+  "1,1,2": 971707,
+  "1,1,3": 921001,
+  "1,1,5": 883047,
+  "1,3,2": 988388,
+  "1,3,3": 937563,
+  "1,3,5": 898947,
+  "1,6,2": 991156,
+  "1,6,3": 947968,
+  "1,6,5": 914378,
+  "2,1,2": 1046386,
+  "2,1,3": 998558,
+  "2,1,5": 961112,
+  "2,3,2": 1060852,
+  "2,3,3": 1012091,
+  "2,3,5": 973837,
+  "2,6,2": 1061756,
+  "2,6,3": 1019335,
+  "2,6,5": 985828,
+  "3,1,2": 1046388,
+  "3,1,3": 998565,
+  "3,1,5": 961120,
+  "3,3,2": 1060857,
+  "3,3,3": 1012098,
+  "3,3,5": 973845,
+  "3,6,2": 1061760,
+  "3,6,3": 1019342,
+  "3,6,5": 985833,
+  "4,1,2": 1046400,
+  "4,1,3": 998579,
+  "4,1,5": 961134,
+  "4,3,2": 1060870,
+  "4,3,3": 1012110,
+  "4,3,5": 973857,
+  "4,6,2": 1061769,
+  "4,6,3": 1019349,
+  "4,6,5": 985842,
+  "6,1,2": 1128598,
+  "6,1,3": 1084178,
+  "6,1,5": 1047140,
+  "6,3,2": 1139097,
+  "6,3,3": 1092261,
+  "6,3,5": 1054414,
+  "6,6,2": 1138572,
+  "6,6,3": 1097184,
+  "6,6,5": 1063744,
+  "8,1,2": 1128598,
+  "8,1,3": 1084178,
+  "8,1,5": 1047140,
+  "8,3,2": 1139097,
+  "8,3,3": 1092261,
+  "8,3,5": 1054414,
+  "8,6,2": 1138572,
+  "8,6,3": 1097184,
+  "8,6,5": 1063744
+ },
+ "test": [
+  {
+   "seed": 301,
+   "spent": {
+    "A": {
+     "never": 352683,
+     "at once": 239485,
+     "at once, limited": 204721,
+     "rule": 178411
+    },
+    "B": {
+     "never": 924039,
+     "at once": 448266,
+     "at once, limited": 361420,
+     "rule": 355137
+    },
+    "C": {
+     "never": 547250,
+     "at once": 687375,
+     "at once, limited": 500600,
+     "rule": 474937
+    }
+   }
+  },
+  {
+   "seed": 302,
+   "spent": {
+    "A": {
+     "never": 340562,
+     "at once": 229942,
+     "at once, limited": 195591,
+     "rule": 170142
+    },
+    "B": {
+     "never": 886824,
+     "at once": 426871,
+     "at once, limited": 341042,
+     "rule": 333970
+    },
+    "C": {
+     "never": 519539,
+     "at once": 657642,
+     "at once, limited": 476521,
+     "rule": 451991
+    }
+   }
+  },
+  {
+   "seed": 303,
+   "spent": {
+    "A": {
+     "never": 354202,
+     "at once": 234395,
+     "at once, limited": 199797,
+     "rule": 175273
+    },
+    "B": {
+     "never": 936926,
+     "at once": 438467,
+     "at once, limited": 351994,
+     "rule": 348177
+    },
+    "C": {
+     "never": 532804,
+     "at once": 672666,
+     "at once, limited": 489579,
+     "rule": 466640
+    }
+   }
+  },
+  {
+   "seed": 304,
+   "spent": {
+    "A": {
+     "never": 374213,
+     "at once": 254388,
+     "at once, limited": 215993,
+     "rule": 189448
+    },
+    "B": {
+     "never": 986295,
+     "at once": 477497,
+     "at once, limited": 381799,
+     "rule": 375580
+    },
+    "C": {
+     "never": 581260,
+     "at once": 742380,
+     "at once, limited": 535308,
+     "rule": 510168
+    }
+   }
+  },
+  {
+   "seed": 305,
+   "spent": {
+    "A": {
+     "never": 365391,
+     "at once": 240470,
+     "at once, limited": 205101,
+     "rule": 177951
+    },
+    "B": {
+     "never": 968457,
+     "at once": 446101,
+     "at once, limited": 357687,
+     "rule": 350866
+    },
+    "C": {
+     "never": 536933,
+     "at once": 685536,
+     "at once, limited": 497586,
+     "rule": 470530
+    }
+   }
+  },
+  {
+   "seed": 306,
+   "spent": {
+    "A": {
+     "never": 359311,
+     "at once": 239852,
+     "at once, limited": 205911,
+     "rule": 179314
+    },
+    "B": {
+     "never": 940875,
+     "at once": 441948,
+     "at once, limited": 357151,
+     "rule": 351674
+    },
+    "C": {
+     "never": 539898,
+     "at once": 672991,
+     "at once, limited": 490519,
+     "rule": 466087
+    }
+   }
+  },
+  {
+   "seed": 307,
+   "spent": {
+    "A": {
+     "never": 354659,
+     "at once": 239334,
+     "at once, limited": 204956,
+     "rule": 179379
+    },
+    "B": {
+     "never": 932927,
+     "at once": 445641,
+     "at once, limited": 359696,
+     "rule": 353275
+    },
+    "C": {
+     "never": 543718,
+     "at once": 688225,
+     "at once, limited": 503225,
+     "rule": 478695
+    }
+   }
+  },
+  {
+   "seed": 308,
+   "spent": {
+    "A": {
+     "never": 352256,
+     "at once": 236896,
+     "at once, limited": 200664,
+     "rule": 175859
+    },
+    "B": {
+     "never": 922823,
+     "at once": 445132,
+     "at once, limited": 354557,
+     "rule": 349106
+    },
+    "C": {
+     "never": 549912,
+     "at once": 687735,
+     "at once, limited": 497458,
+     "rule": 472675
+    }
+   }
+  },
+  {
+   "seed": 309,
+   "spent": {
+    "A": {
+     "never": 349609,
+     "at once": 238090,
+     "at once, limited": 202435,
+     "rule": 178284
+    },
+    "B": {
+     "never": 907744,
+     "at once": 441619,
+     "at once, limited": 352568,
+     "rule": 351424
+    },
+    "C": {
+     "never": 543845,
+     "at once": 678476,
+     "at once, limited": 491708,
+     "rule": 471896
+    }
+   }
+  },
+  {
+   "seed": 310,
+   "spent": {
+    "A": {
+     "never": 342601,
+     "at once": 238137,
+     "at once, limited": 199918,
+     "rule": 176453
+    },
+    "B": {
+     "never": 894124,
+     "at once": 448605,
+     "at once, limited": 353060,
+     "rule": 349546
+    },
+    "C": {
+     "never": 543447,
+     "at once": 697684,
+     "at once, limited": 497706,
+     "rule": 476899
+    }
+   }
+  },
+  {
+   "seed": 311,
+   "spent": {
+    "A": {
+     "never": 352356,
+     "at once": 237528,
+     "at once, limited": 201115,
+     "rule": 177496
+    },
+    "B": {
+     "never": 917804,
+     "at once": 443787,
+     "at once, limited": 352756,
+     "rule": 350437
+    },
+    "C": {
+     "never": 543029,
+     "at once": 678382,
+     "at once, limited": 488268,
+     "rule": 468263
+    }
+   }
+  },
+  {
+   "seed": 312,
+   "spent": {
+    "A": {
+     "never": 347424,
+     "at once": 240658,
+     "at once, limited": 203692,
+     "rule": 178721
+    },
+    "B": {
+     "never": 898273,
+     "at once": 446690,
+     "at once, limited": 354303,
+     "rule": 350042
+    },
+    "C": {
+     "never": 541785,
+     "at once": 690569,
+     "at once, limited": 496555,
+     "rule": 474017
+    }
+   }
+  },
+  {
+   "seed": 313,
+   "spent": {
+    "A": {
+     "never": 355222,
+     "at once": 250511,
+     "at once, limited": 210605,
+     "rule": 186050
+    },
+    "B": {
+     "never": 925878,
+     "at once": 473074,
+     "at once, limited": 373312,
+     "rule": 373647
+    },
+    "C": {
+     "never": 581601,
+     "at once": 742407,
+     "at once, limited": 533812,
+     "rule": 511199
+    }
+   }
+  },
+  {
+   "seed": 314,
+   "spent": {
+    "A": {
+     "never": 357891,
+     "at once": 238137,
+     "at once, limited": 202259,
+     "rule": 176257
+    },
+    "B": {
+     "never": 943776,
+     "at once": 442618,
+     "at once, limited": 352943,
+     "rule": 347192
+    },
+    "C": {
+     "never": 538715,
+     "at once": 680574,
+     "at once, limited": 491814,
+     "rule": 466459
+    }
+   }
+  },
+  {
+   "seed": 315,
+   "spent": {
+    "A": {
+     "never": 326799,
+     "at once": 223847,
+     "at once, limited": 192276,
+     "rule": 165535
+    },
+    "B": {
+     "never": 846063,
+     "at once": 407289,
+     "at once, limited": 328437,
+     "rule": 322851
+    },
+    "C": {
+     "never": 494007,
+     "at once": 619811,
+     "at once, limited": 452611,
+     "rule": 427199
+    }
+   }
+  },
+  {
+   "seed": 316,
+   "spent": {
+    "A": {
+     "never": 356534,
+     "at once": 238149,
+     "at once, limited": 201130,
+     "rule": 177807
+    },
+    "B": {
+     "never": 945510,
+     "at once": 447720,
+     "at once, limited": 355175,
+     "rule": 353813
+    },
+    "C": {
+     "never": 538102,
+     "at once": 685959,
+     "at once, limited": 492948,
+     "rule": 471401
+    }
+   }
+  },
+  {
+   "seed": 317,
+   "spent": {
+    "A": {
+     "never": 361244,
+     "at once": 238838,
+     "at once, limited": 204920,
+     "rule": 178967
+    },
+    "B": {
+     "never": 958124,
+     "at once": 442469,
+     "at once, limited": 357707,
+     "rule": 354269
+    },
+    "C": {
+     "never": 535272,
+     "at once": 674308,
+     "at once, limited": 494051,
+     "rule": 470176
+    }
+   }
+  },
+  {
+   "seed": 318,
+   "spent": {
+    "A": {
+     "never": 353333,
+     "at once": 239304,
+     "at once, limited": 205047,
+     "rule": 178559
+    },
+    "B": {
+     "never": 919506,
+     "at once": 443397,
+     "at once, limited": 357805,
+     "rule": 352684
+    },
+    "C": {
+     "never": 547825,
+     "at once": 677778,
+     "at once, limited": 495330,
+     "rule": 470513
+    }
+   }
+  },
+  {
+   "seed": 319,
+   "spent": {
+    "A": {
+     "never": 349907,
+     "at once": 234237,
+     "at once, limited": 200901,
+     "rule": 174891
+    },
+    "B": {
+     "never": 916247,
+     "at once": 431379,
+     "at once, limited": 348049,
+     "rule": 343013
+    },
+    "C": {
+     "never": 531364,
+     "at once": 660883,
+     "at once, limited": 484152,
+     "rule": 460904
+    }
+   }
+  },
+  {
+   "seed": 320,
+   "spent": {
+    "A": {
+     "never": 352647,
+     "at once": 224214,
+     "at once, limited": 190747,
+     "rule": 167612
+    },
+    "B": {
+     "never": 950839,
+     "at once": 422118,
+     "at once, limited": 338449,
+     "rule": 335061
+    },
+    "C": {
+     "never": 508377,
+     "at once": 636203,
+     "at once, limited": 460551,
+     "rule": 439103
+    }
+   }
+  }
+ ],
+ "use_rule": true
+}

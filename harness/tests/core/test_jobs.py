@@ -501,3 +501,41 @@ async def test_HP12_codexs_exec_step_is_read_through_to_the_commands_inside(
                 emit(tx, "local", type_, data, task_id=run_id)
     (found,) = suggest.find(home, "local")
     assert (found.commands, found.why_not) == (("python report.py",), "")
+
+
+@pytest.mark.parametrize(
+    ("command", "argv"),
+    [
+        (r"python tools\report.py", ["python", r"tools\report.py"]),
+        (r'python "C:\My Tools\report.py"', ["python", r"C:\My Tools\report.py"]),
+        (r"python .\report.py --out ..\out", ["python", r".\report.py", "--out", r"..\out"]),
+        (r"grep 'a\.b' x.txt", ["grep", r"a\.b", "x.txt"]),
+        (r"cat My\ File.txt", ["cat", "My File.txt"]),
+    ],
+)
+def test_HV23_a_windows_path_keeps_its_backslashes(command: str, argv: list[str]) -> None:
+    assert suggest._argv({"command": command}, "/work") == argv
+
+
+async def test_HV24_a_harmless_read_step_does_not_stop_a_suggestion(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    _, *runs = await agent_schedule(home, workspace, clock)
+    looks = ["ls", "git status", "cat notes.txt", "git diff --stat", "ls -la", "git log -3"]
+    for run_id, look in zip(runs, looks, strict=False):
+        steps(home, run_id, [("TodoWrite", {}), bash(look), bash("python report.py")])
+    (found,) = suggest.find(home, "local")
+    assert found.commands == ("python report.py",)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["git push", "cat a.txt > b.txt", "ls && rm x", "git diff --output=x", "find . -delete"],
+)
+async def test_HV24_a_step_that_may_change_something_still_counts(
+    home: Home, workspace: Path, clock: Clock, command: str
+) -> None:
+    _, *runs = await agent_schedule(home, workspace, clock)
+    for number, run_id in enumerate(runs):
+        steps(home, run_id, [bash(command)] * (number % 2) + [bash("python report.py")])
+    assert suggest.find(home, "local") == [] or suggest.find(home, "local")[0].commands == ()

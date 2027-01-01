@@ -67,6 +67,12 @@ def _in_schedule(home: Home, context: ToolContext) -> bool:
     return in_schedule(home, context)
 
 
+def _saving(home: Home, context: ToolContext) -> list[ToolSpec]:
+    from ..core.saved import tools_for
+
+    return tools_for(home, context)
+
+
 def _somebody_to_ask(home: Home, context: ToolContext) -> bool:
     from ..core.asking import anyone
 
@@ -406,7 +412,8 @@ class NativeEngine:
             return [tool for tool in tools if tool.name not in _TASK_ONLY]
         if not _in_schedule(self._home, ctx):
             tools = without_change(tools)
-        return tools if _somebody_to_ask(self._home, ctx) else without_ask(tools)
+        tools = tools if _somebody_to_ask(self._home, ctx) else without_ask(tools)
+        return [*tools, *_saving(self._home, ctx)]
 
     def _tools_for(
         self, request: RunRequest, model: ChatModel, stop: threading.Event

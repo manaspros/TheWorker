@@ -92,6 +92,8 @@ def tries(
         first = task_id not in begun
         if not r["cut"]:
             begun.add(task_id)
+        if r["engine"] == "saved":  # a try, so the next is no first one, and of no model
+            continue
         found.append(
             Try(
                 run_id=r["id"],

@@ -31,6 +31,7 @@ Synchronous unless marked. `Db` comes from `store/db.py`.
 | `core/drops.py`, `core/replays.py` | core | a model that is proven less often than before; which ended tasks could be done again |
 | `core/pictures.py`, `core/undo.py` | core | `around(home, folder, run_id, owner)` pictures a folder before and after; `plan`, `diff`, `apply` (person only), `recover`; `forget`, `tidy`. See `docs/UNDO.md` |
 | `engines/outward.py`, `core/hold.py`, `hold_hook.py` | engines, core | `held(command, shell)` says which commands cannot be undone; `refusal(...)` asks the person and lets one run once; the hook that Claude Code asks |
+| `core/worth.py`, `core/saved.py`, `core/piece.py`, `core/pins.py` | core | saved work: when a script pays (numbers only); the job, the yes and the outcome; the checked bytes and how they run; which files of the folder they run. See `docs/SAVED-WORK.md` |
 | `core/orchestrate.py` | core | subtasks, git worktrees, merge after proof |
 | `core/chat.py` | core | `create_chat`, `async send(home, engines, owner, chat_id, text)` yields `EngineEvent`, stores messages and events; `to_task(...)` |
 | `core/asking.py` | core | `Asker`, `Other`, `listing`, `open_task(home, asker, wanted) -> Other`, `state`, `ask(home, asker, wanted, question)` (for the tool; waits for the process that holds the run), `must_know`, `told(other, ask)`. See `docs/ASK.md` |

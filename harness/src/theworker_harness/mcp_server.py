@@ -24,6 +24,7 @@ from mcp.server.stdio import stdio_server
 from .codemode.tools import NAMES as CODE_TOOLS
 from .connect.tools import for_run
 from .core.asking import anyone
+from .core.saved import tools_for as saving_tools
 from .core.schedules import in_schedule
 from .engines.stream import MCP_NAME, REFUSAL
 from .home import Home
@@ -187,7 +188,8 @@ def offered(home: Home, controls: Controls | None, context: ToolContext) -> list
         return [tool for tool in tools if tool.name not in hidden]
     if not in_schedule(home, context):
         tools = without_change(tools)
-    return tools if anyone(home, context) else without_ask(tools)
+    tools = tools if anyone(home, context) else without_ask(tools)
+    return [*tools, *saving_tools(home, context)]
 
 
 def serve(

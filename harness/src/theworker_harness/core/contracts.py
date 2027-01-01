@@ -531,11 +531,16 @@ async def _command(check: CommandCheck, workspace: Path) -> tuple[bool, str]:
 
 
 async def run_program(
-    argv: Sequence[str], workspace: Path, timeout_s: float, env: Mapping[str, str] | None = None
+    argv: Sequence[str],
+    workspace: Path,
+    timeout_s: float,
+    env: Mapping[str, str] | None = None,
+    plain: Mapping[str, str] | None = None,
 ) -> tuple[int, str, str]:
     """Without a shell, in the workspace, with none of our keys, and nothing it starts outlives it.
     Returns the exit code, the end of what it printed, and a hash of all it printed to stdout.
-    `env`: variables the person named for it. Their values are taken out of what it printed."""
+    `env`: variables the person named for it. Their values are taken out of what it printed.
+    `plain`: variables that hold no secret, so their values stay."""
     program, *rest = argv
     named = env or {}
     values = sorted(
@@ -556,7 +561,10 @@ async def run_program(
         # Python then ignores compiled files in the workspace, which need not match their source.
         given = clean_env(extra={"PYTHONPYCACHEPREFIX": cache, "PYTHONDONTWRITEBYTECODE": "1"})
         child = await ChildProcess.start(
-            [program, *rest], cwd=workspace, env=given | dict(named), timeout_s=timeout_s
+            [program, *rest],
+            cwd=workspace,
+            env=given | dict(named) | dict(plain or {}),
+            timeout_s=timeout_s,
         )
         async with child:
             tail = ""

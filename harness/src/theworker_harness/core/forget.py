@@ -41,6 +41,7 @@ from . import (
     notices,
     orchestrate,
     pictures,
+    saved,
     used_up,
 )
 from .errors import NotFound, Refused
@@ -115,6 +116,7 @@ TABLES: dict[str, Table] = {
     "settings": Table("setting_of_one(key, value)"),
     "people": Table(stays="a row that others refer to keeps its id and nothing else: `_person`"),
     "notes": Table("id IN {note} OR owner IN {person}"),
+    "saved_jobs": Table("task_id IN {task} OR made_in IN {task} OR owner IN {person}"),
     "same_names": Table("id IN {name} OR owner IN {person}"),
     "records": Table(stays="triggers delete a record with its text"),
     "records_gone": Table(stays="the index is told in the same transaction: `records.take_out`"),
@@ -658,6 +660,7 @@ def _keep_amounts(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
 def _delete(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
     _after_a_service(tx, found)
     _after_an_answer(tx, found)
+    _saved_work(home, tx)
     for table, rule in TABLES.items():
         if rule.goes:
             tx.execute(f"DELETE FROM {table} WHERE {_where(table)}")  # noqa: S608
@@ -666,6 +669,16 @@ def _delete(home: Home, tx: sqlite3.Connection, found: _Set) -> None:
     for person in found.of("person"):
         _person(tx, person)
     records.take_out(tx)
+
+
+def _saved_work(home: Home, tx: sqlite3.Connection) -> None:
+    """The scripts of a forgotten job go with it: their rows here, their files by `finish`."""
+    for digest in saved.forget_rows(tx, _where("saved_jobs")):
+        folder = home.path / "skills" / digest
+        tx.executemany(
+            "INSERT INTO forget_todo(what, path) VALUES ('file', ?)",
+            [(str(folder),), (f"{folder}.json",)],
+        )
 
 
 def _after_a_service(tx: sqlite3.Connection, found: _Set) -> None:

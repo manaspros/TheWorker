@@ -12,6 +12,8 @@ from .parse import Commands, add
 from .signin import interactive, yes
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from ..home import Home
     from ..skills.registry import Skill
 
@@ -52,6 +54,22 @@ def register(commands: Commands) -> None:
     suspending.add_argument("--reason", default="suspended by you")
     back = command("rollback", "Go back a version.", "worker skills rollback tax", "rollback")
     back.add_argument("name")
+    running = command(
+        "run", "Run the command of an approved skill.", "worker skills run tax", "run_"
+    )
+    running.add_argument("ref")
+    running.add_argument("--input", action="append", default=[], metavar="NAME=VALUE")
+    running.add_argument("--dir", type=Path, default=Path("."), help="the folder to work in")
+    restoring = command(
+        "restore", "Use a suspended skill again.", "worker skills restore tax", "restore"
+    )
+    restoring.add_argument("ref")
+    restoring.add_argument("--reason", default="restored by you")
+    expiring = command(
+        "expire", "Set when it must not be used any more.", "worker skills expire tax 30d", "expire"
+    )
+    expiring.add_argument("ref")
+    expiring.add_argument("when", help="for example 30d, 'in 2w', a date, or never")
     revoking = command(
         "revoke", "Ban these bytes for good.", 'worker skills revoke tax --reason "bad"', "revoke"
     )
@@ -254,6 +272,58 @@ def approve(args: argparse.Namespace) -> int:
         say(f"Approved {skill.name} {skill.version} ({digest[:8]}). It is the version in use.")
         say(f"Scan: {skill.scan_summary}")
         say("Approval says you accept these bytes. Only proofs can mark the skill supported.")
+        return OK
+
+    return _run(args, work)
+
+
+def run_(args: argparse.Namespace) -> int:
+    def work(home: Home) -> int:
+        import asyncio
+
+        from ..core import saved
+        from .tasks import input_values
+
+        folder = args.dir.expanduser().resolve()
+        if not folder.is_dir():
+            raise CliError(f"{folder} is not a folder.", USAGE)
+        ok, said = asyncio.run(saved.run_skill(home, args.ref, folder, input_values(args.input)))
+        say(clean(said))
+        return OK if ok else 1
+
+    return _run(args, work)
+
+
+def restore(args: argparse.Namespace) -> int:
+    def work(home: Home) -> int:
+        from ..skills import registry
+
+        skill = registry.restore(home, registry.resolve(home, args.ref, by_name=True), args.reason)
+        say(f"{skill.name} may be used again.")
+        return OK
+
+    return _run(args, work)
+
+
+def _until(words: str) -> datetime | None:
+    if words.strip().lower() == "never":
+        return None
+    from ..core import when
+
+    words = f"in {words}" if words.strip()[:1].isdigit() and "-" not in words else words
+    return when.parse_at(words, when.local_zone())
+
+
+def expire(args: argparse.Namespace) -> int:
+    def work(home: Home) -> int:
+        from ..skills import registry
+
+        skill = registry.set_expiry(home, args.ref, _until(args.when))
+        say(
+            f"{skill.name} is not used after {skill.expires_at}."
+            if skill.expires_at
+            else f"{skill.name} does not expire."
+        )
         return OK
 
     return _run(args, work)

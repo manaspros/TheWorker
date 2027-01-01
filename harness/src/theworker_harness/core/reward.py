@@ -39,10 +39,16 @@ _MANY = 1_000
 def settle(tx: sqlite3.Connection, task: Task, proof: Proof) -> list[str]:
     """Store a proof with everything that follows from it. Returns the skills it suspended."""
     contracts.store(tx, task.owner, proof)
-    if _cut_off(tx, proof) or (proof.passed and not _earned(tx, proof)):
+    if _by_script(tx, proof) or _cut_off(tx, proof) or (proof.passed and not _earned(tx, proof)):
         return []
     record(tx, proof, task_class=task.task_class)
     return skills.on_proof(tx, proof.id, task.id, proof.run_id, proof.passed)
+
+
+def _by_script(conn: sqlite3.Connection, proof: Proof) -> bool:
+    """A saved script did the run (core/saved.py): that says nothing about an engine or a model."""
+    query = "SELECT 1 FROM runs WHERE id = ? AND engine = 'saved'"
+    return conn.execute(query, (proof.run_id,)).fetchone() is not None
 
 
 def _cut_off(conn: sqlite3.Connection, proof: Proof) -> bool:

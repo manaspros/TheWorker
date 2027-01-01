@@ -46,7 +46,9 @@ task ("Proof and limits", "Files") and in a chat.
 - A change that keeps both the size and the time of a file, which a program that puts the old time
   back can make. Git decides the same way.
 
-Undo never removes or replaces what is listed here, and the list that you see says what it leaves.
+Undo never removes or replaces a file that no picture holds, and the list that you see says what it
+leaves. What you changed during the run is the exception above: it counts as the run's and goes back
+with it, so read the list.
 
 **Where the pictures are.** A private git repository for each folder, under the data folder. Your
 `.git`, its index, refs and settings are never written, and your hooks and filters never run. The

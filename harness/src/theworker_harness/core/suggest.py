@@ -7,6 +7,7 @@ what was run, it says that it cannot tell, and suggests nothing.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import sqlite3
 from dataclasses import dataclass
@@ -22,6 +23,17 @@ _COMMANDS = {"Bash", "PowerShell", "command_execution", "run_command"}
 _WRITES = {"Write", "Edit", "MultiEdit", "NotebookEdit", "file_change", "write_file", "edit_file"}
 _READS = {"Read", "Grep", "Glob", "LS", "read_file", "list_files", "search", "find", "read"}
 _READS |= {"outline", "try_checks", "request_done", "propose_next", "schedule"}
+# Claude's to-do list: notes to itself, which change nothing of the work.
+_READS |= {"TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"}
+# Commands that only look. An agent often looks first, and a job need not.
+_LOOKS = {"ls", "cat", "pwd", "head", "tail", "wc", "dir", "type"}
+_LOOKS |= {"get-childitem", "get-content", "get-location"}
+_GIT_LOOKS = {"status", "diff", "log", "show"}
+# With these git writes a file or runs a program.
+_NOT_A_LOOK = ("--output", "--ext-diff", "--textconv")
+_MAY_WRITE = re.compile(r"[;&|<>`]|\$\(")
+# A backslash before a letter, digit or dot is part of a Windows path, not an escape.
+_PATH_BACKSLASH = re.compile(r"('[^']*')|(\\\\)|\\(?=[A-Za-z0-9_.~-])")
 _SHELL = {"&&", "||", "|", ";", ">", ">>", "<", "&", "2>&1"}
 _WRAPPERS = {"bash", "sh", "zsh", "powershell", "pwsh", "powershell.exe", "pwsh.exe"}
 
@@ -118,9 +130,15 @@ def _steps(conn: sqlite3.Connection, run_id: str, folder: str) -> list[list[str]
         name, given = str(data["name"]).removeprefix("mcp__worker__"), data["input"]
         if name in _COMMANDS:
             argv = _argv(given, folder)
+            if argv == []:
+                return (
+                    "they use a shell: a step is more than one plain command. Put the commands in a"
+                    " script, and --run that"
+                )
             if argv is None:
                 return f"cannot tell: a `{name}` step does not say what it ran"
-            commands.append(argv)
+            if not _only_looks(argv):
+                commands.append(argv)
         elif name in _WRITES:
             return "the engine changed files itself, not only through commands"
         elif name not in _READS:
@@ -149,29 +167,71 @@ def _without_wrappers(rows: list[sqlite3.Row]) -> list[sqlite3.Row]:
     return started
 
 
+def _only_looks(argv: list[str]) -> bool:
+    if any(_MAY_WRITE.search(part) or part.startswith(_NOT_A_LOOK) for part in argv):
+        return False
+    program = argv[0].lower()
+    if program == "git":
+        return len(argv) > 1 and argv[1] in _GIT_LOOKS
+    return program in _LOOKS
+
+
+def _split(text: str) -> list[str]:
+    kept = _PATH_BACKSLASH.sub(lambda m: m[1] or m[2] or "\\\\", text)
+    return shlex.split(kept, posix=True)
+
+
+_QUOTED = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*\"""")
+_NOT_PLAIN = re.compile(r"[\n\r;&|<>`*?\[\]{}#~$()]")
+_ASSIGNS = re.compile(r"[A-Za-z_]\w*=")
+
+
+def _is_plain(text: str) -> bool:
+    """Whether a shell would start one program with exactly these arguments: no second line or
+    command, no pipe, redirect, glob, variable or substitution."""
+    for found in _QUOTED.findall(text):
+        if found[0] == '"' and ("$" in found or "`" in found):
+            return False
+    return not _NOT_PLAIN.search(_QUOTED.sub("q", text.strip()))
+
+
 def _argv(given: Any, folder: str) -> list[str] | None:
+    """The program and arguments of a step. None: it does not say. []: it is not one plain command,
+    and a shorter form of it would be a different one."""
     if not isinstance(given, dict):
         return None
     if isinstance(argv := given.get("argv"), list) and argv:
-        return [str(part) for part in argv]
+        parts = [str(part) for part in argv]
+        if _wraps(parts):
+            return _argv({"command": parts[-1]}, folder)
+        return parts
     text = given.get("command")
     if not isinstance(text, str) or not text.strip():
         return None
     try:
-        parts = shlex.split(text, posix=True)
-        wrapper = parts[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
-        if (
-            len(parts) > 2
-            and wrapper in _WRAPPERS
-            and parts[-2].lower() in ("-c", "-lc", "-command")
-        ):
-            parts = shlex.split(parts[-1], posix=True)
+        parts = _split(text)
+        if _wraps(parts):
+            text = parts[-1]
+            parts = _split(text)
     except (ValueError, IndexError):
         return None
     # Engines often go to the folder first, where the job runs anyway.
     if parts[:1] == ["cd"] and parts[2:3] == ["&&"] and parts[1].rstrip("/") == folder:
         parts = parts[3:]
-    return parts or None
+        text = text.split("&&", 1)[1]
+    if not parts:
+        return None
+    if not _is_plain(text) or parts[0] == "cd" or _ASSIGNS.match(parts[0]):
+        return []
+    return parts
+
+
+def _wraps(parts: list[str]) -> bool:
+    """A shell that is given the command as one text."""
+    if len(parts) < 3:
+        return False
+    wrapper = parts[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return wrapper in _WRAPPERS and parts[-2].lower() in ("-c", "-lc", "-command")
 
 
 def _one_part(runs: list[list[list[str]]]) -> str:

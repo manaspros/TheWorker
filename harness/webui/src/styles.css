@@ -2184,3 +2184,13 @@ ul.report {
   flex-wrap: wrap;
   gap: var(--g2);
 }
+
+/* Saved work: the one yellow mark, for what needs a yes. */
+.dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: var(--g2);
+  border-radius: 99px;
+  background: var(--mark);
+}

@@ -481,6 +481,7 @@ def suspend(home: Home, ref: str, reason: str) -> list[str]:
 
 def restore(home: Home, digest: str, reason: str) -> Skill:
     """The person's decision to bring a suspended skill back. Its counts start again."""
+    need_person()
     digest = resolve(home, digest, by_name=False)
     stored(home, digest)
     with home.db.tx() as conn:
@@ -512,12 +513,32 @@ def revoke_in(conn: sqlite3.Connection, digest: str, reason: str, by: str) -> li
 
 
 def set_expiry(home: Home, ref: str, when: datetime | None) -> Skill:
+    need_person()
     digest = resolve(home, ref)
     at = None if when is None else stamp(when)
     with home.db.tx() as conn:
         conn.execute("UPDATE skills SET expires_at = ? WHERE digest = ?", (at, digest))
         _log(conn, digest, "expiry", at_time=at)
     return show(home, digest)
+
+
+def discard(conn: sqlite3.Connection, digest: str) -> bool:
+    """Take a skill out that nothing needs any more. The log keeps that it was here. The files are
+    deleted by the caller, after its transaction (`delete_files`)."""
+    if conn.execute("SELECT 1 FROM skills WHERE digest = ?", (digest,)).fetchone() is None:
+        return False
+    conn.execute("DELETE FROM skill_active WHERE digest = ?", (digest,))
+    conn.execute("DELETE FROM skill_uses WHERE digest = ?", (digest,))
+    conn.execute("DELETE FROM bot_skills WHERE digest = ?", (digest,))
+    conn.execute("DELETE FROM skills WHERE digest = ?", (digest,))
+    _log(conn, digest, "discarded", by="harness")
+    return True
+
+
+def delete_files(home: Home, digest: str) -> None:
+    withdraw_placed(home, [digest])
+    shutil.rmtree(root(home) / digest, ignore_errors=True)
+    (root(home) / f"{digest}.json").unlink(missing_ok=True)
 
 
 def expire_due(home: Home) -> list[str]:

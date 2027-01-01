@@ -74,9 +74,10 @@ CANNOT: the reason"""
 
 
 def build(
-    home: Home, task: Task, *, reason: str, tools: bool, news: Sequence[str] = ()
+    home: Home, task: Task, *, reason: str, tools: bool, news: Sequence[str] = (), save: str = ""
 ) -> tuple[str, str]:
-    """The system text and the prompt. `news` is how calls ended that the last run left waiting."""
+    """The system text and the prompt. `news` is how calls ended that the last run left waiting.
+    `save`: the words that ask this run to leave a script (core/saved.py)."""
     mark = f"data-{secrets.token_hex(8)}"
 
     def data(label: str, text: str) -> str:
@@ -114,6 +115,8 @@ def build(
         parts.append(data("Calls made for this task already. Do not repeat them", "\n".join(done)))
     if news:
         parts.append(data("Calls that waited have ended", "\n\n".join(news)))
+    if save:
+        parts.append(save)
     if reason:
         parts.append(data("Why you were started now", reason))
     system = f"{SYSTEM}\n{_WITH_TOOLS if tools else _WITHOUT_TOOLS}"

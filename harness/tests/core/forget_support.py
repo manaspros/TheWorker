@@ -194,6 +194,7 @@ class World:
                     **own,
                 )
                 p.row("task_starts", words, task_id=t)
+                p.row("saved_jobs", words, job_hash=f"h{t}", owner=self.owner, task_id=t)
                 p.row("watches", words, task_id=t, set_by="person")
                 p.row(
                     "approvals",

@@ -100,6 +100,7 @@ from . import (
     prompts,
     replays,
     reward,
+    saved,
     schedules,
     steering,
     suggestions,
@@ -168,6 +169,7 @@ class Claim:
     max_tokens: int | None = None  # what is left of the token limits
     before: Task | None = None  # as it waited, while the checks run first
     picked: Picked | None = None  # None when no engine starts, or it is a job
+    was: Task | None = None  # of a run of a saved script: as it waited, for the engine after it
 
 
 async def tick(home: Home, engines: Mapping[str, Engine], max_parallel: int = 2) -> list[str]:
@@ -305,6 +307,7 @@ async def sweep(home: Home) -> None:
         chat.recover,
         unanswered.drop_all_old,
         skills.expire_due,
+        saved.expire_due,
         _withdraw_skills,
         pauses.tell_of_long_ones,
     ):
@@ -611,6 +614,11 @@ def _start(
         return None
     picked = None
     checks_only = _checks_first(tx, task)
+    # A saved script goes first. It costs nothing, so no limit of tokens or money holds it back.
+    if not checks_only and held is None and (found := saved.next_piece(tx, home, task)):
+        claim = _take(tx, worker, task, saved.ENGINE, None, 0)
+        saved.note_start(tx, claim.task, claim.run_id or "", found)
+        return claim
     if not checks_only:
         if stopped := _limit_reached(tx, task):
             life.wait_on(tx, task, stopped, fired=fired)
@@ -745,7 +753,7 @@ def _take(
             worker,
             stamp(now + timedelta(seconds=LEASE_S)),
             int(held is None),
-            int(bool(engine)),
+            int(bool(engine) and engine != saved.ENGINE),  # a script uses no attempt
             stamp(now),
             task.id,
         ),
@@ -803,7 +811,10 @@ def _take(
     ).fetchone()[0]
     before = task if first else None
     left = _tokens_left(tx, task)
-    return Claim(taken, worker, run_id, engine, task.wake.reason, last, money, left, before, picked)
+    was = task if engine == saved.ENGINE else None
+    return Claim(
+        taken, worker, run_id, engine, task.wake.reason, last, money, left, before, picked, was
+    )
 
 
 def _expired(task: Task) -> bool:
@@ -1162,13 +1173,23 @@ async def _attempt(
         finished = None
         if claim.run_id is not None:
             await contracts.look_before(home, task, _LOOK_S)
+            if claim.engine == saved.ENGINE:
+                return await _run_saved(home, abilities, claim)
             ability = abilities.get(claim.engine)
             tools = ability is not None and ability.tools
             told = claim
             if claim.picked is not None and (failed := claim.picked.failed_run):
                 clean = await orchestrate.put_aside(home, task, failed)
                 told = replace(claim, reason=f"{claim.reason}\n{choices.NOTE[clean]}")
-            request = _request(home, told, tools=tools)
+            elif script := saved.failed_script(home.db.read(), task.id, claim.run_id):
+                clean = await orchestrate.put_aside(home, task, script[0])
+                told = replace(claim, reason=f"{claim.reason}\n{saved.PUT[clean]}")
+            save = ""
+            try:
+                save = saved.offer(home, task, claim.run_id, tools)
+            except Exception:  # the task is done all the same
+                _log.exception("task %s: could not offer to save its work", task.id)
+            request = _request(home, told, tools=tools, save=save)
             paused = pauses.find(home.db.read(), _engine_of(claim)) is not None
 
             def current(conn: sqlite3.Connection) -> Task:
@@ -1212,7 +1233,61 @@ async def _attempt(
         return _after_the_checks(home, abilities, claim, claim.before, proof)
     progress = await asyncio.to_thread(_progress, task, proof)
     finish(home, claim, finished, proof, blocked, progress, report)
+    if claim.run_id is not None and finished is not None:
+        _settle_saved(home, task, claim.run_id, finished)
     return None
+
+
+def _settle_saved(home: Home, task: Task, run_id: str, finished: Finished) -> None:
+    try:
+        done = life.load(home.db.read(), task.id).status == "done"
+        saved.settle(home, task, run_id, done, finished.status == "ok")
+    except Exception:  # only saved work is at stake, and the run is stored
+        _log.exception("task %s: could not keep what its run saved", task.id)
+
+
+async def _run_saved(
+    home: Home, abilities: Mapping[str, Capabilities], claim: Claim
+) -> Claim | None:
+    """The saved script as the engine. If the checks do not pass, the usual engine goes on in the
+    same task, at once."""
+    assert claim.run_id is not None  # noqa: S101
+    assert claim.was is not None  # noqa: S101
+    finished = await saved.run(home, claim.task, claim.run_id)
+    proof = None
+    # A script that ended badly did not do the job, whatever the checks would say. Nothing lands.
+    if finished.status == "ok":
+        proof, blocked = await _prove_and_land(home, claim, finished)
+        progress = await asyncio.to_thread(_progress, claim.task, proof)
+        if proof.passed or blocked or proof.verdict != "fail":
+            finish(home, claim, finished, proof, blocked, progress)
+            return None
+    suspended: list[str] = []
+    following = None
+    with home.db.tx() as tx:
+        task = fenced(tx, claim)
+        _store_run(tx, claim, finished)
+        if proof and proof.contract_hash == life.contract_hash(task.contract):
+            suspended = reward.settle(tx, task, proof)
+        saved.ran(tx, home, task, claim.run_id, False, finished.text)
+        if news := _news(tx, claim):
+            if news == "person":
+                tasks.new_round(tx, task.id)
+            life.wake(tx, task, "There was a message while a saved script ran.")
+        elif work.held(home) or (money := _allowance(tx, task, 1)) == 0:
+            life.wake(tx, task, "The saved script did not pass.", "retry")
+        else:
+            waited = replace(
+                task,
+                wake=claim.was.wake,
+                waiting_kind=claim.was.waiting_kind,
+                waiting_on=claim.was.waiting_on,
+            )
+            following = _start(tx, home, abilities, claim.worker, waited, money, claim)
+        tasks.recall_skills(tx, suspended)
+    if suspended:
+        _withdraw_skills(home)
+    return following
 
 
 def _checked_words(
@@ -1269,7 +1344,7 @@ def _after_the_checks(
     return following
 
 
-def _request(home: Home, claim: Claim, *, tools: bool) -> RunRequest:
+def _request(home: Home, claim: Claim, *, tools: bool, save: str = "") -> RunRequest:
     task = claim.task
     if claim.run_id is None:
         raise ValueError("this claim starts no engine")
@@ -1277,7 +1352,10 @@ def _request(home: Home, claim: Claim, *, tools: bool) -> RunRequest:
     if task.bot_id is not None:
         with home.db.tx() as tx:
             news = broker.news(tx, task.id, claim.run_id)
-    system, prompt = prompts.build(home, task, reason=claim.reason, tools=tools, news=news)
+    reason = claim.reason
+    if failed := saved.note_for(home.db.read(), task.id, claim.run_id):
+        reason = f"{reason}\n{failed}"
+    system, prompt = prompts.build(home, task, reason=reason, tools=tools, news=news, save=save)
     tool_env: dict[str, str] = {}
     if tools and task.owner == home.owner:
         from ..mcp_server import tool_env as run_token  # slow to import, and only needed here
@@ -1391,7 +1469,8 @@ def _give_back(home: Home, claim: Claim) -> None:
                 "UPDATE runs SET status = 'cancelled', summary = ?, ended_at = ? WHERE id = ?",
                 ("TheWorker was stopped.", clock.stamp(), claim.run_id),
             )
-            tx.execute("UPDATE tasks SET attempts = attempts - 1 WHERE id = ?", (task.id,))
+            if claim.engine != saved.ENGINE:
+                tx.execute("UPDATE tasks SET attempts = attempts - 1 WHERE id = ?", (task.id,))
         life.wait(
             tx,
             task,
@@ -1429,6 +1508,9 @@ def finish(
             suspended = reward.settle(tx, task, proof)
         if claim.picked is not None and claim.picked.pick == "first":
             choices.after_run(tx, home, claim.picked)
+        if claim.engine == saved.ENGINE and claim.run_id is not None and finished is not None:
+            passed = proof is not None and proof.passed and finished.status == "ok"
+            saved.ran(tx, home, task, claim.run_id, passed, finished.text)
         if claim.run_id is not None and progress is not None:
             count = 0
             if progress == task.progress_hash:
@@ -1524,7 +1606,7 @@ def _note_provider(tx: sqlite3.Connection, claim: Claim, finished: Finished) -> 
         pauses.refused(tx, task.owner, _engine_of(claim), finished, task.id)
         if pauses.got_nothing(tx, run_id, finished):
             tx.execute("UPDATE tasks SET attempts = attempts - 1 WHERE id = ?", (task.id,))
-    elif finished.status == "ok" or finished.usage.output_tokens:
+    elif claim.engine != saved.ENGINE and (finished.status == "ok" or finished.usage.output_tokens):
         pauses.answered(tx, task.owner, _engine_of(claim), task.id)
 
 

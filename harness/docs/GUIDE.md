@@ -462,6 +462,8 @@ Get the key mark from the publisher by another route before you trust it. An ins
 candidate and still needs your approval. A git repository or https address as the index was not run
 here.
 
+`worker skills run NAME` runs the command of an approved skill that has one, and `worker skills restore` and `expire` bring a suspended one back or set its last day. Scripts that jobs leave behind are skills too: see [saved work](SAVED-WORK.md).
+
 ## Chat and web page
 
 ```powershell
