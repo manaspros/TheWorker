@@ -59,7 +59,7 @@ from ..context.tools import with_searches
 from ..engines import memory
 from ..home import Home
 from ..memory.load import NotAnswered
-from ..skills import place
+from ..skills import place, placed_use
 from ..skills import registry as skills
 from ..store.db import canonical, new_id, stamp
 from ..store.events import emit
@@ -72,6 +72,7 @@ from ..types import (
     PersonCheck,
     RunRequest,
     Started,
+    ToolContext,
     ToolStarted,
     Usage,
 )
@@ -1202,6 +1203,13 @@ async def _attempt(
             def pays(tx: sqlite3.Connection) -> Purse:
                 return _purse(tx, fenced(tx, claim))
 
+            # A placed copy that the engine loads is a use of the skill like any other.
+            seen = placed_use.Watch(
+                home,
+                ToolContext(
+                    claim.run_id, task.owner, task.workspace, task.access, task_id=task.id
+                ),
+            )
             async with (
                 trials.offered(home, claim.run_id, current) if tools else nullcontext(),
                 broker.offered(home, claim.run_id) if tools and task.bot_id else nullcontext(),
@@ -1212,6 +1220,7 @@ async def _attempt(
                         _note_usage(home, claim, event)
                         continue
                     recorder.add(event)
+                    seen.see(event)
                     if paused and isinstance(event, ToolStarted):
                         paused = False
                         _note_answer(home, claim)
