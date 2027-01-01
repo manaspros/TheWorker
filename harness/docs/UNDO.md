@@ -18,10 +18,13 @@ task ("Proof and limits", "Files") and in a chat.
 - Only files that the run changed are touched.
 - A file that you, or another run, changed since is listed and left alone. `--also-changed` takes it too.
 - Each file is first moved aside and read, and only thrown away when the store holds exactly what it
-  held. A save while undo works is left, or put back, and named.
+  held. A save while undo works is left, or put back, and named. Size and time are asked of each file,
+  so a save through a program that still has it open, or through a hard link, is seen.
 - What the folder holds now is pictured first, so an undo can be undone.
 - All or nothing, as far as the file system allows. An undo that was cut off is finished or taken back
-  at the next start, and says which.
+  at the next start, and says which. While a program locks a file it waits, says so, and tries again.
+- When an undo fails and cannot take all of it back, you are told which files are not as before, and
+  what each held is put beside it as `NAME.before-undo`.
 - Only you. A process of a run is refused, and nothing is undone while a run works in the folder.
 - A task that was done stays done. Its page says that files were put back.
 - Commits that an agent made stay. The files go back, and you are told the command that shows the commits.
@@ -88,8 +91,9 @@ patterns = ["terraform", "my-release-script *"]   # more commands to hold
 | your own command as engine | no |
 
 A database on this computer (`-h localhost`, a SQLite file) and a request to this computer are not
-held. `worker approve`, `deny`, `undo`, `redo`, `forget`, `up` and `web`, and a request to the
-approvals or undo of TheWorker's own page, are refused outright.
+held. Through `ssh` they are: there, "this computer" is another one. A request to `/api/approvals` or
+`/api/undo` on this computer is held, as it could answer for you, and on the page's own port (8765) it
+is refused outright, as are `worker approve`, `deny`, `undo`, `redo`, `forget`, `up` and `web`.
 
 **What this is: a list of known forms, not a wall.** It recognises these commands, also after `&&`
 and `;`, inside `bash -c` and PowerShell, behind `env X=1` and with a full path. It does not know
@@ -97,9 +101,10 @@ what a script or a task runner does (`npm run deploy`, `make deploy`), a variabl
 program's name, or a program that is not on the list.
 
 **What this does not close.** As for bots (BOT-SETUP.md): this is a hurdle and not a wall. An engine
-with a full shell is the same user as you. A process of a run is refused when it tries to answer or
-undo, also through a server that it started itself, and your own page asks for the token that only
-your terminal showed. Such an engine can still remove the variable by which it is known, let another
+with a full shell is the same user as you. A process of a run is refused when it tries to answer an
+approval or a call of a connection, or to undo, also through a server that it started itself. Your own
+page asks for a token that `worker up` prints in your terminal and hands to your browser in the link
+that it opens. Such an engine can still remove the variable by which it is known, let another
 program such as the task scheduler start a process, make a terminal for itself, use the page's
 address with a token it found, or change the harness's own files and settings. Do not give an agent
 full access if that matters.
@@ -113,19 +118,22 @@ A folder of 100 files (`before` + `after`, per run):
 
 | | plain folder | git repository |
 |---|---|---|
-| a run that changes nothing | 0.13 s | 0.18 s |
-| a run that changes a file | about 0.5 s | about 0.6 s |
+| a run that changes nothing | 0.11 s | 0.11 s |
+| a run that changes a file | about 0.35 s | about 0.4 s |
 
 20,000 files of 45 MB (`uv run python bench/undo_cost.py FOLDER`):
 
 | | plain folder | git repository |
 |---|---|---|
-| first picture of a folder | 7.8 s | 8.8 s |
-| a later picture, nothing changed | 0.2 s | 0.2 s |
-| a later picture, 20 files changed | 1.3 s | 1.2 s |
-| list of what an undo would change | 0.3 s | 0.5 s |
-| undo of 20 files | 1.3 s | 1.4 s |
+| first picture of a folder | 6.1 s | 6.1 s |
+| a later picture, nothing changed | 0.4 s | 0.4 s |
+| a later picture, 20 files changed | 1.1 s | 1.1 s |
+| list of what an undo would change | 0.3 s | 0.3 s |
+| undo of 20 files | 0.9 s | 1.0 s |
 | disk, for all pictures of that folder | 26 MB | 26 MB |
+
+Asking each file, and not only the listing of its folder, takes about 0.15 s of this for 20,000 files
+and nothing that can be measured for 100.
 
 The same measurement while other test suites ran on the computer was three to five times slower.
 The times were taken after every file had been read once: on files that were just made, the virus
