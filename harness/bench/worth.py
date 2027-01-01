@@ -1,6 +1,6 @@
-"""The simulation of bench/PROTOCOL-SAVED.md: never saving, saving at once, and the rule.
+"""The simulation of bench/PROTOCOL-SAVED.md and -2.md: never saving, saving at once, and the rule.
 
-uv run python -m bench.worth          chooses K on the tuning seeds, then the test seeds once
+uv run python -m bench.worth          chooses the numbers on the tuning seeds, then the test seeds once
 """
 
 from __future__ import annotations
@@ -10,13 +10,15 @@ import math
 import random
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
 
 from theworker_harness.core import worth
 
 TUNING = range(1, 6)
-TEST = range(101, 121)
-CHOICES = (2, 3, 4, 6, 8)
+TEST = range(201, 221)
+CHOICES = tuple(product((1, 2, 3, 4), (1, 3, 6), (2, 3, 5)))  # K, wait, give up
+PAID = worth.PAID
 JOBS = 2_000
 MEDIAN_TOKENS = 30_000
 STORED = Path(__file__).parent / "results" / "saved.json"
@@ -69,13 +71,13 @@ Policy = Callable[[worth.Seen], bool]
 def spend(one: Job, policy: Policy) -> float:
     spent = 0.0
     working: bool | None = None  # None: no script; False: one that is stale
-    proven = tries = since = failures = 0
+    proven = tries = since = failures = uses = 0
     for factor, works, stale in one.draws:
         if working is not None:
             working = working and not stale
             if working:
-                proven += 1
-                failures = 0
+                proven, uses, failures = proven + 1, uses + 1, 0
+                tries = 0 if uses >= PAID else tries
                 continue
             failures += 1
         spent += one.tokens
@@ -85,29 +87,30 @@ def spend(one: Job, policy: Policy) -> float:
             spent += factor * max(one.tokens, worth.LEAST_TO_MAKE)
             tries, since = tries + 1, 0
             if works:
-                working, failures = True, 0
+                working, failures, uses = True, 0, 0
         if failures >= 2:
             working, failures = None, 0
         proven, since = proven + 1, since + 1
     return spent
 
 
-def rule(break_even: int) -> Policy:
+def rule(numbers: tuple[int, int, int]) -> Policy:
     def make(seen: worth.Seen) -> bool:
-        before, worth.BREAK_EVEN = worth.BREAK_EVEN, break_even
+        before = worth.BREAK_EVEN, worth.WAIT, worth.GIVE_UP
+        worth.BREAK_EVEN, worth.WAIT, worth.GIVE_UP = numbers
         try:
             return worth.judge(seen).answer == "make"
         finally:
-            worth.BREAK_EVEN = before
+            worth.BREAK_EVEN, worth.WAIT, worth.GIVE_UP = before
 
     return make
 
 
-def run(seed: int, jobs: int = JOBS, break_even: int | None = None) -> dict[str, dict[str, int]]:
+def run(seed: int, jobs: int = JOBS, numbers: tuple[int, int, int] | None = None) -> dict[str, dict[str, int]]:
     policies: dict[str, Policy] = {
         "never": lambda seen: False,
         "at once": lambda seen: True,
-        "rule": rule(break_even or worth.BREAK_EVEN),
+        "rule": rule(numbers or (worth.BREAK_EVEN, worth.WAIT, worth.GIVE_UP)),
     }
     found: dict[str, dict[str, int]] = {}
     mix = dict.fromkeys(policies, 0.0)
@@ -123,11 +126,16 @@ def run(seed: int, jobs: int = JOBS, break_even: int | None = None) -> dict[str,
 
 
 def main() -> None:
-    tuning = {k: sum(run(s, break_even=k)["mix"]["rule"] for s in TUNING) for k in CHOICES}
+    tuning = {n: sum(run(s, numbers=n)["mix"]["rule"] for s in TUNING) for n in CHOICES}
     chosen = min(tuning, key=tuning.__getitem__)
-    print("tuning, tokens per job summed over the seeds:", tuning, "chosen:", chosen)
-    test = [{"seed": seed, "spent": run(seed, break_even=chosen)} for seed in TEST]
-    stored = {"jobs": JOBS, "break_even": chosen, "tuning": tuning, "test": test}
+    print("best on the tuning seeds:", sorted(tuning.items(), key=lambda i: i[1])[:5])
+    test = [{"seed": seed, "spent": run(seed, numbers=chosen)} for seed in TEST]
+    stored = {
+        "jobs": JOBS,
+        "numbers": {"break_even": chosen[0], "wait": chosen[1], "give_up": chosen[2]},
+        "tuning": {",".join(map(str, n)): v for n, v in tuning.items()},
+        "test": test,
+    }
     STORED.write_text(json.dumps(stored, indent=1) + "\n", "utf-8")
     for name in (*POPULATIONS, "mix"):
         means = {

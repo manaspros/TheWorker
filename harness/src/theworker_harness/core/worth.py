@@ -7,8 +7,8 @@ come back. So it is expected to come about as often again as it has been seen, a
 more than its rule brings within 30 days. Tries that gave no script that stayed are counted: the
 next one waits longer each time, and after `GIVE_UP` there is none.
 
-The numbers are chosen by simulation (bench/PROTOCOL-SAVED.md). That tests this rule with made-up
-jobs. It says nothing about any real model.
+The numbers are chosen by simulation (bench/RESULTS-SAVED.md). That tests this rule with made-up
+jobs. It says nothing about any real model or any real person's jobs.
 """
 
 from __future__ import annotations
@@ -18,10 +18,11 @@ from dataclasses import dataclass
 from typing import Literal
 
 # A job is worth it when this many times the cost of making, counted in runs, are still expected.
-BREAK_EVEN = 4
+BREAK_EVEN = 1
 LEAST_TO_MAKE = 4_000  # tokens: what writing a script costs at the least, however cheap a run is
-WAIT = 3  # proven runs before the second try; twice that before the third
-GIVE_UP = 3
+WAIT = 1  # proven runs before the second try; twice as many before each later one
+GIVE_UP = 5
+PAID = 2  # runs after which a script has paid for its making, and its try was no failed one
 HORIZON_DAYS = 30
 
 Answer = Literal["make", "not yet", "no"]
