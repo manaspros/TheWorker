@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import errno
 import hashlib
 import json
 import logging
@@ -46,6 +47,10 @@ RESTORED = "files.restored"
 _DIFF_LINES = 40
 _DIFF_BYTES = 200_000
 _EXEC = sys.platform != "win32"  # Windows has no bit for a program
+
+
+class Locked(PermissionError):
+    """Another program holds a file, so what it holds cannot be known or moved."""
 
 
 class Stale(Refused):
@@ -474,25 +479,65 @@ def apply(home: Home, owner: str, made: Plan, *, also_changed: bool = False) -> 
         try:
             foreign = _carry(made.repo, journal, forward=True)
         except (OSError, pictures.NoPicture) as error:
-            why = getattr(error, "strerror", None) or str(error)
-            name = Path(str(getattr(error, "filename", "") or "a file")).name
-            try:
-                _carry(made.repo, journal, forward=False)
-            except (OSError, pictures.NoPicture):
-                raise Refused(
-                    f"{name} could not be written ({why}), and what was done could not be taken"
-                    " back. The folder is part old, part new. Close what holds the file, then run"
-                    " `worker undo` again: it finishes first."
-                ) from error
-            _end(made.repo, entry, keep=False)
-            raise Refused(
-                f"Nothing was changed: {name} could not be written ({why}). Close what holds it"
-                " and try again."
-            ) from error
+            raise _take_back(made.repo, journal, error) from error
         _end(made.repo, entry, keep=True)
     done = len(ops) - len(foreign)
     _tell(home, made, done)
     return Result(done, left + foreign)
+
+
+def _take_back(repo: Path, journal: dict[str, Any], error: Exception) -> Refused:
+    """After a failure, and what to say. What was there before is let go only when every file is
+    as it was; else it is kept, and put beside each file that is not."""
+    why = getattr(error, "strerror", None) or str(error)
+    name = Path(str(getattr(error, "filename", "") or "a file")).name
+    folder, entry = Path(journal["folder"]), journal["entry"]
+    asides: list[str] = []
+    try:
+        asides = [n for n in _carry(repo, journal, forward=False) if "(" in n]
+    except Locked:
+        pass  # the rest is back; what is locked is named below
+    except (OSError, pictures.NoPicture):
+        return Refused(
+            f"{name} could not be written ({why}), and what was done could not be taken back."
+            " The folder is part old, part new. Close what holds the file, then run `worker undo`"
+            " again: it finishes first."
+        )
+    moved = []
+    for op in journal["ops"]:
+        before = None if op["from"] is None else tuple(op["from"])
+        if not _same(_state(folder, op["name"]), before):
+            moved.append(op)
+    if not moved and not asides:
+        _end(repo, entry, keep=False)
+        return Refused(
+            f"Nothing was changed: {name} could not be written ({why}). Close what holds it and"
+            " try again."
+        )
+    copies = [made for op in moved if (made := _beside(repo, folder, op))]
+    _end(repo, entry, keep=True)
+    named = ", ".join([*(op["name"] for op in moved), *asides][:20])
+    text = f"{name} could not be written ({why}), and not all of it could be taken back."
+    text += f" Not as before: {named}."
+    if copies:
+        text += f" What was there is beside it, in: {', '.join(copies[:20])}."
+    return Refused(text)
+
+
+def _beside(repo: Path, folder: Path, op: dict[str, Any]) -> str | None:
+    """What a file held before, as a new file next to it. Never over one that is there."""
+    if op["from"] is None or _linked(folder, op["name"]):
+        return None
+    try:
+        data = pictures.blob(repo, op["from"][1])
+        for number in range(1, 100):
+            name = f"{op['name']}.before-undo" + (f"-{number}" if number > 1 else "")
+            with contextlib.suppress(FileExistsError), open(long(folder / name), "xb") as file:
+                file.write(data)
+                return name
+    except (OSError, pictures.NoPicture) as error:
+        _log.warning("could not write what %s held: %s", op["name"], error)
+    return None
 
 
 def _keep(made: Plan, chosen: list[Change], entry: str) -> list[dict[str, Any]]:
@@ -619,6 +664,7 @@ def _carry(repo: Path, journal: dict[str, Any], *, forward: bool) -> list[str]:
     keep = set(journal.get("keep", ()))
     todo: list[tuple[int, dict[str, Any], State]] = []
     foreign: list[str] = []
+    locked: list[str] = []
     for number, op in enumerate(journal["ops"]):
         _temp(folder / op["name"], entry, number).unlink(missing_ok=True)
         if left := _settle_aside(folder, entry, number, op):
@@ -626,7 +672,9 @@ def _carry(repo: Path, journal: dict[str, Any], *, forward: bool) -> list[str]:
         now = _state(folder, op["name"])
         target = None if op[want] is None else tuple(op[want])
         source = None if op[other] is None else tuple(op[other])
-        if _same(now, target):
+        if now == "unreadable":
+            locked.append(op["name"])  # the others are done all the same
+        elif _same(now, target):
             if target is not None:
                 _readonly(folder / op["name"], op[f"{want}_readonly"])
         elif _same(now, source) or now in ("link", "folder") or (now is None and target):
@@ -679,6 +727,8 @@ def _carry(repo: Path, journal: dict[str, Any], *, forward: bool) -> list[str]:
             _remove(aside)
         else:
             foreign.append(f"{name} (what was saved there is in {aside.name})")
+    if locked:
+        raise Locked(errno.EACCES, "it is locked by another program", locked[0])
     return foreign
 
 
@@ -822,8 +872,8 @@ def recover(home: Home) -> list[str]:
             continue
         if text:
             said.append(text)
-            with home.db.tx() as tx:
-                notices.tell(tx, home.owner, "undo", text)
+            with home.db.tx() as tx:  # once, though it is tried at every sweep
+                notices.tell_once(tx, home.owner, "undo", repo.name, text, text)
     return said
 
 
@@ -844,6 +894,11 @@ def _recover(repo: Path, folder: Path) -> str | None:
     for forward, done in ((True, "was finished"), (False, "was taken back")):
         try:
             foreign = _carry(repo, journal, forward=forward)
+        except Locked as error:
+            return (
+                f"An {word} in {folder} was cut off and is not finished: {error.filename} is locked"
+                " by another program. It is tried again."
+            )
         except (OSError, pictures.NoPicture) as error:
             _log.warning("could not recover %s: %s", folder, error)
             continue
