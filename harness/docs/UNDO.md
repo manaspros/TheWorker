@@ -106,19 +106,27 @@ full access if that matters.
 
 ## What it costs
 
-Measured on one Windows 11 computer with `uv run python bench/undo_cost.py FOLDER`: 20,000 files,
-45 MB. A run waits for one picture before it and one after it.
+Measured alone on one Windows 11 computer. A run waits for one picture before it and one after it.
+A picture is used again when nothing changed, so most pictures start `git` only once or twice.
 
-| | git repository | plain folder |
+A folder of 100 files (`before` + `after`, per run):
+
+| | plain folder | git repository |
 |---|---|---|
-| first picture of a folder | 35 s | 30 s |
-| a later picture, nothing changed | 3 to 4 s | 2.5 to 3 s |
-| a later picture, 20 files changed | 4.4 s | 3.8 s |
-| list of what an undo would change (20 files) | 1.7 s | 1.0 s |
-| undo of 20 files | 7.5 s | 6.7 s |
+| a run that changes nothing | 0.13 s | 0.18 s |
+| a run that changes a file | about 0.5 s | about 0.6 s |
+
+20,000 files of 45 MB (`uv run python bench/undo_cost.py FOLDER`):
+
+| | plain folder | git repository |
+|---|---|---|
+| first picture of a folder | 7.8 s | 8.8 s |
+| a later picture, nothing changed | 0.2 s | 0.2 s |
+| a later picture, 20 files changed | 1.3 s | 1.2 s |
+| list of what an undo would change | 0.3 s | 0.5 s |
+| undo of 20 files | 1.3 s | 1.4 s |
 | disk, for all pictures of that folder | 26 MB | 26 MB |
 
-A folder of 100 small files took 1 to 1.4 s for a picture, mostly the time to start git. The first
-picture of 2.7 s was the slowest there. The times were taken after every file had been read once. On
-files that were just made, the virus scanner looks at each one as it is first opened, and the first
-picture took more than three minutes.
+The same measurement while other test suites ran on the computer was three to five times slower.
+The times were taken after every file had been read once: on files that were just made, the virus
+scanner looks at each one as it is first opened, and the first picture took more than three minutes.
