@@ -1207,9 +1207,7 @@ async def _attempt(
             # A placed copy that the engine loads is a use of the skill like any other.
             seen = placed_use.Watch(
                 home,
-                ToolContext(
-                    claim.run_id, task.owner, task.workspace, task.access, task_id=task.id
-                ),
+                ToolContext(claim.run_id, task.owner, task.workspace, task.access, task_id=task.id),
             )
             async with (
                 trials.offered(home, claim.run_id, current) if tools else nullcontext(),

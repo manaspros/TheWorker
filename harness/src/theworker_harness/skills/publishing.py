@@ -60,16 +60,16 @@ def leaks(files: Iterable[tuple[str, str]]) -> list[Leak]:
         if hidden != text:
             shown = hidden.split("\n")
             lines = text.split("\n")
-            at = next(
-                (n for n, line in enumerate(lines) if n >= len(shown) or shown[n] != line), 0
-            )
+            at = next((n for n, line in enumerate(lines) if n >= len(shown) or shown[n] != line), 0)
             found.append(Leak(name, at + 1, "a key or a password"))
         for number, line in enumerate(text.split("\n"), 1):
             flat = line.replace("\\\\", "/").replace("\\", "/").casefold()
             if any(f.replace("\\", "/").casefold() in flat for f in folders):
                 found.append(Leak(name, number, "the full path of your own folder"))
-            elif len(user) >= 3 and user not in _ORDINARY and re.search(
-                rf"(?<![A-Za-z0-9]){re.escape(user)}(?![A-Za-z0-9])", line.casefold()
+            elif (
+                len(user) >= 3
+                and user not in _ORDINARY
+                and re.search(rf"(?<![A-Za-z0-9]){re.escape(user)}(?![A-Za-z0-9])", line.casefold())
             ):
                 found.append(Leak(name, number, "the name of your user folder"))
             elif any(_of_this_computer(p) for p in _PATHS.findall(line)):
@@ -122,9 +122,7 @@ def preview(home: Home, ref: str, location: str, publisher: str) -> Preview:
     )
 
 
-def publish(
-    home: Home, ref: str, location: str, publisher: str, *, seen: str | None = None
-) -> int:
+def publish(home: Home, ref: str, location: str, publisher: str, *, seen: str | None = None) -> int:
     """`seen`: the mark of the preview that the person confirmed."""
     registry.need_person()
     found = preview(home, ref, location, publisher)
@@ -148,10 +146,10 @@ def unpublish(home: Home, ref: str, location: str, reason: str, publisher: str) 
     if found := leaks([("the reason", reason)]):
         raise SkillError(_refusal(found))
     digest = ref if re.fullmatch(r"[0-9a-f]{64}", ref) else registry.resolve(home, ref)
-    with index._source(location, None) as source:  # noqa: SLF001
+    with index._source(location, None) as source:
         # Our own key: a place of another publisher is refused here, not trusted.
         own = sign.fingerprint(sign.public_text(sign.private_key(home)))
-        listed = index._open_index(home, source, own)  # noqa: SLF001
+        listed = index._open_index(home, source, own)
     if digest not in {e.digest for e in listed.packages}:
         raise SkillError("that place does not offer this version. Nothing was changed.")
     return index.revoke_published(home, location, digest, reason.strip(), publisher)

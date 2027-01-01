@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 from measure_kit import Tools, engines, photo, proven, python, skill, told, writes_when
@@ -15,7 +16,6 @@ from theworker_harness.skills import measure, registry, verdict
 from theworker_harness.skills.package import SkillError
 from theworker_harness.store.locks import held
 from theworker_harness.types import Contract, FileCheck, PersonCheck
-
 
 
 def copies(home: Home) -> list[Path]:
@@ -67,8 +67,8 @@ def test_HS14_a_skill_that_is_needed_helps_and_the_folder_is_not_touched(
     assert copies(home) == []
     assert all(r.cwd != workspace for r in engine.requests)
     # The runs count as use, under their own purpose.
-    rows = usage.report(home, home.owner, by="purpose")["rows"]
-    assert {r["name"]: r["runs"] for r in rows}[usage.MEASURING] == 12  # type: ignore[index,union-attr]
+    rows: Any = usage.report(home, home.owner, by="purpose")["rows"]
+    assert {r["name"]: r["runs"] for r in rows}[usage.MEASURING] == 12
     # They say nothing to the records of the skill, and another version starts without them.
     assert registry.show(home, digest).counts.passed == 0
     assert measure.result(home, "0" * 64) is None
@@ -184,7 +184,6 @@ def test_HS14_forgetting_the_task_takes_its_runs(
     assert home.db.read().execute("SELECT count(*) FROM skill_trials").fetchone()[0] == 2
     forget.forget(home, "task", task)
     assert home.db.read().execute("SELECT count(*) FROM skill_trials").fetchone()[0] == 0
-
 
 
 def test_HS14_a_second_process_cannot_start_one_meanwhile(

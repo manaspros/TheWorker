@@ -18,7 +18,7 @@ TRIES = 20_000
 
 
 def measure(pairs: int, lift: float, seed: int, tries: int = TRIES) -> Counter[str]:
-    draw = random.Random(seed)  # noqa: S311
+    draw = random.Random(seed)
     said: Counter[str] = Counter()
     for _ in range(tries):
         found = []

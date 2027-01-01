@@ -64,11 +64,11 @@ def add(
     publish as, and the place may still be empty."""
     registry.need_person()
     location = location.strip()
-    index._kind(location)  # noqa: SLF001 (refuses what cannot be a place)
+    index._kind(location)
     if own is not None:
         if not valid_name(own):
             raise SkillError("a publisher name uses lower-case letters, digits and '-'.")
-        if index._kind(location) == "https":  # noqa: SLF001
+        if index._kind(location) == "https":
             raise SkillError("an https address is read-only here. Use a folder or git.")
         key = sign.public_text(sign.private_key(home))
         sign.check_pin(home, own, key, sign.fingerprint(key))

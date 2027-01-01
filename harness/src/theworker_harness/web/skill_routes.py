@@ -61,7 +61,7 @@ class Wanted(Body):
     digest: Short
     tasks: Names
     times: int = 3
-    models: Annotated[list[Short], Field(max_length=measure.MOST_MODELS)] = []
+    models: Annotated[list[Short], Field(max_length=measure.MOST_MODELS, default_factory=list)]
     limit: int | None = None
 
 
@@ -154,9 +154,7 @@ def add_routes(app: FastAPI) -> None:
                     "cut": c.cut,
                     "lines": [shown_text(line) for line in c.lines],
                 }
-                for c in for_bots.differences(
-                    registry.stored(state.home, used).files, stored.files
-                )
+                for c in for_bots.differences(registry.stored(state.home, used).files, stored.files)
             ]
         return {
             "digest": skill.digest,
@@ -185,9 +183,7 @@ def add_routes(app: FastAPI) -> None:
         }
 
     @app.post("/api/skills/{digest}/publish")
-    def publish(
-        digest: str, body: Publish, owner: Owner, state: Ctx, _: Person
-    ) -> dict[str, int]:
+    def publish(digest: str, body: Publish, owner: Owner, state: Ctx, _: Person) -> dict[str, int]:
         found = _own(state, body.place)
         serial = publishing.publish(
             state.home, _digest(digest), found.location, found.publisher, seen=body.seen

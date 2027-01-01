@@ -38,7 +38,7 @@ def measure(
 def baselines(goals: list[tuple[str, str]]) -> dict[str, float]:
     names = [name for name, _ in SKILLS]
     first = sum(names.index(right) < TODAY for _, right in goals) / len(goals)
-    draw = random.Random(1)  # noqa: S311
+    draw = random.Random(1)
     at_random = sum(
         right in draw.sample(names, offer.OFFERED) for _ in range(200) for _, right in goals
     )

@@ -6,28 +6,31 @@ from pathlib import Path
 
 import pytest
 
-from theworker_harness.cli import skill_places
+from theworker_harness.cli import signin
 from theworker_harness.cli.main import main
+from theworker_harness.connect import person
 from theworker_harness.home import Home
 from theworker_harness.skills import registry
 
 SKILL = "---\nname: tidy-notes\ndescription: Keep meeting notes tidy.\n---\nKeep it short.\n"
 
 
-@pytest.fixture
-def worker(tmp_path: Path, capsys: pytest.CaptureFixture[str]):  # noqa: ANN201
-    home = tmp_path / "home"
+class Worker:
+    def __init__(self, home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.home, self._capsys = home, capsys
 
-    def run(*words: str) -> tuple[int, str]:
-        code = main(["--home", str(home), *words])
-        said = capsys.readouterr()
+    def __call__(self, *words: str) -> tuple[int, str]:
+        code = main(["--home", str(self.home), *words])
+        said = self._capsys.readouterr()
         return code, said.out + said.err
 
-    run.home = home  # type: ignore[attr-defined]
-    return run
+
+@pytest.fixture
+def worker(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Worker:
+    return Worker(tmp_path / "home", capsys)
 
 
-def add(worker, tmp_path: Path, text: str = SKILL) -> None:  # noqa: ANN001
+def add(worker: Worker, tmp_path: Path, text: str = SKILL) -> None:
     folder = tmp_path / "tidy-notes"
     folder.mkdir(exist_ok=True)
     (folder / "SKILL.md").write_text(text, "utf-8")
@@ -37,7 +40,9 @@ def add(worker, tmp_path: Path, text: str = SKILL) -> None:  # noqa: ANN001
     home.db.close()
 
 
-def test_HS10_publish_says_what_others_see_and_refuses_a_path(worker, tmp_path: Path) -> None:
+def test_HS10_publish_says_what_others_see_and_refuses_a_path(
+    worker: Worker, tmp_path: Path
+) -> None:
     add(worker, tmp_path, SKILL + f"See {Path.home()}\n")
     code, said = worker("skills", "publish", "tidy-notes", str(tmp_path / "index"), "--as", "asha")
     assert code != 0
@@ -45,7 +50,7 @@ def test_HS10_publish_says_what_others_see_and_refuses_a_path(worker, tmp_path: 
     assert not (tmp_path / "index").exists()
 
 
-def test_HS09_places_search_install_and_take_back(worker, tmp_path: Path) -> None:
+def test_HS09_places_search_install_and_take_back(worker: Worker, tmp_path: Path) -> None:
     add(worker, tmp_path)
     where = str(tmp_path / "index")
     assert worker("skills", "places", "add", where, "--as", "asha")[0] == 0
@@ -59,7 +64,7 @@ def test_HS09_places_search_install_and_take_back(worker, tmp_path: Path) -> Non
     assert worker("skills", "updates", "--daily", "on")[0] == 0
 
 
-def test_HS14_measuring_needs_a_terminal(worker, tmp_path: Path) -> None:
+def test_HS14_measuring_needs_a_terminal(worker: Worker, tmp_path: Path) -> None:
     add(worker, tmp_path)
     code, said = worker("skills", "measure", "tidy-notes", "--task", "task_1")
     assert code != 0
@@ -68,11 +73,11 @@ def test_HS14_measuring_needs_a_terminal(worker, tmp_path: Path) -> None:
 
 
 def test_HS18_a_process_of_a_run_changes_nothing_from_the_command_line(
-    worker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    worker: Worker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     add(worker, tmp_path)
-    monkeypatch.setattr(skill_places, "interactive", lambda: True)
-    monkeypatch.setattr(skill_places, "at_a_terminal", lambda: True)
+    monkeypatch.setattr(signin, "interactive", lambda: True)
+    monkeypatch.setattr(person, "at_a_terminal", lambda: True)
     monkeypatch.setenv("WORKER_RUN_ID", "run_1")
     where = str(tmp_path / "index")
     for words in (

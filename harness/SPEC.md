@@ -156,6 +156,16 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HS06** An installed skill can be placed where Claude Code and Codex read skills, and removed cleanly.
 - **HS07** `supported` always shows its counts, and publisher counts never promote a skill.
 - **HS08** Publish, search and install work between two machines' homes through a plain folder or git index.
+- **HS09** One page shows what is installed. A place is added only with its publisher's key mark, search covers what is installed and what places offer, and installing gives a candidate. A hostile index is refused or shown as text.
+- **HS10** Before publishing, the person sees every file and the publisher name, and the yes is for those bytes. A key or a path of this computer stops it, with file and line, from the page and from the command.
+- **HS11** Taking a version back reaches whoever reads the place, and needs a reason.
+- **HS12** A newer version arrives as a candidate with its differences, and the one in use stays until a yes. An older one offered again is not an update, and changed bytes are refused.
+- **HS13** Looking for updates by itself is off until switched on, happens once a day, and only tells.
+- **HS14** Measuring says its cost first, starts only after a yes, stops at its limit, and judges runs with and without the skill by the same checks in copies. The person's folder is unchanged, a task that proves nothing is refused, and a model is left out only on a yes.
+- **HS15** `helps`, `hurts`, `no difference seen` and `too few to say` follow the written rule.
+- **HS16** With few skills the prompt is as before. With many, only those that fit the goal are listed, the others are counted, and a skill left out for a model is not offered to it.
+- **HS17** A load of an unchanged placed copy by a run of this harness counts as a use.
+- **HS18** A process of a run changes no skill, place or setting, and a hosted server has none of these changes on its page.
 
 ### Reward and routing
 - **HR01** Only proofs change counts; an engine's claim does not.

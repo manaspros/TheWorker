@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from theworker_harness.home import Home
 from theworker_harness.skills import index, registry, sign
 
-from .conftest import CHANGE, wait_for
+from .conftest import CHANGE
 
 HOSTILE = "Notes ‮<img src=x onerror=alert(1)> tidy."
 
@@ -64,9 +64,7 @@ def test_HS09_a_place_is_trusted_by_its_key_then_searched_and_installed(
     assert asked["trust"] == {"name": "asha", "mark": mark}
     assert local.get("/api/registry").json()["places"] == []
     body = {"location": where, "trust": mark}
-    assert local.post("/api/registry/places", json=body, headers=CHANGE).json() == {
-        "added": "asha"
-    }
+    assert local.post("/api/registry/places", json=body, headers=CHANGE).json() == {"added": "asha"}
     (offer,) = local.get("/api/registry/search", params={"q": "tidy"}).json()["offers"]
     assert "‮" not in offer["description"]
     assert not offer["here"]

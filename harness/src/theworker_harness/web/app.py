@@ -32,8 +32,8 @@ from pydantic import Field, ValidationError
 from starlette.types import Receive, Scope, Send
 
 from .. import ics
-from ..connect.shown import brief
 from ..codemode import routes as codemode_routes
+from ..connect.shown import brief
 from ..home import Home
 from ..store import events
 from ..types import Access, Check, Contract, Engine, Limits, Look
@@ -866,9 +866,7 @@ def _manage_routes(app: FastAPI) -> None:
                     "saved": None if state.hosted else skill.origin == "saved",
                     "passed": None if state.hosted else skill.counts.passed,
                     "failed": None if state.hosted else skill.counts.failed,
-                    "findings": [
-                        asdict(f) | {"path": brief(f.path, 300)} for f in skill.findings
-                    ],
+                    "findings": [asdict(f) | {"path": brief(f.path, 300)} for f in skill.findings],
                 }
             )
         return {"can_change": not state.hosted, "skills": listed}

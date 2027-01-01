@@ -19,12 +19,13 @@ OFFERED = 3  # of more than that
 ENOUGH = 1.0  # the best skill must fit this well, or the words say nothing
 
 _WORD = re.compile(r"[^\W_]+")
-_COMMON = frozenset(
-    """a an and any are as at be been but by can could do does done for from get has have how i in
-    into is it its make me my need not of on one or our out over please so some than that the
-    their them then there these they this to up us use used using want was we what when where
-    which who will with would you your skill skills help file files write work""".split()
-)
+_LITTLE = """
+a an and any are as at be been but by can could do does done for from get has have how i in
+into is it its make me my need not of on one or our out over please so some than that the their
+them then there these they this to up us use used using want was we what when where which who
+will with would you your skill skills help file files write work
+"""  # words that tell no skill from another
+_COMMON = frozenset(_LITTLE.split())
 
 
 def words(text: str) -> set[str]:

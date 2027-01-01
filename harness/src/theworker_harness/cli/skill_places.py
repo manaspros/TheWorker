@@ -7,14 +7,13 @@ import argparse
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from ..connect.person import at_a_terminal
 from .output import NEEDS_YOU, OK, USAGE, CliError, print_json, say, table
 from .parse import add
-from .signin import interactive, yes
 
 if TYPE_CHECKING:
     from ..home import Home
     from ..skills.measure import Plan, Result
+
 
 def register(sub: Any) -> None:
     def command(name: str, help_: str, example: str, handler: str) -> argparse.ArgumentParser:
@@ -179,8 +178,10 @@ def update(args: argparse.Namespace) -> int:
 
 def measure(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
+        from ..connect.person import at_a_terminal
         from ..skills import measure as measuring
         from ..skills import registry
+        from .signin import interactive, yes
 
         measuring.need_person()
         if not args.task:
@@ -275,4 +276,3 @@ def leave_out(args: argparse.Namespace) -> int:
         return OK
 
     return _run(args, work)
-

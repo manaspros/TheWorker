@@ -1,8 +1,8 @@
-"""Does a skill help? Proven tasks of the person are done again, with it and without (docs/SKILLS.md).
+"""Does a skill help? Proven tasks are done again, with it and without (docs/SKILLS.md).
 
-Each run gets a copy of the task's folder as it was before the task's first run, and a harness of its
-own in a temporary place, so that nothing of the person's folder, tasks, saved scripts or records of
-skills is touched. The same checks judge both. The copy is thrown away after each run.
+Each run gets a copy of the task's folder as it was before the task's first run, and a harness
+of its own in a temporary place, so that nothing of the person's folder, tasks, saved scripts or
+records of skills is touched. The same checks judge both. The copy is thrown away after each run.
 
 A copy is not a wall: a check or an agent that names a full path reaches it. That is why a task
 whose goal or checks name its folder is refused, as is one with full access.
@@ -158,9 +158,10 @@ def _work(home: Home, ident: str) -> Work:
         return SkillError(f"{task.id} cannot be measured: {why}.")
 
     conn = home.db.read()
-    if task.bot_id is not None or conn.execute(
-        "SELECT 1 FROM calls WHERE task_id = ?", (task.id,)
-    ).fetchone():
+    if (
+        task.bot_id is not None
+        or conn.execute("SELECT 1 FROM calls WHERE task_id = ?", (task.id,)).fetchone()
+    ):
         raise refuse("it uses connections to other services, which a copy cannot stand in for")
     if task.access == "full":
         raise refuse("it had full access, so it would not stay in the copy")
@@ -247,7 +248,7 @@ def _estimate(home: Home, task_id: str) -> tuple[int, bool]:
             " ORDER BY rowid DESC LIMIT 50",
             values,
         ).fetchall()
-        spent = [usage._usage(r["usage"])[0] for r in rows]  # noqa: SLF001
+        spent = [usage._usage(r["usage"])[0] for r in rows]
         if spent := [n for n in spent if n > 0]:
             return sum(spent) // len(spent), where == "1"
     return ASSUMED_TOKENS, True
@@ -266,9 +267,11 @@ def _start_of(home: Home, task: Task) -> tuple[str, str, str, tuple[str, ...]]:
             if entry.meta.get("task") == task.id and entry.meta.get("kind") == "run":
                 empty = tuple(entry.meta.get("empty", ()))
                 return "picture", entry.before.tree, str(repo), empty
-    row = home.db.read().execute(
-        "SELECT commit_id FROM task_starts WHERE task_id = ?", (task.id,)
-    ).fetchone()
+    row = (
+        home.db.read()
+        .execute("SELECT commit_id FROM task_starts WHERE task_id = ?", (task.id,))
+        .fetchone()
+    )
     if row is not None and row["commit_id"]:
         return "commit", str(row["commit_id"]), str(folder), ()
     return "folder", "", str(folder), ()
@@ -375,9 +378,7 @@ def _open_scratch(home: Home, place: Path) -> Home:
     with contextlib.suppress(OSError):
         said = home.config_file.read_text("utf-8-sig")
     # The same engines, models and held commands. A copy needs no pictures for undo.
-    scratch.config_file.write_text(
-        _UNDO.sub("", said) + "\n[undo]\nenabled = false\n", "utf-8"
-    )
+    scratch.config_file.write_text(_UNDO.sub("", said) + "\n[undo]\nenabled = false\n", "utf-8")
     return scratch
 
 
@@ -403,8 +404,11 @@ def _run_all(home: Home, made: Plan, say: Callable[[str], None]) -> str:
     _sweep(home)
     measure = new_id("measure")
     with home.db.tx() as tx:
-        tx.execute("UPDATE skill_measures SET state = 'stopped', why = 'It was cut off.',"
-                   " ended_at = ? WHERE state = 'running'", (now(),))
+        tx.execute(
+            "UPDATE skill_measures SET state = 'stopped', why = 'It was cut off.',"
+            " ended_at = ? WHERE state = 'running'",
+            (now(),),
+        )
         tx.execute(
             "INSERT INTO skill_measures(id, owner, digest, state, planned, limit_tokens, made_at)"
             " VALUES (?,?,?,'running',?,?,?)",
@@ -427,16 +431,32 @@ def _run_all(home: Home, made: Plan, say: Callable[[str], None]) -> str:
             if spent >= made.limit:
                 state, why = "stopped", f"The limit of {made.limit:,} tokens was reached."
                 return measure
-            say(f"Run {number} of {len(runs)}: {item.task}, {model}, "
-                f"{'with' if with_skill else 'without'} the skill.")
+            say(
+                f"Run {number} of {len(runs)}: {item.task}, {model}, "
+                f"{'with' if with_skill else 'without'} the skill."
+            )
             done = _trial(home, made, item, model, with_skill, made.limit - spent)
             with home.db.tx() as tx:
                 tx.execute(
                     "INSERT INTO skill_trials(measure_id, number, task_id, model, pair, with_skill,"
                     " passed, loaded, tokens, cached, reported, microusd, seconds, at)"
                     " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (measure, number, item.task, model, pair, with_skill, done.passed, done.loaded,
-                     done.tokens, done.cached, done.reported, done.microusd, done.seconds, now()),
+                    (
+                        measure,
+                        number,
+                        item.task,
+                        model,
+                        pair,
+                        with_skill,
+                        done.passed,
+                        done.loaded,
+                        done.tokens,
+                        done.cached,
+                        done.reported,
+                        done.microusd,
+                        done.seconds,
+                        now(),
+                    ),
                 )
             # A count that the engine did not give is taken to be what was expected.
             spent += done.tokens if done.reported else max(done.tokens, item.estimate)
@@ -468,9 +488,7 @@ class _Done:
     stop: str = ""  # why no further run should start
 
 
-def _trial(
-    home: Home, made: Plan, item: Work, model: str, with_skill: bool, left: int
-) -> _Done:
+def _trial(home: Home, made: Plan, item: Work, model: str, with_skill: bool, left: int) -> _Done:
     task = tasks.get(home, home.owner, item.task)
     with _scratch(home) as place:
         _copy(home, item, task, place / "work")
@@ -616,7 +634,13 @@ def result(home: Home, digest: str) -> Result | None:
             )
         )
     return Result(
-        row["id"], state, why, row["planned"], len(trials), row["limit_tokens"], row["made_at"],
+        row["id"],
+        state,
+        why,
+        row["planned"],
+        len(trials),
+        row["limit_tokens"],
+        row["made_at"],
         tuple(models),
     )
 
@@ -681,6 +705,5 @@ def leave_out(home: Home, ref: str, model: str, leave: bool = True) -> str:
             conn.execute(
                 "DELETE FROM skill_left_out WHERE digest = ? AND model = ?", (digest, model)
             )
-        registry._log(conn, digest, "offered", model=model, offered=not leave)  # noqa: SLF001
+        registry._log(conn, digest, "offered", model=model, offered=not leave)
     return digest
-

@@ -103,9 +103,7 @@ def _newer(
     location: str,
     publisher: str,
 ) -> Update | None:
-    if digest == used.digest or registry._order(version, 0) < registry._order(  # noqa: SLF001
-        used.version, 0
-    ):
+    if digest == used.digest or registry._order(version, 0) < registry._order(used.version, 0):
         return None
     row = (
         home.db.read()
@@ -125,8 +123,8 @@ def _github(home: Home, skill: registry.Skill, base: str) -> Update | None:
     owner, _, rest = said.partition("/")
     repository, _, path = rest.partition("/")
     place = source.Place(owner, repository, None, path)
-    commit, files = source._fetch(place, base)  # noqa: SLF001
-    found = package.from_files(source._choose(files)[1])  # noqa: SLF001
+    commit, files = source._fetch(place, base)
+    found = package.from_files(source._choose(files)[1])
     if found.name != skill.name:
         raise SkillError("the folder at GitHub holds another skill now.")
     return _newer(
@@ -162,9 +160,7 @@ def bring(
             address = f"{source.GITHUB}/{owner}/{repository}/tree/{commit}"
             digest = source.add_github(home, f"{address}/{path}" if path else address, base=github)
         else:
-            digest = index.fetch(
-                home, update.location, name, update.version, transport=transport
-            )
+            digest = index.fetch(home, update.location, name, update.version, transport=transport)
         if digest != update.digest:
             raise SkillError("the place changed while it was read. Look again.")
     old = registry.stored(home, update.used).files
@@ -190,9 +186,7 @@ def due(home: Home) -> bool:
                 "SELECT key, value FROM settings WHERE key IN (?,?)", (_DAILY, _LOOKED)
             ).fetchall()
         )
-        if said.get(_DAILY) != "on" or said.get(_LOOKED, "") > stamp(
-            at.astimezone(UTC) - EVERY
-        ):
+        if said.get(_DAILY) != "on" or said.get(_LOOKED, "") > stamp(at.astimezone(UTC) - EVERY):
             return False
         tx.execute(
             "INSERT INTO settings(key, value) VALUES (?,?)"
