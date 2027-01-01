@@ -123,3 +123,28 @@ def test_HQ04_through_week_the_range_holds_the_true_week(
     held = sum(p.tokens.low <= truth[p.id] <= p.tokens.high for p in planned if p.tokens)
     print(f"{kind}: {held} of {trials}")
     assert held >= 80
+
+
+@pytest.mark.parametrize("counted", [True, False])
+def test_HQ01_a_search_that_a_lost_run_never_added_is_added(
+    home: Home, workspace: Path, clock: Clock, counted: bool
+) -> None:
+    task_id = make(home, workspace)
+    run_id = add_run(home, clock, task_id, tokens=1000, status="lost")
+    add_search(home, task_id, run_id, 5000, None, counted=counted)
+    assert usage.report(home, home.owner)["total"]["tokens"] == 6000  # type: ignore[index]
+
+
+def test_HQ05_a_persons_question_and_an_outside_search_are_in_both(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    schedule = daily(home, workspace)
+    for _ in range(5):
+        one = occurrence(home, workspace, schedule)
+        run_id = add_run(home, clock, one, tokens=1000)
+        add_search(home, one, run_id, 300, None, counted=False)
+        add_ask(home, clock, one, 10_000, None)  # asked by the person, about this occurrence
+    assert usage.report(home, home.owner)["total"]["tokens"] == 5 * 11_300  # type: ignore[index]
+    [found] = forecast.week(home, home.owner).schedules
+    assert found.tokens is not None
+    assert found.tokens.mid == 7 * 11_300

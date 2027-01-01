@@ -238,6 +238,26 @@ def harmless(step: Step) -> bool:
     return all(_HARMLESS.match(part.text) for part in parts(step.command))
 
 
+# A test runner makes no file and no commit, unless it is told to write or says that it did.
+_RUNNER = re.compile(
+    r"(?:pytest|py\.test|unittest|vitest|jest|mocha|rspec|phpunit|ctest|go\s+test|cargo\s+test"
+    r"|(?:npm|pnpm|yarn)\s+(?:run\s+)?test)(?![\w:-])(?!.*(?:\s-u\b|--update|--snapshot-update))"
+)
+
+
+def makes_nothing(step: Step, path: str = "") -> bool:
+    """Whether this step cannot have made, changed or removed `path`, or a commit."""
+    if harmless(step):
+        return True
+    if step.kind != "command" or _REDIRECT.search(_QUOTES.sub('""', step.command)):
+        return False
+    name = path.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if name and name in f"{step.command}\n{step.output}".lower():
+        return False
+    found = parts(step.command)
+    return all(_HARMLESS.match(p.text) or _RUNNER.match(p.text) for p in found)
+
+
 def outcome(step: Step, part: Part) -> tuple[Outcome, str]:
     """What the exit code and the output say about this part of the command, with why if nothing."""
     if step.refused:

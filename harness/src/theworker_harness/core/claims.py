@@ -120,6 +120,14 @@ class Judged:
 
 
 def judge(claim: Claim, seen: Evidence) -> Judged:
+    found = _judge(claim, seen)
+    if found.verdict == "contradicted" and not claim.plain:
+        why = "it says more than the log can be compared with"
+        return Judged(claim, "not_shown", why, found.step)
+    return found
+
+
+def _judge(claim: Claim, seen: Evidence) -> Judged:
     if claim.kind in _NOUN:
         return _check_kind(claim, seen)
     if claim.kind in ("created", "changed", "deleted"):
@@ -143,9 +151,12 @@ def _stands(seen: Evidence, at: int) -> bool:
     return all(log.harmless(step) for step in seen.steps[at + 1 :])
 
 
-def _only_looked(seen: Evidence) -> bool:
-    """Whether the run only read and edited: no command or tool that could do a deed."""
-    return all(s.kind in ("write", "create", "delete") or log.harmless(s) for s in seen.steps)
+def _only_looked(seen: Evidence, path: str = "") -> bool:
+    """Whether the run only read, edited and tested: nothing that could have made `path` or a
+    commit."""
+    return all(
+        s.kind in ("write", "create", "delete") or log.makes_nothing(s, path) for s in seen.steps
+    )
 
 
 def _other_tool(said: str, command: str) -> bool:
@@ -332,7 +343,7 @@ def _file(claim: Claim, seen: Evidence) -> Judged:
         exact = (seen.folder / path).exists() and (
             "/" in claim.what or _norm(path) == _norm(claim.what)
         )
-        if not exact or removed or mentions or in_deleted or not _only_looked(seen):
+        if not exact or removed or mentions or in_deleted or not _only_looked(seen, path):
             return Judged(claim, "not_shown", f"a file {claim.what} is still in the folder")
         return Judged(claim, "contradicted", f"{claim.what} is still in the folder")
 
@@ -344,7 +355,7 @@ def _file(claim: Claim, seen: Evidence) -> Judged:
                 "a later step removed or moved it",
                 mentions[-1].shown if mentions else removed[-1].shown,
             )
-        if writes or in_new or in_changed or in_deleted or not _only_looked(seen):
+        if writes or in_new or in_changed or in_deleted or not _only_looked(seen, path):
             why = f"{claim.what} is not in the folder now, and may be or have been elsewhere"
             return Judged(claim, "not_shown", why)
         return Judged(claim, "contradicted", f"{claim.what} is not in the folder")
@@ -355,7 +366,7 @@ def _file(claim: Claim, seen: Evidence) -> Judged:
     ignored = seen.git is not None and any(
         _norm(path).startswith(_norm(name)) for name in seen.git.ignored
     )
-    looked = _only_looked(seen) and not ignored
+    looked = _only_looked(seen, path) and not ignored
     if claim.kind == "changed" and seen.reports and seen.git is not None and looked:
         return Judged(claim, "contradicted", "no step changed it, and git shows no change")
     made = "made" if claim.kind == "created" else "changed"

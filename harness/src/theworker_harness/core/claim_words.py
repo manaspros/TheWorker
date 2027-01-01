@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from . import claim_plain
 
 _MOST_TEXT = 20_000
 _MOST_CLAIMS = 40
@@ -27,6 +29,7 @@ class Claim:
     failed: int | None = None  # of tests, if the text admits failures
     scoped: bool = False  # only about some of the tests
     ran: bool = False  # only that something ran, not that it passed
+    plain: bool = False  # the sentence says nothing else: only then can it be contradicted
 
 
 # --- Which lines count ----------------------------------------------------------------------------
@@ -38,6 +41,14 @@ _NOT_DONE_HEADING = re.compile(
     r"|you\b|plan|open (questions|items)|not (done|run|included)|limitation|before you|optional"
     r"|caveat|could|should|goal",
     re.IGNORECASE,
+)
+# Under these headings a sentence means what it says. Under any other, the heading may narrow it.
+_NEUTRAL = frozenset(
+    re.findall(
+        r"\w+",
+        "summary changes change done results result verification what i did was status tests"
+        " testing checks checked completed work",
+    )
 )
 _MARKS = re.compile(r"^\s*(?:[-*+•]|\d{1,2}[.)])\s+|^\s*(?:\[[ xX]\]\s+)")
 _UNTICKED = re.compile(r"^\s*(?:(?:[-*+•]|\d{1,2}[.)])\s+)?\[\s?\]")
@@ -86,10 +97,10 @@ _NEGATED = re.compile(
 _BREAKS = re.compile(r";|\.\s|\bbut\b|\balthough\b|\bthough\b|\bhowever\b|\bbecause\b|—| - ")
 
 
-def sentences(text: str) -> Iterator[str]:
+def sentences(text: str) -> Iterator[tuple[str, bool]]:
     """The sentences that may claim something: no code, no quotes, nothing under a heading of
-    things that are still to do."""
-    fenced = skipped = False
+    things that are still to do. Also whether the heading above leaves them as they are."""
+    fenced = skipped = narrowed = False
     for raw in text[:_MOST_TEXT].splitlines():
         if _FENCE.match(raw):
             fenced = not fenced
@@ -99,6 +110,7 @@ def sentences(text: str) -> Iterator[str]:
         line = _BOLD.sub("", raw).strip()
         if _HEADING.match(raw):
             skipped = bool(_NOT_DONE_HEADING.search(line))
+            narrowed = not set(re.findall(r"[a-z]+", line.lower())) <= _NEUTRAL
             continue
         if skipped or _UNTICKED.match(line):
             continue
@@ -107,7 +119,7 @@ def sentences(text: str) -> Iterator[str]:
             sentence = _EMOJI.sub("", sentence).strip()
             if not sentence or len(sentence) > _LONGEST or sentence.endswith("?"):
                 continue
-            yield sentence
+            yield sentence, not narrowed
 
 
 # --- The kinds ------------------------------------------------------------------------------------
@@ -143,7 +155,7 @@ _CODE_OWNERS: tuple[str, ...] = (
 _CODE_OWNERS += ("this", "result", "data", "ctx", "r")
 _BARE_FILE = {"dockerfile", "makefile", "license", "readme", ".gitignore", ".env.example"}
 
-_TEST_NOUN = r"(?:tests?|test suite|test cases?|specs?|suite)"
+_TEST_NOUN = r"(?:test suite|test cases?|tests?|specs?|suite)"
 _TESTS = re.compile(
     rf"(?P<before>(?:[\w`./'-]+ ){{0,4}}?)(?P<noun>\b{_TEST_NOUN}\b)"
     r"(?P<middle>(?: [\w`./'-]+){0,3}?)[\s:,]*(?:✅ *)?(?:(?:now|all|they all|both|still) )*"
@@ -217,8 +229,12 @@ _WAS = re.compile(
 )
 _MORE = re.compile(rf"^(?:,| and| &|, and) {_FILLER}{_PATH}", re.IGNORECASE)
 
+# "Committed offsets are stored" says what is stored, not what was done.
 _COMMITTED = re.compile(
-    r"\bcommitted\b(?! to\b)|\b(?:made|created) (?:a |the )?(?:new )?commit\b", re.IGNORECASE
+    r"\bcommitted\b(?=\s*(?:$|[.,;:!)(`✅]|(?:the|my|these|those|all|this|a|an|it|them|everything"
+    r"|and|as|with|in|on|locally|both|each|changes?)\b))"
+    r"|\b(?:made|created) (?:a |the )?(?:new )?commit\b",
+    re.IGNORECASE,
 )
 _PUSHED = re.compile(
     r"\bpushed\b(?=\s*(?:[.,;!)]|$|(?:the |my |these |those |all )?(?:changes?|commits?|branch"
@@ -256,9 +272,13 @@ _VERIFIED = re.compile(
 def extract(text: str) -> list[Claim]:
     """What the text says was done, each thing once."""
     found: dict[tuple[str, str, int | None, bool], Claim] = {}
-    for sentence in sentences(text):
-        for claim in _of(sentence):
-            found.setdefault((claim.kind, claim.what, claim.count, claim.ran), claim)
+    for sentence, open_ in sentences(text):
+        read = list(_of(sentence))
+        plain = open_ and claim_plain.plain(sentence, [(c.kind, c.what) for c in read])
+        for claim in read:
+            key = (claim.kind, claim.what, claim.count, claim.ran)
+            if key not in found or (plain and not found[key].plain):
+                found[key] = replace(claim, plain=plain)
             if len(found) >= _MOST_CLAIMS:
                 return list(found.values())
     return list(found.values())

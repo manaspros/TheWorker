@@ -52,8 +52,10 @@ def add_run(
     return run_id
 
 
-def add_search(home: Home, task_id: str, run_id: str, tokens: int, cost: int | None) -> None:
-    data = {"input_tokens": tokens, "output_tokens": 0, "cost_microusd": cost, "counted": True}
+def add_search(
+    home: Home, task_id: str, run_id: str, tokens: int, cost: int | None, *, counted: bool = True
+) -> None:
+    data = {"input_tokens": tokens, "output_tokens": 0, "cost_microusd": cost, "counted": counted}
     with home.db.tx() as tx:
         events.emit(tx, home.owner, "finding", data, task_id=task_id, run_id=run_id)
 

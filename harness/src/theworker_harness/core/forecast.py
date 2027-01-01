@@ -100,13 +100,15 @@ def together(parts: Sequence[Span]) -> tuple[int, int]:
 # --- One schedule ---------------------------------------------------------------------------------
 
 
-# An occurrence with its subtasks and their questions, as a limit counts it (views.task_spend).
+# An occurrence with its subtasks and the questions of and about them, as usage counts them.
 _TREE = """WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL
  SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id)
- SELECT r.usage, r.cost_microusd AS cost FROM runs r JOIN tree ON r.task_id = tree.id
- UNION ALL SELECT coalesce(a.usage, '{"known": false}'), a.cost_microusd FROM asks a
- JOIN tree ON a.task_id = tree.id WHERE a.engine IS NOT NULL AND a.ended_at IS NOT NULL
- UNION ALL SELECT json_object('input_tokens', f.tokens,
+ SELECT r.id, r.status, r.usage, r.cost_microusd AS cost
+ FROM runs r JOIN tree ON r.task_id = tree.id
+ UNION ALL SELECT NULL, NULL, coalesce(a.usage, '{"known": false}'), a.cost_microusd FROM asks a
+ JOIN tree ON coalesce(a.task_id, a.about_task) = tree.id
+ WHERE a.engine IS NOT NULL AND a.ended_at IS NOT NULL
+ UNION ALL SELECT NULL, NULL, json_object('input_tokens', f.tokens,
  'known', json(iif(f.known, 'true', 'false'))), f.cost_microusd
  FROM forgotten_use f JOIN tree ON f.task_id = tree.id"""
 
@@ -128,6 +130,9 @@ def _past(conn: sqlite3.Connection, task_id: str) -> tuple[list[int], list[int |
             count, _, known = usage._usage(one["usage"])
             used += count
             cost += one["cost"] or 0
+            if one["id"]:
+                more, paid = usage.beside(conn, one["id"], one["status"], count)
+                used, cost = used + more, cost + paid
             priced = priced and one["cost"] is not None
             sure = sure and known and (count > 0 or one["cost"] is not None)
         if sure:
