@@ -69,6 +69,13 @@ def work_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--dir", type=Path, default=Path("."), help="the folder to work in")
     parser.add_argument("--max-usd", type=float, help="ask you before spending more than this")
+    parser.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="a value for {NAME} in the goal; the same goal before the values is the same job",
+    )
     job = parser.add_argument_group("a job: commands, and no model")
     job.add_argument(
         "--run", action="append", metavar="CMD", help="run this (no shell); repeat for more"
@@ -397,6 +404,8 @@ def do(args: argparse.Namespace) -> int:
         home = open_home(args)
         engines = load_engines(home)
         if args.run:
+            if args.input:
+                raise CliError("--input does not go with --run.", USAGE)
             return _do_job(args, home, engines, workspace)
         if given := [n for n in ("env", "tell", "if_it_fails", "timeout") if getattr(args, n)]:
             raise CliError(f"--{given[0].replace('_', '-')} goes with --run.", USAGE)
@@ -411,10 +420,11 @@ def do(args: argparse.Namespace) -> int:
         start, rule, tz = _schedule(args)
         contract = build_contract(args, workspace)
         limits = _limits(args)
+        goal, also = _inputs(args)
         task_id = tasks.create(
             home,
             home.owner,
-            args.goal,
+            goal,
             workspace,
             engine=args.engine,
             model=args.model,
@@ -426,7 +436,7 @@ def do(args: argparse.Namespace) -> int:
             start_at=start,
             rule=rule,
             tz=tz,
-            also=_who_gave_it(),
+            also=also,
         )
         if look:
             try:
@@ -449,6 +459,38 @@ def do(args: argparse.Namespace) -> int:
         return run_now(home, task_id, engines, watch=args.watch)
 
     return _guarded(work)
+
+
+def _inputs(args: argparse.Namespace) -> tuple[str, Any]:
+    """The goal with its values, and what stores the goal as it was before them."""
+    given = _who_gave_it()
+    if not args.input:
+        return args.goal, given
+    from ..core import saved
+
+    values = input_values(args.input)
+    goal = saved.fill(args.goal, values)
+
+    def also(conn: sqlite3.Connection, task_id: str) -> None:
+        if given:
+            given(conn, task_id)
+        saved.note_inputs(conn, _owner(conn, task_id), task_id, args.goal, values)
+
+    return goal, also
+
+
+def _owner(conn: sqlite3.Connection, task_id: str) -> str:
+    return str(conn.execute("SELECT owner FROM tasks WHERE id = ?", (task_id,)).fetchone()[0])
+
+
+def input_values(given: list[str]) -> dict[str, str]:
+    values = {}
+    for item in given:
+        name, equals, value = item.partition("=")
+        if not equals:
+            raise CliError(f"--input is NAME=VALUE, not {item!r}.", USAGE)
+        values[name] = value
+    return values
 
 
 def _seconds(text: str | None) -> float:
@@ -485,7 +527,8 @@ def _do_job(args: argparse.Namespace, home: Home, engines: dict[str, Any], works
     if agent:
         _check_engine(engines, args.engine)
     look = schedule.look_from(args)
-    commands = [split_command(text) for text in args.run]
+    # `--skill` gives the command as a list, so that no quoting has to carry it.
+    commands = getattr(args, "commands", None) or [split_command(text) for text in args.run]
     env = list(dict.fromkeys(args.env or []))
     if bad := next((name for name in env if "=" in name), None):
         raise CliError(f"--env takes a name only: --env {bad.partition('=')[0]}", USAGE)

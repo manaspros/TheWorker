@@ -497,6 +497,10 @@ def _picks(
         " LEFT JOIN run_models m ON m.run_id = r.id WHERE r.task_id = ? ORDER BY r.rowid",
         (task.id,),
     ).fetchall()
+    # After a saved script the folder holds its work, so the task is no fair one for a trial.
+    query = "SELECT 1 FROM runs WHERE task_id = ? AND engine = 'saved'"
+    if tx.execute(query, (task.id,)).fetchone():
+        return None
     ran = [r for r in before if not r["cut"]]
     if begun := next((r for r in ran if r["pick"] == "first"), None):
         choice = get(tx, task.owner, begun["choice_id"])

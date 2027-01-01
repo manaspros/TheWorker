@@ -520,6 +520,25 @@ def set_expiry(home: Home, ref: str, when: datetime | None) -> Skill:
     return show(home, digest)
 
 
+def discard(conn: sqlite3.Connection, digest: str) -> bool:
+    """Take a skill out that nothing needs any more. The log keeps that it was here. The files are
+    deleted by the caller, after its transaction (`delete_files`)."""
+    if conn.execute("SELECT 1 FROM skills WHERE digest = ?", (digest,)).fetchone() is None:
+        return False
+    conn.execute("DELETE FROM skill_active WHERE digest = ?", (digest,))
+    conn.execute("DELETE FROM skill_uses WHERE digest = ?", (digest,))
+    conn.execute("DELETE FROM bot_skills WHERE digest = ?", (digest,))
+    conn.execute("DELETE FROM skills WHERE digest = ?", (digest,))
+    _log(conn, digest, "discarded", by="harness")
+    return True
+
+
+def delete_files(home: Home, digest: str) -> None:
+    withdraw_placed(home, [digest])
+    shutil.rmtree(root(home) / digest, ignore_errors=True)
+    (root(home) / f"{digest}.json").unlink(missing_ok=True)
+
+
 def expire_due(home: Home) -> list[str]:
     """Mark skills whose date has passed. Loading refuses them even before this runs."""
     with home.db.tx() as conn:

@@ -7,6 +7,7 @@ what was run, it says that it cannot tell, and suggests nothing.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import sqlite3
 from dataclasses import dataclass
@@ -22,6 +23,15 @@ _COMMANDS = {"Bash", "PowerShell", "command_execution", "run_command"}
 _WRITES = {"Write", "Edit", "MultiEdit", "NotebookEdit", "file_change", "write_file", "edit_file"}
 _READS = {"Read", "Grep", "Glob", "LS", "read_file", "list_files", "search", "find", "read"}
 _READS |= {"outline", "try_checks", "request_done", "propose_next", "schedule"}
+# Claude's to-do list: notes to itself, which change nothing of the work.
+_READS |= {"TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"}
+# Commands that only look. An agent often looks first, and a job need not.
+_LOOKS = {"ls", "cat", "pwd", "head", "tail", "wc", "dir", "type"}
+_LOOKS |= {"get-childitem", "get-content", "get-location"}
+_GIT_LOOKS = {"status", "diff", "log", "show"}
+_MAY_WRITE = re.compile(r"[;&|<>`]|\$\(")
+# A backslash before a letter, digit or dot is part of a Windows path, not an escape.
+_PATH_BACKSLASH = re.compile(r"('[^']*')|(\\\\)|\\(?=[A-Za-z0-9_.~-])")
 _SHELL = {"&&", "||", "|", ";", ">", ">>", "<", "&", "2>&1"}
 _WRAPPERS = {"bash", "sh", "zsh", "powershell", "pwsh", "powershell.exe", "pwsh.exe"}
 
@@ -120,7 +130,8 @@ def _steps(conn: sqlite3.Connection, run_id: str, folder: str) -> list[list[str]
             argv = _argv(given, folder)
             if argv is None:
                 return f"cannot tell: a `{name}` step does not say what it ran"
-            commands.append(argv)
+            if not _only_looks(argv):
+                commands.append(argv)
         elif name in _WRITES:
             return "the engine changed files itself, not only through commands"
         elif name not in _READS:
@@ -149,6 +160,20 @@ def _without_wrappers(rows: list[sqlite3.Row]) -> list[sqlite3.Row]:
     return started
 
 
+def _only_looks(argv: list[str]) -> bool:
+    if any(_MAY_WRITE.search(part) or part.startswith("--output") for part in argv):
+        return False
+    program = argv[0].lower()
+    if program == "git":
+        return len(argv) > 1 and argv[1] in _GIT_LOOKS
+    return program in _LOOKS
+
+
+def _split(text: str) -> list[str]:
+    kept = _PATH_BACKSLASH.sub(lambda m: m[1] or m[2] or "\\\\", text)
+    return shlex.split(kept, posix=True)
+
+
 def _argv(given: Any, folder: str) -> list[str] | None:
     if not isinstance(given, dict):
         return None
@@ -158,14 +183,14 @@ def _argv(given: Any, folder: str) -> list[str] | None:
     if not isinstance(text, str) or not text.strip():
         return None
     try:
-        parts = shlex.split(text, posix=True)
+        parts = _split(text)
         wrapper = parts[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
         if (
             len(parts) > 2
             and wrapper in _WRAPPERS
             and parts[-2].lower() in ("-c", "-lc", "-command")
         ):
-            parts = shlex.split(parts[-1], posix=True)
+            parts = _split(parts[-1])
     except (ValueError, IndexError):
         return None
     # Engines often go to the folder first, where the job runs anyway.

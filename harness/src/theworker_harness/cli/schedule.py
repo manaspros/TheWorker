@@ -66,6 +66,9 @@ def register(commands: Commands) -> None:
     )
     work_options(new)
     new.add_argument(
+        "--skill", metavar="NAME", help="a job without a model: run this approved skill's command"
+    )
+    new.add_argument(
         "--replaces", metavar="ID", help="pause this schedule once the new one is made"
     )
     new.add_argument("--every", required=True, metavar="WHEN", help="for example 'weekday 9am'")
@@ -172,6 +175,8 @@ def new(args: argparse.Namespace) -> int:
         else None
     )
     args.replaces = replaced.id if replaced else None
+    if args.skill and (code := _guarded(lambda: _as_job(args))) != OK:
+        return code
     code = tasks.do(args)
     if code not in (OK, WILL_CONTINUE):
         return code
@@ -184,6 +189,40 @@ def new(args: argparse.Namespace) -> int:
             f"Paused {schedules.short(replaced.id)}, not removed. `worker schedule resume` brings"
             " it back."
         )
+    return OK
+
+
+def _as_job(args: argparse.Namespace) -> int:
+    """`--skill` is `--run` with the command that runs the skill's stored bytes."""
+    import shlex
+
+    from ..core import piece, saved
+    from ..skills import registry
+    from .tasks import input_values
+
+    if args.run:
+        raise CliError("--skill and --run do not go together.", USAGE)
+    home = open_home(args)
+    digest = registry.resolve(home, args.skill, by_name=True)
+    skill = registry.show(home, digest)
+    manifest = piece.read(registry.stored(home, digest))
+    if registry.unusable(skill) or not skill.scripts_allowed or manifest is None:
+        raise CliError(
+            f"{skill.name} is not a skill with a command that you approved with its scripts.", USAGE
+        )
+    values = input_values(args.input)
+    if sorted(values) != sorted(manifest.inputs):
+        wanted = ", ".join(manifest.inputs) or "none"
+        raise CliError(f"The inputs of {skill.name} are: {wanted}.", USAGE)
+    args.goal = saved.fill(args.goal, values)
+    command = [sys.executable, "-m", "theworker_harness.cli", "--home", str(home.path)]
+    command += ["skills", "run", digest]
+    for name, value in values.items():
+        command += ["--input", f"{name}={value}"]
+    args.commands = [command]
+    args.run = [shlex.join(command)]  # only says that it is a job
+    args.env = [*(args.env or []), *manifest.env]
+    args.input = []
     return OK
 
 

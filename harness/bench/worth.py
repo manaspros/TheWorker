@@ -1,6 +1,6 @@
-"""The simulation of bench/PROTOCOL-SAVED.md and -2.md: never saving, saving at once, and the rule.
+"""The simulation of bench/PROTOCOL-SAVED.md and -2.md: never, at once, and the rule.
 
-uv run python -m bench.worth          chooses the numbers on the tuning seeds, then the test seeds once
+uv run python -m bench.worth     chooses on the tuning seeds, then the test seeds once
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
+from typing import Any
 
 from theworker_harness.core import worth
 
@@ -106,7 +107,9 @@ def rule(numbers: tuple[int, int, int]) -> Policy:
     return make
 
 
-def run(seed: int, jobs: int = JOBS, numbers: tuple[int, int, int] | None = None) -> dict[str, dict[str, int]]:
+def run(
+    seed: int, jobs: int = JOBS, numbers: tuple[int, int, int] | None = None
+) -> dict[str, dict[str, int]]:
     policies: dict[str, Policy] = {
         "never": lambda seen: False,
         "at once": lambda seen: True,
@@ -129,7 +132,9 @@ def main() -> None:
     tuning = {n: sum(run(s, numbers=n)["mix"]["rule"] for s in TUNING) for n in CHOICES}
     chosen = min(tuning, key=tuning.__getitem__)
     print("best on the tuning seeds:", sorted(tuning.items(), key=lambda i: i[1])[:5])
-    test = [{"seed": seed, "spent": run(seed, numbers=chosen)} for seed in TEST]
+    test: list[dict[str, Any]] = [
+        {"seed": seed, "spent": run(seed, numbers=chosen)} for seed in TEST
+    ]
     stored = {
         "jobs": JOBS,
         "numbers": {"break_even": chosen[0], "wait": chosen[1], "give_up": chosen[2]},
