@@ -77,9 +77,7 @@ def judge(seen: Seen, numbers: Numbers | None = None) -> Verdict:
             f"It was done and proven {_times(seen.proven)}. A script is worth it once it has come"
             " back.",
         )
-    return Verdict(
-        "make", f"It was done and proven {_times(seen.proven)}, and it has come back."
-    )
+    return Verdict("make", f"It was done and proven {_times(seen.proven)}, and it has come back.")
 
 
 def _times(count: int) -> str:

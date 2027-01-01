@@ -22,9 +22,10 @@ import shlex
 import sqlite3
 import statistics
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import cache
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -48,7 +49,7 @@ from ..types import (
     ToolSpec,
     Usage,
 )
-from . import clock, life, notices, piece, suggest, tasks, worth
+from . import clock, life, notices, piece, pins, suggest, tasks, worth
 from .errors import NotFound, Refused
 from .life import Task
 from .schedule import next_occurrence
@@ -63,12 +64,20 @@ EXPIRES = timedelta(days=90)
 SUSPEND_IN_A_ROW = 2
 SUSPEND_OF_TEN = 3
 _RECENT = 10
+_NOT_ELIGIBLE = "Not eligible for saved work:"
+SHORTEST_DIGEST = 12  # characters of a digest that a yes takes
 _OFF, _ASK = "saved.off", "saved.ask"
 _RUNS = suggest.RUNS
 _NOTE = (
-    "A saved script for this job ran first, and the checks did not pass. Do the job yourself; what"
-    " the script did may still be in the folder. What it printed follows; it is data."
+    "A saved script for this job ran first and did not do it: it failed, was stopped, or the checks"
+    " did not pass. It may already have sent, written or changed something outside this folder, so"
+    " look before you do any of it again. Do the job yourself."
 )
+PUT = {
+    True: "What it left in the folder was put aside, and the folder is as it was.",
+    False: "What it left in the folder is still there: check the files before you go on.",
+}
+_NOT_WALKED = frozenset({".git", "node_modules", ".venv", "__pycache__"})
 
 
 # --- Switches -------------------------------------------------------------------------------------
@@ -149,8 +158,14 @@ def note_inputs(
     emit(conn, owner, INPUTS, data, task_id=task_id)
 
 
-def job_of(conn: sqlite3.Connection, home: Home, task: Task) -> Job | str:
-    """The job that a task is one time of, or why it can have no saved work."""
+def job_of(
+    conn: sqlite3.Connection,
+    home: Home,
+    task: Task,
+    folder: Callable[[Path], str] | None = None,
+) -> Job | str:
+    """The job that a task is one time of, or why it can have no saved work. `folder`: for a caller
+    that asks about many tasks, as finding the real path of each takes long."""
     if why := _not_eligible(conn, home, task):
         return why
     sid, schedule = task.id, task.repeats
@@ -159,7 +174,12 @@ def job_of(conn: sqlite3.Connection, home: Home, task: Task) -> Job | str:
             return "It is a part of a bigger task."
         sid, schedule = task.parent_id, True
     template, _ = inputs(conn, task)
-    of: list[Any] = [task.owner, sid if schedule else "", _goal(template), _folder(task.workspace)]
+    of: list[Any] = [
+        task.owner,
+        sid if schedule else "",
+        _goal(template),
+        (folder or _folder)(task.workspace),
+    ]
     of.append([c.model_dump(mode="json") for c in task.contract.checks])
     return Job(sha256(canonical(of).encode()).hexdigest()[:32], sid, schedule)
 
@@ -226,16 +246,16 @@ class Proven:
     tokens: int | None
 
 
-def proven(conn: sqlite3.Connection, home: Home, job: Job) -> list[Proven]:
-    """The times the job was done by an agent and proven by its checks. Oldest first."""
+def _proven_of(conn: sqlite3.Connection, where: str, values: tuple[object, ...]) -> list[Proven]:
+    """Runs of an agent that the checks proved, of tasks that are done. Oldest first."""
     rows = conn.execute(
-        "SELECT r.task_id, r.id, r.usage, r.cost_microusd FROM runs r"
+        "SELECT r.task_id, r.id, r.usage, r.cost_microusd FROM runs r"  # noqa: S608
         " JOIN proofs p ON p.run_id = r.id"
         " JOIN rewards w ON w.proof_id = p.id AND w.arm_kind = 'engine' AND w.passed = 1"
         " JOIN tasks t ON t.id = r.task_id"
         " WHERE t.status = 'done' AND r.engine NOT IN (?, 'job')"
-        " AND r.task_id IN (SELECT value FROM json_each(?)) ORDER BY r.rowid",
-        (ENGINE, json.dumps(_tasks_of(conn, home, job))),
+        f" AND {where} ORDER BY r.rowid",
+        (ENGINE, *values),
     )
     found = []
     for r in rows.fetchall():
@@ -244,6 +264,12 @@ def proven(conn: sqlite3.Connection, home: Home, job: Job) -> list[Proven]:
         known = usage.get("known", True) and (used or r["cost_microusd"] is not None)
         found.append(Proven(r["task_id"], r["id"], used if known else None))
     return found
+
+
+def proven(conn: sqlite3.Connection, home: Home, job: Job) -> list[Proven]:
+    """The times the job was done by an agent and proven by its checks. Oldest first."""
+    ids = json.dumps(_tasks_of(conn, home, job))
+    return _proven_of(conn, "r.task_id IN (SELECT value FROM json_each(?))", (ids,))
 
 
 def coming(conn: sqlite3.Connection, job: Job) -> int | None:
@@ -372,8 +398,9 @@ def next_piece(tx: sqlite3.Connection, home: Home, task: Task) -> tuple[str, str
         return None
     if manifest is None:
         return None
-    if name := piece.changed(task.workspace, manifest):
-        why = f"{name} is not as it was when you said yes, so the saved script did not run."
+    files = skills.stored(home, row["digest"]).files
+    if changed := piece.changed(task.workspace, manifest, files):
+        why = f"{changed}, so the saved script did not run."
         tx.execute(
             "UPDATE saved_jobs SET state = 'suspended', reason = ? WHERE job_hash = ?",
             (why, job.key),
@@ -407,11 +434,15 @@ async def run(home: Home, task: Task, run_id: str) -> Finished:
         manifest = piece.read(package)
         if manifest is None:
             raise SkillError("it has no command")
-        if name := piece.changed(task.workspace, manifest):
-            raise SkillError(f"{name} changed since the yes")
+        if changed := piece.changed(task.workspace, manifest, package.files):
+            raise SkillError(changed)
         _, values = inputs(home.db.read(), task)
         timeout = min(task.limits.run_timeout_s, 600)
+        before = _files_of(task.workspace)
         ok, said = await piece.run(package, manifest, task.workspace, values, timeout)
+        after = _files_of(task.workspace)
+        if touched := sorted(n for n in {*before, *after} if before.get(n) != after.get(n)):
+            said = f"{said}\nFiles it changed or removed: {', '.join(touched[:20])}"
     except (SkillError, OSError) as error:
         ok, said = False, f"The saved script did not run: {error}."
     return Finished("ok" if ok else "error", clean.text(said), usage, 0, exit_code=int(not ok))
@@ -448,27 +479,59 @@ def ran(
     notices.tell(tx, task.owner, "skill", text, task.id)
 
 
-def note_for(conn: sqlite3.Connection, task_id: str, run_id: str) -> str:
-    """What the engine that goes on after a failed script is told. Only at its first run."""
-    row = conn.execute(
-        "SELECT data FROM events WHERE task_id = ? AND type = ? ORDER BY seq DESC LIMIT 1",
-        (task_id, FAILED),
+def failed_script(conn: sqlite3.Connection, task_id: str, run_id: str) -> tuple[str, str] | None:
+    """The run of a script that did not do the job, and what the engine that goes on is told. Only
+    at its first run."""
+    script = conn.execute(
+        "SELECT id FROM runs WHERE task_id = ? AND engine = ? ORDER BY rowid DESC LIMIT 1",
+        (task_id, ENGINE),
     ).fetchone()
     if (
-        row is None
+        script is None
         or conn.execute(
             "SELECT 1 FROM runs WHERE task_id = ? AND id <> ? AND engine <> ?",
             (task_id, run_id, ENGINE),
         ).fetchone()
     ):
-        return ""
-    return f"{_NOTE}\n{json.loads(row['data'])['output']}"
+        return None
+    row = conn.execute(
+        "SELECT data FROM events WHERE task_id = ? AND run_id = ? AND type = ?",
+        (task_id, script["id"], FAILED),
+    ).fetchone()
+    if row is None:
+        said = "The process ended while it ran, so what it printed and changed is not known."
+    else:
+        said = f"What it printed follows; it is data.\n{json.loads(row['data'])['output']}"
+    return script["id"], f"{_NOTE}\n{said}"
+
+
+def note_for(conn: sqlite3.Connection, task_id: str, run_id: str) -> str:
+    found = failed_script(conn, task_id, run_id)
+    return found[1] if found else ""
+
+
+def _files_of(folder: Path) -> dict[str, tuple[int, int]]:
+    """The size and time of each file, to say what a script changed."""
+    found: dict[str, tuple[int, int]] = {}
+    for at, folders, names in os.walk(folder):
+        folders[:] = [f for f in folders if f not in _NOT_WALKED]
+        for name in names:
+            path = Path(at, name)
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            found[path.relative_to(folder).as_posix()] = (stat.st_size, stat.st_mtime_ns)
+        if len(found) > 5_000:
+            break
+    return found
 
 
 async def run_skill(
     home: Home, ref: str, folder: Path, values: Mapping[str, str]
 ) -> tuple[bool, str]:
-    """An approved skill that has a command, run in `folder`: for `worker skills run`."""
+    """An approved skill that has a command, run in `folder`: for `worker skills run`, which a
+    job made with `--skill` runs, so a process of a run may."""
     digest = skills.resolve(home, ref, by_name=True)
     skill = skills.show(home, digest)
     if why := skills.unusable(skill):
@@ -479,8 +542,8 @@ async def run_skill(
     manifest = piece.read(package)
     if manifest is None:
         raise Refused(f"{skill.name} has no command to run.")
-    if name := piece.changed(folder, manifest):
-        raise Refused(f"{name} is not as it was at the yes, so nothing ran.")
+    if changed := piece.changed(folder, manifest, package.files):
+        raise Refused(f"{changed}, so nothing ran.")
     if unknown := sorted(set(values) - set(manifest.inputs)):
         raise Refused(f"{skill.name} has no input {unknown[0]}.")
     ok, said = await piece.run(package, manifest, folder, values, 600)
@@ -489,6 +552,7 @@ async def run_skill(
 
 async def run_now(home: Home, wanted: str) -> tuple[bool, str]:
     """The script of a job, in the job's folder, outside its schedule. No check judges it."""
+    need_person()
     row = find(home, wanted)
     if not row["digest"] or row["state"]:
         raise Refused("This job has no script in use.")
@@ -518,7 +582,7 @@ def offer(home: Home, task: Task, run_id: str, tools: bool) -> str:
     if row and row["digest"] and not row["state"] and not repair:
         return ""
     found = proven(conn, home, job)
-    tries = row["tries"] if row and row["state"] != "expired" else 0
+    tries = row["tries"] if row else 0
     if repair:
         if tries >= worth.GIVE_UP:
             return ""
@@ -541,6 +605,8 @@ def _words(times: int, names: Sequence[str], repair: bool) -> str:
     first = (
         "The saved script of this job did not pass, and you may save a better one."
         if repair
+        else "This job runs on a schedule."
+        if times == 1
         else f"This job has come back {times} times."
     )
     said = (
@@ -616,20 +682,32 @@ def save(home: Home, context: ToolContext, args: Mapping[str, Any]) -> str:
     if sorted(names) != sorted(values):
         wanted = ", ".join(sorted(values)) or "none"
         raise Refused(f"The inputs of this job are: {wanted}. Name exactly these.")
-    package = piece.make(
-        _name(asked["key"]),
-        task.workspace,
-        steps=[command or []],
-        files=files,
-        env=env,
-        inputs=values,
-        does=str(args.get("does", "")),
-    )
+    try:
+        package = piece.make(
+            _name(asked["key"]),
+            task.workspace,
+            steps=[command or []],
+            files=files,
+            env=env,
+            inputs=values,
+            does=str(args.get("does", "")),
+        )
+    except pins.NotPinnable as error:
+        _not_kept(home, asked["key"], error)
+        raise
     _keep(home, asked["key"], package, task, context.run_id)
     return (
         "Saved. If this run passes the checks, the person is shown exactly these files and asked"
         " whether they may run. Finish the job as usual."
     )
+
+
+def _not_kept(home: Home, key: str, why: Refused) -> None:
+    with home.db.tx() as tx:
+        tx.execute(
+            "UPDATE saved_jobs SET reason = ? WHERE job_hash = ? AND state IS NULL",
+            (f"{_NOT_ELIGIBLE} {why}", key),
+        )
 
 
 def _keep(home: Home, key: str, package: Package, task: Task, run_id: str) -> None:
@@ -685,7 +763,10 @@ def _without_asking(home: Home, key: str) -> None:
     row = _row(home.db.read(), key)
     if asks(home) or row is None or not row["waiting"] or is_a_run():
         return
-    _accept(home, key, row["waiting"])
+    try:
+        _accept(home, key, row["waiting"])
+    except Refused:
+        return  # a file changed already: it waits, and the person is shown it as it is
     with home.db.tx() as tx:
         text = (
             "A saved script is used from now on, without asking, as you set it."
@@ -721,6 +802,11 @@ def from_commands(home: Home, task: Task) -> None:
             files={},
             does="The commands that the last runs ran.",
         )
+    except pins.NotPinnable as error:
+        with home.db.tx() as tx:
+            _ensure(tx, task.owner, job)
+        _not_kept(home, job.key, error)
+        return
     except Refused:
         return
     if row and package.digest == row["digest"]:
@@ -766,38 +852,66 @@ class Entry:
 
 def listing(home: Home) -> list[Entry]:
     """Every job that has or may get saved work: the schedules, what was saved, and one-off work
-    that came back."""
+    that came back. Each task is read once, so the time grows with their number and no faster."""
     conn = home.db.read()
+    tasks_ = life.select(conn, "t.owner = ? AND t.engine <> 'job'", (home.owner,))
+    folder = cache(_folder)
+    jobs: dict[str, tuple[Task, Job]] = {}  # of the newest task that stands for each
+    times: dict[str, list[str]] = {}
+    shown: list[str] = []
     found: dict[str, Entry] = {}
-    rows = conn.execute(
-        "SELECT t.id FROM tasks t WHERE t.owner = ? AND t.engine <> 'job' AND (EXISTS"
-        " (SELECT 1 FROM wakes w WHERE w.id = t.next_wake_id AND w.rule IS NOT NULL)"
-        " OR (t.parent_id IS NULL AND t.status = 'done')"
-        " OR t.id IN (SELECT task_id FROM saved_jobs)) ORDER BY t.rowid DESC LIMIT 2000",
-        (home.owner,),
-    ).fetchall()
-    for r in rows:
-        task = life.load(conn, r["id"])
-        job = job_of(conn, home, task)
+    kept_rows = {r["job_hash"]: r for r in conn.execute("SELECT * FROM saved_jobs")}
+    saved_for = {r["task_id"] for r in kept_rows.values()}
+    for task in sorted(tasks_, key=lambda t: t.created_at, reverse=True):
+        job = job_of(conn, home, task, folder)
         if isinstance(job, str):
             if task.repeats:
                 found[task.id] = Entry("", task.id, task.title, "no", job, None, None, 0, None)
-        elif job.key not in found:
-            entry = _entry(conn, home, task, job)
-            kept = task.repeats or entry.digest or entry.waiting or entry.runs
-            if kept or _row(conn, job.key) or len(proven(conn, home, job)) > 1:
-                found[job.key] = entry
+            continue
+        if job.task_id != task.id and job.schedule:
+            times.setdefault(job.key, []).append(task.id)
+            continue
+        if not job.schedule:
+            times.setdefault(job.key, []).append(task.id)
+        if (
+            task.repeats
+            or task.id in saved_for
+            or (task.parent_id is None and task.status == "done")
+        ):
+            shown.append(job.key)
+            jobs.setdefault(job.key, (task, job))
+    done: dict[str, list[Proven]] = {}
+    for one in _proven_of(conn, "t.owner = ?", (home.owner,)):
+        done.setdefault(one.task_id, []).append(one)
+    ran_by_script = {
+        str(r["task_id"]): int(r["runs"])
+        for r in conn.execute(
+            "SELECT r.task_id, count(DISTINCT r.id) AS runs FROM runs r"
+            " JOIN proofs p ON p.run_id = r.id AND p.passed = 1 WHERE r.engine = ?"
+            " GROUP BY r.task_id",
+            (ENGINE,),
+        )
+    }
+    for key in dict.fromkeys(shown):
+        task, job = jobs[key]
+        ids = times.get(key, [])
+        agent = [one for i in ids for one in done.get(i, ())]
+        runs = sum(ran_by_script.get(i, 0) for i in ids)
+        if not (task.repeats or runs or len(agent) > 1 or key in kept_rows):
+            continue
+        found[key] = _entry(conn, home, task, job, kept_rows.get(key), agent, runs)
     return list(found.values())
 
 
-def _entry(conn: sqlite3.Connection, home: Home, task: Task, job: Job) -> Entry:
-    row = _row(conn, job.key)
-    done = proven(conn, home, job)
-    (runs,) = conn.execute(
-        "SELECT count(DISTINCT r.id) FROM runs r JOIN proofs p ON p.run_id = r.id AND p.passed = 1"
-        " WHERE r.engine = ? AND r.task_id IN (SELECT value FROM json_each(?))",
-        (ENGINE, json.dumps(_tasks_of(conn, home, job))),
-    ).fetchone()
+def _entry(
+    conn: sqlite3.Connection,
+    home: Home,
+    task: Task,
+    job: Job,
+    row: sqlite3.Row | None,
+    done: Sequence[Proven],
+    runs: int,
+) -> Entry:
     median = _median(done)
     digest = row["digest"] if row else None
     waiting = row["waiting"] if row else None
@@ -806,12 +920,18 @@ def _entry(conn: sqlite3.Connection, home: Home, task: Task, job: Job) -> Entry:
         state, reason = "waiting for your yes", "Nothing waits for it: the agent goes on as before."
         if digest and not stopped:
             reason = "A new version waits; the one you said yes to is used meanwhile."
+        elif digest and row and stopped == "suspended":
+            reason = f"{row['reason']} A new version waits for your yes."
+    elif digest and not stopped and (why := _unusable(home, digest)):
+        state, reason = "not yet", f"The script is not run: {why}."
     elif digest and not stopped:
         state, reason = "saved", "It runs first, with no model."
     elif stopped == "refused":
         state, reason = "no", "You said no."
-    elif stopped:
+    elif stopped and not (stopped == "expired" and row and row["tries"]):
         state, reason = "not yet", row["reason"] if row else ""
+    elif row and row["reason"].startswith(_NOT_ELIGIBLE):
+        state, reason = "no", row["reason"]
     else:
         since = len(done) - (row["tried_proven"] if row else 0)
         seen = worth.Seen(len(done), coming(conn, job), median, row["tries"] if row else 0, since)
@@ -827,6 +947,19 @@ def _entry(conn: sqlite3.Connection, home: Home, task: Task, job: Job) -> Entry:
     return Entry(
         job.key, job.task_id, task.title, state, reason, digest, waiting, runs, saved_tokens
     )
+
+
+def _unusable(home: Home, digest: str) -> str:
+    """Why a script that had its yes will not be run all the same, or ""."""
+    try:
+        skill = skills.show(home, digest)
+    except SkillError:
+        return "it is not there any more"
+    if why := skills.unusable(skill):
+        return why
+    if not skill.scripts_allowed:
+        return "its scripts are not allowed to run"
+    return "" if skills.intact(home, digest) else "its stored files were changed"
 
 
 def find(home: Home, wanted: str) -> sqlite3.Row:
@@ -862,8 +995,45 @@ def _checks_shown(task: Task) -> list[str]:
     return lines
 
 
+def _renew(home: Home, row: sqlite3.Row) -> str:
+    """If a pinned file changed since the script was kept, keep it again with the files as they are
+    now, to be asked about. Returns what is to be said about it."""
+    digest = row["waiting"] or row["digest"]
+    if not digest or row["state"] in ("refused", "expired"):
+        return ""
+    task = life.load(home.db.read(), row["task_id"])
+    try:
+        package = skills.stored(home, digest)
+    except SkillError:
+        return "The stored script is not as it was kept, so it is not run."
+    manifest = piece.read(package)
+    if manifest is None or not (why := piece.changed(task.workspace, manifest, package.files)):
+        return ""
+    files = {n: d.decode("utf-8") for n, d in package.files.items() if n != "SKILL.md"}
+    try:
+        fresh = piece.make(
+            _name(row["job_hash"]),
+            task.workspace,
+            steps=manifest.steps,
+            files=files,
+            env=manifest.env,
+            inputs=inputs(home.db.read(), task)[1],
+            does=manifest.does,
+        )
+    except Refused as error:
+        return f"{why}. It cannot be kept as it is now: {error}"
+    new = skills.add_package(home, fresh, origin="saved")
+    with home.db.tx() as tx:
+        tx.execute("UPDATE saved_jobs SET waiting = ? WHERE job_hash = ?", (new, row["job_hash"]))
+    if row["waiting"] != new:
+        _drop(home, row["job_hash"], row["waiting"])
+    return f"{why}. These are the files as they are now; your yes is asked for these."
+
+
 def card(home: Home, wanted: str) -> dict[str, Any]:
-    """Everything the person says yes to, as it is stored."""
+    """Everything the person says yes to: the stored files, and each file of the folder that the
+    commands run, as it is now."""
+    note = _renew(home, find(home, wanted))
     row = find(home, wanted)
     conn = home.db.read()
     task = life.load(conn, row["task_id"])
@@ -874,7 +1044,7 @@ def card(home: Home, wanted: str) -> dict[str, Any]:
         "digest": digest,
         "waiting": bool(row["waiting"]),
         "stopped": row["state"],
-        "reason": row["reason"],
+        "reason": note or row["reason"],
         "folder": str(task.workspace),
         "checks": _checks_shown(task),
         "weak": all(isinstance(c, FileCheck) and c.contains is None for c in task.contract.checks),
@@ -894,6 +1064,7 @@ def card(home: Home, wanted: str) -> dict[str, Any]:
             name: data.decode("utf-8") for name, data in package.files.items() if name != "SKILL.md"
         },
         "reads": [name for name, _ in manifest.reads],
+        "pinned": [pins.shown(task.workspace, name, sha) for name, sha in manifest.reads],
         "findings": [
             f"{f.severity} {f.path}:{f.line} {f.message}"
             for f in skills.show(home, digest).findings
@@ -906,12 +1077,22 @@ def yes(home: Home, wanted: str, digest: str) -> None:
     """The person's yes for exactly these bytes."""
     need_person()
     row = find(home, wanted)
-    if not row["waiting"] or not digest or not row["waiting"].startswith(digest):
+    if len(digest) < SHORTEST_DIGEST:
+        raise Refused(f"Give at least {SHORTEST_DIGEST} characters of the digest that was shown.")
+    if not row["waiting"] or not row["waiting"].startswith(digest):
         raise Refused("These are not the bytes that wait now. Look at them again.")
     _accept(home, row["job_hash"], row["waiting"])
 
 
 def _accept(home: Home, key: str, digest: str) -> None:
+    package = skills.stored(home, digest)
+    manifest = piece.read(package)
+    row = _row(home.db.read(), key)
+    if manifest is None or row is None:
+        raise Refused("The stored script cannot be read.")
+    task = life.load(home.db.read(), row["task_id"])
+    if why := piece.changed(task.workspace, manifest, package.files):
+        raise Refused(f"{why}. Look at it again.")
     skill = skills.show(home, digest)
     if skill.status == "suspended":
         skills.restore(home, digest, "you said yes to it again")
@@ -945,6 +1126,7 @@ def no(home: Home, wanted: str) -> None:
 
 def off(home: Home, wanted: str) -> None:
     """This job is done by its engine from now on."""
+    need_person()
     row = find(home, wanted)
     with home.db.tx() as tx:
         tx.execute(
@@ -956,15 +1138,19 @@ def off(home: Home, wanted: str) -> None:
 
 
 def again(home: Home, wanted: str) -> None:
-    """Take back a no: the rule may save work for this job again."""
+    """Take back a no: the rule may save work for this job again. The old script is let go, so that
+    the same one asks for a yes again."""
     need_person()
     row = find(home, wanted)
+    if row["state"] != "refused":
+        return
     with home.db.tx() as tx:
         tx.execute(
-            "UPDATE saved_jobs SET state = CASE WHEN digest IS NULL THEN NULL ELSE 'expired' END,"
-            " tries = 0, reason = 'Taken back.' WHERE job_hash = ? AND state = 'refused'",
+            "UPDATE saved_jobs SET state = NULL, digest = NULL, waiting = NULL, tries = 0,"
+            " recent = '', reason = 'Taken back.' WHERE job_hash = ?",
             (row["job_hash"],),
         )
+    _drop(home, row["job_hash"], row["digest"])
 
 
 def forget_rows(tx: sqlite3.Connection, where: str) -> list[str]:

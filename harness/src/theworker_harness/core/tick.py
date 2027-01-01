@@ -1161,6 +1161,9 @@ async def _attempt(
         if claim.picked is not None and (failed := claim.picked.failed_run):
             clean = await orchestrate.put_aside(home, task, failed)
             told = replace(claim, reason=f"{claim.reason}\n{choices.NOTE[clean]}")
+        elif script := saved.failed_script(home.db.read(), task.id, claim.run_id):
+            clean = await orchestrate.put_aside(home, task, script[0])
+            told = replace(claim, reason=f"{claim.reason}\n{saved.PUT[clean]}")
         save = ""
         try:
             save = saved.offer(home, task, claim.run_id, tools)
@@ -1230,17 +1233,20 @@ async def _run_saved(
     assert claim.run_id is not None  # noqa: S101
     assert claim.was is not None  # noqa: S101
     finished = await saved.run(home, claim.task, claim.run_id)
-    proof, blocked = await _prove_and_land(home, claim, finished)
-    progress = await asyncio.to_thread(_progress, claim.task, proof)
-    if proof.passed or blocked or proof.verdict != "fail":
-        finish(home, claim, finished, proof, blocked, progress)
-        return None
+    proof = None
+    # A script that ended badly did not do the job, whatever the checks would say. Nothing lands.
+    if finished.status == "ok":
+        proof, blocked = await _prove_and_land(home, claim, finished)
+        progress = await asyncio.to_thread(_progress, claim.task, proof)
+        if proof.passed or blocked or proof.verdict != "fail":
+            finish(home, claim, finished, proof, blocked, progress)
+            return None
     suspended: list[str] = []
     following = None
     with home.db.tx() as tx:
         task = fenced(tx, claim)
         _store_run(tx, claim, finished)
-        if proof.contract_hash == life.contract_hash(task.contract):
+        if proof and proof.contract_hash == life.contract_hash(task.contract):
             suspended = reward.settle(tx, task, proof)
         saved.ran(tx, home, task, claim.run_id, False, finished.text)
         if news := _news(tx, claim):

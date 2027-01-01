@@ -715,6 +715,8 @@ export interface SavedCard {
   env?: string[];
   inputs?: string[];
   reads?: string[];
+  pinned?: { name: string; sha256: string; text: string }[];
+  reason?: string;
   findings?: string[];
   files?: Record<string, string>;
 }

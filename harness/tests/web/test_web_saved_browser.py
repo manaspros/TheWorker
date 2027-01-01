@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -27,7 +28,8 @@ from .test_web_saved import waiting
 def server(home: Home, tmp_path: Path) -> Iterator[Running]:
     folder = tmp_path / "shop"
     folder.mkdir()
-    waiting(home, folder)
+    (folder / "report.py").write_text("print('from the folder')\n", "utf-8")
+    waiting(home, folder, [[sys.executable, "report.py"]])
     with _running(home, {"fake": FakeEngine()}, folder) as running:
         yield running
 
@@ -44,6 +46,8 @@ def test_HV25_a_person_reads_the_script_and_lets_it_run(
     work = page.get_by_role("region", name="Saved work")
     work.get_by_role("button", name="Look at the script").click()
     expect(work.get_by_label("Text of a.py")).to_contain_text("print(1)")
+    expect(work.get_by_label("Text of report.py")).to_contain_text("from the folder")
+    expect(work).to_contain_text("sha256")
     expect(work).to_contain_text("This is a weak check")
     expect(work).to_contain_text("only that the file done.txt exists")
     work.scroll_into_view_if_needed()

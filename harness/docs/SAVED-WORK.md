@@ -15,9 +15,10 @@ server; subtasks; read-only or full access; its runs never needed a command or a
 
 ## Making it
 
-`core/worth.py` says `make`, `not yet` or `no`: a script costs about one run to write, so it must expect to be used. It expects no
-more runs than the job has shown, and for a schedule no more than 30 days bring. After failed tries it waits longer, then gives up.
-The numbers come from a simulation ([results](../bench/RESULTS-SAVED.md)), not from real jobs.
+`core/worth.py` says `make`, `not yet` or `no`. A script costs about one run to write. A schedule is known to bring its job back, so it
+is asked at its first run if it brings it often enough within 30 days. Of a one-off job nobody knows, so it is asked once it has come
+back once. After failed tries it waits longer, then gives up after 5. The numbers come from a simulation
+([results](../bench/RESULTS-SAVED.md)), not from real jobs.
 
 - If the last 5 proven runs ran the same commands, code makes the piece. No model is used.
 - Otherwise, when the rule says `make`, one run is told so and gets the tool `save_script`. Other runs do not have the tool, and their
@@ -26,10 +27,26 @@ The numbers come from a simulation ([results](../bench/RESULTS-SAVED.md)), not f
 Code refuses a script of another kind or over 64 KiB a file, a key or password, an input's value written in, the full path of the
 folder, and a shell.
 
+## What the yes covers
+
+The files of the script, and every file of the folder that decides what its commands do (`core/pins.py`): scripts that they name,
+programs of the folder under the name that really runs, and the local imports of Python and JavaScript files, followed all the way.
+All of it is found again before each run, so a new file that would now be imported counts as a change.
+
+It is read from the text, and what cannot be told that way is **not eligible**, with the reason in `worker saved`: a dynamic import,
+`exec`, `subprocess` or a changed `sys.path`; `npm run`, `make`, `uv run`, pytest and other launchers; `python -m` of a module that
+is neither in the folder nor in the standard library; a batch file; a script in another language; a path that leads out of the
+folder, also through a link or junction; and a command that may send something outside (`curl`, `git push` and a few more).
+
+**Not covered:** installed packages, programs on PATH, data files that a script reads, and what a script does that hides from such a
+reading. This guards against change and shows you what you say yes to; it is no sandbox. A script that sends with a library of
+Python is not recognised as one that acts outside.
+
 ## The yes
 
 A new script runs only after your yes for exactly these bytes: `worker saved show ID`, then `worker saved yes ID`, or the card on the
-Schedules page. Nothing waits for it: until then, and after a no, the agent does the job as before.
+Schedules page. Both show each file with its text and digest. If a file changed since the script was saved, you are shown the new one
+and asked again. Nothing waits for it: until then, and after a no, the agent does the job as before.
 
 Read the card. **The checks are all that judges a script.** A check that only asks whether a file exists is passed by a script that
 only makes the file. The script runs with your own rights, and no sandbox limits it.
@@ -39,11 +56,12 @@ only makes the file. The script runs with your own rights, and no sandbox limits
 ## Running it
 
 - The script goes first, as the engine `saved`, with 0 tokens. The checks judge it like any run.
-- It runs from the stored bytes, hashed again right before, in the task's folder, with only the variables it names. A file of the
-  folder that it runs must be as it was at the yes.
-- It is started at most once for each time the job is due, also after a crash. So if the computer stops in the middle, the agent does
-  that time.
-- If the checks fail, the usual engine goes on in the same task and is told what the script printed, as data.
+- It runs from the stored bytes, hashed again right before, in the task's folder, with only the variables it names. A file that
+  the yes covers must be as it was.
+- It is started at most once for each time the job is due, also after a crash.
+- If it exits with an error, is stopped, or the checks fail, it has failed, and the usual engine goes on in the same task. It is told
+  that the script may already have sent, written or changed something outside, what it printed, and which files of the folder it
+  changed. In a work folder of TheWorker's own the changes are put aside; in your folder they stay.
 - Two failures in a row, or 3 of the last 10, suspend it. Not used for 90 days, it expires.
 - Its runs use no attempt and count for no engine or model.
 

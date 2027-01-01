@@ -481,6 +481,7 @@ def suspend(home: Home, ref: str, reason: str) -> list[str]:
 
 def restore(home: Home, digest: str, reason: str) -> Skill:
     """The person's decision to bring a suspended skill back. Its counts start again."""
+    need_person()
     digest = resolve(home, digest, by_name=False)
     stored(home, digest)
     with home.db.tx() as conn:
@@ -512,6 +513,7 @@ def revoke_in(conn: sqlite3.Connection, digest: str, reason: str, by: str) -> li
 
 
 def set_expiry(home: Home, ref: str, when: datetime | None) -> Skill:
+    need_person()
     digest = resolve(home, ref)
     at = None if when is None else stamp(when)
     with home.db.tx() as conn:

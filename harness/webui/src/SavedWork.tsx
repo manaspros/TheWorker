@@ -73,7 +73,9 @@ function Script({ id, onChanged }: { id: string; onChanged: () => void }) {
         <dt>Command</dt>
         <dd>
           {card.commands?.map((command) => (
-            <code key={command}>{command}</code>
+            <div key={command}>
+              <code>{command}</code>
+            </div>
           ))}
         </dd>
         <dt>Folder</dt>
@@ -86,16 +88,22 @@ function Script({ id, onChanged }: { id: string; onChanged: () => void }) {
             <dd>{card.inputs.join(", ")}</dd>
           </>
         ) : null}
-        {card.reads?.length ? (
+        {card.pinned?.length ? (
           <>
             <dt>Also runs</dt>
-            <dd>{card.reads.join(", ")}, as it is now</dd>
+            <dd>
+              {card.pinned.map((file) => file.name).join(", ")}, of the folder, shown below
+            </dd>
           </>
         ) : null}
         <dt>The checks see</dt>
         <dd>{card.checks.join("; ")}</dd>
       </dl>
-      <p className="muted">They see nothing else that it does. It runs with your own rights.</p>
+      <p className="muted">
+        They see nothing else that it does. It runs with your own rights. Installed packages, programs
+        on PATH and data files are not covered.
+      </p>
+      {card.reason && <p className="muted">{card.reason}</p>}
       {card.weak && <p className="error">This is a weak check: a script that only makes the file would pass it.</p>}
       {card.findings?.map((finding) => (
         <p key={finding} className="muted">{finding}</p>
@@ -104,6 +112,14 @@ function Script({ id, onChanged }: { id: string; onChanged: () => void }) {
         <figure key={name}>
           <figcaption className="muted">{name}</figcaption>
           <pre tabIndex={0} aria-label={`Text of ${name}`}>{text}</pre>
+        </figure>
+      ))}
+      {card.pinned?.map((file) => (
+        <figure key={file.name}>
+          <figcaption className="muted">
+            {file.name} of the folder, <span className="mono">sha256 {file.sha256.slice(0, 12)}</span>
+          </figcaption>
+          <pre tabIndex={0} aria-label={`Text of ${file.name}`}>{file.text}</pre>
         </figure>
       ))}
       {card.waiting && (

@@ -41,7 +41,9 @@ def register(commands: Commands) -> None:
         one = action(name, help_, example, handler)
         one.add_argument("id", help="a job's id from `worker saved`, or a start of it")
         if name == "yes":
-            one.add_argument("--digest", help="what `show` printed; then nothing is asked")
+            one.add_argument(
+                "--digest", help="what `show` printed, 12 characters or more; then nothing is asked"
+            )
     off = action("off", "Switch saved work off, for one job or for all.", "off", "off")
     off.add_argument("id", nargs="?")
     on = action("on", "Switch it on again.", "on", "on")
@@ -98,7 +100,7 @@ def _card(home: Home, wanted: str) -> dict[str, Any]:
         say("No script is saved for it.")
         return card
     state = "waits for your yes" if card["waiting"] else card["stopped"] or "in use"
-    say(f"script     {card['digest'][:8]}, {state}")
+    say(f"script     {card['digest'][:12]}, {state}")
     if card["reason"]:
         say(f"why        {card['reason']}")
     say(f"it says    {clean(card['does'])}")
@@ -107,8 +109,8 @@ def _card(home: Home, wanted: str) -> dict[str, Any]:
     say(f"variables  {', '.join(card['env']) or 'none'}")
     if card["inputs"]:
         say(f"inputs     {', '.join(card['inputs'])}")
-    for name in card["reads"]:
-        say(f"also runs  {name} of the folder, as it is now")
+    for one in card["pinned"]:
+        say(f"also runs  {clean(one['name'])} of the folder, {one['sha256'][:12]}")
     for check in card["checks"]:
         say(f"checked    {clean(check)}")
     say("The checks see nothing else that it does. It runs with your own rights.")
@@ -116,9 +118,13 @@ def _card(home: Home, wanted: str) -> dict[str, Any]:
         say("This is a weak check: a script that only makes the file would pass it.")
     for finding in card["findings"]:
         say(f"scan       {clean(finding)}")
+    say("Installed packages, programs on PATH and data files are not covered.")
     for name, text in card["files"].items():
         say(f"\n--- {name} ---")
         say(clean(text))
+    for one in card["pinned"]:
+        say(f"\n--- {clean(one['name'])} of the folder, sha256 {one['sha256']} ---")
+        say(clean(one["text"]))
     return card
 
 
@@ -126,7 +132,10 @@ def show(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         card = _card(home, args.id)
         if card["waiting"]:
-            say(f"\nTo let it run: worker saved yes {card['key'][:8]}")
+            say(
+                f"\nTo let it run: worker saved yes {card['key'][:8]}, or with"
+                f" --digest {card['digest'][:12]}"
+            )
         return OK
 
     return _run(args, work)

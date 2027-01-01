@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -16,7 +16,7 @@ from theworker_harness.types import Contract, FileCheck
 from .conftest import CHANGE
 
 
-def waiting(home: Home, workspace: Path) -> tuple[str, str]:
+def waiting(home: Home, workspace: Path, also: Sequence[Sequence[str]] = ()) -> tuple[str, str]:
     """A schedule with a script that waits for a yes."""
     task_id = tasks.create(
         home,
@@ -30,7 +30,10 @@ def waiting(home: Home, workspace: Path) -> tuple[str, str]:
     job = saved.job_of(home.db.read(), home, tasks.get(home, home.owner, task_id))
     assert isinstance(job, saved.Job)
     package = piece.make(
-        "saved-web", workspace, steps=[[sys.executable, "a.py"]], files={"a.py": "print(1)\n"}
+        "saved-web",
+        workspace,
+        steps=[[sys.executable, "a.py"], *also],
+        files={"a.py": "print(1)\n"},
     )
     digest = registry.add_package(home, package, origin="saved")
     with home.db.tx() as tx:

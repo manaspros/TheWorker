@@ -25,9 +25,8 @@ from ..context import clean
 from ..skills import package as packages
 from ..skills.package import Package, SkillError
 from ..store.db import canonical
-from . import contracts, jobs
+from . import contracts, jobs, pins
 from .errors import Refused
-from .workspace import file_hash, inside
 
 KEY = "worker-run"
 MAX_FILES = 10
@@ -114,7 +113,7 @@ def make(
         tuple(tuple(argv) for argv in steps),
         names,
         tuple(sorted(given)),
-        tuple(sorted(_reads(workspace, steps, files).items())),
+        tuple(sorted(pins.pins(workspace, steps, _bytes(files)).items())),
         does,
     )
     return _package(name, manifest, files)
@@ -193,27 +192,12 @@ def _written(value: str, text: str) -> bool:
     return f'"{value}"' in text or f"'{value}'" in text  # "3" is in nearly every script
 
 
-def _reads(
-    workspace: Path, steps: Sequence[Sequence[str]], files: Mapping[str, str]
-) -> dict[str, str]:
-    """The files of the folder that the commands name and that are not part of the piece."""
-    outside = [[p for p in argv if _own(p, files) is None] or argv[:1] for argv in steps]
-    found = {}
-    for pattern in jobs.scripts(workspace, outside):
-        name = pattern.replace("[[]", "[")
-        if name not in files:
-            found[name] = file_hash(inside(workspace, name))
-    return found
-
-
-def _own(part: str, files: Mapping[str, object]) -> str | None:
-    """The file of the piece that a part of a command names."""
-    name = part.replace("\\", "/").removeprefix("./")
-    return name if name in files and name != "SKILL.md" else None
+def _bytes(files: Mapping[str, str]) -> dict[str, bytes]:
+    return {name: text.encode("utf-8", "replace") for name, text in files.items()}
 
 
 def _placed(folder: Path, part: str, files: Mapping[str, object]) -> str:
-    name = _own(part, files)
+    name = pins.own(part, files)
     return part if name is None else str(folder / name)
 
 
@@ -264,14 +248,17 @@ def read(package: Package) -> Manifest | None:
     return manifest if all(NAME.fullmatch(n) for n in manifest.inputs) else None
 
 
-def changed(workspace: Path, manifest: Manifest) -> str | None:
-    """A file of the folder that the commands run and that is not as it was at the yes."""
-    for name, wanted in manifest.reads:
-        try:
-            if file_hash(inside(workspace, name)) != wanted:
-                return name
-        except (OSError, ValueError):
-            return name
+def changed(workspace: Path, manifest: Manifest, files: Mapping[str, bytes]) -> str | None:
+    """Why what the commands run in the folder is not what it was at the yes, or None. Everything is
+    found again, so that a new file which would now be loaded counts too."""
+    try:
+        now = pins.pins(workspace, manifest.steps, files)
+    except pins.NotPinnable as error:
+        return str(error).removesuffix(".")
+    was = dict(manifest.reads)
+    for name in sorted({*was, *now}):
+        if was.get(name) != now.get(name):
+            return f"{name} is not as it was when you said yes"
     return None
 
 

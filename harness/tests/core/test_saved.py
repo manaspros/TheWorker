@@ -111,17 +111,28 @@ def engines_of(home: Home, task_id: str) -> list[str]:
     return [r.engine for r in tasks.runs(home, "local", task_id)]
 
 
-async def test_HV05_the_run_after_the_job_came_back_is_asked_and_the_first_is_not(
+async def test_HV05_a_schedule_is_asked_at_its_first_run(
     home: Home, workspace: Path, clock: Clock
 ) -> None:
     agent = Agent(home)
     schedule(home, workspace)
-    await days(home, clock, agent, 2)
+    await days(home, clock, agent, 1)
+    (first,) = agent.engine.requests
+    assert ASK in first.prompt
+    assert "runs on a schedule" in first.prompt
+    assert entry(home).state == "waiting for your yes"
+
+
+async def test_HV05_a_one_off_job_is_asked_when_it_comes_back_and_not_before(
+    home: Home, workspace: Path, clock: Clock
+) -> None:
+    agent = Agent(home)
+    for _ in range(2):
+        make(home, workspace, access="workspace_write")
+        await tick.tick(home, agent.engines)
     first, second = agent.engine.requests
     assert ASK not in first.prompt
-    assert ASK in second.prompt
     assert "come back 2 times" in second.prompt
-    assert entry(home).state == "waiting for your yes"
 
 
 async def test_HV07_nothing_runs_without_the_yes_and_nothing_waits_for_it(
@@ -393,7 +404,7 @@ async def test_HV17_without_asking_it_is_used_at_once_and_a_notice_says_so(
     agent = Agent(home)
     schedule(home, workspace)
     await days(home, clock, agent, 3)
-    assert agent.runs == 2
+    assert agent.runs == 1
     notices = [r[0] for r in home.db.read().execute("SELECT data FROM events WHERE type='notice'")]
     assert any("without asking" in n for n in notices)
 
@@ -496,8 +507,7 @@ async def test_HV27_where_nothing_is_to_be_saved_the_prompt_is_as_before(
         clock.now = start
         (folder / "done.txt").unlink()
     with_it, without = prompts
-    assert with_it[0] == without[0]
-    assert [ASK in p for _, p in with_it].count(True) == (0 if runs == 1 else 2)
+    assert [ASK in p for _, p in with_it].count(True) == (1 if runs == 1 else 2)
     unasked = [(a, b) for a, b in zip(with_it, without, strict=True) if ASK not in a[1]]
     assert all(a == b for a, b in unasked)
 
