@@ -14,8 +14,10 @@ import math
 import re
 from collections.abc import Sequence
 
-FEW = 5  # up to so many usable skills, all are listed
-OFFERED = 3  # of more than that
+ALL = 20  # up to so many usable skills, all are listed
+OFFERED = 3  # part B of the protocol, which compared with listing all: no longer used by a run
+OF_MANY = 5  # at most so many of more than `ALL` (part C)
+FILL = False  # not filled up with others that do not fit
 ENOUGH = 1.0  # the best skill must fit this well, or the words say nothing
 
 _WORD = re.compile(r"[^\W_]+")
@@ -63,3 +65,19 @@ def choose(
         return None
     ranked = sorted(range(len(skills)), key=lambda at: (-scores[at], at))
     return [at for at in ranked if scores[at] > 0][:offered]
+
+
+def listing(
+    goal: str, skills: Sequence[tuple[str, str]], *, most: int = OF_MANY, fill: bool = FILL
+) -> list[int]:
+    """The places in `skills` that a run is told of. Up to `ALL`, every one of them, in order. Of
+    more, those that fit best; then, if `fill`, the others in order, up to `most`. Where the words
+    say nothing, the first `ALL`, as before."""
+    if len(skills) <= ALL:
+        return list(range(len(skills)))
+    found = choose(goal, skills, offered=most)
+    if found is None:
+        return list(range(ALL))
+    if fill:
+        found = [*found, *(at for at in range(len(skills)) if at not in found)][:most]
+    return found

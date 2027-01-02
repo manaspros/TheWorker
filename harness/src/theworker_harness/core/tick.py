@@ -59,7 +59,7 @@ from ..context.tools import with_searches
 from ..engines import memory
 from ..home import Home
 from ..memory.load import NotAnswered
-from ..skills import place, placed_use, updates
+from ..skills import copies, place, placed_use, updates
 from ..skills import registry as skills
 from ..store.db import canonical, new_id, stamp
 from ..store.events import emit
@@ -311,6 +311,7 @@ async def sweep(home: Home) -> None:
         saved.expire_due,
         _withdraw_skills,
         updates.daily,
+        copies.sweep,
         pauses.tell_of_long_ones,
     ):
         try:

@@ -14,16 +14,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import gc
 import hashlib
 import json
 import os
 import random
 import re
 import shutil
-import stat
 import subprocess
-import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -40,7 +37,8 @@ from ..home import LOCAL_OWNER, Home
 from ..store.db import canonical, new_id, now
 from ..store.locks import held
 from ..types import CommandCheck, Engine, FileCheck, Limits
-from . import registry, verdict
+from . import copies, registry, verdict
+from . import package as packages
 from .package import SkillError
 
 MOST_TASKS = 20
@@ -91,6 +89,10 @@ def load_engines(home: Home) -> Mapping[str, Engine]:
     return engines.load(home, controls=EngineControls(home))
 
 
+class _Ours(SkillError):
+    """A reason in our own words, which may be kept: it names no path and quotes nothing."""
+
+
 def need_person() -> None:
     if is_a_run():
         raise SkillError("A process of a run cannot do this. Only a person can.")
@@ -129,6 +131,7 @@ def plan(
         chosen = list(dict.fromkeys(_model_of(home, w.task) for w in found))
         if len(chosen) > MOST_MODELS:
             raise SkillError("These tasks were done by too many models. Say which with --model.")
+    _refuse_if_in_user_folder(skill.name, chosen)
     runs = len(found) * len(chosen) * times * 2
     estimate = sum(w.estimate for w in found) * len(chosen) * times * 2
     limit = limit or ROOM * estimate
@@ -183,7 +186,7 @@ def _work(home: Home, ident: str) -> Work:
     start, at, repo, empty = _start_of(home, task)
     tokens, assumed = _estimate(home, task.id)
     found = Work(task.id, task.title, start, at, repo, empty, tokens, assumed)
-    with _scratch(home) as place:
+    with copies.scratch(home) as place:
         _copy(home, found, task, place / "work")
         _refuse_if_done(home, task, place)
     return found
@@ -340,46 +343,62 @@ def _from_commit(folder: Path, commit: str, target: Path) -> None:
         copied.write_bytes(git("cat-file", "blob", blob))
 
 
-def _prefix(home: Home) -> str:
-    mark = hashlib.sha256(os.path.normcase(str(home.path)).encode()).hexdigest()[:10]
-    return f"worker-measure-{mark}-"
-
-
-@contextlib.contextmanager
-def _scratch(home: Home) -> Iterator[Path]:
-    place = Path(tempfile.mkdtemp(prefix=_prefix(home)))
-    try:
-        yield place
-    finally:
-        # Other threads keep a connection to the database of the copy until its owner is gone.
-        gc.collect()
-        _remove(place)
-
-
-def _remove(place: Path) -> None:
-    def again(function: Callable[[str], object], path: str, _: BaseException) -> None:
-        with contextlib.suppress(OSError):
-            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
-            function(path)
-
-    # What a program that is still ending holds is taken away at the next start.
-    shutil.rmtree(pictures.long(place), onexc=again)
-
-
-def _sweep(home: Home) -> None:
-    """Copies of a measurement that was cut off. Only with the lock held."""
-    for left in Path(tempfile.gettempdir()).glob(_prefix(home) + "*"):
-        _remove(left)
-
-
 def _open_scratch(home: Home, place: Path) -> Home:
     scratch = Home.open(place / "home")
-    said = ""
     with contextlib.suppress(OSError):
-        said = home.config_file.read_text("utf-8-sig")
-    # The same engines, models and held commands. A copy needs no pictures for undo.
-    scratch.config_file.write_text(_UNDO.sub("", said) + "\n[undo]\nenabled = false\n", "utf-8")
+        # The same engines, models and held commands, byte for byte.
+        scratch.config_file.write_bytes(home.config_file.read_bytes())
+    scratch.set_setting("undo.off", "1")  # a copy needs no pictures for undo
     return scratch
+
+
+# --- The skill in the copy ------------------------------------------------------------------------
+
+
+def _skill_folders(top: Path, name: str) -> list[Path]:
+    """Where Claude Code or Codex would find a skill of this name in the folder, at any depth."""
+    found = []
+    for text in sorted(top.rglob("SKILL.md")):
+        folder = text.parent
+        skills, tool = folder.parent.name.casefold(), folder.parent.parent.name.casefold()
+        if skills != "skills" or tool not in (".claude", ".agents"):
+            continue
+        head = text.read_bytes()[:4000].decode("utf-8", "replace")
+        said = re.search(r"(?m)^name:[ \t]*[\"']?([A-Za-z0-9_-]+)", head)
+        if folder.name.casefold() == name or (said and said[1].casefold() == name):
+            found.append(folder)
+    return found
+
+
+def _set_skill(home: Home, work_folder: Path, digest: str, with_skill: bool) -> None:
+    """A skill that the folder holds would reach the runs without it too. It is taken out of every
+    copy, and the runs with it get the measured version in its place."""
+    skill = registry.show(home, digest)
+    package = registry.stored(home, digest)
+    for folder in _skill_folders(work_folder, skill.name):
+        shutil.rmtree(pictures.long(folder))
+        if not with_skill:
+            continue
+        for path, data in package.files.items():
+            if packages.is_script(path, data) and not skill.scripts_allowed:
+                continue
+            target = Path(pictures.long(folder / path))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+
+
+def _refuse_if_in_user_folder(name: str, models: Sequence[str]) -> None:
+    """What the person's own folder holds, a copy cannot take away from Claude Code or Codex."""
+    for engine, tool in (("claude", ".claude"), ("codex", ".agents")):
+        if not any(m.partition(":")[0] == engine for m in models):
+            continue
+        folder = Path.home() / tool / "skills"
+        if folder.is_dir() and _skill_folders(Path.home() / tool, name):
+            raise SkillError(
+                f"{name} is placed in your user folder, where {engine} would read it in the runs"
+                f" without it too. Take it away first: worker skills unplace {name} --for"
+                f" {engine} --user"
+            )
 
 
 # --- Running --------------------------------------------------------------------------------------
@@ -401,7 +420,7 @@ def _run_all(home: Home, made: Plan, say: Callable[[str], None]) -> str:
     # It may have been withdrawn or suspended since the yes.
     if problem := registry.unusable(registry.show(home, made.digest)):
         raise SkillError(f"{made.name} cannot be measured: {problem}.")
-    _sweep(home)
+    copies.sweep(home)
     measure = new_id("measure")
     with home.db.tx() as tx:
         tx.execute(
@@ -464,8 +483,12 @@ def _run_all(home: Home, made: Plan, say: Callable[[str], None]) -> str:
                 state, why = "stopped", done.stop
                 return measure
         state, why = "done", ""
-    except SkillError as error:
-        why = str(error)[:500]
+    except _Ours as error:
+        why = str(error)
+        raise
+    except SkillError:
+        # The message can name a folder of the person, which `forget` could not find here.
+        why = "It could not go on. Who started it was shown why."
         raise
     finally:
         with home.db.tx() as tx:
@@ -490,8 +513,9 @@ class _Done:
 
 def _trial(home: Home, made: Plan, item: Work, model: str, with_skill: bool, left: int) -> _Done:
     task = tasks.get(home, home.owner, item.task)
-    with _scratch(home) as place:
+    with copies.scratch(home) as place:
         _copy(home, item, task, place / "work")
+        _set_skill(home, place / "work", made.digest, with_skill)
         # In a function of its own, so that nothing holds the copy's harness when it is removed.
         return _in_copy(home, made, task, model, with_skill, left, place)
 
@@ -507,7 +531,7 @@ def _in_copy(
         engines = load_engines(scratch)
         found = engines.get(engine)
         if found is None or not found.probe().available:
-            raise SkillError(f"The engine {engine} cannot run here now.")
+            raise _Ours(f"The engine {engine} cannot run here now.")
         copy = tasks.create(
             scratch,
             LOCAL_OWNER,
@@ -528,12 +552,14 @@ def _in_copy(
         began = time.monotonic()
         asyncio.run(tick.tick(scratch, engines, max_parallel=1))
         seconds = time.monotonic() - began
-        return _outcome(scratch, copy, made.digest, model, seconds)
+        return _outcome(scratch, copy, made.digest, model, seconds, left)
     finally:
         scratch.db.close()
 
 
-def _outcome(scratch: Home, task_id: str, digest: str, model: str, seconds: float) -> _Done:
+def _outcome(
+    scratch: Home, task_id: str, digest: str, model: str, seconds: float, left: int
+) -> _Done:
     conn = scratch.db.read()
     if not conn.execute("SELECT 1 FROM runs").fetchone():
         return _Done(None, stop=f"No run started with {model}.")
@@ -541,9 +567,14 @@ def _outcome(scratch: Home, task_id: str, digest: str, model: str, seconds: floa
     loaded = conn.execute("SELECT 1 FROM skill_uses WHERE digest = ?", (digest,)).fetchone()
     paused = conn.execute("SELECT 1 FROM engine_pauses").fetchone() is not None
     done = tasks.get(scratch, LOCAL_OWNER, task_id).status == "done"
+    # A run that the limit cut did not get to show what it can.
+    cut = not done and sum(r.tokens for r in used) >= left
+    stop = f"The provider of {model} did not answer." if paused else ""
+    if cut:
+        stop = "The limit of tokens stopped a run. That run counts for nothing."
     return _Done(
-        # A provider that did not answer says nothing about the skill.
-        passed=None if paused else done,
+        # Nor does a provider that did not answer say anything about the skill.
+        passed=None if paused or cut else done,
         loaded=loaded is not None,
         tokens=sum(r.tokens for r in used),
         cached=sum(r.cached for r in used),
@@ -552,7 +583,7 @@ def _outcome(scratch: Home, task_id: str, digest: str, model: str, seconds: floa
         if any(r.microusd is None for r in used)
         else sum(r.microusd or 0 for r in used),
         seconds=round(seconds, 2),
-        stop=f"The provider of {model} did not answer." if paused else "",
+        stop=stop,
     )
 
 
@@ -587,7 +618,21 @@ class ByModel:
 
 
 @dataclass(frozen=True)
+class Measurement:
+    measure: str
+    state: str
+    why: str
+    planned: int
+    done: int
+    limit: int
+    made_at: str
+
+
+@dataclass(frozen=True)
 class Result:
+    """The latest measurement of these bytes, and the words over all of them together: looking only
+    at the last of several would let one keep measuring until a word one likes comes up."""
+
     measure: str
     state: str
     why: str
@@ -596,30 +641,40 @@ class Result:
     limit: int
     made_at: str
     models: tuple[ByModel, ...]
+    all: tuple[Measurement, ...]  # oldest first
 
 
 def result(home: Home, digest: str) -> Result | None:
-    """The latest measurement of these bytes. Another version of the skill has none."""
+    """Of these bytes. Another version of the skill has none."""
     conn = home.db.read()
-    row = conn.execute(
-        "SELECT * FROM skill_measures WHERE digest = ? AND owner = ? ORDER BY rowid DESC LIMIT 1",
+    rows = conn.execute(
+        "SELECT * FROM skill_measures WHERE digest = ? AND owner = ? ORDER BY rowid",
         (digest, home.owner),
-    ).fetchone()
-    if row is None:
+    ).fetchall()
+    if not rows:
         return None
     trials = conn.execute(
-        "SELECT * FROM skill_trials WHERE measure_id = ? ORDER BY number", (row["id"],)
+        "SELECT t.* FROM skill_trials t JOIN skill_measures m ON m.id = t.measure_id"
+        " WHERE m.digest = ? AND m.owner = ? ORDER BY m.rowid, t.number",
+        (digest, home.owner),
     ).fetchall()
-    state, why = row["state"], row["why"]
-    if state == "running" and not running(home):
-        state, why = "stopped", "It was cut off."
+    alive = running(home)
+    every = []
+    for row in rows:
+        state, why = row["state"], row["why"]
+        if state == "running" and not alive:
+            state, why = "stopped", "It was cut off."
+        done = sum(t["measure_id"] == row["id"] for t in trials)
+        limit, made_at = row["limit_tokens"], row["made_at"]
+        every.append(Measurement(row["id"], state, why, row["planned"], done, limit, made_at))
     out = {m for _, m in left_out(home, digest)}
     models = []
     for model in dict.fromkeys(t["model"] for t in trials):
         mine = [t for t in trials if t["model"] == model and t["passed"] is not None]
-        pairs: dict[tuple[str, int], dict[bool, Any]] = {}
+        pairs: dict[tuple[str, str, int], dict[bool, Any]] = {}
         for t in mine:
-            pairs.setdefault((t["task_id"], t["pair"]), {})[bool(t["with_skill"])] = t
+            key = (t["measure_id"], t["task_id"], t["pair"])
+            pairs.setdefault(key, {})[bool(t["with_skill"])] = t
         both = [p for p in pairs.values() if len(p) == 2]
         outcomes = [(bool(p[True]["passed"]), bool(p[False]["passed"])) for p in both]
         models.append(
@@ -633,16 +688,8 @@ def result(home: Home, digest: str) -> Result | None:
                 left_out=model in out,
             )
         )
-    return Result(
-        row["id"],
-        state,
-        why,
-        row["planned"],
-        len(trials),
-        row["limit_tokens"],
-        row["made_at"],
-        tuple(models),
-    )
+    last = every[-1]
+    return Result(**asdict(last), models=tuple(models), all=tuple(every))
 
 
 def _side(found: list[Any]) -> Side:

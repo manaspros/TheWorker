@@ -92,7 +92,15 @@ def add_routes(app: FastAPI) -> None:
             (owner,),
         )
         return {
-            "places": [asdict(p) for p in places.all_(state.home)],
+            "places": [
+                {
+                    "id": places.ident(p),
+                    "publisher": p.publisher,
+                    "location": brief(places.shown_address(p.location), 300),
+                    "mine": p.mine,
+                }
+                for p in places.all_(state.home)
+            ],
             "daily": updates.daily_is_on(state.home),
             "proven": [{"id": r["id"], "title": shown_text(r["title"])} for r in rows],
         }
@@ -112,13 +120,14 @@ def add_routes(app: FastAPI) -> None:
         return {"ok": True}
 
     @app.get("/api/registry/search")
-    def search(owner: Owner, state: Ctx, q: str = "") -> dict[str, Any]:
+    def search(owner: Owner, state: Ctx, _: Person, q: str = "") -> dict[str, Any]:
         offers, problems = places.search(state.home, q[:200])
         return {
             "problems": [brief(p, 300) for p in problems],
             "offers": [
                 {
                     "place": o.place.publisher,
+                    "place_id": places.ident(o.place),
                     "name": brief(o.name, 64),
                     "version": o.version,
                     "version_shown": brief(o.version, 64),
@@ -175,7 +184,9 @@ def add_routes(app: FastAPI) -> None:
         }
 
     @app.get("/api/skills/{digest}/publish")
-    def preview(digest: str, place: str, owner: Owner, state: Ctx) -> dict[str, Any]:
+    def preview(
+        digest: str, place: str, owner: Owner, state: Ctx, _: Person
+    ) -> dict[str, Any]:
         found = _own(state, place)
         made = publishing.preview(state.home, _digest(digest), found.location, found.publisher)
         return asdict(made) | {

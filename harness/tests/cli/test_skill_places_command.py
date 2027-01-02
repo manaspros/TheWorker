@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from theworker_harness.cli import signin
-from theworker_harness.cli.main import main
+from theworker_harness.cli import signin, skills
+from theworker_harness.cli.main import build_parser, main
 from theworker_harness.connect import person
 from theworker_harness.home import Home
 from theworker_harness.skills import registry
@@ -54,7 +54,7 @@ def test_HS09_places_search_install_and_take_back(worker: Worker, tmp_path: Path
     add(worker, tmp_path)
     where = str(tmp_path / "index")
     assert worker("skills", "places", "add", where, "--as", "asha")[0] == 0
-    code, said = worker("skills", "publish", "tidy-notes", "asha")
+    code, said = worker("skills", "publish", "tidy-notes", "asha", "--yes")
     assert code == 0
     assert "publisher name asha" in said
     assert "SKILL.md" in said
@@ -98,3 +98,82 @@ def test_HS18_a_process_of_a_run_changes_nothing_from_the_command_line(
         code, said = worker("skills", *words)
         assert code != 0, words
         assert "process of a run" in said, words
+
+
+def state(home: Path) -> tuple[list[str], dict[str, bytes]]:
+    opened = Home.open(home)
+    rows = list(opened.db.read().iterdump())
+    opened.db.close()
+    files = {
+        p.relative_to(home).as_posix(): p.read_bytes()
+        for p in home.rglob("*")
+        if p.is_file() and not p.name.startswith("worker.db") and "locks" not in p.parts
+    }
+    return rows, files
+
+
+def test_HS18_no_skills_command_stores_anything_for_a_run(
+    worker: Worker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every subcommand is listed here, so that a new one cannot be forgotten."""
+    add(worker, tmp_path)
+    where = str(tmp_path / "index")
+    assert worker("skills", "places", "add", where, "--as", "asha")[0] == 0
+    assert worker("skills", "publish", "tidy-notes", where, "--as", "asha", "--yes")[0] == 0
+    folder = str(tmp_path / "tidy-notes")
+    every = {
+        "list": [()],
+        "search": [("notes",), ("notes", "--from", where)],
+        "add": [(folder,), ("--starters",)],
+        "show": [("tidy-notes",)],
+        "approve": [("tidy-notes", "--yes")],
+        "suspend": [("tidy-notes",)],
+        "rollback": [("tidy-notes",)],
+        "run": None,  # a run is told to use it (core/piece.py): it runs approved commands only
+        "restore": [("tidy-notes",)],
+        "expire": [("tidy-notes", "3d")],
+        "revoke": [("tidy-notes", "--reason", "x")],
+        "publish": [("tidy-notes", where, "--as", "asha", "--yes")],
+        "install": [("tidy-notes", "--from", where)],
+        "place": [("tidy-notes", "--for", "claude")],
+        "unplace": [("tidy-notes", "--for", "claude")],
+        "log": [()],
+        "places": [(), ("add", where, "--as", "asha"), ("remove", "asha")],
+        "unpublish": [("tidy-notes", "--to", where, "--reason", "x", "--as", "asha")],
+        "updates": [(), ("--daily", "on")],
+        "update": [("tidy-notes",)],
+        "measure": [("tidy-notes",), ("tidy-notes", "--task", "task_1")],
+        "leave-out": [("tidy-notes", "--model", "claude")],
+    }
+    actions = next(
+        a for a in build_parser()._actions if isinstance(getattr(a, "choices", None), dict)
+    )
+    group = actions.choices["skills"]
+    known = next(a for a in group._actions if isinstance(getattr(a, "choices", None), dict))
+    assert set(known.choices) == set(every)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WORKER_RUN_ID", "run_1")
+    before, outside = state(worker.home), sorted(Path(where).rglob("*"))
+    for name, ways in every.items():
+        for words in ways or ():
+            worker("skills", name, *words)
+            assert state(worker.home) == before, (name, words)
+            assert sorted(Path(where).rglob("*")) == outside, (name, words)
+
+
+def test_HS10_publish_asks_for_a_yes(
+    worker: Worker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add(worker, tmp_path)
+    where = str(tmp_path / "index")
+    code, said = worker("skills", "publish", "tidy-notes", where, "--as", "asha")
+    assert code != 0 and "--yes" in said
+    monkeypatch.setattr(skills, "interactive", lambda: True)
+    monkeypatch.setattr(skills, "yes", lambda _: False)
+    assert worker("skills", "publish", "tidy-notes", where, "--as", "asha")[0] != 0
+    assert not Path(where).exists()
+    monkeypatch.setattr(skills, "yes", lambda _: True)
+    assert worker("skills", "publish", "tidy-notes", where, "--as", "asha")[0] == 0
+    monkeypatch.setenv("WORKER_RUN_ID", "run_1")
+    code, said = worker("skills", "publish", "tidy-notes", where, "--as", "asha", "--yes")
+    assert code != 0 and "process of a run" in said

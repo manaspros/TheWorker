@@ -10,6 +10,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..context.workspace import is_secret
 from ..engines.redact import Redactor
 from ..home import Home
 from ..store.db import canonical
@@ -18,12 +19,14 @@ from .package import SkillError
 
 # A user folder of these names would flag ordinary words, so only whole paths count for them.
 _ORDINARY = {"user", "users", "admin", "administrator", "root", "home", "owner", "guest", "test"}
-# A path with a drive, or one below a folder that holds people's or a project's files.
-_PATHS = re.compile(
-    r"(?<![\w.])(?:[A-Za-z]:[\\/]|/(?:home|Users|root|srv|mnt|media|Volumes)/)"
-    r"[^\s\"'`<>|*?]+"
-)
+# Where a full path starts: a drive, or a folder that holds people's or a project's files.
+_STARTS = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|/(?:home|Users|root|srv|mnt|media|Volumes)/)")
+# Where it may end. A path can hold spaces, so each of these is tried, the longest first.
+_ENDS = re.compile(r"[\s\"'`<>|*?,;:)\]}]|$")
 _SYSTEM = ("c:/windows", "c:/program files")
+# \\server\share, also as code writes it. It is not looked at: that would contact the server.
+_SHARE = re.compile(r"(?<![\\\w])(?:\\\\){1,2}[A-Za-z0-9][\w.$-]+\\{1,2}[\w$]")
+_PASSWORD_URL = re.compile(r"[A-Za-z][\w+.-]*://[^\s/@:'\"]*:[^\s/@'\"]+@")
 
 
 @dataclass(frozen=True)
@@ -49,13 +52,23 @@ class Preview:
 
 
 def leaks(files: Iterable[tuple[str, str]]) -> list[Leak]:
-    """(file, its text). What looks like a key, or names this computer."""
+    """(file, its text). What looks like a key, or names this computer: in a file's name too.
+
+    This knows some shapes. What is private in plain words goes through.
+    """
     redactor = Redactor()
     own = Path.home()
-    folders = {str(own), os.path.realpath(own)}
+    folders = {f.replace("\\", "/").casefold() for f in (str(own), os.path.realpath(own))}
     user = own.name.casefold()
+    named = None
+    if len(user) >= 3 and user not in _ORDINARY:
+        named = re.compile(rf"(?<![a-z0-9]){re.escape(user)}(?![a-z0-9])")
     found = []
     for name, text in files:
+        if is_secret(name):
+            found.append(Leak(name, 1, "a file of a kind that holds keys or passwords"))
+        if named and named.search(name.casefold()):
+            found.append(Leak(name, 1, "the name of your user folder, in the file's name"))
         hidden = redactor.text(text)
         if hidden != text:
             shown = hidden.split("\n")
@@ -64,27 +77,33 @@ def leaks(files: Iterable[tuple[str, str]]) -> list[Leak]:
             found.append(Leak(name, at + 1, "a key or a password"))
         for number, line in enumerate(text.split("\n"), 1):
             flat = line.replace("\\\\", "/").replace("\\", "/").casefold()
-            if any(f.replace("\\", "/").casefold() in flat for f in folders):
+            if any(f in flat for f in folders):
                 found.append(Leak(name, number, "the full path of your own folder"))
-            elif (
-                len(user) >= 3
-                and user not in _ORDINARY
-                and re.search(rf"(?<![A-Za-z0-9]){re.escape(user)}(?![A-Za-z0-9])", line.casefold())
-            ):
+            elif named and named.search(line.casefold()):
                 found.append(Leak(name, number, "the name of your user folder"))
-            elif any(_of_this_computer(p) for p in _PATHS.findall(line)):
+            elif _PASSWORD_URL.search(line):
+                found.append(Leak(name, number, "an address with a password"))
+            elif _SHARE.search(line):
+                found.append(Leak(name, number, "a shared folder on a network"))
+            elif any(_of_this_computer(line, m) for m in _STARTS.finditer(line)):
                 found.append(Leak(name, number, "a full path of this computer"))
     return found
 
 
-def _of_this_computer(path: str) -> bool:
-    flat = path.replace("\\", "/").rstrip(".,:;)]}")
-    if flat.casefold().startswith(_SYSTEM):
-        return False
-    try:
-        return len(flat) > 3 and os.path.exists(flat)
-    except (OSError, ValueError):
-        return False
+def _of_this_computer(line: str, start: re.Match[str]) -> bool:
+    rest = line[start.start() : start.start() + 300]
+    head = len(start[0])
+    ends = sorted({m.start() for m in _ENDS.finditer(rest) if m.start() > head}, reverse=True)
+    for end in ends[:40]:
+        flat = rest[:end].replace("\\", "/").rstrip(" ./")
+        if len(flat) <= head or flat.casefold().startswith(_SYSTEM):
+            continue
+        try:
+            if os.path.exists(flat):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
 
 
 def preview(home: Home, ref: str, location: str, publisher: str) -> Preview:
@@ -114,7 +133,7 @@ def preview(home: Home, ref: str, location: str, publisher: str) -> Preview:
         description=skill.description,
         publisher=publisher,
         key_mark=sign.fingerprint(key),
-        location=location,
+        location=index.shown_address(location),
         files=files,
         claims=claims,
         leaks=tuple(leaks(said)),

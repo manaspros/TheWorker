@@ -85,6 +85,7 @@ def register(commands: Commands) -> None:
     publishing.add_argument("ref")
     publishing.add_argument("location", help="a folder or git repository, or your own place")
     publishing.add_argument("--as", dest="publisher", help="your publisher name")
+    publishing.add_argument("--yes", action="store_true", help="do not ask")
     installing = command(
         "install",
         "Get a skill from an index.",
@@ -110,11 +111,16 @@ def register(commands: Commands) -> None:
     skill_places.register(sub)
 
 
-def _run(args: argparse.Namespace, work: Any) -> int:
+def _run(args: argparse.Namespace, work: Any, *, reads: bool = False) -> int:
+    """A command stores something unless it says that it only `reads`, so a new one is refused to a
+    process of a run without anybody remembering to."""
+    from ..skills import registry
     from ..skills.package import SkillError
 
     home = open_home(args)
     try:
+        if not reads:
+            registry.need_person()
         return int(work(home))
     except SkillError as error:
         raise CliError(str(error)) from error
@@ -167,7 +173,7 @@ def listing(args: argparse.Namespace) -> int:
             "No skills yet. `worker skills add --starters` adds the ones that ship with worker.",
         )
 
-    return _run(args, work)
+    return _run(args, work, reads=True)
 
 
 def search(args: argparse.Namespace) -> int:
@@ -199,14 +205,18 @@ def search(args: argparse.Namespace) -> int:
             )
         return OK
 
-    return _run(args, work)
+    # Reading a place stores what was seen there, and can pin a key.
+    return _run(args, work, reads=not args.source)
 
 
 def _offers(home: Home, query: str) -> None:
     """What the places that the person added have that is not here."""
+    from ..connect.person import is_a_run
     from ..connect.shown import brief
     from ..skills import places
 
+    if is_a_run():
+        return
     offers, problems = places.search(home, query)
     for problem in problems:
         say(f"Not read: {brief(problem)}")
@@ -268,7 +278,7 @@ def show(args: argparse.Namespace) -> int:
             say(style("The stored bytes have changed. This skill cannot be used.", "red"))
         return OK
 
-    return _run(args, work)
+    return _run(args, work, reads=True)
 
 
 def approve(args: argparse.Namespace) -> int:
@@ -315,7 +325,8 @@ def run_(args: argparse.Namespace) -> int:
         say(clean(said))
         return OK if ok else 1
 
-    return _run(args, work)
+    # A run is told to use this (core/piece.py). It runs only what the person approved.
+    return _run(args, work, reads=True)
 
 
 def restore(args: argparse.Namespace) -> int:
@@ -357,7 +368,6 @@ def suspend(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import registry
 
-        registry.need_person()
         changed = registry.suspend(home, args.ref, args.reason)
         _wake_users(home, changed, args.reason)
         say(f"Suspended {args.ref}." if changed else f"{args.ref} was not in use. Nothing changed.")
@@ -370,7 +380,6 @@ def rollback(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import registry
 
-        registry.need_person()
         result = registry.rollback(home, args.name)
         _wake_users(home, result.suspended, "A skill this task used was rolled back.")
         say(f"{args.name} is back at {result.active.version} ({result.active.digest[:8]}).")
@@ -383,7 +392,6 @@ def revoke(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import registry
 
-        registry.need_person()
         gone = registry.revoke(home, args.ref, args.reason)
         _wake_users(home, gone, args.reason)
         say(f"Revoked: {', '.join(d[:8] for d in gone) or 'nothing'}. This cannot be undone.")
@@ -402,9 +410,18 @@ def publish(args: argparse.Namespace) -> int:
         say(f"Others will see the publisher name {who} and these files:")
         for name, text in found.files.items():
             say(f"  {clean(name)} ({len(text.encode())} bytes)")
-        serial = publishing.publish(home, found.digest, location, who)
+        if not args.yes and not found.leaks:
+            if not interactive():
+                raise CliError(
+                    "Nothing was published. Run this in a terminal, or add --yes.", USAGE
+                )
+            say(f"Whoever can read {found.location} sees them, and it cannot be unread.")
+            if not yes("Publish?"):
+                say("Nothing was published.")
+                return NEEDS_YOU
+        serial = publishing.publish(home, found.digest, location, who, seen=found.mark)
         mark = sign.fingerprint(sign.public_text(sign.private_key(home)))
-        say(f"Published to {args.location} (serial {serial}).")
+        say(f"Published to {found.location} (serial {serial}).")
         say(f"Tell people your key mark, so they can check it is you: {mark}")
         return OK
 
@@ -415,7 +432,6 @@ def install(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import index, registry
 
-        registry.need_person()
         location, _ = skill_places.location_of(home, args.source)
         digest = index.fetch(home, location, args.name, args.version, trust_key=args.trust)
         skill = registry.show(home, digest)
@@ -449,9 +465,7 @@ def _target(home: Home, args: argparse.Namespace) -> Literal["claude", "codex"]:
 def place(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import place as placing
-        from ..skills import registry
 
-        registry.need_person()
         result = placing.place(home, args.ref, _target(home, args), **_where(args))
         say(f"Placed in {result.path}")
         if result.withheld:
@@ -464,9 +478,7 @@ def place(args: argparse.Namespace) -> int:
 def unplace(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import place as placing
-        from ..skills import registry
 
-        registry.need_person()
         result = placing.remove(home, args.ref, _target(home, args), **_where(args))
         say(f"Removed {len(result.removed)} file(s).")
         for kept in result.kept:
@@ -491,4 +503,4 @@ def log(args: argparse.Namespace) -> int:
         say(f"The log's {entries} entries are intact.")
         return OK
 
-    return _run(args, work)
+    return _run(args, work, reads=True)

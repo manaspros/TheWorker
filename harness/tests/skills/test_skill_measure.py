@@ -19,7 +19,7 @@ from theworker_harness.types import Contract, FileCheck, PersonCheck
 
 
 def copies(home: Home) -> list[Path]:
-    return list(Path(tempfile.gettempdir()).glob(measure._prefix(home) + "*"))
+    return list(Path(tempfile.gettempdir()).glob(measure.copies.prefix(home) + "*"))
 
 
 def test_HS15_the_word_follows_the_written_rule() -> None:

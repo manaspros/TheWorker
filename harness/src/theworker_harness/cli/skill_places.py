@@ -63,10 +63,10 @@ def register(sub: Any) -> None:
     leaving.add_argument("--back", action="store_true", help="offer it again")
 
 
-def _run(args: argparse.Namespace, work: Callable[[Home], int]) -> int:
+def _run(args: argparse.Namespace, work: Callable[[Home], int], *, reads: bool = False) -> int:
     from .skills import _run as run
 
-    return run(args, work)
+    return run(args, work, reads=reads)
 
 
 def _shown(text: str) -> str:
@@ -85,8 +85,16 @@ def places_(args: argparse.Namespace) -> int:
                 say("No places yet. Add one: worker skills places add ADDRESS --trust KEYMARK")
                 return OK
             table(
-                [[p.publisher, "yours" if p.mine else "", _shown(p.location)] for p in found],
-                ["PUBLISHER", "", "PLACE"],
+                [
+                    [
+                        places.ident(p),
+                        p.publisher,
+                        "yours" if p.mine else "",
+                        _shown(places.shown_address(p.location)),
+                    ]
+                    for p in found
+                ],
+                ["ID", "PUBLISHER", "", "PLACE"],
             )
             return OK
         if not args.where:
@@ -101,7 +109,7 @@ def places_(args: argparse.Namespace) -> int:
         say(f"Added {place.publisher}.")
         return OK
 
-    return _run(args, work)
+    return _run(args, work, reads=args.todo == "list")
 
 
 def location_of(home: Home, said: str) -> tuple[str, str | None]:
@@ -130,6 +138,10 @@ def unpublish(args: argparse.Namespace) -> int:
         who = publisher_of(args.publisher, own)
         serial = publishing.unpublish(home, args.ref, location, args.reason, who)
         say(f"Taken back (serial {serial}). Whoever reads the place stops using it.")
+        say(
+            "The files are still in the place, and in its history if it is git, for anybody who"
+            " can read it. A key that was in them is out: replace the key."
+        )
         return OK
 
     return _run(args, work)
@@ -160,6 +172,7 @@ def updates_(args: argparse.Namespace) -> int:
 
 def update(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
+        from ..connect.shown import shown_line
         from ..skills import updates
 
         found, differences = updates.bring(home, args.name)
@@ -168,7 +181,10 @@ def update(args: argparse.Namespace) -> int:
         for change in differences:
             say(f"\n{change.kind}: {_shown(change.path)}")
             for line in change.lines:
-                say("  " + _shown(line))
+                say("  " + shown_line(line))
+            if change.cut:
+                say("  ... only the first lines that differ are shown here.")
+                say(f"  The whole new text: worker skills show {found.digest[:8]}")
         say(f"\nRead it: worker skills show {found.digest[:8]}")
         say(f"Then:    worker skills approve {found.digest[:8]}")
         return OK
@@ -183,7 +199,6 @@ def measure(args: argparse.Namespace) -> int:
         from ..skills import registry
         from .signin import interactive, yes
 
-        measuring.need_person()
         if not args.task:
             found = measuring.result(home, registry.resolve(home, args.name))
             if found is None:
@@ -213,7 +228,7 @@ def measure(args: argparse.Namespace) -> int:
             print_result(found)
         return OK
 
-    return _run(args, work)
+    return _run(args, work, reads=not args.task)
 
 
 def print_plan(made: Plan) -> None:
@@ -236,6 +251,10 @@ def _source(start: str) -> str:
 
 def print_result(found: Result) -> None:
     say(f"{found.state}: {found.done} of {found.planned} runs. {found.why}".strip())
+    if len(found.all) > 1:
+        say(f"{len(found.all)} measurements of these bytes are added up below:")
+        for one in found.all:
+            say(f"  {one.made_at[:16]}  {one.state}, {one.done} of {one.planned} runs")
     rows = []
     for m in found.models:
         rows.append(

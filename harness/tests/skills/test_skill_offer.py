@@ -42,26 +42,34 @@ NAMES = {
 }
 
 
-def test_HS16_with_few_the_list_is_as_before(home: Home, tmp_path: Path, workspace: Path) -> None:
-    for name in list(NAMES)[: offer.FEW]:
-        add(home, tmp_path, name, NAMES[name])
+def many(home: Home, tmp_path: Path, count: int) -> None:
+    for number in range(count - len(NAMES)):
+        add(home, tmp_path, f"other-{number:02}", "Sort the stamps of a collection by country.")
+    for name, description in NAMES.items():
+        add(home, tmp_path, name, description)
+
+
+def test_HS16_up_to_twenty_every_skill_is_listed(
+    home: Home, tmp_path: Path, workspace: Path
+) -> None:
+    many(home, tmp_path, offer.ALL)
     found = listed(home, workspace, "Build a container image", ("native", None))
-    assert all(f"{name}: " in found for name in list(NAMES)[: offer.FEW])
+    assert all(f"{name}: " in found for name in NAMES)
+    assert found.count(": ") == offer.ALL
     assert "not listed" not in found
 
 
-def test_HS16_of_many_only_those_that_fit_and_the_others_are_counted(
+def test_HS16_of_more_those_that_fit_are_listed_and_the_others_are_counted(
     home: Home, tmp_path: Path, workspace: Path
 ) -> None:
-    for name, description in NAMES.items():
-        add(home, tmp_path, name, description)
+    many(home, tmp_path, offer.ALL + 5)
     found = listed(home, workspace, "Build a container image for the service", ("native", None))
     assert "dockerfile: " in found
     assert "email-reply" not in found
-    assert "(5 other skills are not listed. skill_search finds them.)" in found
+    assert "(24 other skills are not listed. skill_search finds them.)" in found
     # Words fail for another language: the list of before.
     found = listed(home, workspace, "Исправь сборку", ("native", None))
-    assert all(f"{name}: " in found for name in NAMES)
+    assert "(5 other skills are not listed." in found
 
 
 def test_HS16_a_left_out_skill_is_not_offered_to_that_model(

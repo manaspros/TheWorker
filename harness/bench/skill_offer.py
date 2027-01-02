@@ -11,6 +11,7 @@ import sys
 
 from theworker_harness.skills import offer
 
+from . import skill_offer_set_2 as more
 from .skill_offer_set import CHOOSE, HELD, OTHER_CHOOSE, OTHER_HELD, SKILLS
 
 TODAY = 20  # the list that a run was told before: the first 20
@@ -45,7 +46,52 @@ def baselines(goals: list[tuple[str, str]]) -> dict[str, float]:
     return {"today's first 20": first, f"{offer.OFFERED} at random": at_random / 200 / len(goals)}
 
 
+SIZES = (21, 30, 50, 80, 120)
+DRAWS = 200
+VARIANTS = [(k, fill) for k in (5, 10, 15, 20) for fill in (False, True)]
+
+
+def of_many(
+    goals: list[tuple[str, str]], n: int, seed: int, k: int, fill: bool
+) -> tuple[float, float, float]:
+    """Part C: (right one listed, listed on average, right one among the first 20)."""
+    pool = [*SKILLS, *more.MORE]
+    draw = random.Random(seed)
+    found = listed = first = 0
+    for goal, right in goals:
+        wanted = next(s for s in pool if s[0] == right)
+        others = [s for s in pool if s[0] != right]
+        for _ in range(DRAWS):
+            skills = [wanted, *draw.sample(others, n - 1)]
+            draw.shuffle(skills)
+            names = [name for name, _ in skills]
+            chosen = offer.listing(goal, skills, most=k, fill=fill)
+            found += right in [names[at] for at in chosen]
+            listed += len(chosen)
+            first += names.index(right) < TODAY
+    total = len(goals) * DRAWS
+    return found / total, listed / total, first / total
+
+
+def many(which: str) -> None:
+    if which == "many-choose":
+        for k, fill in VARIANTS:
+            rows = [of_many([*CHOOSE, *HELD], n, 1, k, fill) for n in SIZES]
+            better = all(found > first for found, _, first in rows)
+            mean = sum(listed for _, listed, _ in rows) / len(rows)
+            said = "  ".join(f"{n}: {r[0]:.3f}/{r[2]:.3f}" for n, r in zip(SIZES, rows, strict=True))
+            print(f"k={k:2} fill={fill!s:5} better={better!s:5} listed={mean:.1f}  {said}")
+        return
+    for label, goals in (("English", more.HELD), ("other languages", more.OTHER_HELD)):
+        print(label, len(goals), "goals")
+        for n in SIZES:
+            found, listed, first = of_many(goals, n, 2, offer.OF_MANY, offer.FILL)
+            print(f"  {n:3} skills: listed {found:.3f} (first 20: {first:.3f}), {listed:.1f} shown")
+
+
 def main(which: str) -> None:
+    if which.startswith("many-"):
+        return many(which)
     if which == "choose":
         for offered in (3, 5, 8):
             for enough in (0.0, 1.0, 2.0, 3.0):

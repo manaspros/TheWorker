@@ -121,25 +121,27 @@ runs. One measurement runs at a time.
 
 ## What a run is told of
 
-A run is told the name and description of the skills it may use. With 5 or fewer, all are listed, as
-before. With more, only up to 3 whose words fit the goal are listed, and the run is told how many
-others there are and that `skill_search` finds them. When no skill fits well, for example a goal in
-another language, the run gets the earlier list of up to 20.
+A run is told the name and description of the skills it may use. Up to 20, all are listed. Of more
+than 20, at most 5 whose words fit the goal are listed, and the run is told how many others there
+are and that `skill_search` finds them. When no skill fits well, for example often a goal in another
+language, the run gets the first 20.
 
-The numbers were chosen and then checked on invented skills and goals
-([protocol](../bench/PROTOCOL-SKILLS.md), `python -m bench.skill_offer held`), not on real runs. Of 30
-skills, on 30 goals not used for choosing:
+This was chosen and then checked on invented skills and goals
+([protocol](../bench/PROTOCOL-SKILLS.md), part C, `python -m bench.skill_offer many-held`), not on
+real runs. Each row has one of 40 new goals among that many skills:
 
-| | Right skill listed | Skills listed on average |
-| --- | --- | --- |
-| This rule | 83% | 2.1 |
-| The first 20 (before) | 67% | 20 |
-| 3 at random | 11% | 3 |
+| Skills | Right skill listed | Listed on average | Right skill in the first 20 |
+| --- | --- | --- | --- |
+| 21 | 96% | 3.4 | 95% |
+| 30 | 93% | 3.4 | 67% |
+| 50 | 90% | 3.7 | 39% |
+| 80 | 88% | 4.2 | 25% |
+| 120 | 87% | 4.5 | 17% |
 
-On the goals used for choosing it was 97%, so expect less on yours than that. With 20 or fewer skills
-the earlier list held all of them, so there the right one is now sometimes left out and has to be
-searched for. On 8 held goals in other languages the right one was listed in 88%, mostly because the
-earlier list was used.
+So above 20 the right one is sometimes not listed and has to be searched for. For 10 goals in other
+languages it was 95%, 72%, 52%, 39% and 29%, against 96%, 67%, 42%, 25% and 16% for the first 20: at
+21 skills slightly worse, and with many skills bad either way. An earlier rule listed 3 of more than
+5 skills, and was dropped: below 21 it could only leave a skill out.
 
 ## Use in other tools
 

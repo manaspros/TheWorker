@@ -27,9 +27,13 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ..connect.person import tell
+from ..connect.shown import brief
 from ..engines.process import without_secret_keys
+from ..engines.redact import Redactor
 from ..home import Home
 from ..store.db import canonical, now
+from ..store.locks import held
 from . import package as packages
 from . import registry, sign
 from .package import MAX_FILES, MAX_TOTAL_BYTES, SkillError
@@ -38,6 +42,7 @@ MAX_INDEX_BYTES = 512 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024
 HTTP_DEADLINE_S = 60
 GIT_TIMEOUT_S = 120
+_ATTEMPTS = 5
 
 _HEX = r"^[0-9a-f]{64}$"
 
@@ -114,6 +119,13 @@ class _Source(Protocol):
     def read(self, path: str, limit: int) -> bytes: ...
 
 
+def shown_address(text: str) -> str:
+    """An address, or an error that holds one, without a token or password in it."""
+    text = re.sub(r"(?<=://)[^/?#\s'\"]*@", "[hidden]@", text)
+    text = re.sub(r"(://[^\s'\"?#]*)\?[^\s'\"]*", r"\1?[hidden]", text)
+    return Redactor().text(text)
+
+
 def _too_big(path: str) -> SkillError:
     return SkillError(f"{path} in the index is too big. Nothing was taken.")
 
@@ -146,6 +158,7 @@ class _Https:
 
     def read(self, path: str, limit: int) -> bytes:
         url = f"{self.base}/{quote(path)}"
+        said_as = shown_address(url)
         data = bytearray()
         try:
             with (
@@ -153,17 +166,18 @@ class _Https:
                 web.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response,
             ):
                 if response.status_code != 200:
-                    raise SkillError(f"{url} answered {response.status_code}.")
+                    raise SkillError(f"{said_as} answered {response.status_code}.")
                 if response.headers.get("content-encoding", "identity") != "identity":
-                    raise SkillError(f"{url} sent packed data. Nothing was taken.")
+                    raise SkillError(f"{said_as} sent packed data. Nothing was taken.")
                 for chunk in response.iter_raw():
                     data += chunk
                     if len(data) > limit:
                         raise _too_big(path)
                     if time.monotonic() > self.deadline:
-                        raise SkillError(f"{url} is too slow. Try again later.")
+                        raise SkillError(f"{said_as} is too slow. Try again later.")
         except httpx.HTTPError as error:
-            raise SkillError(f"{url} could not be fetched ({type(error).__name__}).") from error
+            why = type(error).__name__
+            raise SkillError(f"{said_as} could not be fetched ({why}).") from error
         return bytes(data)
 
 
@@ -195,14 +209,15 @@ def _git(folder: Path | None, *args: str, settings: Sequence[str] = ()) -> bytes
     except (OSError, subprocess.TimeoutExpired) as error:
         raise SkillError(f"git {args[0]} did not finish. Check that git works here.") from error
     if done.returncode != 0:
-        said = done.stderr.decode("utf-8", "replace").strip()[-300:]
+        said = shown_address(done.stderr.decode("utf-8", "replace").strip()[-300:])
         raise SkillError(f"git {args[0]} failed: {said}")
     return done.stdout
 
 
 def _kind(location: str) -> str:
     if location.startswith("-") or "::" in location:
-        raise SkillError(f"{location!r} is not a folder, git repository or https address.")
+        shown = shown_address(location)
+        raise SkillError(f"{shown!r} is not a folder, git repository or https address.")
     if location.startswith("http://"):
         raise SkillError("use https, not http.")
     if location.startswith("https://"):
@@ -279,6 +294,8 @@ def _revoked_key(publisher: str) -> str:
 
 def _apply_revocations(home: Home, index: Index) -> list[str]:
     """A publisher can revoke only what came with their own name on it."""
+    from ..core import tasks  # it needs the skills itself
+
     name = index.publisher.name
     known = set(json.loads(home.setting(_revoked_key(name)) or "[]"))
     known |= {r.digest for r in index.revoked}
@@ -287,10 +304,19 @@ def _apply_revocations(home: Home, index: Index) -> list[str]:
     with home.db.tx() as conn:
         for item in index.revoked:
             ours = conn.execute(
-                "SELECT 1 FROM skills WHERE digest = ? AND publisher = ?", (item.digest, name)
+                "SELECT name FROM skills WHERE digest = ? AND publisher = ?", (item.digest, name)
             ).fetchone()
-            if ours:
-                done += registry.revoke_in(conn, item.digest, f"{name}: {item.reason}", "harness")
+            if not ours:
+                continue
+            why = f"{name}: {item.reason}"
+            revoked = registry.revoke_in(conn, item.digest, why, "harness")
+            done += revoked
+            # Whoever reads the place does this, so that no withdrawal goes by unseen.
+            for digest in revoked:
+                tasks.wake_using(conn, digest, why)
+                skill = ours["name"]
+                text = f"The skill {skill} ({digest[:8]}) was withdrawn by {brief(name, 64)}:"
+                tell(conn, (), "skill", f"{text} {brief(item.reason)}")
     registry.withdraw_placed(home, done)
     return done
 
@@ -350,7 +376,8 @@ def fetch(
     return registry.add_package(
         home,
         package,
-        origin=f"index:{location}",
+        # Where it is from, not how to get in: the place keeps that.
+        origin=f"index:{shown_address(location)}",
         publisher=publisher.name,
         signature=manifest.signature,
         claims=manifest.claims.model_dump(),
@@ -416,8 +443,12 @@ def publish(home: Home, ref: str, location: str, publisher: str) -> int:
         for path, data in package.files.items():
             _write(base / "files" / path, data)
         _write(base / "manifest.json", canonical(manifest).encode())
-        index["packages"] = [e for e in index["packages"] if e["digest"] != package.digest]
-        index["packages"].append(entry)
+        # Published again, it keeps its place: the order says which is newer.
+        listed = [e["digest"] for e in index["packages"]]
+        if package.digest in listed:
+            index["packages"][listed.index(package.digest)] = entry
+        else:
+            index["packages"].append(entry)
 
     return _rewrite(home, location, who, change, f"publish {skill.name} {skill.version}")
 
@@ -436,6 +467,10 @@ def revoke_published(home: Home, location: str, digest: str, reason: str, publis
     return _rewrite(home, location, who, change, f"revoke {digest[:12]}")
 
 
+class _Moved(SkillError):
+    """Somebody else wrote the index while this was writing it."""
+
+
 def _rewrite(
     home: Home,
     location: str,
@@ -443,19 +478,23 @@ def _rewrite(
     change: Any,
     message: str,
 ) -> int:
+    """Read, change and sign again. A folder is locked, also against other processes, and read
+    once more right before the write. A git repository refuses the push of what is not built on
+    its last state. Either way it starts over, so that a publish cannot undo a revocation."""
     if not packages.valid_name(who["name"]):
         raise SkillError("a publisher name uses lower-case letters, digits and '-'.")
     kind = _kind(location)
     if kind == "https":
         raise SkillError("an https address is read-only here. Publish to a folder or git.")
+    seen_key = f"skills.published.{who['name']}"
 
     def write_index(folder: Path) -> int:
-        seen_key = f"skills.published.{who['name']}"
         path = folder / "index.json"
         index: dict[str, Any] = {"packages": [], "revoked": [], "serial": 0}
+        before = None
         if path.exists():
-            data = _Folder(folder).read("index.json", MAX_INDEX_BYTES)
-            _, index = _document(data, Index, "index.json")
+            before = _Folder(folder).read("index.json", MAX_INDEX_BYTES)
+            _, index = _document(before, Index, "index.json")
             if index["publisher"] != who or not sign.verify(who["key"], index):
                 raise SkillError(
                     "this index belongs to another publisher or was altered. Use your own."
@@ -474,21 +513,41 @@ def _rewrite(
             },
         )
         _write(folder / "packages" / ".gitattributes", b"* -text\n")
+        after = _Folder(folder).read("index.json", MAX_INDEX_BYTES) if path.exists() else None
+        if after != before:
+            raise _Moved("the index changed while it was written. Try again.")
         _write(path, canonical(document).encode())
-        home.set_setting(seen_key, str(serial))
         return serial
 
-    if kind == "folder":
-        folder = Path(location)
-        folder.mkdir(parents=True, exist_ok=True)
-        serial = write_index(folder)
-        if (folder / ".git").exists():
-            _commit(folder, message)
+    def attempt() -> int:
+        if kind == "folder":
+            folder = Path(location)
+            folder.mkdir(parents=True, exist_ok=True)
+            try:
+                with held(folder / ".publish-lock", 60):
+                    serial = write_index(folder)
+                    if (folder / ".git").exists():
+                        _commit(folder, message)
+            except TimeoutError as error:
+                raise SkillError("somebody else is writing this index. Try again.") from error
+            return serial
+        with _clone(location) as copy:
+            serial = write_index(copy)
+            _commit(copy, message)
+            try:
+                _git(copy, "push", "--quiet", "origin", "HEAD")
+            except SkillError as error:
+                raise _Moved(str(error)) from error
         return serial
-    with _clone(location) as copy:
-        serial = write_index(copy)
-        _commit(copy, message)
-        _git(copy, "push", "--quiet", "origin", "HEAD")
+
+    for left in reversed(range(_ATTEMPTS)):
+        try:
+            serial = attempt()
+            break
+        except _Moved:
+            if not left:
+                raise
+    home.set_setting(seen_key, str(serial))
     return serial
 
 

@@ -163,7 +163,7 @@ Test names contain the ID. "Live" tests use a real CLI or API and are run on pur
 - **HS13** Looking for updates by itself is off until switched on, happens once a day, and only tells.
 - **HS14** Measuring says its cost first, starts only after a yes, stops at its limit, and judges runs with and without the skill by the same checks in copies. The person's folder is unchanged, a task that proves nothing is refused, and a model is left out only on a yes.
 - **HS15** `helps`, `hurts`, `no difference seen` and `too few to say` follow the written rule.
-- **HS16** With few skills the prompt is as before. With many, only those that fit the goal are listed, the others are counted, and a skill left out for a model is not offered to it.
+- **HS16** Up to 20 skills every one is listed. Of more, those that fit the goal, with the others counted. A skill left out for a model is not offered to it.
 - **HS17** A load of an unchanged placed copy by a run of this harness counts as a use.
 - **HS18** A process of a run changes no skill, place or setting, and a hosted server has none of these changes on its page.
 

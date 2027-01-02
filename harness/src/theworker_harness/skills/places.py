@@ -7,6 +7,7 @@ to. Nothing read from a place is trusted before its signature: it is another per
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from . import index, registry, sign
 from .package import SkillError, valid_name
 
 _SETTING = "skills.places"
+shown_address = index.shown_address
 MOST = 20
 
 
@@ -44,12 +46,24 @@ def all_(home: Home) -> list[Place]:
     return [Place(**p) for p in json.loads(home.setting(_SETTING) or "[]")]
 
 
+def ident(place: Place) -> str:
+    """Its own id: two places can have one publisher name, and an address can hold a token."""
+    return hashlib.sha256(place.location.encode()).hexdigest()[:12]
+
+
 def find(home: Home, name: str) -> Place:
-    """By publisher name, or by the address."""
-    for place in all_(home):
-        if name in (place.publisher, place.location):
+    """By its id, its address, or a publisher name that only one place has."""
+    found = all_(home)
+    for place in found:
+        if name in (ident(place), place.location):
             return place
-    raise SkillError(f"There is no place {name!r}. Add it first.")
+    named = [p for p in found if p.publisher == name]
+    if len(named) > 1:
+        ids = ", ".join(ident(p) for p in named)
+        raise SkillError(f"There are two places of {name!r}. Give the id of one: {ids}.")
+    if named:
+        return named[0]
+    raise SkillError(f"There is no place {index.shown_address(name)!r}. Add it first.")
 
 
 def add(
@@ -115,7 +129,7 @@ def search(
             if listing.publisher != place.publisher:
                 raise SkillError("it has another publisher now. Nothing was taken.")
         except SkillError as error:
-            problems.append(f"{place.publisher}: {error}")
+            problems.append(index.shown_address(f"{place.publisher}: {error}"))
             continue
         known = {r["digest"] for r in home.db.read().execute("SELECT digest FROM skills")}
         for entry in listing.packages:

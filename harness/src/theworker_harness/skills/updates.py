@@ -3,8 +3,10 @@
 Looking costs no model and changes nothing but what a publisher revoked, which applies at once. A
 new version is brought as a candidate: the one in use stays in use until the person's yes.
 
-A newer version is one that the same publisher key, or the same GitHub repository, offers, that is
-not stored here already and whose version is not lower. So an old version offered again is none.
+A newer version is one that the same publisher key, or the same GitHub repository, offers, that was
+not approved here before and whose version is not lower. A skill that states no version is ordered
+by its place in the publisher's list, as local numbers say nothing there. So an old version offered
+again is none.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 
 from ..connect.person import tell
+from ..connect.shown import brief
 from ..home import Home
 from ..store.db import canonical, now, stamp
 from . import for_bots, index, package, places, registry, source
@@ -27,6 +30,7 @@ from .package import SkillError
 _DAILY = "skills.updates.daily"
 _LOOKED = "skills.updates.looked"
 _TOLD = "skills.updates.told"
+_UNREACHED = "skills.updates.unreached"
 EVERY = timedelta(days=1)
 _log = logging.getLogger(__name__)
 
@@ -47,6 +51,7 @@ class Found:
     updates: tuple[Update, ...]
     revoked: tuple[str, ...]  # digests revoked just now
     problems: tuple[str, ...]
+    unreached: tuple[str, ...] = ()  # the places that did not answer, without tokens
 
 
 def look(
@@ -59,14 +64,24 @@ def look(
     updates: list[Update] = []
     revoked: list[str] = []
     problems: list[str] = []
+    unreached: list[str] = []
     listed: dict[str, index.Listing] = {}
     locations = [p.location for p in places.all_(home)]
-    locations += [s.origin.removeprefix("index:") for s in used if s.origin.startswith("index:")]
+    known = {index.shown_address(location) for location in locations}
+    # A skill can be from an address that is no place: one with a token is only in a place.
+    locations += [
+        s.origin.removeprefix("index:")
+        for s in used
+        if s.origin.startswith("index:") and s.origin.removeprefix("index:") not in known
+    ]
     for location in dict.fromkeys(locations):
+        if "[hidden]" in location and location not in (p.location for p in places.all_(home)):
+            continue
         try:
             listed[location] = index.browse(home, location, transport=transport)
         except SkillError as error:
-            problems.append(f"{location}: {error}")
+            unreached.append(index.shown_address(location))
+            problems.append(index.shown_address(f"{location}: {error}"))
             continue
         revoked += listed[location].revoked
     for skill in used:
@@ -75,24 +90,45 @@ def look(
                 if found := _github(home, skill, github):
                     updates.append(found)
             except SkillError as error:
+                unreached.append(skill.name)
                 problems.append(f"{skill.name}: {error}")
             continue
-        # The same publisher name, whose key the place was checked against.
-        offered = [
-            (location, entry)
-            for location, listing in listed.items()
-            if listing.publisher == skill.publisher
-            for entry in listing.packages
-            if entry.name == skill.name
-        ]
+        try:
+            if found := _from_places(home, skill, listed):
+                updates.append(found)
+        except SkillError as error:
+            problems.append(f"{skill.name}: {error}")
+    return Found(tuple(updates), tuple(revoked), tuple(problems), tuple(unreached))
+
+
+def _from_places(
+    home: Home, skill: registry.Skill, listed: dict[str, index.Listing]
+) -> Update | None:
+    # The same publisher name, whose key the place was checked against. Where it came from first.
+    mine = [(at, found) for at, found in listed.items() if found.publisher == skill.publisher]
+    mine.sort(key=lambda item: f"index:{index.shown_address(item[0])}" != skill.origin)
+    for location, listing in mine:
+        offered = [(at, e) for at, e in enumerate(listing.packages) if e.name == skill.name]
         if not offered:
             continue
-        location, entry = offered[-1]  # publish appends: the last one is the latest
-        if found := _newer(
-            home, skill, entry.version, entry.digest, location, str(skill.publisher)
-        ):
-            updates.append(found)
-    return Found(tuple(updates), tuple(revoked), tuple(problems))
+        stated = registry.stored(home, skill.digest).version is not None
+        if stated:
+            at, entry = max(offered, key=lambda o: registry._order(o[1].version, o[0]))
+        else:  # publishing again keeps the place in the list, so the order is that of the versions
+            at, entry = offered[-1]
+            used_at = next((n for n, e in offered if e.digest == skill.digest), -1)
+            if at <= used_at:
+                return None
+        return _newer(
+            home,
+            skill,
+            entry.version,
+            entry.digest,
+            location,
+            str(skill.publisher),
+            compare=stated,
+        )
+    return None
 
 
 def _newer(
@@ -102,8 +138,12 @@ def _newer(
     digest: str,
     location: str,
     publisher: str,
+    *,
+    compare: bool = True,
 ) -> Update | None:
-    if digest == used.digest or registry._order(version, 0) < registry._order(used.version, 0):
+    if digest == used.digest or (
+        compare and registry._order(version, 0) < registry._order(used.version, 0)
+    ):
         return None
     row = (
         home.db.read()
@@ -197,21 +237,30 @@ def due(home: Home) -> bool:
 
 
 def tell_of_new(home: Home, **where: object) -> None:
-    """Only tells, each version once."""
+    """Only tells: each new version once, and once that a place stopped answering. Looking applies
+    what was withdrawn, and that tells and wakes by itself (`index._apply_revocations`)."""
     found = look(home, **where)  # type: ignore[arg-type]
     told = json.loads(home.setting(_TOLD) or "[]")
     new = [u for u in found.updates if u.digest not in told]
-    if not new:
-        return
-    names = ", ".join(f"{u.name} {u.version}" for u in new[:10])
-    with home.db.tx() as tx:
-        tell(
-            tx,
-            (),
-            "skill",
-            f"Newer skills are offered: {names}. Nothing was changed. See `worker skills updates`.",
+    silent = json.loads(home.setting(_UNREACHED) or "[]")
+    gone = [place for place in found.unreached if place not in silent]
+    said = []
+    if new:
+        names = ", ".join(f"{u.name} {brief(u.version, 32)}" for u in new[:10])
+        said.append(
+            f"Newer skills are offered: {names}. Nothing was changed. See `worker skills updates`."
         )
+    if gone:
+        places_ = ", ".join(brief(place, 100) for place in gone[:5])
+        said.append(
+            f"A place of skills could not be reached: {places_}. What is withdrawn there is not"
+            " seen until it answers."
+        )
+    with home.db.tx() as tx:
+        for text in said:
+            tell(tx, (), "skill", text)
     home.set_setting(_TOLD, canonical([*told, *(u.digest for u in new)][-200:]))
+    home.set_setting(_UNREACHED, canonical(list(found.unreached)))
 
 
 def daily(home: Home, start: Callable[[Callable[[], None]], None] | None = None) -> None:

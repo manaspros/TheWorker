@@ -35,7 +35,6 @@ from . import claims, clock, renewed, tasks
 from .life import Task
 
 _MAX_ANSWERS = 10
-_MAX_SKILLS = 20
 _MAX_STATE = 600
 _MAX_RESULT = 1000  # characters of one finished task's answer, and of all together
 _MAX_RESULTS = 6000
@@ -271,20 +270,16 @@ def _results(conn: sqlite3.Connection, task_id: str) -> str:
 
 
 def _skills(home: Home, bot_id: str | None, goal: str, arm: tuple[str, str | None]) -> str:
-    """The bot's own first, so that a long list of the installation does not push them out. Of
-    many, only those whose words fit the goal (`skills/offer.py`)."""
+    """The bot's own first, so that a long list of the installation does not push them out. Of more
+    than fit the list, those whose words fit the goal (`skills/offer.py`)."""
     everywhere = set(for_bots.in_use(home.db.read(), None).values())
     usable = sorted(for_bots.usable(home, bot_id), key=lambda s: s.digest in everywhere)
     left_out = registry.left_out_for(home.db.read(), *arm)
     usable = [s for s in usable if s.digest not in left_out]
-    chosen, others = usable[:_MAX_SKILLS], 0
-    if len(usable) > offer.FEW:
-        found = offer.choose(goal, [(s.name, s.description) for s in usable])
-        if found is not None:
-            chosen = [usable[at] for at in found]
-            others = len(usable) - len(chosen)
-    lines = [f"{s.name}: {' '.join(s.description.split())[:200]}" for s in chosen]
-    if others:
+    found = offer.listing(goal, [(s.name, s.description) for s in usable])
+    lines = [f"{usable[at].name}: {' '.join(usable[at].description.split())[:200]}" for at in found]
+    # Said only where fit decided: up to `offer.ALL` skills the prompt is as it always was.
+    if len(usable) > offer.ALL and (others := len(usable) - len(found)):
         lines.append(f"({others} other skills are not listed. skill_search finds them.)")
     return "\n".join(lines)
 
