@@ -72,9 +72,9 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 | Events that mattered | 20 | 20 | 20 | 20 |
 | of these missed by midnight | 1 | 12 | 0 | 1 |
 | Event to action, median of the others | 19.6 min | 20.4 min | 13.6 min | 18.3 min |
-| Event to action, longest of the others | 50.6 min | 43.2 min | 43.2 min | 105.7 min |
+| Event to action, longest of the others | 50.6 min | 43.2 min | 43.2 min | 105.8 min |
 | Tasks and answers from the person | 11 | 11 | 11 | 11 |
-| Until a model works on it, longest | 0.0 min | 155.9 min | 0.0 min | 152.5 min |
+| Until a model works on it, longest | 0.0 min | 155.9 min | 0.0 min | 152.6 min |
 | Chat messages | 20 | 20 | 20 | 20 |
 | of these never answered | 0 | 6 | 0 | 0 |
 | of these answered later, by itself | 0 | 0 | 0 | 6 |
@@ -85,7 +85,7 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 | Planned looks skipped | 0 | 62 | 0 | 2 |
 | Standing jobs stuck at midnight | 0 | 3 | 0 | 0 |
 | Engine probes | 308 | 307 | 308 | 312 |
-| Database growth, KB | 972 | 648 | 484 | 524 |
+| Database growth, KB | 972 | 648 | 484 | 532 |
 | Session files, KB | 499 | 326 | 227 | 255 |
 | Event rows | 2,177 | 1,480 | 966 | 1,099 |
 
@@ -118,7 +118,7 @@ Missed:
 
 The four numbers in the second table are runs / needless runs / runs without an answer / input tokens.
 "fix 3" is the one that gets it wrong twice, "fix 4" the one with the question, and "fix 8" the one that
-is cut off. `today` is commit `9bf5cb0`, `watched` is commit `ec0c3b2`.
+is cut off. `today` is commit `9bf5cb0`, `watched` is commit `9b4c133`.
 
 ## What `today` showed
 
@@ -141,11 +141,11 @@ is cut off. `today` is commit `9bf5cb0`, `watched` is commit `ec0c3b2`.
 
 ### What did not get better, or got worse
 
-- **Longest time from an event to the action, rough: 43.2 to 105.7 minutes.** That is `m-4`, which waited for
+- **Longest time from an event to the action, rough: 43.2 to 105.8 minutes.** That is `m-4`, which waited for
   the end of the outage. `today` missed it and did not count it.
 - **Longest time until a reply, rough: 1.1 to 168.6 minutes.** That is the first message of the outage, which
   `today` never answered. For the late answers the time is until they were complete.
-- **A task from the person still waits for the provider:** 152.5 minutes at the longest (155.9 before).
+- **A task from the person still waits for the provider:** 152.6 minutes at the longest (155.9 before).
 - **Input tokens, against the `watched` day on the code before saved work: 339,447 to 352,724, 3.9% more.**
   The tool list is 48 tokens longer in each request, and runs of repeating jobs are asked to leave a script
   that could do the work without a model. The scripted worker leaves none, so this day counts the asking and
