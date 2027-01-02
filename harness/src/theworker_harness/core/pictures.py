@@ -97,6 +97,9 @@ class Settings:
 
 def settings(home: Home) -> Settings:
     """`[undo]` in config.toml. What cannot be read counts as the default."""
+    # The harness of a thrown away copy (skills/measure.py) has the person's config, not undo.
+    if home.setting("undo.off"):
+        return Settings(enabled=False)
     try:
         table = tomllib.loads(home.config_file.read_text("utf-8-sig")).get("undo", {})
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):

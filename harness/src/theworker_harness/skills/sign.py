@@ -17,6 +17,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from ..connect.person import is_a_run
 from ..home import Home
 from ..store.db import canonical
 from .package import SkillError, valid_name
@@ -97,6 +98,9 @@ def check_pin(home: Home, name: str, public_key: str, trust: str | None = None) 
         )
     if trust != fingerprint(public_key):
         raise UnknownPublisher(name, fingerprint(public_key))
+    # Whom the person believes is theirs to say: what a pinned key signs can be installed.
+    if is_a_run():
+        raise SkillError("A process of a run cannot do this. Only a person trusts a publisher.")
     home.set_setting(_PIN + name, public_key)
 
 

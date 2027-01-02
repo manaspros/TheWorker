@@ -33,6 +33,7 @@ from starlette.types import Receive, Scope, Send
 
 from .. import ics
 from ..codemode import routes as codemode_routes
+from ..connect.shown import brief
 from ..home import Home
 from ..store import events
 from ..types import Access, Check, Contract, Engine, Limits, Look
@@ -48,6 +49,7 @@ from . import (
     record_routes,
     saved_routes,
     schedule_routes,
+    skill_routes,
     undo_routes,
     usage_routes,
     views,
@@ -435,6 +437,7 @@ def create_app(
         model_routes.add_routes(app)
         saved_routes.add_routes(app)
         undo_routes.add_routes(app)
+        skill_routes.add_routes(app)
     _page_routes(app, static_dir)
     app.add_middleware(Guard, hosts={*LOOPBACK, *allowed_hosts}, hosted=hosted)
     return app
@@ -844,19 +847,26 @@ def _manage_routes(app: FastAPI) -> None:
                 {
                     "digest": skill.digest,
                     "name": skill.name,
-                    "version": skill.version,
-                    "description": skill.description,
+                    # Another person may have written these: what cannot be seen is written out.
+                    "version": brief(skill.version, 64),
+                    "description": brief(skill.description, 1_000),
                     "status": skill.status,
                     # A reason can name a task or its proof, which is somebody's own work.
-                    "status_reason": None if state.hosted else skill.status_reason,
+                    "status_reason": None
+                    if state.hosted or skill.status_reason is None
+                    else brief(skill.status_reason, 500),
                     "approved": skill.approved,
                     "active": skill.active,
                     "expires_at": skill.expires_at,
                     # These say something about the machine and about other people's work.
-                    "origin": None if state.hosted else skill.origin,
+                    "origin": None
+                    if state.hosted or skill.origin is None
+                    else brief(skill.origin, 500),
+                    # A script that a run saved for a job of the person (docs/SAVED-WORK.md).
+                    "saved": None if state.hosted else skill.origin == "saved",
                     "passed": None if state.hosted else skill.counts.passed,
                     "failed": None if state.hosted else skill.counts.failed,
-                    "findings": [asdict(f) for f in skill.findings],
+                    "findings": [asdict(f) | {"path": brief(f.path, 300)} for f in skill.findings],
                 }
             )
         return {"can_change": not state.hosted, "skills": listed}

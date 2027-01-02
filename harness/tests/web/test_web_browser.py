@@ -20,7 +20,7 @@ from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_play
 from theworker_harness.context.findings import Findings
 from theworker_harness.core import approvals, tick
 from theworker_harness.home import Home
-from theworker_harness.skills import registry
+from theworker_harness.skills import places, registry
 from theworker_harness.types import Engine, EngineEvent, Note, RunRequest, ToolContext
 from theworker_harness.web import auth
 from theworker_harness.web.app import Server as WebServer
@@ -466,12 +466,15 @@ def test_HW01_a_cut_shows_what_was_kept_and_skills_can_be_managed(
         _check(page, "15-cut-marker")
 
         _go_to(page, page.locator("aside"), "Skills")
+        page.get_by_role("button", name=re.compile(r"^tidy-notes")).click()
         page.get_by_text(re.compile(r"warnings? from the safety scan$")).click()
         _check(page, "16-skills-review")
         page.get_by_role("button", name="Approve tidy-notes").click()
-        expect(page.get_by_text("Approved.", exact=False)).to_be_visible()
+        expect(
+            page.get_by_role("article", name="tidy-notes").get_by_text("Approved.")
+        ).to_be_visible()
         page.get_by_role("button", name="Suspend tidy-notes").click()
-        expect(page.get_by_text("Paused", exact=True)).to_be_visible()
+        expect(page.locator(".items").get_by_text("Paused", exact=True)).to_be_visible()
     assert problems == []
 
 
@@ -549,4 +552,31 @@ def test_HW02_hosted_sign_up_and_sign_in_work_in_a_browser(
         page.get_by_role("button", name="Sign out").click()
         expect(page.get_by_role("heading", name="Sign in to TheWorker")).to_be_visible()
         page.close()
+    assert problems == []
+
+
+def test_HS11_paused_skills_can_be_taken_back_and_github_ones_looked_up(
+    browser: Browser, tmp_path: Path, problems: list[str]
+) -> None:
+    home = Home.open(tmp_path / "home")
+    folder = tmp_path / "tidy-notes"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(
+        "---\nname: tidy-notes\ndescription: Notes.\n---\nShort.\n", "utf-8"
+    )
+    digest = registry.add(home, folder)
+    registry.approve(home, digest)
+    with home.db.tx() as tx:
+        tx.execute("UPDATE skills SET origin = 'github:o/r' WHERE digest = ?", (digest,))
+    with _running(home, {}, tmp_path) as server:
+        page = _open(browser, server, problems)
+        page.goto(server.url + "#/skills")
+        expect(page.get_by_role("button", name="Look for updates")).to_be_visible()
+        places.add(home, str(tmp_path / "index"), own="asha")
+        registry.suspend(home, digest, "test")
+        page.reload()
+        page.get_by_role("button", name=re.compile("^tidy-notes")).click()
+        page.get_by_role("button", name="Take back tidy-notes").click()
+        expect(page.get_by_role("button", name="Take it back")).to_be_visible()
+        page.context.close()
     assert problems == []

@@ -172,6 +172,7 @@ def _view(
 def offer(home: Home, by: str, bot_id: str, digest: str) -> str:
     """Puts a stored skill on the bot's list. It waits, whatever its state is elsewhere. Returns
     its name."""
+    need_person()
     rows.need_admin(home.db.read(), bot_id, by)
     skill = registry.show(home, registry.resolve(home, digest, by_name=False))
     with home.db.tx() as tx:
@@ -186,6 +187,7 @@ def offer(home: Home, by: str, bot_id: str, digest: str) -> str:
 def add(home: Home, by: str, bot_id: str, get: Callable[[], str]) -> tuple[str, str]:
     """Stores a skill from elsewhere and puts it on the list, to be read. `get` is one of
     `source`. Returns its digest and name."""
+    need_person()
     rows.need_admin(home.db.read(), bot_id, by)
     if by != LOCAL_OWNER:
         raise SkillError(OPERATOR_ONLY)
@@ -195,6 +197,7 @@ def add(home: Home, by: str, bot_id: str, get: Callable[[], str]) -> tuple[str, 
 
 def fetch(home: Home, by: str, bot_id: str, digest: str, *, base: str = source.GITHUB) -> None:
     """Gets the files of a skill that a bot's file only named, from where the file says."""
+    need_person()
     conn = home.db.read()
     rows.need_admin(conn, bot_id, by)
     if by != LOCAL_OWNER:
@@ -252,6 +255,7 @@ def decide(home: Home, by: str, bot_id: str, name: str, digest: str, yes: bool) 
 
 def take_away(home: Home, by: str, bot_id: str, name: str) -> None:
     """The bot has it no more. If the installation has one of that name, the bot has that again."""
+    need_person()
     with home.db.tx() as tx:
         rows.need_admin(tx, bot_id, by)
         gone = tx.execute(

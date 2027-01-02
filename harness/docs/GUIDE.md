@@ -436,9 +436,11 @@ worker skills unplace review-a-diff --for codex --user
 
 The list shows how many tasks passed and failed with each skill on this computer. A skill becomes
 `supported` after passing on three separate tasks with no recent failure. It is suspended when three of
-its last five tasks fail, or two fail and none passed. Only uses through the harness's own tools are
-counted, so a command engine leaves no record. A count shows what happened, not that the skill caused
-it.
+its last five tasks fail, or two fail and none passed. A use is counted through the harness's own
+tools, or when an engine reports that a run loaded an unchanged placed copy, so a command engine
+leaves no record. A count shows what happened, not that the skill caused it.
+
+[Skills](SKILLS.md) covers places, publishing, updates and measuring whether a skill helps.
 
 ```powershell
 worker skills suspend my-skill --reason "wrong output"

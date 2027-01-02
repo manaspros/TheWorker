@@ -194,6 +194,7 @@ def add(home: Home, folder: Path, *, origin: str = "local") -> str:
 
 def add_starters(home: Home) -> list[str]:
     """The skills that ship with the harness, as drafts for the person to read and approve."""
+    need_person()
     here = Path(__file__).resolve().parents[1]
     folder = here / "starter_skills"  # in a wheel
     if not folder.is_dir():
@@ -530,6 +531,7 @@ def discard(conn: sqlite3.Connection, digest: str) -> bool:
     conn.execute("DELETE FROM skill_active WHERE digest = ?", (digest,))
     conn.execute("DELETE FROM skill_uses WHERE digest = ?", (digest,))
     conn.execute("DELETE FROM bot_skills WHERE digest = ?", (digest,))
+    conn.execute("DELETE FROM skill_left_out WHERE digest = ?", (digest,))
     conn.execute("DELETE FROM skills WHERE digest = ?", (digest,))
     _log(conn, digest, "discarded", by="harness")
     return True
@@ -567,6 +569,13 @@ def withdraw_placed(home: Home, digests: Iterable[str]) -> None:
 
     for digest in digests:
         place.withdraw(home, digest)
+
+
+def left_out_for(conn: sqlite3.Connection, engine: str, model: str | None) -> set[str]:
+    """The versions that the person agreed not to offer to this model, after a measurement."""
+    label = f"{engine}:{model}" if model else engine
+    rows = conn.execute("SELECT digest FROM skill_left_out WHERE model = ?", (label,))
+    return {r["digest"] for r in rows}
 
 
 # --- Uses -----------------------------------------------------------------------------------------

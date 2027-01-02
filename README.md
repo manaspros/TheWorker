@@ -162,6 +162,7 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 | **A record** | Tasks that passed and failed with it are counted here. It becomes `supported` after three, and is suspended when it keeps failing |
 | **A registry** | Publish, search and install through a folder or a git index, with signatures. Roll back or revoke a version |
 | **In other tools** | `worker skills place` puts a skill where Claude Code or Codex reads it |
+| **Does it help?** | Proven tasks are done again in copies, with and without a skill, and you see which passed more and what it cost, per model. The word `helps` or `hurts` follows a rule chosen by simulation; a few runs seldom see a difference. [How](harness/docs/SKILLS.md) |
 
 #### Bots, services and sign-ins
 

@@ -500,9 +500,80 @@ export interface Skill {
   active: boolean;
   expires_at: string | null;
   origin: string | null;
+  saved: boolean | null;
   passed: number | null;
   failed: number | null;
   findings: { severity: string; code: string; path: string; line: number; message: string }[];
+}
+export interface SkillPlace {
+  id: string;
+  publisher: string;
+  location: string;
+  mine: boolean;
+}
+export interface Registry {
+  places: SkillPlace[];
+  daily: boolean;
+  proven: { id: string; title: string }[];
+}
+export interface SkillText {
+  digest: string;
+  version: string;
+  compared_version: string | null;
+  differences: { path: string; kind: string; cut: boolean; lines: string[] }[];
+  grants: string[];
+  findings: Skill["findings"];
+  files: { path: string; size: number; script: boolean; text: string }[];
+}
+export interface SkillOffer {
+  place: string;
+  place_id: string;
+  name: string;
+  version: string;
+  version_shown: string;
+  description: string;
+  here: boolean;
+}
+export interface SkillPreview {
+  publisher: string;
+  location: string;
+  key_mark: string;
+  files: Record<string, string>;
+  claims: { status: string; passed_tasks: number; failed_tasks: number };
+  leaks: { file: string; line: number; what: string }[];
+  mark: string;
+}
+export interface SkillUpdate {
+  name: string;
+  version: string;
+  digest: string;
+  publisher: string;
+  waiting: boolean;
+}
+export interface MeasurePlan {
+  runs: number;
+  estimate: number;
+  assumed: boolean;
+  limit: number;
+  models: string[];
+  tasks: { task: string; title: string; start: string }[];
+  mark: string;
+}
+export interface MeasureResult {
+  state: string;
+  why: string;
+  planned: number;
+  done: number;
+  all: { measure: string }[];
+  models: {
+    model: string;
+    word: string;
+    pairs: number;
+    loaded: number;
+    left_out: boolean;
+    with_skill: { proven: number; tokens: number; seconds: number };
+    without: { proven: number; tokens: number; seconds: number };
+  }[];
 }
 export interface Calendar {
   path: string;

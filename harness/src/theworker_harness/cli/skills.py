@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from . import skill_places
 from .context import load_engines, open_home
 from .output import NEEDS_YOU, OK, USAGE, CliError, clean, one_line, print_json, say, style, table
 from .parse import Commands, add
@@ -82,8 +83,9 @@ def register(commands: Commands) -> None:
         "publish",
     )
     publishing.add_argument("ref")
-    publishing.add_argument("location", help="a folder or git repository")
-    publishing.add_argument("--as", dest="publisher", required=True, help="your publisher name")
+    publishing.add_argument("location", help="a folder or git repository, or your own place")
+    publishing.add_argument("--as", dest="publisher", help="your publisher name")
+    publishing.add_argument("--yes", action="store_true", help="do not ask")
     installing = command(
         "install",
         "Get a skill from an index.",
@@ -106,13 +108,19 @@ def register(commands: Commands) -> None:
         )
     logging_ = command("log", "What happened to skills.", "worker skills log tax", "log")
     logging_.add_argument("ref", nargs="?")
+    skill_places.register(sub)
 
 
-def _run(args: argparse.Namespace, work: Any) -> int:
+def _run(args: argparse.Namespace, work: Any, *, reads: bool = False) -> int:
+    """A command stores something unless it says that it only `reads`, so a new one is refused to a
+    process of a run without anybody remembering to."""
+    from ..skills import registry
     from ..skills.package import SkillError
 
     home = open_home(args)
     try:
+        if not reads:
+            registry.need_person()
         return int(work(home))
     except SkillError as error:
         raise CliError(str(error)) from error
@@ -165,7 +173,7 @@ def listing(args: argparse.Namespace) -> int:
             "No skills yet. `worker skills add --starters` adds the ones that ship with worker.",
         )
 
-    return _run(args, work)
+    return _run(args, work, reads=True)
 
 
 def search(args: argparse.Namespace) -> int:
@@ -173,10 +181,12 @@ def search(args: argparse.Namespace) -> int:
         from ..skills import index, registry
 
         if not args.source:
-            return _print_skills(
-                registry.search(home, args.query), args.json, "Nothing here matches."
-            )
-        offered = index.browse(home, args.source, trust_key=args.trust)
+            _print_skills(registry.search(home, args.query), args.json, "Nothing here matches.")
+            if not args.json:
+                _offers(home, args.query)
+            return OK
+        location, _ = skill_places.location_of(home, args.source)
+        offered = index.browse(home, location, trust_key=args.trust)
         words = args.query.lower().split()
         found = [
             e
@@ -195,7 +205,31 @@ def search(args: argparse.Namespace) -> int:
             )
         return OK
 
-    return _run(args, work)
+    # Reading a place stores what was seen there, and can pin a key.
+    return _run(args, work, reads=not args.source)
+
+
+def _offers(home: Home, query: str) -> None:
+    """What the places that the person added have that is not here."""
+    from ..connect.person import is_a_run
+    from ..connect.shown import brief
+    from ..skills import places
+
+    if is_a_run():
+        return
+    offers, problems = places.search(home, query)
+    for problem in problems:
+        say(f"Not read: {brief(problem)}")
+    if new := [o for o in offers if not o.here]:
+        say("")
+        table(
+            [
+                [o.name, brief(o.version, 32), o.place.publisher, brief(o.description, 70)]
+                for o in new
+            ],
+            ["NAME", "VERSION", "PUBLISHER", "DESCRIPTION"],
+        )
+        say("Install one: worker skills install NAME --from PUBLISHER")
 
 
 def add_folder(args: argparse.Namespace) -> int:
@@ -238,13 +272,24 @@ def show(args: argparse.Namespace) -> int:
         for finding in skill.findings:
             say(f"  {finding.severity} {finding.path}:{finding.line} {clean(finding.message)}")
         if registry.intact(home, skill.digest):
+            package = registry.stored(home, skill.digest)
             say("")
-            say(clean(registry.stored(home, skill.digest).text))
+            say(clean(package.text))
+            # Every file is part of what a yes is for.
+            for path, data in package.files.items():
+                if path == "SKILL.md":
+                    continue
+                say("")
+                say(style(f"--- {clean(path)} ({len(data)} bytes)", "bold"))
+                try:
+                    say(clean(data.decode("utf-8")))
+                except UnicodeDecodeError:
+                    say("(not text)")
         else:
             say(style("The stored bytes have changed. This skill cannot be used.", "red"))
         return OK
 
-    return _run(args, work)
+    return _run(args, work, reads=True)
 
 
 def approve(args: argparse.Namespace) -> int:
@@ -291,7 +336,8 @@ def run_(args: argparse.Namespace) -> int:
         say(clean(said))
         return OK if ok else 1
 
-    return _run(args, work)
+    # A run is told to use this (core/piece.py). It runs only what the person approved.
+    return _run(args, work, reads=True)
 
 
 def restore(args: argparse.Namespace) -> int:
@@ -367,11 +413,29 @@ def revoke(args: argparse.Namespace) -> int:
 
 def publish(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
-        from ..skills import index, sign
+        from ..skills import publishing, sign
 
-        serial = index.publish(home, args.ref, args.location, args.publisher)
+        location, own = skill_places.location_of(home, args.location)
+        who = skill_places.publisher_of(args.publisher, own)
+        found = publishing.preview(home, args.ref, location, who)
+        say(
+            f"Others will see the publisher name {who}, {found.claims['passed_tasks']} passed and"
+            f" {found.claims['failed_tasks']} failed tasks, and these files:"
+        )
+        for name, text in found.files.items():
+            say(f"  {clean(name)} ({len(text.encode())} bytes)")
+        if not args.yes and not found.leaks:
+            if not interactive():
+                raise CliError(
+                    "Nothing was published. Run this in a terminal, or add --yes.", USAGE
+                )
+            say(f"Whoever can read {found.location} sees them, and it cannot be unread.")
+            if not yes("Publish?"):
+                say("Nothing was published.")
+                return NEEDS_YOU
+        serial = publishing.publish(home, found.digest, location, who, seen=found.mark)
         mark = sign.fingerprint(sign.public_text(sign.private_key(home)))
-        say(f"Published to {args.location} (serial {serial}).")
+        say(f"Published to {found.location} (serial {serial}).")
         say(f"Tell people your key mark, so they can check it is you: {mark}")
         return OK
 
@@ -382,7 +446,8 @@ def install(args: argparse.Namespace) -> int:
     def work(home: Home) -> int:
         from ..skills import index, registry
 
-        digest = index.fetch(home, args.source, args.name, args.version, trust_key=args.trust)
+        location, _ = skill_places.location_of(home, args.source)
+        digest = index.fetch(home, location, args.name, args.version, trust_key=args.trust)
         skill = registry.show(home, digest)
         say(f"Installed {skill.name} {skill.version} ({digest[:8]}) as a candidate, not approved.")
         say(f"Scan: {skill.scan_summary}")
@@ -452,4 +517,4 @@ def log(args: argparse.Namespace) -> int:
         say(f"The log's {entries} entries are intact.")
         return OK
 
-    return _run(args, work)
+    return _run(args, work, reads=True)

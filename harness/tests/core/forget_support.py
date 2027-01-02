@@ -261,6 +261,34 @@ class World:
                 p.row(
                     "skill_uses", words, run_id=run, task_id=t, digest=f"d{self.name}{self.owner}"
                 )
+                p.row(
+                    "skill_measures",
+                    words,
+                    id=f"m{run}",
+                    digest=f"d{self.name}{self.owner}",
+                    state="done",
+                    why="",
+                    planned=1,
+                    limit_tokens=1,
+                    made_at="x",
+                    **{"owner": self.owner},
+                )
+                p.row(
+                    "skill_trials",
+                    words,
+                    measure_id=f"m{run}",
+                    number=1,
+                    task_id=t,
+                    pair=0,
+                    with_skill=1,
+                    passed=1,
+                    loaded=0,
+                    tokens=0,
+                    cached=0,
+                    reported=0,
+                    seconds=0,
+                    at="x",
+                )
                 p.row("messages", words, id=ident("msg", t), task_id=t, role="person", **own)
             p.row("task_deps", task, task_id=self.sub, needs_id=self.top)
 

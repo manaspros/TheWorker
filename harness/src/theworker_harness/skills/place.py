@@ -108,6 +108,22 @@ def placed(home: Home) -> dict[Path, str]:
     return {Path(p): r["digest"] for p, r in _records(home).items()}
 
 
+def unchanged(home: Home, destination: Path) -> str | None:
+    """The digest of what was placed there, while every file of it is as it was placed."""
+    for written, record in _records(home).items():
+        if _one_name(Path(written)) != _one_name(destination):
+            continue
+        folder, files = Path(written), record["files"]
+        if _changed(folder, files) or not all(_same(folder / p, files[p]) for p in files):
+            return None
+        return str(record["digest"])
+    return None
+
+
+def _one_name(path: Path) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
 def withdraw(home: Home, digest: str) -> list[Removal]:
     """Remove every placed copy of a skill that may no longer run."""
     return [remove_at(home, path) for path, found in placed(home).items() if found == digest]

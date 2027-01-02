@@ -560,12 +560,14 @@ def approve_skill(home: Home, digest: str) -> None:
 
 def suspend_skill(home: Home, digest: str, reason: str) -> None:
     """Suspend, then wake the open tasks that used it (HS03)."""
+    skills.need_person()
     _digest(home, digest)
     for suspended in skills.suspend(home, digest, reason):
         tasks.wake_tasks_using(home, suspended, reason)
 
 
 def rollback_skill(home: Home, digest: str) -> None:
+    skills.need_person()
     result = skills.rollback(home, _digest(home, digest).name)
     for suspended in result.suspended:
         tasks.wake_tasks_using(home, suspended, "A skill this task used was rolled back.")
