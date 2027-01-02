@@ -270,13 +270,17 @@ def _results(conn: sqlite3.Connection, task_id: str) -> str:
 
 
 def _skills(home: Home, bot_id: str | None, goal: str, arm: tuple[str, str | None]) -> str:
-    """The bot's own first, so that a long list of the installation does not push them out. Of more
-    than fit the list, those whose words fit the goal (`skills/offer.py`)."""
+    """The bot's own first, and listed besides what fits, so that a long list of the installation
+    does not push them out. Of more than fit the list, those whose words fit the goal
+    (`skills/offer.py`)."""
     everywhere = set(for_bots.in_use(home.db.read(), None).values())
     usable = sorted(for_bots.usable(home, bot_id), key=lambda s: s.digest in everywhere)
     left_out = registry.left_out_for(home.db.read(), *arm)
     usable = [s for s in usable if s.digest not in left_out]
-    found = offer.listing(goal, [(s.name, s.description) for s in usable])
+    said = [(s.name, s.description) for s in usable]
+    own = sum(s.digest not in everywhere for s in usable)  # they are first
+    found = offer.listing(goal, said[:own])
+    found += [at for at in offer.listing(goal, said) if at >= own]
     lines = [f"{usable[at].name}: {' '.join(usable[at].description.split())[:200]}" for at in found]
     # Said only where fit decided: up to `offer.ALL` skills the prompt is as it always was.
     if len(usable) > offer.ALL and (others := len(usable) - len(found)):

@@ -46,6 +46,10 @@ def all_(home: Home) -> list[Place]:
     return [Place(**p) for p in json.loads(home.setting(_SETTING) or "[]")]
 
 
+class NoPlace(SkillError):
+    """Nothing is known by this name or address."""
+
+
 def ident(place: Place) -> str:
     """Its own id: two places can have one publisher name, and an address can hold a token."""
     return hashlib.sha256(place.location.encode()).hexdigest()[:12]
@@ -63,7 +67,7 @@ def find(home: Home, name: str) -> Place:
         raise SkillError(f"There are two places of {name!r}. Give the id of one: {ids}.")
     if named:
         return named[0]
-    raise SkillError(f"There is no place {index.shown_address(name)!r}. Add it first.")
+    raise NoPlace(f"There is no place {index.shown_address(name)!r}. Add it first.")
 
 
 def add(

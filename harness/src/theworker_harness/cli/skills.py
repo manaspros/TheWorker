@@ -272,8 +272,19 @@ def show(args: argparse.Namespace) -> int:
         for finding in skill.findings:
             say(f"  {finding.severity} {finding.path}:{finding.line} {clean(finding.message)}")
         if registry.intact(home, skill.digest):
+            package = registry.stored(home, skill.digest)
             say("")
-            say(clean(registry.stored(home, skill.digest).text))
+            say(clean(package.text))
+            # Every file is part of what a yes is for.
+            for path, data in package.files.items():
+                if path == "SKILL.md":
+                    continue
+                say("")
+                say(style(f"--- {clean(path)} ({len(data)} bytes)", "bold"))
+                try:
+                    say(clean(data.decode("utf-8")))
+                except UnicodeDecodeError:
+                    say("(not text)")
         else:
             say(style("The stored bytes have changed. This skill cannot be used.", "red"))
         return OK
@@ -407,7 +418,10 @@ def publish(args: argparse.Namespace) -> int:
         location, own = skill_places.location_of(home, args.location)
         who = skill_places.publisher_of(args.publisher, own)
         found = publishing.preview(home, args.ref, location, who)
-        say(f"Others will see the publisher name {who} and these files:")
+        say(
+            f"Others will see the publisher name {who}, {found.claims['passed_tasks']} passed and"
+            f" {found.claims['failed_tasks']} failed tasks, and these files:"
+        )
         for name, text in found.files.items():
             say(f"  {clean(name)} ({len(text.encode())} bytes)")
         if not args.yes and not found.leaks:

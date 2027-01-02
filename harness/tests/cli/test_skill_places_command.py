@@ -11,7 +11,7 @@ from theworker_harness.cli import signin, skills
 from theworker_harness.cli.main import build_parser, main
 from theworker_harness.connect import person
 from theworker_harness.home import Home
-from theworker_harness.skills import registry
+from theworker_harness.skills import places, registry
 
 SKILL = "---\nname: tidy-notes\ndescription: Keep meeting notes tidy.\n---\nKeep it short.\n"
 
@@ -180,3 +180,82 @@ def test_HS10_publish_asks_for_a_yes(
     code, said = worker("skills", "publish", "tidy-notes", where, "--as", "asha", "--yes")
     assert code != 0
     assert "process of a run" in said
+
+
+def test_HS09_two_places_of_one_name_are_refused_and_no_folder_is_made(
+    worker: Worker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add(worker, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    for where in ("team", "public"):
+        assert worker("skills", "places", "add", str(tmp_path / where), "--as", "asha")[0] == 0
+    home = Home.open(worker.home)
+    ids = [places.ident(p) for p in places.all_(home)]
+    home.db.close()
+    for words in (
+        ("publish", "tidy-notes", "asha", "--as", "asha", "--yes"),
+        ("unpublish", "tidy-notes", "--to", "asha", "--as", "asha", "--reason", "x"),
+    ):
+        code, said = worker("skills", *words)
+        assert code != 0, words
+        assert all(i in said for i in ids), said
+        assert not (tmp_path / "asha").exists(), words
+    # A bare word that is no place is not made into a folder either.
+    code, said = worker("skills", "publish", "tidy-notes", "ahsa", "--as", "asha", "--yes")
+    assert code != 0
+    assert "no place" in said
+    assert not (tmp_path / "ahsa").exists()
+
+
+def test_HS12_show_has_every_file_of_the_text(worker: Worker, tmp_path: Path) -> None:
+    folder = tmp_path / "tidy-notes"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(SKILL, "utf-8")
+    (folder / "notes.txt").write_text("line\n" * 2500 + "LAST_LINE_OF_NOTES\n", "utf-8")
+    assert worker("skills", "add", str(folder))[0] == 0
+    code, said = worker("skills", "show", "tidy-notes")
+    assert code == 0
+    assert "notes.txt" in said
+    assert "LAST_LINE_OF_NOTES" in said
+
+
+def test_HS11_taking_back_says_the_files_stay(worker: Worker, tmp_path: Path) -> None:
+    add(worker, tmp_path)
+    assert (
+        worker("skills", "publish", "tidy-notes", str(tmp_path / "i"), "--as", "a", "--yes")[0] == 0
+    )
+    code, said = worker(
+        "skills",
+        "unpublish",
+        "tidy-notes",
+        "--to",
+        str(tmp_path / "i"),
+        "--as",
+        "a",
+        "--reason",
+        "x",
+    )
+    assert code == 0, said
+    assert "files are still in the place" in said
+    assert "replace the key" in said
+
+
+def test_HS10_the_confirmation_says_the_counts_that_are_sent(
+    worker: Worker, tmp_path: Path
+) -> None:
+    add(worker, tmp_path)
+    code, said = worker(
+        "skills", "publish", "tidy-notes", str(tmp_path / "i"), "--as", "a", "--yes"
+    )
+    assert code == 0
+    assert "0 passed and 0 failed tasks" in said
+
+
+def test_HS18_init_in_a_run_stores_no_starter_skills(
+    worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WORKER_RUN_ID", "run_1")
+    worker("init")
+    home = Home.open(worker.home)
+    assert registry.list_(home) == []
+    home.db.close()

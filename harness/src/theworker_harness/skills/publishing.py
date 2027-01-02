@@ -21,8 +21,9 @@ from .package import SkillError
 _ORDINARY = {"user", "users", "admin", "administrator", "root", "home", "owner", "guest", "test"}
 # Where a full path starts: a drive, or a folder that holds people's or a project's files.
 _STARTS = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|/(?:home|Users|root|srv|mnt|media|Volumes)/)")
-# Where it may end. A path can hold spaces, so each of these is tried, the longest first.
-_ENDS = re.compile(r"[\s\"'`<>|*?,;:)\]}]|$")
+# Where it may end: before anything but a letter of a file name, or a separator. A path can hold
+# spaces, so every one of these is tried.
+_ENDS = re.compile(r"(?=[^A-Za-z0-9_\\/])|$")
 _SYSTEM = ("c:/windows", "c:/program files")
 # \\server\share, also as code writes it. It is not looked at: that would contact the server.
 _SHARE = re.compile(r"(?<![\\\w])(?:\\\\){1,2}[A-Za-z0-9][\w.$-]+\\{1,2}[\w$]")
@@ -93,8 +94,8 @@ def leaks(files: Iterable[tuple[str, str]]) -> list[Leak]:
 def _of_this_computer(line: str, start: re.Match[str]) -> bool:
     rest = line[start.start() : start.start() + 300]
     head = len(start[0])
-    ends = sorted({m.start() for m in _ENDS.finditer(rest) if m.start() > head}, reverse=True)
-    for end in ends[:40]:
+    # Shortest first: the first one that exists is enough, whatever text comes after it.
+    for end in sorted({m.start() for m in _ENDS.finditer(rest) if m.start() > head}):
         flat = rest[:end].replace("\\", "/").rstrip(" ./")
         if len(flat) <= head or flat.casefold().startswith(_SYSTEM):
             continue

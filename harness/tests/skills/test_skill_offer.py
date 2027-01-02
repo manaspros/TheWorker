@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from skill_helpers import approved
 
 from theworker_harness.core import prompts, tasks
 from theworker_harness.home import Home
-from theworker_harness.skills import offer
+from theworker_harness.skills import for_bots, offer, registry
 from theworker_harness.skills.tools import skill_tools
 from theworker_harness.store.db import now
 from theworker_harness.types import ToolContext
@@ -92,3 +93,19 @@ def test_HS16_a_left_out_skill_is_not_offered_to_that_model(
     tools = {t.name: t for t in skill_tools(home)}
     context = ToolContext("r", home.owner, workspace, "read_only", task_id=task)
     assert "dockerfile" not in tools["skill_search"].handler(context, {"query": "image"})
+
+
+def test_HS16_of_many_a_bots_own_skill_is_still_listed(
+    home: Home, tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in range(offer.ALL + 5):
+        add(home, tmp_path, f"pdf-tool-{number:02}", "Split, merge and rotate PDF pages.")
+    own = add(home, tmp_path, "house-style", "Our tone of voice for replies to customers.")
+    # As if it were one bot's: not among those that are on everywhere.
+    everywhere = {s.name: s.digest for s in registry.list_(home) if s.digest != own}
+    usable = registry.list_(home)
+    monkeypatch.setattr(for_bots, "usable", lambda home, bot: usable)
+    monkeypatch.setattr(for_bots, "in_use", lambda conn, bot: everywhere)
+    found = listed(home, workspace, "Merge the PDF pages into one file", ("native", None))
+    assert "house-style: " in found
+    assert "not listed" in found

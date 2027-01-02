@@ -451,3 +451,19 @@ def test_HS15_all_measurements_of_the_same_bytes_are_added_up(
     (model,) = found.models
     assert (model.pairs, model.word) == (6, "helps")
     assert [(m.done, m.planned) for m in found.all] == [(6, 6), (6, 6)]
+
+
+# second review -------------------------------------------------------------------------------
+
+
+def test_HS10_a_path_is_found_whatever_follows_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The temporary folder can be inside the user folder, which another check would find.
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "someone-else"))
+    folder = tmp_path / "secret client" / "repo"
+    folder.mkdir(parents=True)
+    for after in (" " + "a b " * 60, "!", "=1", "里面有代码", "", ". Then go on."):
+        text = f"Run it in {folder}{after}"
+        assert publishing.leaks([("SKILL.md", text)]), after

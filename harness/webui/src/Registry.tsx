@@ -48,7 +48,7 @@ function cameFrom(s: Skill): string {
   return origin ? `From ${origin}` : "";
 }
 
-type Aside = "publish" | "help";
+type Aside = "publish" | "takeback" | "help";
 type Offers = { offers: SkillOffer[]; problems: string[] };
 type Updates = { updates: SkillUpdate[]; revoked: string[]; problems: string[] };
 
@@ -103,6 +103,12 @@ export function SkillsPage({ version }: { version: number }) {
         title: `Publish ${chosen.name}`,
         body: <Publishing key={chosen.digest} skill={chosen} places={places.filter((p) => p.mine)} />,
       });
+    if (opened.aside === "takeback")
+      sheets.push({
+        key: `takeback:${chosen.digest}`,
+        title: `Take back ${chosen.name}`,
+        body: <TakingBack key={chosen.digest} skill={chosen} places={places.filter((p) => p.mine)} />,
+      });
     if (opened.aside === "help" && registry.data)
       sheets.push({
         key: `help:${chosen.digest}`,
@@ -141,6 +147,7 @@ export function SkillsPage({ version }: { version: number }) {
           onWords={setWords}
           empty={all.length === 0}
           places={places}
+          github={all.some((s) => s.origin?.startsWith("github:"))}
           onAdd={() => { openExtra("add"); }}
           onPlaces={() => { openExtra("places"); }}
           onOpen={open}
@@ -177,6 +184,7 @@ function Find({
   onWords,
   empty,
   places,
+  github,
   onAdd,
   onPlaces,
   onOpen,
@@ -186,6 +194,7 @@ function Find({
   onWords: (words: string) => void;
   empty: boolean;
   places: SkillPlace[];
+  github: boolean;
   onAdd: () => void;
   onPlaces: () => void;
   onOpen: (digest: string) => void;
@@ -227,14 +236,14 @@ function Find({
           {places.length ? `Places (${places.length})` : "Add a place"}
         </button>
         {places.length > 0 && (
-          <>
-            <button type="button" className="quiet" disabled={busy} onClick={() => { void search(); }}>
-              Search my places
-            </button>
-            <button type="button" className="quiet" disabled={busy} onClick={() => { void look(); }}>
-              Look for updates
-            </button>
-          </>
+          <button type="button" className="quiet" disabled={busy} onClick={() => { void search(); }}>
+            Search my places
+          </button>
+        )}
+        {(places.length > 0 || github) && (
+          <button type="button" className="quiet" disabled={busy} onClick={() => { void look(); }}>
+            Look for updates
+          </button>
         )}
         {empty && (
           <button type="button" className="secondary" disabled={busy} onClick={() => { void send(() => post("/api/registry/starters")); }}>
@@ -477,6 +486,8 @@ function One({
             {s.status !== "revoked" &&
               quiet(s.expires_at ? "Keep for good" : "Stop in 30 days", () => { act("expire", { days: s.expires_at ? null : 30 }); })}
             {places.length > 0 && s.approved && usable && quiet("Publish", () => { onAside("publish"); })}
+            {/* Also of a paused or withdrawn one: those are the ones one most wants to take back. */}
+            {places.length > 0 && !waits(s) && quiet("Take back", () => { onAside("takeback"); })}
             {s.approved && usable && quiet("Does it help?", () => { onAside("help"); })}
           </div>
         </>
@@ -546,10 +557,54 @@ function Reading({ skill, open, children }: { skill: Skill; open: boolean; child
   );
 }
 
+function TakingBack({ skill, places }: { skill: Skill; places: SkillPlace[] }) {
+  const [place, setPlace] = useState(places[0]?.id ?? "");
+  const [reason, setReason] = useState("");
+  const [done, setDone] = useState(false);
+  const { send, busy, error } = useSend(() => {});
+  return (
+    <article aria-label={`Taking back ${skill.name}`}>
+      <h3 className="big">
+        Take back {skill.name} <span className="muted">version {skill.version}</span>
+      </h3>
+      <p className="muted">
+        Whoever reads the place then stops using it. The files stay in the place, and in its history if it is git. A key that was in them is
+        out: replace the key.
+      </p>
+      <label>
+        From which place of yours
+        <select value={place} onChange={(e) => { setPlace(e.target.value); setDone(false); }}>
+          {places.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.publisher} · {p.location}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Why, for those who use it
+        <input value={reason} onChange={(e) => { setReason(e.target.value); }} />
+      </label>
+      <button
+        type="button"
+        disabled={busy || !reason.trim()}
+        onClick={() => {
+          void send(() => post(`/api/skills/${skill.digest}/unpublish`, { place, reason })).then((made) => {
+            if (made) setDone(true);
+          });
+        }}
+      >
+        Take it back
+      </button>
+      {done && <p role="status">Taken back. The files are still in the place.</p>}
+      <Problem text={error && sentence(error)} />
+    </article>
+  );
+}
+
 /** What, to whom, what will be visible, and then the yes. */
 function Publishing({ skill, places }: { skill: Skill; places: SkillPlace[] }) {
   const [place, setPlace] = useState(places[0]?.id ?? "");
-  const [reason, setReason] = useState("");
   const [said, setSaid] = useState<string | null>(null);
   const preview = useLoad(`publish:${skill.digest}:${place}`, () =>
     get<SkillPreview>(`/api/skills/${skill.digest}/publish?place=${encodeURIComponent(place)}`),
@@ -606,29 +661,6 @@ function Publishing({ skill, places }: { skill: Skill; places: SkillPlace[] }) {
           </div>
         </>
       )}
-      <details>
-        <summary>Take it back</summary>
-        <p className="muted">
-          Whoever reads the place then stops using it. The files stay in the place, and in its history if it is git. A key that was in them is
-          out: replace the key.
-        </p>
-        <label>
-          Why, for those who use it
-          <input value={reason} onChange={(e) => { setReason(e.target.value); }} />
-        </label>
-        <button
-          type="button"
-          className="secondary"
-          disabled={busy || !reason.trim()}
-          onClick={() => {
-            void send(() => post(`/api/skills/${skill.digest}/unpublish`, { place, reason })).then((done) => {
-              if (done) setSaid("Taken back. The files are still in the place.");
-            });
-          }}
-        >
-          Take it back
-        </button>
-      </details>
       {said && <p role="status">{said}</p>}
       <Problem text={error && sentence(error)} />
     </article>

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .output import NEEDS_YOU, OK, USAGE, CliError, print_json, say, table
@@ -115,11 +116,15 @@ def places_(args: argparse.Namespace) -> int:
 def location_of(home: Home, said: str) -> tuple[str, str | None]:
     """A place by its name, or what was typed. With it, the name of your own place."""
     from ..skills import places
-    from ..skills.package import SkillError
 
     try:
         place = places.find(home, said)
-    except SkillError:
+    except places.NoPlace:
+        # A bare word is a name that was meant. Publishing to it would make a folder of that name.
+        if not (said == "." or any(c in said for c in "/\\:") or Path(said).is_dir()):
+            raise places.NoPlace(
+                f"There is no place {said!r}. Give its address, or ./{said} for a folder here."
+            ) from None
         return said, None
     return place.location, place.publisher if place.mine else None
 

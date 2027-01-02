@@ -194,6 +194,7 @@ def add(home: Home, folder: Path, *, origin: str = "local") -> str:
 
 def add_starters(home: Home) -> list[str]:
     """The skills that ship with the harness, as drafts for the person to read and approve."""
+    need_person()
     here = Path(__file__).resolve().parents[1]
     folder = here / "starter_skills"  # in a wheel
     if not folder.is_dir():

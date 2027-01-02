@@ -31,7 +31,8 @@ worker skills install tidy-notes --from asha
 The first time, the key mark is shown and nothing is taken until you give it. The key is then pinned:
 an index with another key or another publisher is refused. An https place is read-only. Two places can
 hold the same publisher name: `worker skills places` shows an id for each, and commands take it. A
-token or password in a place's address is not shown again.
+token or password in a place's address is not shown again. A bare word that is no place is refused;
+give `./name` for a new folder here.
 
 Installing gives a **candidate**. Nothing uses it until you read it and approve it. On the page, a
 skill from a place or from GitHub is approved from where its text and findings are shown. Names,
@@ -146,7 +147,7 @@ runs. One measurement runs at a time.
 
 A run is told the name and description of the skills it may use. Up to 20, all are listed. Of more
 than 20, at most 5 whose words fit the goal are listed, and the run is told how many others there
-are and that `skill_search` finds them. When no skill fits well, for example often a goal in another
+are and that `skill_search` finds them. A bot's own skills are listed besides those. When no skill fits well, for example often a goal in another
 language, the run gets the first 20.
 
 This was chosen and then checked on invented skills and goals
