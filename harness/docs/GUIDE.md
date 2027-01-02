@@ -120,6 +120,74 @@ The list cannot be complete, because any code a command starts can read any file
 tests that `pytest` finds by itself, or about scripts behind `make` and `npm test`. Read the check's output,
 and protect what matters.
 
+## Let the harness draft the checks
+
+```powershell
+worker do "add a --json option to report.py" --draft --write
+```
+
+One run of the task's engine and model reads the folder and proposes a card:
+
+- checks that fail now and must pass when the work is done,
+- checks that pass now and must still pass,
+- files that must not change,
+- questions that only you can answer.
+
+You see every command and file it names. **Nothing of it runs before your yes** at a terminal. After the yes the checks are tried
+first: if one that should fail passes already, or one that should pass fails, no engine starts. Else the task runs with these checks,
+frozen. Its questions to you become one yes or no at the end.
+
+**Drafted checks can be wrong, or too weak.** A green task shows that these checks pass, not that your request was met. A check may
+test the wrong thing, miss half of the request, or be easy to satisfy without doing the work. The engine that works sees the checks and
+builds to them. Read the card, and say no if it would not convince you. Then give your own with `--check`.
+
+A command is a program with its words, started without a shell, and it has one of these shapes. Anything else refuses the whole card.
+
+| Command | Options that are allowed |
+|---|---|
+| `pytest` | `-q -v -vv -x -s -ra -rA -rs -rf -k -m --maxfail --tb -W error/ignore -p no:cacheprovider -c FILE --rootdir --ignore --deselect --url --base-url --quiet --verbose --exitfirst --no-header --no-summary --strict-markers --strict-config --disable-warnings --lf --ff` |
+| `unittest` (as `python -m`) | `-q -v -f -b -c -k -p -s -t --start-directory --pattern --quiet --verbose --failfast --buffer --locals` |
+| `mypy` | `-p -m --strict --config-file FILE --python-version --exclude --ignore-missing-imports --no-incremental --check-untyped-defs --disallow-untyped-defs --pretty --show-error-codes --no-error-summary` |
+| `ruff check`, and `ruff format` with `--check` or `--diff` | `-q --quiet --no-cache --select --extend-select --ignore --config FILE`, and `--no-fix` for `check` |
+| `compileall` (as `python -m`) | `-q -qq -f -l -x -j` |
+| `coverage run`, `coverage report` | `run`: `--branch --source --omit --include`, then `-m pytest`, `-m unittest` or a script. `report`: `-m --show-missing --skip-covered --fail-under` |
+| `python` or `python3` | `-B -E -I -O -OO -s -u -b -q -W error/ignore/default -X utf8/dev`, then `-m` with one of the six above, or a `.py` script |
+| `node` | none: a `.js`, `.mjs` or `.cjs` script comes first |
+| `uv run` | `--frozen --locked --offline --no-sync -q --quiet`, then `pytest`, `mypy`, `ruff`, `coverage` or `python` |
+| `npm`, `pnpm`, `yarn` | `test` or `run NAME`, with `-s --silent` and no more words; `package.json` must have the script |
+| `cargo test`, `cargo check` | `-q --quiet --release --workspace --all-targets --all-features --offline --locked --frozen --no-fail-fast --lib -p --package --features --test --bin`, and after `--`: `--nocapture --exact --quiet` |
+| `go test`, `go vet` | `-v -race -short -cover -failfast -run -count -timeout` |
+
+There is no `make`, `git`, `npx`, `npm exec`, `python -c` or any other program, and no program of the folder run by itself. Content is
+checked with file checks. You can still give any of these yourself, as `--check "make test"` without `--draft`.
+
+A script that `python`, `node` or `coverage run` is given is a file in the folder, and not below `node_modules`, `venv`,
+`site-packages`, `vendor`, `target`, `dist`, `build`, a folder whose name starts with a dot, or a folder that has a `pyvenv.cfg`. A
+word that begins with `@` is refused. A path outside the folder is refused: as a word of its own, after `=`, or joined to an option
+(`-oC:\x`, `--out=../x`); a short option may have no path joined to it at all. The one exception: after `--url` or `--base-url` a
+value that starts with a single `/` is taken as a part of an address.
+
+For `npm`, `pnpm` and `yarn` the card shows, under the command, the script of `package.json` and its `pre` and `post` scripts, each
+line whole (your package manager may skip `pre` and `post`). The card is refused if such a line is longer than 100 characters, has
+hidden characters or two spaces in a row, names a package manager or `run-s`, would wait for you anyway (`git push`), or if the
+script is named `deploy`, `publish`, `release` or `push`.
+
+**A script or a test of the folder can still do anything that you can.** So can a config of the folder, what a `package.json` line
+calls, and a build script of cargo or go. The list limits what the model can put on a command line; it is no sandbox, so read what
+the commands run. Tools also write what they always write (caches, `.coverage`, build outputs), and `uv run`, `cargo` and `go` may
+fetch packages.
+
+The card is short enough to be read before the question: every check, protected pattern and question has a number of its own, with
+each word in quotes, at most 8 checks, 4 patterns and 3 questions, no long word or text, and at most 30 rows of 80 columns. In a
+question, runs of spaces are made one space. A command, a file name or a text to look for with two spaces in a row is refused
+(spaces at the ends of a text are dropped). A card with characters that show as nothing or as another kind of space is refused. If
+the model finds no check at all, nothing is made and you are told so.
+
+The drafting run costs what a short run costs. It is in `worker usage` as "drafting checks" and counts for the caps of the day. It is
+asked to read only. Claude Code, Codex and the built-in engine are held to that; a command engine of yours is not, and if the folder
+changed while it drafted, the card is not used. Without a terminal the card is printed and no task is made (exit code 3), so the run
+is paid for all the same. `--draft` does not go with `--check` and the other checks of your own, nor with `--run`, `--at` or `--every`.
+
 ## Continue by itself
 
 A failed check stores a next time: after 5 minutes, then 30 minutes, then 2 hours, then 09:00 the next

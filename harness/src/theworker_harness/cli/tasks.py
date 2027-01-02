@@ -102,6 +102,11 @@ def register(commands: Commands) -> None:
     )
     work_options(do)
     do.add_argument(
+        "--draft",
+        action="store_true",
+        help="let the engine propose the checks; nothing of it runs before your yes",
+    )
+    do.add_argument(
         "--at", metavar="WHEN", help="start then, for example 'tomorrow 9am' or 'in 2h'"
     )
     do.add_argument("--every", metavar="WHEN", help="repeat, for example 'weekday 9am' or '2h'")
@@ -401,6 +406,11 @@ def do(args: argparse.Namespace) -> int:
         workspace = args.dir.expanduser().resolve()
         if not workspace.is_dir():
             raise CliError(f"{workspace} is not a folder.", USAGE)
+        draft = getattr(args, "draft", False)  # `schedule add` has none
+        if draft:
+            from . import drafting
+
+            drafting.refuse_first(args)
         home = open_home(args)
         engines = load_engines(home)
         if args.run:
@@ -421,6 +431,10 @@ def do(args: argparse.Namespace) -> int:
         contract = build_contract(args, workspace)
         limits = _limits(args)
         goal, also = _inputs(args)
+        if draft:
+            contract = drafting.contract(home, engines, args, workspace, goal, engine, bot)
+            if contract is None:
+                return NEEDS_YOU
         task_id = tasks.create(
             home,
             home.owner,
