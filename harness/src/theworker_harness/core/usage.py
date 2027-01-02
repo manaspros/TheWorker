@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from ..home import Home
 from ..store.db import parse_time, stamp
 from . import claim_log, clock, jobs
+from .draft_log import drafts
 from .errors import Refused
 
 BY = ("task", "schedule", "purpose", "engine", "model", "folder")
@@ -33,6 +34,7 @@ SEARCH = "searching"
 ASKS = "questions between agents"
 FORGOTTEN = "forgotten work"
 MEASURING = "measuring skills"
+DRAFTING = "drafting checks"
 _MOST_DAYS = 400
 _UNWRITTEN = "schedule.unwritten"
 
@@ -146,6 +148,7 @@ def load(home: Home, owner: str | None, since: datetime) -> list[Record]:
         *_runs(conn, owner, start, schedules),
         *_asks(conn, owner, start, schedules),
         *_measures(conn, owner, start, schedules),
+        *_drafts(conn, owner, start),
         *_forgotten(conn, owner, start),
     ]
 
@@ -447,6 +450,32 @@ def _measures(
                 task=task,
                 schedule=schedule,
                 folder=known["workspace"] if known else UNREPORTED,
+            )
+        )
+    return found
+
+
+def _drafts(conn: sqlite3.Connection, owner: str | None, start: str) -> list[Record]:
+    """The run that drafts the checks of a goal card. It belongs to no task."""
+    found = []
+    for r in drafts(conn, start, None, owner):
+        tokens, cached, known = _usage(r["usage"])
+        cost = r["cost"]
+        found.append(
+            Record(
+                at=parse_time(r["at"]),
+                purpose=DRAFTING,
+                tokens=tokens,
+                cached=cached,
+                reported=known and (tokens > 0 or cost is not None),
+                running=bool(r["working"]),
+                microusd=cost,
+                runs=1,
+                engine=r["engine"],
+                model=r["model"] or UNREPORTED,
+                task="no task",
+                schedule="no schedule",
+                folder=UNREPORTED,
             )
         )
     return found

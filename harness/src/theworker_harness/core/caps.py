@@ -24,7 +24,7 @@ from typing import NamedTuple
 from ..home import LOCAL_OWNER, Home
 from ..store.db import canonical, stamp
 from ..store.events import emit
-from . import asks, clock, contracts, life, notices
+from . import asks, clock, contracts, draft_log, life, notices
 from .errors import Refused
 from .life import On, Task
 from .schedule import zone
@@ -326,6 +326,8 @@ def _use(
             " WHERE what = 'run' AND at >= ? AND at < ?",
             (stamp(start), stamp(end)),
         ).fetchall()
+    if schedule_id is None:  # drafting the checks of a goal card belongs to no task
+        rows += draft_log.drafts(conn, stamp(start), stamp(end))
     asked = asks.used(
         conn,
         "a.created_at >= ? AND a.created_at < ?" + (_ASKED_IN_TREE if schedule_id else ""),
@@ -344,7 +346,7 @@ def _use(
     return Use(
         runs=len(rows),
         questions=len(asked),
-        tokens=sum(r["tokens"] for r in rows) + sum(a.tokens for a in asked),
+        tokens=sum(r["tokens"] or 0 for r in rows) + sum(a.tokens for a in asked),
         microusd=sum(r["cost"] or 0 for r in rows) + sum(a.cost or 0 for a in asked),
         unmeasured=len(unmeasured) + len(uncounted),
         unpriced=len(unpriced) + len(costless),

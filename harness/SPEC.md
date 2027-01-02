@@ -392,6 +392,21 @@ What the pictures cost is measured by `bench/undo_cost.py` and written there; no
 - **HV28** An engine of the person cannot be named `job` or `saved`.
 - **HV29** `worker saved` takes a time that grows with the number of tasks and no faster, and does not say of a stopped script that it runs.
 
+### Goal cards
+`worker do "<request>" --draft` lets the task's engine propose the checks, and the person says yes to them. Only scripted engines show this:
+how good the cards of real models are is not measured.
+
+- **GC01** With `--draft` one read-only run is given the request; without it nothing is drafted. It takes no checks of its own and no schedule.
+- **GC02** Only JSON of exactly the asked shape is a card; one code fence around all of it is allowed.
+- **GC03** A card with a shell, inline code, a command that would be held, that deletes or that calls TheWorker, a program that is not there, a path or glob outside the folder, a glob that matches nothing or hidden characters is refused with the reason, and nothing of it runs.
+- **GC04** A card with no work check makes no task: the person is told that only they can judge, and how to ask the plain way.
+- **GC05** The card is shown whole, with the model's questions cleaned. Nothing it names runs before a yes at a terminal; without one no task is made and the exit code says it needs you.
+- **GC06** After the yes the checks run before any engine work. A work check that passes already, or a keep check that fails, is named and no engine starts.
+- **GC07** The task keeps the card's checks and protected files in its contract, and what only the person can judge is one person check.
+- **GC08** A process of a run drafts nothing, and neither does anybody but the person at this computer.
+- **GC09** The drafting run is counted once in the usage, respects the caps for a day and does not start while work is paused.
+- **GC10** A drafting run that fails, or during which the folder changed, gives no card.
+
 ## 5. Not claimed
 
 Others already run several agents from one place, prune context, schedule agents and sign skills. We do

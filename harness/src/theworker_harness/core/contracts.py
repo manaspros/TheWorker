@@ -182,6 +182,17 @@ def store(tx: sqlite3.Connection, owner: str, proof: Proof) -> None:
     )
 
 
+async def run_now(workspace: Path, checks: Sequence[Check]) -> list[CheckResult]:
+    """Checks of the person at this computer, before there is a task. One result for each."""
+    root = await asyncio.to_thread(workspace.resolve, True)
+    return [await _run(check, root, True) for check in checks]
+
+
+def changed(workspace: Path, contract: Contract) -> CheckResult | None:
+    """The protected files that are not as the contract has them."""
+    return _changed(workspace.resolve(strict=True), contract)
+
+
 async def prove(home: Home, task: Task, run_id: str | None) -> Proof:
     """Run every check. Whatever goes wrong here is a failed check, never an exception."""
     yes = False

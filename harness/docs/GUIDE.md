@@ -120,6 +120,38 @@ The list cannot be complete, because any code a command starts can read any file
 tests that `pytest` finds by itself, or about scripts behind `make` and `npm test`. Read the check's output,
 and protect what matters.
 
+## Let the harness draft the checks
+
+```powershell
+worker do "add a --json option to report.py" --draft --write
+```
+
+One run of the task's engine and model reads the folder and proposes a card:
+
+- checks that fail now and must pass when the work is done,
+- checks that pass now and must still pass,
+- files that must not change,
+- questions that only you can answer.
+
+You see every command and file it names. **Nothing of it runs before your yes** at a terminal. After the yes the checks are tried
+first: if one that should fail passes already, or one that should pass fails, no engine starts. Else the task runs with these checks,
+frozen. Its questions to you become one yes or no at the end.
+
+**Drafted checks can be wrong, or too weak.** A green task shows that these checks pass, not that your request was met. A check may
+test the wrong thing, miss half of the request, or be easy to satisfy without doing the work. The engine that works sees the checks and
+builds to them. Read the card, and say no if it would not convince you. Then give your own with `--check`.
+
+A command is a program with its words, started without a shell. A card is refused, with the reason, if it has a shell, code in the
+command line (`python -c`), a command that would wait for you anyway (push, publish, deploy), one that deletes or moves files or runs
+`worker`, a git command that does more than look, a program that is not there, a path outside the folder or a pattern that matches
+nothing. This is a list of what is known, and no sandbox: a script in your folder can do anything that you can, so read what the
+commands run. If the model finds no check at all, nothing is made and you are told so.
+
+The drafting run costs what a short run costs. It is in `worker usage` as "drafting checks" and counts for the caps of the day. It is
+asked to read only. Claude Code, Codex and the built-in engine are held to that; a command engine of yours is not, and if the folder
+changed while it drafted, the card is not used. Without a terminal the card is printed and no task is made (exit code 3), so the run
+is paid for all the same. `--draft` does not go with `--check` and the other checks of your own, nor with `--run`, `--at` or `--every`.
+
 ## Continue by itself
 
 A failed check stores a next time: after 5 minutes, then 30 minutes, then 2 hours, then 09:00 the next
