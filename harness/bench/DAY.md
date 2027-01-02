@@ -78,7 +78,7 @@ what waits for them at 9, 13, 17 and 21 o'clock.
 | Chat messages | 20 | 20 | 20 | 20 |
 | of these never answered | 0 | 6 | 0 | 0 |
 | of these answered later, by itself | 0 | 0 | 0 | 6 |
-| Until the reply starts, longest | 0.2 min | 1.1 min | 0.2 min | 168.5 min |
+| Until the reply starts, longest | 0.2 min | 1.1 min | 0.2 min | 168.6 min |
 | Times something waited for the person | 2 | 2 | 2 | 2 |
 | Tasks lost: open, with no next time | 0 | 0 | 0 | 0 |
 | One-off tasks done, of 10 | 10 | 9 | 10 | 10 |
