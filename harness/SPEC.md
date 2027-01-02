@@ -397,11 +397,11 @@ What the pictures cost is measured by `bench/undo_cost.py` and written there; no
 how good the cards of real models are is not measured.
 
 - **GC01** With `--draft` one read-only run is given the request; without it nothing is drafted. It takes no checks of its own and no schedule.
-- **GC02** Only JSON of exactly the asked shape is a card; one code fence around all of it is allowed.
-- **GC03** A card with a shell, inline code, a command that would be held, that deletes or that calls TheWorker, a program that is not there, a path or glob outside the folder, a glob that matches nothing or hidden characters is refused with the reason, and nothing of it runs.
+- **GC02** Only JSON of exactly the asked shape is a card; one code fence around all of it is allowed. No word of the model is printed uncleaned.
+- **GC03** A drafted command has one of the shapes of the guide, with only the options listed there; any other refuses the card with the reason, as do a program that is not there, a file other than the one named, and a path or glob outside the folder or that matches nothing. Nothing of a refused card runs.
 - **GC04** A card with no work check makes no task: the person is told that only they can judge, and how to ask the plain way.
-- **GC05** The card is shown whole, with the model's questions cleaned. Nothing it names runs before a yes at a terminal; without one no task is made and the exit code says it needs you.
-- **GC06** After the yes the checks run before any engine work. A work check that passes already, or a keep check that fails, is named and no engine starts.
+- **GC05** The card is short enough to be read whole, every entry numbered and its words in quotes. A long text or a character that shows as nothing refuses it. Nothing it names runs before a yes at a terminal; without one no task is made and the exit code says it needs you.
+- **GC06** After the yes the checks run before any engine work. A work check that passes already, a keep check that fails, or a check that changes a protected file stops it, is named, and no engine starts.
 - **GC07** The task keeps the card's checks and protected files in its contract, and what only the person can judge is one person check.
 - **GC08** A process of a run drafts nothing, and neither does anybody but the person at this computer.
 - **GC09** The drafting run is counted once in the usage, respects the caps for a day and does not start while work is paused.

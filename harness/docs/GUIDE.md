@@ -141,11 +141,38 @@ frozen. Its questions to you become one yes or no at the end.
 test the wrong thing, miss half of the request, or be easy to satisfy without doing the work. The engine that works sees the checks and
 builds to them. Read the card, and say no if it would not convince you. Then give your own with `--check`.
 
-A command is a program with its words, started without a shell. A card is refused, with the reason, if it has a shell, code in the
-command line (`python -c`), a command that would wait for you anyway (push, publish, deploy), one that deletes or moves files or runs
-`worker`, a git command that does more than look, a program that is not there, a path outside the folder or a pattern that matches
-nothing. This is a list of what is known, and no sandbox: a script in your folder can do anything that you can, so read what the
-commands run. If the model finds no check at all, nothing is made and you are told so.
+A command is a program with its words, started without a shell, and it has one of these shapes. Anything else refuses the whole card.
+
+| Command | Options that are allowed |
+|---|---|
+| `pytest` | `-q -v -vv -x -s -ra -rA -rs -rf -k -m --maxfail --tb -W error/ignore -p no:cacheprovider -c FILE --rootdir --ignore --deselect --url --base-url --quiet --verbose --exitfirst --no-header --no-summary --strict-markers --strict-config --disable-warnings --lf --ff` |
+| `unittest` (as `python -m`) | `-q -v -f -b -c -k -p -s -t --start-directory --pattern --quiet --verbose --failfast --buffer --locals` |
+| `mypy` | `-p -m --strict --config-file FILE --python-version --exclude --ignore-missing-imports --no-incremental --check-untyped-defs --disallow-untyped-defs --pretty --show-error-codes --no-error-summary` |
+| `ruff check`, and `ruff format` with `--check` or `--diff` | `-q --quiet --no-cache --select --extend-select --ignore --config FILE`, and `--no-fix` for `check` |
+| `compileall` (as `python -m`) | `-q -qq -f -l -x -j` |
+| `coverage run`, `coverage report` | `run`: `--branch --source --omit --include`, then `-m pytest`, `-m unittest` or a script. `report`: `-m --show-missing --skip-covered --fail-under` |
+| `python` or `python3` | `-B -E -I -O -OO -s -u -b -q -W error/ignore/default -X utf8/dev`, then `-m` with one of the six above, or a script of the folder |
+| `node` | none: a `.js`, `.mjs`, `.cjs` or `.ts` script of the folder comes first |
+| `uv run` | `--frozen --locked --offline --no-sync -q --quiet`, then `pytest`, `mypy`, `ruff`, `coverage` or `python` |
+| `npm`, `pnpm`, `yarn` | `test` or `run NAME`, with `-s --silent` and no more words; `package.json` must have the script |
+| `cargo test`, `cargo check` | `-q --quiet --release --workspace --all-targets --all-features --offline --locked --frozen --no-fail-fast --lib -p --package --features --test --bin`, and after `--`: `--nocapture --exact --quiet` |
+| `go test`, `go vet` | `-v -race -short -cover -failfast -run -count -timeout` |
+| `make TARGET` | none, and no variables |
+| a file of the folder by itself | its own words. On Windows only a `.exe` or `.com`, named with its ending |
+
+There is no `git`, `npx`, `npm exec`, `python -c` or any other program: content is checked with file checks. A word that begins
+with `@` is refused. A path outside the folder is refused. Words that a script or a test reads by itself are free, except that a path
+that starts with `/` is taken as text only if nothing on this computer begins so (`--url=/health`). An npm script or make target
+is also refused if it is named `deploy`, `publish`, `release` or `push`, or if its own lines would wait for you anyway.
+
+**A script or a test of the folder can still do anything that you can.** So can a config of the folder, a `package.json` script, a
+`Makefile` and a build script of cargo or go. The list limits what the model can put on a command line; it is no sandbox, so read
+what the commands run. Tools also write what they always write (caches, `.coverage`, build outputs), and `uv run`, `cargo` and `go`
+may fetch packages.
+
+The card is short enough to be read before the question: every check and file on one numbered line with each word in quotes, at most
+8 checks, 4 patterns and 3 questions, no long word or text, and at most 30 rows of 80 columns. A card with characters that show as
+nothing or as a space is refused. If the model finds no check at all, nothing is made and you are told so.
 
 The drafting run costs what a short run costs. It is in `worker usage` as "drafting checks" and counts for the caps of the day. It is
 asked to read only. Claude Code, Codex and the built-in engine are held to that; a command engine of yours is not, and if the folder

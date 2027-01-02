@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -52,6 +51,7 @@ def contract(
     import asyncio
 
     from ..core import contracts, goals, reward
+    from ..core.goals import words
     from ..types import PersonCheck
     from .tasks import by_program
 
@@ -112,40 +112,20 @@ def contract(
 
 
 def show(card: Card, workspace: Path) -> None:
+    from ..core.goals import lines
+
     say()
     say(style("Drafted checks. They can be wrong or too weak: read them.", "bold"))
-    say("Must fail now, and pass when the work is done:")
-    for check in card.work:
-        say(f"  - {words(check)}")
-    if card.keep:
-        say("Must pass now, and still pass after:")
-        for check in card.keep:
-            say(f"  - {words(check)}")
-    if card.protect:
-        say("These files must not change:")
-        for pattern in card.protect:
-            say(f"  - {pattern}")
-    if card.eyes:
-        say("Only you can judge:")
-        for question in card.eyes:
-            say(f"  - {question}")
+    for line in lines(card):
+        say(line)
     say(f"The commands run in {workspace}, with your rights, only after your yes.")
 
 
-def words(check: Any) -> str:
-    """Everything that will run or be looked for, whole and with nothing hidden."""
-    if check.kind == "command":
-        return f"the command `{shlex.join(check.argv)}` exits with 0"
-    looked = json.dumps(check.contains, ensure_ascii=False)
-    text = f" and contains {looked}" if check.contains else ""
-    # Text may hold line breaks, which json shows as \n; other hidden signs were refused.
-    return f"the file {check.path} exists{text}"
-
-
 def _line(text: str) -> str:
-    from .output import one_line
+    """What a program printed may hold anything, also words of the model."""
+    from ..core.shapes import plain
 
-    return one_line(text, 300)
+    return plain(text, 300)
 
 
 def _can_ask() -> bool:

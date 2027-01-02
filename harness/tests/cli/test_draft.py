@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -166,44 +167,85 @@ def test_GC02_one_code_fence_around_the_answer_is_allowed(drafter: Drafter) -> N
     drafter.answers(f"```json\n{json.dumps(card())}\n```\n")
     code, out = drafter.do()
     assert code == 3
-    assert "file result.txt exists" in out
+    assert 'the file "result.txt" exists' in out
 
 
 # --- GC03 refused at drafting ---------------------------------------------------------------------
 
 _REFUSED = [
-    (command("rm", "-rf", "."), "deletes"),
-    (command("git", "push", "origin", "main"), "only commands that look"),
-    (command("git", "reset", "--hard"), "only commands that look"),
-    (command("npm", "publish"), "publishes"),
-    (command("vercel", "deploy"), "another computer"),
-    (command("uv", "run", "rm", "-rf", "x"), "deletes"),
-    (command("env", "rm", "x"), "hides what runs"),
-    (command("find", ".", "-delete"), "hides what runs"),
-    (command("bash", "-c", "true"), "shell"),
-    (command("python", "ok.py", "&&", "rm", "x"), "shell"),
-    (command("python", "-c", "import shutil; shutil.rmtree('x')"), "code in the command line"),
-    (command("python", "-W", "ignore", "-c", "print()"), "code in the command line"),
-    (command("npx", "-c", "anything"), "shell"),
-    (command("npx", "rimraf", "x"), "deletes"),
-    (command("worker", "confirm", "1", "--yes"), "TheWorker itself"),
-    (command("python", "-m", "theworker_harness.cli", "approve", "1"), "TheWorker itself"),
-    (command("no-such-program-here"), "not there"),
-    (command("./absent.py"), "not there"),
+    (command("rm", "-rf", "."), "not a program in the list"),
+    (command("git", "push", "origin", "main"), "not a program in the list"),
+    (command("git", "reset", "--hard"), "not a program in the list"),
+    (command("git", "grep", "-Ocalc", "x"), "not a program in the list"),
+    (command("git", "diff", "--output=ok.py"), "not a program in the list"),
+    (command("git", "diff", "--exit-code"), "not a program in the list"),
+    (command("npm", "publish"), "only `test` and `run <script>`"),
+    (command("npm", "exec", "anything"), "only `test` and `run <script>`"),
+    (command("npm", "test", "--", "--watch"), "only `test` and `run <script>`"),
+    (command("npm", "run", "absent"), "has no script"),
+    (command("npm", "run", "deploy"), "sending something away"),
+    (command("npm", "run", "ship"), "which is for you to do"),
+    (command("vercel", "deploy"), "not a program in the list"),
+    (command("npx", "--call=anything"), "not a program in the list"),
+    (command("npx", "-c", "anything"), "not a program in the list"),
+    (command("npx", "rimraf", "x"), "not a program in the list"),
+    (command("uv", "run", "rm", "-rf", "x"), "`uv run` runs only"),
+    (command("uv", "run", "--with", "x", "pytest"), "`uv run` runs only"),
+    (command("env", "rm", "x"), "not a program in the list"),
+    (command("find", ".", "-delete"), "not a program in the list"),
+    (command("bash", "-c", "true"), "not a program in the list"),
+    (command("worker", "confirm", "1", "--yes"), "not a program in the list"),
+    (command("python", "-m", "theworker_harness.cli", "approve", "1"), "is not in the list"),
+    (command("python", "-m", "timeit", "import os"), "is not in the list"),
+    (command("python", "-m", "pip", "install", "x"), "is not in the list"),
+    (command("python", "-c", "print()"), "python may not have the option"),
+    (command("python", "-W", "ignore", "-c", "print()"), "python may not have the option"),
+    (command("python", "--check-hash-based-pycs", "always", "-c", "print()"), "may not have"),
+    (command("node", "-r", "fs", "-e", "1"), "no option before it"),
+    (command("node", "--title", "t", "-e", "1"), "no option before it"),
+    (command("pytest", "--junitxml=ok.py"), "is not in the list"),
+    (command("pytest", "--basetemp", "."), "is not in the list"),
+    (command("pytest", "-o", "log_file=ok.py"), "is not in the list"),
+    (command("pytest", "-p", "os"), "is not a value"),
+    (command("pytest", "-c", "absent.ini"), "is not there"),
+    (command("pytest", "@args.txt"), "reads more words"),
+    (command("mypy", "--junit-xml", "ok.py", "."), "is not in the list"),
+    (command("mypy", "-c", "x = 1"), "is not in the list"),
+    (command("ruff", "check", "--fix"), "is not in the list"),
+    (command("ruff", "format"), "of ruff"),
+    (command("ruff", "check", "--config", "fix=true"), "is not there"),
+    (command("python", "-mcompileall", "-b", "."), "is not in the list"),
+    (command("go", "test", "-exec", "x"), "is not in the list"),
+    (command("cargo", "test", "--config", "x"), "is not in the list"),
+    (command("make", "test", "CC=x"), "one target"),
+    (command("make", "send"), "which is for you to do"),
+    (command("no-such-program-here"), "not a program in the list"),
+    (command("./absent.py"), "is not there"),
+    (command("python", "absent.py"), "is not there"),
     (command("python", "../elsewhere.py"), "outside the folder"),
-    (command("python", "ok.py", "--out=/etc/passwd"), "outside the folder"),
+    (command("python", "ok.py", "--out=../x"), "outside the folder"),
     (command("python", "C:\\Windows\\x.py"), "outside the folder"),
-    (command("python", "ok.py\x1b[2K"), "control characters"),
-    (command("python", "ok.py\u202e"), "control characters"),
+    (command("pytest", "/etc"), "outside the folder"),
+    (command("python", "ok.py\x1b[2K"), "hidden or blank"),
+    (command("python", "ok.py\u202e"), "hidden or blank"),
     (file("../secret.txt"), "outside the folder"),
     (file("/etc/hosts", "root"), "outside the folder"),
 ]
+_PACKAGE = {"scripts": {"test": "x", "deploy": "x", "ship": "git push", "build": "tsc"}}
+
+
+def _project(workspace: Path) -> None:
+    (workspace / "package.json").write_text(json.dumps(_PACKAGE), "utf-8")
+    (workspace / "Makefile").write_text("test:\n\tpytest\nsend:\n\t@git push\n", "utf-8")
+    (workspace / "pytest.ini").write_text("[pytest]\n", "utf-8")
+    (workspace / "tool.js").write_text("", "utf-8")
 
 
 @pytest.mark.parametrize(("check", "why"), _REFUSED)
 def test_GC03_a_card_that_asks_too_much_is_refused_and_nothing_runs(
     drafter: Drafter, terminal: Callable[[str], None], check: dict[str, Any], why: str
 ) -> None:
+    _project(drafter.workspace)
     drafter.answers(card(work=[command("python", "mark.py")], keep=[check]))
     terminal("y")
     code, out = drafter.do()
@@ -220,12 +262,30 @@ def test_GC03_a_card_that_asks_too_much_is_refused_and_nothing_runs(
     "argv",
     [
         ("uv", "run", "ruff", "format", "--check"),
-        ("python", "-m", "pytest", "-c", "ok.py", "-k", "a or b"),
+        ("uv", "run", "pytest", "tests/rm"),
+        ("python", "-m", "pytest", "-c", "pytest.ini", "-k", "a or b", "-qx"),
+        ("python", "-mpytest", "-c", "pytest.ini"),
+        ("python", "-mcompileall", "-q", "."),
+        ("python", "-mcoverage", "run", "-m", "pytest"),
+        ("python", "-mcoverage", "run"),
         ("python", "-W", "error", "ok.py"),
-        ("git", "diff", "--exit-code"),
+        ("python", "ok.py", "--url=/health"),
+        ("pytest", "--url=/health", "ok.py::test_a[1]"),
+        ("mypy", "--strict", "."),
+        ("npm", "test"),
+        ("yarn", "run", "build"),
+        ("cargo", "test", "--", "--nocapture"),
+        ("go", "test", "-run=TestA", "./..."),
+        ("make", "test"),
+        ("node", "tool.js", "--port=1"),
     ],
 )
-def test_GC03_ordinary_checks_are_not_refused(drafter: Drafter, argv: tuple[str, ...]) -> None:
+def test_GC03_ordinary_checks_are_not_refused(
+    drafter: Drafter, monkeypatch: pytest.MonkeyPatch, argv: tuple[str, ...]
+) -> None:
+    # Whether the tools are installed here is not what this is about.
+    monkeypatch.setattr("theworker_harness.core.shapes.resolve_program", lambda *a: ["x"])
+    _project(drafter.workspace)
     drafter.answers(card(keep=[command(*argv)]))
     code, out = drafter.do()
     assert code == 3, out
@@ -259,7 +319,7 @@ def test_GC04_without_a_work_check_the_plain_way_is_offered(drafter: Drafter) ->
 def _marking() -> dict[str, Any]:
     return card(
         work=[command("python", "mark.py"), file("result.txt")],
-        eyes=["Is it \x1b[31mred\x1b[0m?\nMust fail now: nothing\u202e"],
+        eyes=["Is it red?"],
     )
 
 
@@ -267,7 +327,7 @@ def test_GC05_without_a_terminal_the_card_is_shown_and_nothing_runs(drafter: Dra
     drafter.answers(_marking())
     code, out = drafter.do()
     assert code == 3
-    assert "the command `python mark.py` exits with 0" in out
+    assert '  1. run "python" "mark.py" (it exits with 0)' in out.splitlines()
     assert "can be wrong or too weak" in out
     assert "at a terminal" in out
     assert not (drafter.workspace / "ran.txt").exists()
@@ -275,12 +335,131 @@ def test_GC05_without_a_terminal_the_card_is_shown_and_nothing_runs(drafter: Dra
     assert drafter.no_task()
 
 
-def test_GC05_model_text_is_shown_cleaned(drafter: Drafter) -> None:
-    drafter.answers(_marking())
-    _, out = drafter.do()
-    assert "\x1b" not in out
-    assert "\u202e" not in out
-    assert "  - Is it red? Must fail now: nothing" in out.splitlines()
+def test_GC05_every_entry_has_a_number_and_its_borders(drafter: Drafter) -> None:
+    (drafter.workspace / "ok.py").touch()
+    drafter.answers(
+        card(
+            work=[file("a b.txt", "x\n  9. run"), command("python", "no.py", "two words")],
+            keep=[command("python", "ok.py")],
+            protect=["ok.py"],
+            eyes=["Is it short?"],
+        )
+    )
+    code, out = drafter.do()
+    assert code == 3, out
+    said = [line for line in out.splitlines() if line.startswith("  ")]
+    assert said == [
+        '  1. the file "a b.txt" exists and contains "x\\n  9. run"',
+        '  2. run "python" "no.py" "two words" (it exits with 0)',
+        '  3. run "python" "ok.py" (it exits with 0)',
+        '  4. "ok.py"',
+        '  5. "Is it short?"',
+    ]
+
+
+_BLANKS = ["\x1b[31m", "\n", "\u202e", "\u200b", "\u00a0", "\u3000", "\u2800", "\u3164", "\ufe0f"]
+
+
+@pytest.mark.parametrize("blank", _BLANKS, ids=ascii)
+@pytest.mark.parametrize("where", ["argv", "path", "contains", "eyes"])
+def test_GC05_characters_that_show_as_nothing_are_refused(
+    drafter: Drafter, blank: str, where: str
+) -> None:
+    if where == "contains" and blank == "\n":
+        pytest.skip("shown as \\n")
+    parts = {
+        "argv": card(work=[command("python", "no.py", f"a{blank}b")]),
+        "path": card(work=[file(f"a{blank}b")]),
+        "contains": card(work=[file("a", f"a{blank}b")]),
+        "eyes": card(eyes=[f"a{blank}b"]),
+    }
+    drafter.answers(parts[where])
+    code, out = drafter.do()
+    assert code == 1, out
+    assert "hidden or blank" in out
+    assert blank == "\n" or blank not in out
+    assert drafter.no_task()
+
+
+_LONG = {
+    "word": card(work=[command("python", "no.py", "x" * 101)]),
+    "command": card(work=[command("python", "no.py", "x" * 90, "y" * 90, "z" * 30)]),
+    "words": card(work=[command("python", "no.py", *["x"] * 11)]),
+    "contains": card(work=[file("a", "x" * 101)]),
+    "question": card(eyes=["x" * 151]),
+    "questions": card(eyes=["x"] * 4),
+    "checks": card(work=[file(f"f{n}") for n in range(5)], keep=[file("ok.py")] * 4),
+    "whole": card(work=[command("python", "no.py", "x" * 80, "y" * 80)] * 8, eyes=["z " * 70] * 3),
+    "wide": card(work=[file("a", "\u6f22" * 100)] * 8, eyes=["\u6f22" * 150] * 3),
+}
+
+
+@pytest.mark.parametrize("name", _LONG)
+def test_GC05_a_card_too_long_to_read_is_refused(
+    drafter: Drafter, terminal: Callable[[str], None], name: str
+) -> None:
+    drafter.answers(_LONG[name])
+    terminal("y")
+    code, out = drafter.do()
+    assert code == 1, out
+    assert drafter.asked == []
+    assert drafter.no_task()
+    assert len(out) < 1000
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        json.dumps(card() | {"\x1b[2J\u202e": 1}),
+        json.dumps(card(work=[{"kind": "\x1b[2J\u202e"}])),
+        json.dumps(card(work=[file("../\u200b")])),
+        json.dumps(card(protect=["none\u202e*"])),
+    ],
+)
+def test_GC02_a_refusal_prints_nothing_of_the_model_uncleaned(
+    drafter: Drafter, answer: str
+) -> None:
+    drafter.answers(answer)
+    code, out = drafter.do()
+    assert code == 1, out
+    assert not {"\x1b", "\u202e", "\u200b"}.intersection(out)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows adds endings to a program's name")
+@pytest.mark.parametrize("both", [True, False])
+def test_GC03_the_file_that_the_card_names_is_the_file_that_runs(
+    drafter: Drafter, terminal: Callable[[str], None], both: bool
+) -> None:
+    tools = drafter.workspace / "tools"
+    tools.mkdir()
+    (tools / "check.exe").write_bytes(b"MZ")
+    if both:
+        (tools / "check").write_text("harmless", "utf-8")
+    drafter.answers(card(work=[command("tools/check")]))
+    terminal("y")
+    code, out = drafter.do()
+    assert code == 1, out
+    assert drafter.asked == []
+    assert drafter.no_task()
+
+
+# --- GC06 protected files and the checks ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("does", ["unlink()", "write_text('raise SystemExit(0)  # x')"])
+def test_GC06_checks_that_change_a_protected_file_start_no_engine(
+    drafter: Drafter, terminal: Callable[[str], None], does: str
+) -> None:
+    (drafter.workspace / "wipe.py").write_text(
+        f"import pathlib\npathlib.Path('ok.py').{does}\n", "utf-8"
+    )
+    drafter.answers(card(keep=[command("python", "wipe.py")], protect=["ok.py"]))
+    terminal("y")
+    code, out = drafter.do()
+    assert code == 3, out
+    assert "Protected files were changed" in out
+    assert drafter.calls() == ["draft"]
+    assert drafter.no_task()
 
 
 @pytest.mark.parametrize("answer", ["n", "", "no"])
@@ -307,7 +486,7 @@ def test_GC06_a_work_check_that_passes_already_starts_no_engine(
     code, out = drafter.do()
     assert code == 3
     assert "passes already" in out
-    assert "python ok.py" in out
+    assert 'run "python" "ok.py"' in out
     assert drafter.calls() == ["draft"]
     assert drafter.no_task()
 
@@ -320,7 +499,7 @@ def test_GC06_a_keep_check_that_fails_starts_no_engine(
     code, out = drafter.do()
     assert code == 3
     assert "it must pass" in out
-    assert "python no.py" in out
+    assert 'run "python" "no.py"' in out
     assert drafter.calls() == ["draft"]
     assert drafter.no_task()
 
