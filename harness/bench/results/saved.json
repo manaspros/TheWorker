@@ -1,524 +1,1387 @@
 {
  "jobs": 2000,
  "numbers": {
-  "often": 1,
   "wait": 1,
   "give_up": 5
  },
- "tuning": {
-  "1,1,2": 971707,
-  "1,1,3": 921001,
-  "1,1,5": 883047,
-  "1,3,2": 988388,
-  "1,3,3": 937563,
-  "1,3,5": 898947,
-  "1,6,2": 991156,
-  "1,6,3": 947968,
-  "1,6,5": 914378,
-  "2,1,2": 1046386,
-  "2,1,3": 998558,
-  "2,1,5": 961112,
-  "2,3,2": 1060852,
-  "2,3,3": 1012091,
-  "2,3,5": 973837,
-  "2,6,2": 1061756,
-  "2,6,3": 1019335,
-  "2,6,5": 985828,
-  "3,1,2": 1046388,
-  "3,1,3": 998565,
-  "3,1,5": 961120,
-  "3,3,2": 1060857,
-  "3,3,3": 1012098,
-  "3,3,5": 973845,
-  "3,6,2": 1061760,
-  "3,6,3": 1019342,
-  "3,6,5": 985833,
-  "4,1,2": 1046400,
-  "4,1,3": 998579,
-  "4,1,5": 961134,
-  "4,3,2": 1060870,
-  "4,3,3": 1012110,
-  "4,3,5": 973857,
-  "4,6,2": 1061769,
-  "4,6,3": 1019349,
-  "4,6,5": 985842,
-  "6,1,2": 1128598,
-  "6,1,3": 1084178,
-  "6,1,5": 1047140,
-  "6,3,2": 1139097,
-  "6,3,3": 1092261,
-  "6,3,5": 1054414,
-  "6,6,2": 1138572,
-  "6,6,3": 1097184,
-  "6,6,5": 1063744,
-  "8,1,2": 1128598,
-  "8,1,3": 1084178,
-  "8,1,5": 1047140,
-  "8,3,2": 1139097,
-  "8,3,3": 1092261,
-  "8,3,5": 1054414,
-  "8,6,2": 1138572,
-  "8,6,3": 1097184,
-  "8,6,5": 1063744
- },
  "test": [
   {
-   "seed": 301,
+   "seed": 401,
    "spent": {
-    "A": {
-     "never": 352683,
-     "at once": 239485,
-     "at once, limited": 204721,
-     "rule": 178411
+    "kinds": {
+     "once": {
+      "never": 48830,
+      "at once": 98030,
+      "at once, limited": 98030,
+      "rule": 48830
+     },
+     "again": {
+      "never": 189599,
+      "at once": 121976,
+      "at once, limited": 121976,
+      "rule": 143148
+     },
+     "ends soon": {
+      "never": 147599,
+      "at once": 118842,
+      "at once, limited": 118842,
+      "rule": 118842
+     },
+     "rare": {
+      "never": 598880,
+      "at once": 136530,
+      "at once, limited": 136696,
+      "rule": 136696
+     },
+     "judgement": {
+      "never": 1533292,
+      "at once": 2775256,
+      "at once, limited": 1748963,
+      "rule": 1748963
+     },
+     "stable": {
+      "never": 3149648,
+      "at once": 183985,
+      "at once, limited": 185337,
+      "rule": 185337
+     },
+     "drifting": {
+      "never": 2978890,
+      "at once": 1233599,
+      "at once, limited": 1464308,
+      "rule": 1464308
+     }
     },
-    "B": {
-     "never": 924039,
-     "at once": 448266,
-     "at once, limited": 361420,
-     "rule": 355137
-    },
-    "C": {
-     "never": 547250,
-     "at once": 687375,
-     "at once, limited": 500600,
-     "rule": 474937
+    "mixes": {
+     "A": {
+      "never": 358363,
+      "at once": 239220,
+      "at once, limited": 202848,
+      "rule": 176504
+     },
+     "B": {
+      "never": 950642,
+      "at once": 449525,
+      "at once, limited": 358667,
+      "rule": 349885
+     },
+     "C": {
+      "never": 547882,
+      "at once": 696968,
+      "at once, limited": 503253,
+      "rule": 482887
+     }
     }
    }
   },
   {
-   "seed": 302,
+   "seed": 402,
    "spent": {
-    "A": {
-     "never": 340562,
-     "at once": 229942,
-     "at once, limited": 195591,
-     "rule": 170142
+    "kinds": {
+     "once": {
+      "never": 48420,
+      "at once": 96906,
+      "at once, limited": 96906,
+      "rule": 48420
+     },
+     "again": {
+      "never": 196318,
+      "at once": 122582,
+      "at once, limited": 122582,
+      "rule": 141664
+     },
+     "ends soon": {
+      "never": 157175,
+      "at once": 124536,
+      "at once, limited": 124536,
+      "rule": 124536
+     },
+     "rare": {
+      "never": 635549,
+      "at once": 151736,
+      "at once, limited": 152010,
+      "rule": 152010
+     },
+     "judgement": {
+      "never": 1474067,
+      "at once": 2686762,
+      "at once, limited": 1699465,
+      "rule": 1699465
+     },
+     "stable": {
+      "never": 2952596,
+      "at once": 181903,
+      "at once, limited": 182214,
+      "rule": 182214
+     },
+     "drifting": {
+      "never": 3014838,
+      "at once": 1249343,
+      "at once, limited": 1445309,
+      "rule": 1445309
+     }
     },
-    "B": {
-     "never": 886824,
-     "at once": 426871,
-     "at once, limited": 341042,
-     "rule": 333970
-    },
-    "C": {
-     "never": 519539,
-     "at once": 657642,
-     "at once, limited": 476521,
-     "rule": 451991
+    "mixes": {
+     "A": {
+      "never": 352925,
+      "at once": 236849,
+      "at once, limited": 201308,
+      "rule": 175078
+     },
+     "B": {
+      "never": 926942,
+      "at once": 445420,
+      "at once, limited": 356591,
+      "rule": 347847
+     },
+     "C": {
+      "never": 540806,
+      "at once": 680376,
+      "at once, limited": 492729,
+      "rule": 472302
+     }
     }
    }
   },
   {
-   "seed": 303,
+   "seed": 403,
    "spent": {
-    "A": {
-     "never": 354202,
-     "at once": 234395,
-     "at once, limited": 199797,
-     "rule": 175273
+    "kinds": {
+     "once": {
+      "never": 48716,
+      "at once": 98519,
+      "at once, limited": 98519,
+      "rule": 48716
+     },
+     "again": {
+      "never": 212244,
+      "at once": 123225,
+      "at once, limited": 123405,
+      "rule": 149091
+     },
+     "ends soon": {
+      "never": 156450,
+      "at once": 124408,
+      "at once, limited": 124408,
+      "rule": 124408
+     },
+     "rare": {
+      "never": 584032,
+      "at once": 138306,
+      "at once, limited": 138306,
+      "rule": 138306
+     },
+     "judgement": {
+      "never": 1465374,
+      "at once": 2667021,
+      "at once, limited": 1680264,
+      "rule": 1680264
+     },
+     "stable": {
+      "never": 3003931,
+      "at once": 184501,
+      "at once, limited": 184501,
+      "rule": 184501
+     },
+     "drifting": {
+      "never": 3025485,
+      "at once": 1258282,
+      "at once, limited": 1465595,
+      "rule": 1465595
+     }
     },
-    "B": {
-     "never": 936926,
-     "at once": 438467,
-     "at once, limited": 351994,
-     "rule": 348177
-    },
-    "C": {
-     "never": 532804,
-     "at once": 672666,
-     "at once, limited": 489579,
-     "rule": 466640
+    "mixes": {
+     "A": {
+      "never": 353746,
+      "at once": 236456,
+      "at once, limited": 201159,
+      "rule": 175130
+     },
+     "B": {
+      "never": 924676,
+      "at once": 441920,
+      "at once, limited": 353619,
+      "rule": 344942
+     },
+     "C": {
+      "never": 540357,
+      "at once": 677138,
+      "at once, limited": 490188,
+      "rule": 470424
+     }
     }
    }
   },
   {
-   "seed": 304,
+   "seed": 404,
    "spent": {
-    "A": {
-     "never": 374213,
-     "at once": 254388,
-     "at once, limited": 215993,
-     "rule": 189448
+    "kinds": {
+     "once": {
+      "never": 49037,
+      "at once": 97977,
+      "at once, limited": 97977,
+      "rule": 49037
+     },
+     "again": {
+      "never": 206357,
+      "at once": 129306,
+      "at once, limited": 129306,
+      "rule": 152156
+     },
+     "ends soon": {
+      "never": 152031,
+      "at once": 117507,
+      "at once, limited": 117507,
+      "rule": 117507
+     },
+     "rare": {
+      "never": 622745,
+      "at once": 144902,
+      "at once, limited": 145099,
+      "rule": 145099
+     },
+     "judgement": {
+      "never": 1531887,
+      "at once": 2774948,
+      "at once, limited": 1752683,
+      "rule": 1752683
+     },
+     "stable": {
+      "never": 2638459,
+      "at once": 168983,
+      "at once, limited": 168983,
+      "rule": 168983
+     },
+     "drifting": {
+      "never": 2794116,
+      "at once": 1166901,
+      "at once, limited": 1387599,
+      "rule": 1387599
+     }
     },
-    "B": {
-     "never": 986295,
-     "at once": 477497,
-     "at once, limited": 381799,
-     "rule": 375580
-    },
-    "C": {
-     "never": 581260,
-     "at once": 742380,
-     "at once, limited": 535308,
-     "rule": 510168
+    "mixes": {
+     "A": {
+      "never": 338826,
+      "at once": 238821,
+      "at once, limited": 202358,
+      "rule": 176422
+     },
+     "B": {
+      "never": 871345,
+      "at once": 445605,
+      "at once, limited": 354453,
+      "rule": 345807
+     },
+     "C": {
+      "never": 543010,
+      "at once": 695429,
+      "at once, limited": 502021,
+      "rule": 482121
+     }
     }
    }
   },
   {
-   "seed": 305,
+   "seed": 405,
    "spent": {
-    "A": {
-     "never": 365391,
-     "at once": 240470,
-     "at once, limited": 205101,
-     "rule": 177951
+    "kinds": {
+     "once": {
+      "never": 49946,
+      "at once": 99239,
+      "at once, limited": 99239,
+      "rule": 49946
+     },
+     "again": {
+      "never": 193414,
+      "at once": 120662,
+      "at once, limited": 120662,
+      "rule": 138358
+     },
+     "ends soon": {
+      "never": 149692,
+      "at once": 120504,
+      "at once, limited": 120508,
+      "rule": 120508
+     },
+     "rare": {
+      "never": 602848,
+      "at once": 140478,
+      "at once, limited": 140631,
+      "rule": 140631
+     },
+     "judgement": {
+      "never": 1416974,
+      "at once": 2574761,
+      "at once, limited": 1637838,
+      "rule": 1637838
+     },
+     "stable": {
+      "never": 3020618,
+      "at once": 182488,
+      "at once, limited": 182488,
+      "rule": 182488
+     },
+     "drifting": {
+      "never": 3046423,
+      "at once": 1235851,
+      "at once, limited": 1484028,
+      "rule": 1484028
+     }
     },
-    "B": {
-     "never": 968457,
-     "at once": 446101,
-     "at once, limited": 357687,
-     "rule": 350866
-    },
-    "C": {
-     "never": 536933,
-     "at once": 685536,
-     "at once, limited": 497586,
-     "rule": 470530
+    "mixes": {
+     "A": {
+      "never": 351586,
+      "at once": 232123,
+      "at once, limited": 199621,
+      "rule": 172699
+     },
+     "B": {
+      "never": 924763,
+      "at once": 430744,
+      "at once, limited": 349493,
+      "rule": 340519
+     },
+     "C": {
+      "never": 529514,
+      "at once": 657521,
+      "at once, limited": 482553,
+      "rule": 461445
+     }
     }
    }
   },
   {
-   "seed": 306,
+   "seed": 406,
    "spent": {
-    "A": {
-     "never": 359311,
-     "at once": 239852,
-     "at once, limited": 205911,
-     "rule": 179314
+    "kinds": {
+     "once": {
+      "never": 48371,
+      "at once": 96721,
+      "at once, limited": 96721,
+      "rule": 48371
+     },
+     "again": {
+      "never": 193490,
+      "at once": 127098,
+      "at once, limited": 127126,
+      "rule": 144441
+     },
+     "ends soon": {
+      "never": 148630,
+      "at once": 123808,
+      "at once, limited": 123808,
+      "rule": 123808
+     },
+     "rare": {
+      "never": 575258,
+      "at once": 142463,
+      "at once, limited": 142463,
+      "rule": 142463
+     },
+     "judgement": {
+      "never": 1526017,
+      "at once": 2758354,
+      "at once, limited": 1759378,
+      "rule": 1759378
+     },
+     "stable": {
+      "never": 2931783,
+      "at once": 182450,
+      "at once, limited": 182450,
+      "rule": 182450
+     },
+     "drifting": {
+      "never": 2905403,
+      "at once": 1210582,
+      "at once, limited": 1362520,
+      "rule": 1362520
+     }
     },
-    "B": {
-     "never": 940875,
-     "at once": 441948,
-     "at once, limited": 357151,
-     "rule": 351674
-    },
-    "C": {
-     "never": 539898,
-     "at once": 672991,
-     "at once, limited": 490519,
-     "rule": 466087
+    "mixes": {
+     "A": {
+      "never": 346625,
+      "at once": 238818,
+      "at once, limited": 201902,
+      "rule": 175489
+     },
+     "B": {
+      "never": 909197,
+      "at once": 448876,
+      "at once, limited": 356576,
+      "rule": 347772
+     },
+     "C": {
+      "never": 542120,
+      "at once": 693103,
+      "at once, limited": 500911,
+      "rule": 480199
+     }
     }
    }
   },
   {
-   "seed": 307,
+   "seed": 407,
    "spent": {
-    "A": {
-     "never": 354659,
-     "at once": 239334,
-     "at once, limited": 204956,
-     "rule": 179379
+    "kinds": {
+     "once": {
+      "never": 48155,
+      "at once": 96355,
+      "at once, limited": 96355,
+      "rule": 48155
+     },
+     "again": {
+      "never": 224116,
+      "at once": 142875,
+      "at once, limited": 142875,
+      "rule": 167047
+     },
+     "ends soon": {
+      "never": 145561,
+      "at once": 117468,
+      "at once, limited": 117468,
+      "rule": 117468
+     },
+     "rare": {
+      "never": 628460,
+      "at once": 154639,
+      "at once, limited": 154685,
+      "rule": 154685
+     },
+     "judgement": {
+      "never": 1351766,
+      "at once": 2447110,
+      "at once, limited": 1562068,
+      "rule": 1562068
+     },
+     "stable": {
+      "never": 2968823,
+      "at once": 180529,
+      "at once, limited": 181894,
+      "rule": 181894
+     },
+     "drifting": {
+      "never": 2939375,
+      "at once": 1222531,
+      "at once, limited": 1434579,
+      "rule": 1434579
+     }
     },
-    "B": {
-     "never": 932927,
-     "at once": 445641,
-     "at once, limited": 359696,
-     "rule": 353275
-    },
-    "C": {
-     "never": 543718,
-     "at once": 688225,
-     "at once, limited": 503225,
-     "rule": 478695
+    "mixes": {
+     "A": {
+      "never": 349758,
+      "at once": 229023,
+      "at once, limited": 197920,
+      "rule": 172625
+     },
+     "B": {
+      "never": 910388,
+      "at once": 419627,
+      "at once, limited": 341939,
+      "rule": 333507
+     },
+     "C": {
+      "never": 517645,
+      "at once": 635033,
+      "at once, limited": 468629,
+      "rule": 449364
+     }
     }
    }
   },
   {
-   "seed": 308,
+   "seed": 408,
    "spent": {
-    "A": {
-     "never": 352256,
-     "at once": 236896,
-     "at once, limited": 200664,
-     "rule": 175859
+    "kinds": {
+     "once": {
+      "never": 51656,
+      "at once": 103069,
+      "at once, limited": 103069,
+      "rule": 51656
+     },
+     "again": {
+      "never": 200426,
+      "at once": 122800,
+      "at once, limited": 122800,
+      "rule": 148258
+     },
+     "ends soon": {
+      "never": 144560,
+      "at once": 120898,
+      "at once, limited": 120916,
+      "rule": 120916
+     },
+     "rare": {
+      "never": 651336,
+      "at once": 141580,
+      "at once, limited": 141713,
+      "rule": 141713
+     },
+     "judgement": {
+      "never": 1467484,
+      "at once": 2642523,
+      "at once, limited": 1688846,
+      "rule": 1688846
+     },
+     "stable": {
+      "never": 2984431,
+      "at once": 193724,
+      "at once, limited": 193724,
+      "rule": 193724
+     },
+     "drifting": {
+      "never": 3041209,
+      "at once": 1271445,
+      "at once, limited": 1488471,
+      "rule": 1488471
+     }
     },
-    "B": {
-     "never": 922823,
-     "at once": 445132,
-     "at once, limited": 354557,
-     "rule": 349106
-    },
-    "C": {
-     "never": 549912,
-     "at once": 687735,
-     "at once, limited": 497458,
-     "rule": 472675
+    "mixes": {
+     "A": {
+      "never": 357116,
+      "at once": 238723,
+      "at once, limited": 204927,
+      "rule": 177898
+     },
+     "B": {
+      "never": 933233,
+      "at once": 442177,
+      "at once, limited": 357692,
+      "rule": 348683
+     },
+     "C": {
+      "never": 544037,
+      "at once": 675250,
+      "at once, limited": 495373,
+      "rule": 474758
+     }
     }
    }
   },
   {
-   "seed": 309,
+   "seed": 409,
    "spent": {
-    "A": {
-     "never": 349609,
-     "at once": 238090,
-     "at once, limited": 202435,
-     "rule": 178284
+    "kinds": {
+     "once": {
+      "never": 49714,
+      "at once": 100346,
+      "at once, limited": 100346,
+      "rule": 49714
+     },
+     "again": {
+      "never": 193926,
+      "at once": 122369,
+      "at once, limited": 122809,
+      "rule": 138655
+     },
+     "ends soon": {
+      "never": 147017,
+      "at once": 124021,
+      "at once, limited": 124021,
+      "rule": 124021
+     },
+     "rare": {
+      "never": 591892,
+      "at once": 145090,
+      "at once, limited": 145551,
+      "rule": 145551
+     },
+     "judgement": {
+      "never": 1346023,
+      "at once": 2432091,
+      "at once, limited": 1551727,
+      "rule": 1551727
+     },
+     "stable": {
+      "never": 3049859,
+      "at once": 192543,
+      "at once, limited": 192543,
+      "rule": 192543
+     },
+     "drifting": {
+      "never": 3029533,
+      "at once": 1261217,
+      "at once, limited": 1450397,
+      "rule": 1450397
+     }
     },
-    "B": {
-     "never": 907744,
-     "at once": 441619,
-     "at once, limited": 352568,
-     "rule": 351424
-    },
-    "C": {
-     "never": 543845,
-     "at once": 678476,
-     "at once, limited": 491708,
-     "rule": 471896
+    "mixes": {
+     "A": {
+      "never": 348537,
+      "at once": 228851,
+      "at once, limited": 197518,
+      "rule": 169516
+     },
+     "B": {
+      "never": 918330,
+      "at once": 421362,
+      "at once, limited": 342899,
+      "rule": 333565
+     },
+     "C": {
+      "never": 513918,
+      "at once": 631380,
+      "at once, limited": 464878,
+      "rule": 442731
+     }
     }
    }
   },
   {
-   "seed": 310,
+   "seed": 410,
    "spent": {
-    "A": {
-     "never": 342601,
-     "at once": 238137,
-     "at once, limited": 199918,
-     "rule": 176453
+    "kinds": {
+     "once": {
+      "never": 49493,
+      "at once": 99475,
+      "at once, limited": 99475,
+      "rule": 49493
+     },
+     "again": {
+      "never": 194797,
+      "at once": 125672,
+      "at once, limited": 125776,
+      "rule": 144877
+     },
+     "ends soon": {
+      "never": 158615,
+      "at once": 124497,
+      "at once, limited": 124497,
+      "rule": 124497
+     },
+     "rare": {
+      "never": 634893,
+      "at once": 151092,
+      "at once, limited": 150916,
+      "rule": 150916
+     },
+     "judgement": {
+      "never": 1408154,
+      "at once": 2547553,
+      "at once, limited": 1620720,
+      "rule": 1620720
+     },
+     "stable": {
+      "never": 2841031,
+      "at once": 186081,
+      "at once, limited": 186126,
+      "rule": 186126
+     },
+     "drifting": {
+      "never": 2884792,
+      "at once": 1193028,
+      "at once, limited": 1380317,
+      "rule": 1380317
+     }
     },
-    "B": {
-     "never": 894124,
-     "at once": 448605,
-     "at once, limited": 353060,
-     "rule": 349546
-    },
-    "C": {
-     "never": 543447,
-     "at once": 697684,
-     "at once, limited": 497706,
-     "rule": 476899
+    "mixes": {
+     "A": {
+      "never": 343710,
+      "at once": 232278,
+      "at once, limited": 198956,
+      "rule": 171831
+     },
+     "B": {
+      "never": 897480,
+      "at once": 429840,
+      "at once, limited": 346498,
+      "rule": 337456
+     },
+     "C": {
+      "never": 521321,
+      "at once": 651589,
+      "at once, limited": 475598,
+      "rule": 454427
+     }
     }
    }
   },
   {
-   "seed": 311,
+   "seed": 411,
    "spent": {
-    "A": {
-     "never": 352356,
-     "at once": 237528,
-     "at once, limited": 201115,
-     "rule": 177496
+    "kinds": {
+     "once": {
+      "never": 48307,
+      "at once": 96825,
+      "at once, limited": 96825,
+      "rule": 48307
+     },
+     "again": {
+      "never": 200060,
+      "at once": 127629,
+      "at once, limited": 127769,
+      "rule": 148448
+     },
+     "ends soon": {
+      "never": 153892,
+      "at once": 123842,
+      "at once, limited": 123842,
+      "rule": 123842
+     },
+     "rare": {
+      "never": 573021,
+      "at once": 139981,
+      "at once, limited": 140233,
+      "rule": 140233
+     },
+     "judgement": {
+      "never": 1560487,
+      "at once": 2824176,
+      "at once, limited": 1780262,
+      "rule": 1780262
+     },
+     "stable": {
+      "never": 2906486,
+      "at once": 184318,
+      "at once, limited": 184318,
+      "rule": 184318
+     },
+     "drifting": {
+      "never": 3085275,
+      "at once": 1303804,
+      "at once, limited": 1538037,
+      "rule": 1538037
+     }
     },
-    "B": {
-     "never": 917804,
-     "at once": 443787,
-     "at once, limited": 352756,
-     "rule": 350437
-    },
-    "C": {
-     "never": 543029,
-     "at once": 678382,
-     "at once, limited": 488268,
-     "rule": 468263
+    "mixes": {
+     "A": {
+      "never": 351801,
+      "at once": 243361,
+      "at once, limited": 206328,
+      "rule": 180319
+     },
+     "B": {
+      "never": 919027,
+      "at once": 459959,
+      "at once, limited": 367336,
+      "rule": 358667
+     },
+     "C": {
+      "never": 559178,
+      "at once": 710963,
+      "at once, limited": 513932,
+      "rule": 493809
+     }
     }
    }
   },
   {
-   "seed": 312,
+   "seed": 412,
    "spent": {
-    "A": {
-     "never": 347424,
-     "at once": 240658,
-     "at once, limited": 203692,
-     "rule": 178721
+    "kinds": {
+     "once": {
+      "never": 49169,
+      "at once": 97824,
+      "at once, limited": 97824,
+      "rule": 49169
+     },
+     "again": {
+      "never": 209967,
+      "at once": 127638,
+      "at once, limited": 127628,
+      "rule": 154173
+     },
+     "ends soon": {
+      "never": 148280,
+      "at once": 122626,
+      "at once, limited": 122627,
+      "rule": 122627
+     },
+     "rare": {
+      "never": 611829,
+      "at once": 136003,
+      "at once, limited": 136000,
+      "rule": 136000
+     },
+     "judgement": {
+      "never": 1538924,
+      "at once": 2767677,
+      "at once, limited": 1761879,
+      "rule": 1761879
+     },
+     "stable": {
+      "never": 2921010,
+      "at once": 180883,
+      "at once, limited": 180883,
+      "rule": 180883
+     },
+     "drifting": {
+      "never": 3020167,
+      "at once": 1249311,
+      "at once, limited": 1476139,
+      "rule": 1476139
+     }
     },
-    "B": {
-     "never": 898273,
-     "at once": 446690,
-     "at once, limited": 354303,
-     "rule": 350042
-    },
-    "C": {
-     "never": 541785,
-     "at once": 690569,
-     "at once, limited": 496555,
-     "rule": 474017
+    "mixes": {
+     "A": {
+      "never": 354487,
+      "at once": 240099,
+      "at once, limited": 204402,
+      "rule": 179191
+     },
+     "B": {
+      "never": 922820,
+      "at once": 450170,
+      "at once, limited": 360930,
+      "rule": 352526
+     },
+     "C": {
+      "never": 555962,
+      "at once": 697240,
+      "at once, limited": 507420,
+      "rule": 488402
+     }
     }
    }
   },
   {
-   "seed": 313,
+   "seed": 413,
    "spent": {
-    "A": {
-     "never": 355222,
-     "at once": 250511,
-     "at once, limited": 210605,
-     "rule": 186050
+    "kinds": {
+     "once": {
+      "never": 49297,
+      "at once": 98198,
+      "at once, limited": 98198,
+      "rule": 49297
+     },
+     "again": {
+      "never": 198772,
+      "at once": 127785,
+      "at once, limited": 128297,
+      "rule": 152512
+     },
+     "ends soon": {
+      "never": 140182,
+      "at once": 120603,
+      "at once, limited": 120603,
+      "rule": 120603
+     },
+     "rare": {
+      "never": 631928,
+      "at once": 147830,
+      "at once, limited": 147843,
+      "rule": 147843
+     },
+     "judgement": {
+      "never": 1433226,
+      "at once": 2575805,
+      "at once, limited": 1640681,
+      "rule": 1640681
+     },
+     "stable": {
+      "never": 2981754,
+      "at once": 180607,
+      "at once, limited": 180607,
+      "rule": 180607
+     },
+     "drifting": {
+      "never": 2984251,
+      "at once": 1245651,
+      "at once, limited": 1452446,
+      "rule": 1452446
+     }
     },
-    "B": {
-     "never": 925878,
-     "at once": 473074,
-     "at once, limited": 373312,
-     "rule": 373647
-    },
-    "C": {
-     "never": 581601,
-     "at once": 742407,
-     "at once, limited": 533812,
-     "rule": 511199
+    "mixes": {
+     "A": {
+      "never": 351128,
+      "at once": 233253,
+      "at once, limited": 200061,
+      "rule": 174353
+     },
+     "B": {
+      "never": 921027,
+      "at once": 432700,
+      "at once, limited": 349555,
+      "rule": 340986
+     },
+     "C": {
+      "never": 531857,
+      "at once": 659491,
+      "at once, limited": 482909,
+      "rule": 463302
+     }
     }
    }
   },
   {
-   "seed": 314,
+   "seed": 414,
    "spent": {
-    "A": {
-     "never": 357891,
-     "at once": 238137,
-     "at once, limited": 202259,
-     "rule": 176257
+    "kinds": {
+     "once": {
+      "never": 50101,
+      "at once": 100956,
+      "at once, limited": 100956,
+      "rule": 50101
+     },
+     "again": {
+      "never": 192802,
+      "at once": 118106,
+      "at once, limited": 118106,
+      "rule": 140748
+     },
+     "ends soon": {
+      "never": 140857,
+      "at once": 123128,
+      "at once, limited": 123128,
+      "rule": 123128
+     },
+     "rare": {
+      "never": 546560,
+      "at once": 141516,
+      "at once, limited": 141674,
+      "rule": 141674
+     },
+     "judgement": {
+      "never": 1526508,
+      "at once": 2749631,
+      "at once, limited": 1739597,
+      "rule": 1739597
+     },
+     "stable": {
+      "never": 2940352,
+      "at once": 174564,
+      "at once, limited": 174564,
+      "rule": 174564
+     },
+     "drifting": {
+      "never": 3158340,
+      "at once": 1289102,
+      "at once, limited": 1476975,
+      "rule": 1476975
+     }
     },
-    "B": {
-     "never": 943776,
-     "at once": 442618,
-     "at once, limited": 352943,
-     "rule": 347192
-    },
-    "C": {
-     "never": 538715,
-     "at once": 680574,
-     "at once, limited": 491814,
-     "rule": 466459
+    "mixes": {
+     "A": {
+      "never": 350350,
+      "at once": 240796,
+      "at once, limited": 204163,
+      "rule": 177046
+     },
+     "B": {
+      "never": 915807,
+      "at once": 450785,
+      "at once, limited": 359206,
+      "rule": 350167
+     },
+     "C": {
+      "never": 554157,
+      "at once": 695556,
+      "at once, limited": 502951,
+      "rule": 482052
+     }
     }
    }
   },
   {
-   "seed": 315,
+   "seed": 415,
    "spent": {
-    "A": {
-     "never": 326799,
-     "at once": 223847,
-     "at once, limited": 192276,
-     "rule": 165535
+    "kinds": {
+     "once": {
+      "never": 48607,
+      "at once": 96862,
+      "at once, limited": 96862,
+      "rule": 48607
+     },
+     "again": {
+      "never": 200922,
+      "at once": 125632,
+      "at once, limited": 125632,
+      "rule": 149398
+     },
+     "ends soon": {
+      "never": 151585,
+      "at once": 124695,
+      "at once, limited": 124695,
+      "rule": 124695
+     },
+     "rare": {
+      "never": 589125,
+      "at once": 142452,
+      "at once, limited": 142452,
+      "rule": 142452
+     },
+     "judgement": {
+      "never": 1539169,
+      "at once": 2804984,
+      "at once, limited": 1769840,
+      "rule": 1769840
+     },
+     "stable": {
+      "never": 3000195,
+      "at once": 182380,
+      "at once, limited": 186681,
+      "rule": 186681
+     },
+     "drifting": {
+      "never": 3076991,
+      "at once": 1279709,
+      "at once, limited": 1499735,
+      "rule": 1499735
+     }
     },
-    "B": {
-     "never": 846063,
-     "at once": 407289,
-     "at once, limited": 328437,
-     "rule": 322851
-    },
-    "C": {
-     "never": 494007,
-     "at once": 619811,
-     "at once, limited": 452611,
-     "rule": 427199
+    "mixes": {
+     "A": {
+      "never": 355783,
+      "at once": 241998,
+      "at once, limited": 205165,
+      "rule": 179777
+     },
+     "B": {
+      "never": 933284,
+      "at once": 457159,
+      "at once, limited": 365291,
+      "rule": 356828
+     },
+     "C": {
+      "never": 555628,
+      "at once": 705662,
+      "at once, limited": 509635,
+      "rule": 490261
+     }
     }
    }
   },
   {
-   "seed": 316,
+   "seed": 416,
    "spent": {
-    "A": {
-     "never": 356534,
-     "at once": 238149,
-     "at once, limited": 201130,
-     "rule": 177807
+    "kinds": {
+     "once": {
+      "never": 49373,
+      "at once": 99094,
+      "at once, limited": 99094,
+      "rule": 49373
+     },
+     "again": {
+      "never": 205615,
+      "at once": 120186,
+      "at once, limited": 120186,
+      "rule": 145923
+     },
+     "ends soon": {
+      "never": 155963,
+      "at once": 127229,
+      "at once, limited": 127218,
+      "rule": 127218
+     },
+     "rare": {
+      "never": 625711,
+      "at once": 142864,
+      "at once, limited": 142864,
+      "rule": 142864
+     },
+     "judgement": {
+      "never": 1442831,
+      "at once": 2617221,
+      "at once, limited": 1651371,
+      "rule": 1651371
+     },
+     "stable": {
+      "never": 2925626,
+      "at once": 184138,
+      "at once, limited": 184200,
+      "rule": 184200
+     },
+     "drifting": {
+      "never": 2913543,
+      "at once": 1190890,
+      "at once, limited": 1409584,
+      "rule": 1409584
+     }
     },
-    "B": {
-     "never": 945510,
-     "at once": 447720,
-     "at once, limited": 355175,
-     "rule": 353813
-    },
-    "C": {
-     "never": 538102,
-     "at once": 685959,
-     "at once, limited": 492948,
-     "rule": 471401
+    "mixes": {
+     "A": {
+      "never": 349752,
+      "at once": 233535,
+      "at once, limited": 199277,
+      "rule": 173305
+     },
+     "B": {
+      "never": 913092,
+      "at once": 435095,
+      "at once, limited": 349452,
+      "rule": 340794
+     },
+     "C": {
+      "never": 531338,
+      "at once": 663716,
+      "at once, limited": 481481,
+      "rule": 461768
+     }
     }
    }
   },
   {
-   "seed": 317,
+   "seed": 417,
    "spent": {
-    "A": {
-     "never": 361244,
-     "at once": 238838,
-     "at once, limited": 204920,
-     "rule": 178967
+    "kinds": {
+     "once": {
+      "never": 51197,
+      "at once": 101679,
+      "at once, limited": 101679,
+      "rule": 51197
+     },
+     "again": {
+      "never": 191789,
+      "at once": 124702,
+      "at once, limited": 124702,
+      "rule": 149135
+     },
+     "ends soon": {
+      "never": 145805,
+      "at once": 117762,
+      "at once, limited": 117792,
+      "rule": 117792
+     },
+     "rare": {
+      "never": 627402,
+      "at once": 139963,
+      "at once, limited": 142342,
+      "rule": 142342
+     },
+     "judgement": {
+      "never": 1618987,
+      "at once": 2920739,
+      "at once, limited": 1849297,
+      "rule": 1849297
+     },
+     "stable": {
+      "never": 3066024,
+      "at once": 193710,
+      "at once, limited": 195201,
+      "rule": 195201
+     },
+     "drifting": {
+      "never": 3061555,
+      "at once": 1260913,
+      "at once, limited": 1486191,
+      "rule": 1486191
+     }
     },
-    "B": {
-     "never": 958124,
-     "at once": 442469,
-     "at once, limited": 357707,
-     "rule": 354269
-    },
-    "C": {
-     "never": 535272,
-     "at once": 674308,
-     "at once, limited": 494051,
-     "rule": 470176
+    "mixes": {
+     "A": {
+      "never": 363701,
+      "at once": 248727,
+      "at once, limited": 210604,
+      "rule": 183979
+     },
+     "B": {
+      "never": 956641,
+      "at once": 468180,
+      "at once, limited": 373007,
+      "rule": 364132
+     },
+     "C": {
+      "never": 572201,
+      "at once": 729971,
+      "at once, limited": 527066,
+      "rule": 506711
+     }
     }
    }
   },
   {
-   "seed": 318,
+   "seed": 418,
    "spent": {
-    "A": {
-     "never": 353333,
-     "at once": 239304,
-     "at once, limited": 205047,
-     "rule": 178559
+    "kinds": {
+     "once": {
+      "never": 49331,
+      "at once": 99190,
+      "at once, limited": 99190,
+      "rule": 49331
+     },
+     "again": {
+      "never": 204293,
+      "at once": 127390,
+      "at once, limited": 127390,
+      "rule": 149643
+     },
+     "ends soon": {
+      "never": 149460,
+      "at once": 117566,
+      "at once, limited": 117566,
+      "rule": 117566
+     },
+     "rare": {
+      "never": 639928,
+      "at once": 150545,
+      "at once, limited": 150569,
+      "rule": 150569
+     },
+     "judgement": {
+      "never": 1448035,
+      "at once": 2614050,
+      "at once, limited": 1662953,
+      "rule": 1662953
+     },
+     "stable": {
+      "never": 3064684,
+      "at once": 184731,
+      "at once, limited": 184731,
+      "rule": 184731
+     },
+     "drifting": {
+      "never": 2892632,
+      "at once": 1202023,
+      "at once, limited": 1365640,
+      "rule": 1365640
+     }
     },
-    "B": {
-     "never": 919506,
-     "at once": 443397,
-     "at once, limited": 357805,
-     "rule": 352684
-    },
-    "C": {
-     "never": 547825,
-     "at once": 677778,
-     "at once, limited": 495330,
-     "rule": 470513
+    "mixes": {
+     "A": {
+      "never": 355356,
+      "at once": 234558,
+      "at once, limited": 199788,
+      "rule": 173210
+     },
+     "B": {
+      "never": 934569,
+      "at once": 434924,
+      "at once, limited": 348000,
+      "rule": 339141
+     },
+     "C": {
+      "never": 531759,
+      "at once": 665512,
+      "at once, limited": 483474,
+      "rule": 462995
+     }
     }
    }
   },
   {
-   "seed": 319,
+   "seed": 419,
    "spent": {
-    "A": {
-     "never": 349907,
-     "at once": 234237,
-     "at once, limited": 200901,
-     "rule": 174891
+    "kinds": {
+     "once": {
+      "never": 47360,
+      "at once": 94667,
+      "at once, limited": 94667,
+      "rule": 47360
+     },
+     "again": {
+      "never": 197123,
+      "at once": 129057,
+      "at once, limited": 129183,
+      "rule": 146382
+     },
+     "ends soon": {
+      "never": 148867,
+      "at once": 119104,
+      "at once, limited": 119104,
+      "rule": 119104
+     },
+     "rare": {
+      "never": 630140,
+      "at once": 142668,
+      "at once, limited": 142668,
+      "rule": 142668
+     },
+     "judgement": {
+      "never": 1391195,
+      "at once": 2521460,
+      "at once, limited": 1604587,
+      "rule": 1604587
+     },
+     "stable": {
+      "never": 3003742,
+      "at once": 191837,
+      "at once, limited": 191837,
+      "rule": 191837
+     },
+     "drifting": {
+      "never": 2999957,
+      "at once": 1254562,
+      "at once, limited": 1459269,
+      "rule": 1459269
+     }
     },
-    "B": {
-     "never": 916247,
-     "at once": 431379,
-     "at once, limited": 348049,
-     "rule": 343013
-    },
-    "C": {
-     "never": 531364,
-     "at once": 660883,
-     "at once, limited": 484152,
-     "rule": 460904
+    "mixes": {
+     "A": {
+      "never": 349800,
+      "at once": 229297,
+      "at once, limited": 196735,
+      "rule": 170931
+     },
+     "B": {
+      "never": 922251,
+      "at once": 427346,
+      "at once, limited": 345900,
+      "rule": 337299
+     },
+     "C": {
+      "never": 522849,
+      "at once": 647299,
+      "at once, limited": 474184,
+      "rule": 453971
+     }
     }
    }
   },
   {
-   "seed": 320,
+   "seed": 420,
    "spent": {
-    "A": {
-     "never": 352647,
-     "at once": 224214,
-     "at once, limited": 190747,
-     "rule": 167612
+    "kinds": {
+     "once": {
+      "never": 48236,
+      "at once": 96800,
+      "at once, limited": 96800,
+      "rule": 48236
+     },
+     "again": {
+      "never": 203970,
+      "at once": 127622,
+      "at once, limited": 127616,
+      "rule": 146627
+     },
+     "ends soon": {
+      "never": 138148,
+      "at once": 114396,
+      "at once, limited": 114394,
+      "rule": 114394
+     },
+     "rare": {
+      "never": 646828,
+      "at once": 136822,
+      "at once, limited": 136906,
+      "rule": 136906
+     },
+     "judgement": {
+      "never": 1605645,
+      "at once": 2908402,
+      "at once, limited": 1825277,
+      "rule": 1825277
+     },
+     "stable": {
+      "never": 2748283,
+      "at once": 180669,
+      "at once, limited": 180669,
+      "rule": 180669
+     },
+     "drifting": {
+      "never": 2891784,
+      "at once": 1228441,
+      "at once, limited": 1455194,
+      "rule": 1455194
+     }
     },
-    "B": {
-     "never": 950839,
-     "at once": 422118,
-     "at once, limited": 338449,
-     "rule": 335061
-    },
-    "C": {
-     "never": 508377,
-     "at once": 636203,
-     "at once, limited": 460551,
-     "rule": 439103
+    "mixes": {
+     "A": {
+      "never": 347860,
+      "at once": 244084,
+      "at once, limited": 205299,
+      "rule": 179012
+     },
+     "B": {
+      "never": 901144,
+      "at once": 461067,
+      "at once, limited": 364108,
+      "rule": 355346
+     },
+     "C": {
+      "never": 562971,
+      "at once": 723868,
+      "at once, limited": 518584,
+      "rule": 498104
+     }
     }
    }
   }

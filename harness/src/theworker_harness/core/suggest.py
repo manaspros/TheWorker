@@ -34,6 +34,12 @@ _NOT_A_LOOK = ("--output", "--ext-diff", "--textconv")
 _MAY_WRITE = re.compile(r"[;&|<>`]|\$\(")
 # A backslash before a letter, digit or dot is part of a Windows path, not an escape.
 _PATH_BACKSLASH = re.compile(r"('[^']*')|(\\\\)|\\(?=[A-Za-z0-9_.~-])")
+# These change the shell for the steps after them, or are words of it and no program.
+_SHELL_BUILTINS = frozenset(
+    {"cd", "chdir", "sl", "set-location", "pushd", "popd", "push-location", "pop-location"}
+    | {"export", "source", ".", "!", "set", "unset", "setx", "set-variable", "set-item", "alias"}
+    | {"set-alias", "new-alias", "eval", "exec", "shopt", "umask", "ulimit", "declare", "local"}
+)
 _SHELL = {"&&", "||", "|", ";", ">", ">>", "<", "&", "2>&1"}
 _WRAPPERS = {"bash", "sh", "zsh", "powershell", "pwsh", "powershell.exe", "pwsh.exe"}
 
@@ -221,7 +227,8 @@ def _argv(given: Any, folder: str) -> list[str] | None:
         text = text.split("&&", 1)[1]
     if not parts:
         return None
-    if not _is_plain(text) or parts[0] == "cd" or _ASSIGNS.match(parts[0]):
+    changes_shell = parts[0].lower() in _SHELL_BUILTINS
+    if not _is_plain(text) or changes_shell or _ASSIGNS.match(parts[0]):
         return []
     return parts
 

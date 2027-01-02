@@ -1,6 +1,6 @@
-"""The simulation of bench/PROTOCOL-SAVED-3.md. It counts as core/saved.py does.
+"""The simulation of bench/PROTOCOL-SAVED-4.md. It counts as core/saved.py does.
 
-uv run python -m bench.worth     chooses on the tuning seeds, then the test seeds once
+uv run python -m bench.worth     the test seeds, once
 """
 
 from __future__ import annotations
@@ -9,18 +9,16 @@ import json
 import math
 import random
 from dataclasses import dataclass
-from itertools import product
 from pathlib import Path
 from typing import Any
 
 from theworker_harness.core import worth
 
-TUNING = range(1, 6)
-TEST = range(301, 321)
-CHOICES = tuple(product((1, 2, 3, 4, 6, 8), (1, 3, 6), (2, 3, 5)))  # often, wait, give up
+TEST = range(401, 421)
+NUMBERS = (worth.WAIT, worth.GIVE_UP)  # those of round 3: nothing is chosen in round 4
 JOBS = 2_000
 MEDIAN_TOKENS = 30_000
-MARGIN, SEEDS_WON = 0.01, 15
+SEEDS_WON = 15
 POLICIES = ("never", "at once", "at once, limited", "rule")
 STORED = Path(__file__).parent / "results" / "saved.json"
 
@@ -74,20 +72,20 @@ def job(population: Population, draw: random.Random) -> Job:
     return Job(tokens, coming, draws)
 
 
-def asks(policy: str, seen: worth.Seen, numbers: tuple[int, int, int]) -> bool:
+def asks(policy: str, seen: worth.Seen, numbers: tuple[int, int]) -> bool:
     """Whether a run that has no script to repair is asked to save one."""
-    often, wait, give_up = numbers
+    wait, give_up = numbers
     if policy == "at once":
         return True
     if policy == "at once, limited":
         return seen.tries < give_up
     if policy == "never":
         return False
-    return worth.judge(seen, worth.Numbers(often, wait, give_up)).answer == "make"
+    return worth.judge(seen, worth.Numbers(wait, give_up)).answer == "make"
 
 
-def spend(one: Job, policy: str, numbers: tuple[int, int, int]) -> float:
-    give_up = numbers[2]
+def spend(one: Job, policy: str, numbers: tuple[int, int]) -> float:
+    give_up = numbers[1]
     spent = 0.0
     working: bool | None = None  # None: no script; False: one that is stale
     proven = tries = tried_proven = failures = passes = 0
@@ -119,48 +117,60 @@ def spend(one: Job, policy: str, numbers: tuple[int, int, int]) -> float:
     return spent
 
 
-def run(seed: int, numbers: tuple[int, int, int], jobs: int = JOBS) -> dict[str, dict[str, int]]:
-    """Tokens a job, for each mix and policy."""
+def run(seed: int, numbers: tuple[int, int] = NUMBERS, jobs: int = JOBS) -> dict[str, Any]:
+    """Tokens a job, for each policy: of each kind alone and of each mix."""
     of: dict[str, dict[str, float]] = {}
     for name, population in POPULATIONS.items():
         draw = random.Random(f"{seed}:{name}")
         made = [job(population, draw) for _ in range(jobs)]
         of[name] = {p: sum(spend(j, p, numbers) for j in made) / jobs for p in POLICIES}
     return {
-        mix: {
-            p: round(sum(share * of[n][p] for share, n in zip(shares, POPULATIONS, strict=True)))
-            for p in POLICIES
-        }
-        for mix, shares in MIXES.items()
+        "kinds": {n: {p: round(v) for p, v in spent.items()} for n, spent in of.items()},
+        "mixes": {
+            mix: {
+                p: round(
+                    sum(share * of[n][p] for share, n in zip(shares, POPULATIONS, strict=True))
+                )
+                for p in POLICIES
+            }
+            for mix, shares in MIXES.items()
+        },
     }
 
 
-def verdict(test: list[dict[str, Any]]) -> dict[str, Any]:
-    """Whether the rule is used, by what the protocol says."""
-    found: dict[str, Any] = {}
-    for mix in MIXES:
-        means = {p: round(sum(t["spent"][mix][p] for t in test) / len(test)) for p in POLICIES}
-        won = sum(t["spent"][mix]["rule"] < t["spent"][mix]["at once, limited"] for t in test)
-        better = means["rule"] <= (1 - MARGIN) * means["at once, limited"]
-        found[mix] = {"means": means, "seeds_won": won, "enough": better and won >= SEEDS_WON}
-    return {"mixes": found, "use_rule": all(m["enough"] for m in found.values())}
+def table(test: list[dict[str, Any]], of: str) -> dict[str, dict[str, Any]]:
+    """The means over the seeds, of each kind or mix, and on how many the rule spent less than
+    "at once, limited", and more."""
+    found = {}
+    for name in test[0]["spent"][of]:
+        spent = [t["spent"][of][name] for t in test]
+        found[name] = {
+            "means": {p: round(sum(x[p] for x in spent) / len(spent)) for p in POLICIES},
+            "less": sum(x["rule"] < x["at once, limited"] for x in spent),
+            "more": sum(x["rule"] > x["at once, limited"] for x in spent),
+        }
+    return found
+
+
+def verdict(test: list[dict[str, Any]]) -> bool:
+    """Whether the one-off part of the rule is used, by what the protocol says."""
+    return all(
+        m["means"]["rule"] < m["means"]["at once, limited"] and m["less"] >= SEEDS_WON
+        for m in table(test, "mixes").values()
+    )
 
 
 def main() -> None:
-    tuning = {n: sum(run(s, n)["A"]["rule"] for s in TUNING) for n in CHOICES}
-    chosen = min(tuning, key=tuning.__getitem__)
-    print("best on the tuning seeds:", sorted(tuning.items(), key=lambda i: i[1])[:6])
-    test = [{"seed": seed, "spent": run(seed, chosen)} for seed in TEST]
-    said = verdict(test)
+    test = [{"seed": seed, "spent": run(seed)} for seed in TEST]
     stored = {
         "jobs": JOBS,
-        "numbers": {"often": chosen[0], "wait": chosen[1], "give_up": chosen[2]},
-        "tuning": {",".join(map(str, n)): v for n, v in tuning.items()},
+        "numbers": {"wait": NUMBERS[0], "give_up": NUMBERS[1]},
         "test": test,
-        "use_rule": said["use_rule"],
+        "use_rule": verdict(test),
     }
     STORED.write_text(json.dumps(stored, indent=1) + "\n", "utf-8")
-    print(json.dumps(said, indent=1))
+    print(json.dumps({of: table(test, of) for of in ("kinds", "mixes")}, indent=1))
+    print("use_rule", stored["use_rule"])
 
 
 if __name__ == "__main__":

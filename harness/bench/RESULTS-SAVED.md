@@ -55,3 +55,31 @@ seeds 1 to 5: `K` = 1, wait 1, give up after 5. Test seeds 301 to 320. Numbers: 
 - Each kind of job is not tuned alone, and the shares are assumed. A script that passes its checks and does the wrong thing is not in it.
 - Made-up jobs. Nothing here is a measurement with a real model.
 
+## Round 4 (bench/PROTOCOL-SAVED-4.md): schedules use the simple policy
+
+A review split round 3 by kind of job: on schedules alone the rule spent 1.4% more than "at once, limited" on 20 of 20 seeds, and 17%
+more on one-off jobs that come back. The mixes hid both. Now a schedule is asked exactly as the simple policy asks. Test seeds 401 to
+420, numbers of round 3, nothing chosen. Tokens a job:
+
+| kind | how it comes | never | at once | at once, limited | the rule | rule against limited |
+|---|---|---:|---:|---:|---:|---:|
+| once | one-off, done once | 49,166 | 98,437 | 98,437 | 49,166 | 50% less |
+| again | one-off, comes back | 200,500 | 125,716 | 125,791 | 147,534 | **17% more** |
+| ends soon | schedule | 149,018 | 121,372 | 121,374 | 121,374 | the same |
+| rare | schedule | 612,418 | 143,373 | 143,581 | 143,581 | the same |
+| judgement | schedule | 1,481,302 | 2,680,526 | 1,699,385 | 1,699,385 | the same |
+| stable | schedule | 2,954,967 | 183,751 | 184,198 | 184,198 | the same |
+| drifting | schedule | 2,987,228 | 1,240,359 | 1,449,117 | 1,449,117 | the same |
+| **mix A** | | 351,560 | 237,044 | 202,017 | 175,716 | 13.0% less |
+| **mix B** | | 920,333 | 442,624 | 355,061 | 346,293 | 2.5% less |
+| **mix C** | | 540,926 | 679,653 | 493,888 | 473,602 | 4.1% less |
+
+All the rule gains over asking at every run comes from one-off jobs that are done once: on schedules it does
+exactly what that does, and on one-off jobs that do come back it spends 17% more.
+
+- The rule is below "at once, limited" on 20 of 20 seeds on each mix, so by the protocol it is kept.
+- Whether a one-off job comes back is not known beforehand. How much is gained depends on the share that does, and that share is assumed.
+- On drifting jobs the limit of 5 tries costs: "at once" with no limit spends less there.
+- Made-up jobs. Nothing here is a measurement with a real model.
+- The simulation does not model the expiry: in the code a script that is not used for 90 days is gone, and a schedule whose times are
+  that far apart is not asked at all. Nor does it model a day on which the checks pass before any work, when the script is skipped.

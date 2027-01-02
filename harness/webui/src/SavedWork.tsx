@@ -103,6 +103,9 @@ function Script({ id, onChanged }: { id: string; onChanged: () => void }) {
         They see nothing else that it does. It runs with your own rights. Installed packages, programs
         on PATH and data files are not covered.
       </p>
+      {card.network && (
+        <p>It uses the network and may send something; it will do so each time without asking.</p>
+      )}
       {card.reason && <p className="muted">{card.reason}</p>}
       {card.weak && <p className="error">This is a weak check: a script that only makes the file would pass it.</p>}
       {card.findings?.map((finding) => (

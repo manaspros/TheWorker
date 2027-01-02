@@ -12,6 +12,7 @@ folder where it was made.
 from __future__ import annotations
 
 import json
+import marshal
 import os
 import re
 import shlex
@@ -25,7 +26,7 @@ from ..context import clean
 from ..skills import package as packages
 from ..skills.package import Package, SkillError
 from ..store.db import canonical
-from . import contracts, jobs, pins
+from . import contracts, guard, jobs, pins
 from .errors import Refused
 
 KEY = "worker-run"
@@ -168,6 +169,8 @@ def _check_names(env: Sequence[str], inputs: Mapping[str, str]) -> tuple[str, ..
     for name in names:
         if not NAME.fullmatch(name) or name.upper().startswith("WORKER_"):
             raise Refused("`env` holds the names of variables only, never a value.")
+        if name.upper().startswith(("PYTHON", "NODE_OPTIONS", "NODE_PATH")):
+            raise Refused(f"{name} changes what is loaded, so a saved script cannot be given it.")
     jobs.check_names(names)
     return names
 
@@ -199,6 +202,27 @@ def _bytes(files: Mapping[str, str]) -> dict[str, bytes]:
 def _placed(folder: Path, part: str, files: Mapping[str, object]) -> str:
     name = pins.own(part, files)
     return part if name is None else str(folder / name)
+
+
+def _watched(
+    argv: list[str], workspace: Path, manifest: Manifest, own: Path, beside: Path
+) -> list[str]:
+    """A Python step, started through guard.py. No PYTHON* variable is read and no compiled file of
+    the folder is used."""
+    call = pins.python_call(argv)
+    if call is None:
+        return argv
+    options, mode, target, rest = call
+    launcher, config = beside / "guard.py", beside / "config"
+    launcher.write_bytes(Path(guard.__file__).read_bytes())
+    safe = any(
+        o.startswith("-") and not o.startswith(("-X", "-W")) and set(o) & {"I", "P"}
+        for o in options
+    )  # Python then puts no folder of the script on the path
+    told = {"root": str(workspace.resolve()), "own": str(own.resolve()), "path": not safe}
+    config.write_bytes(marshal.dumps(told | {"pins": dict(manifest.reads)}))
+    quiet = ["-E", "-B", "-X", "utf8", "-X", f"pycache_prefix={beside / 'pycache'}"]
+    return [argv[0], *options, *quiet, str(launcher), str(config), mode, target, *rest]
 
 
 def _package(name: str, manifest: Manifest, files: Mapping[str, str]) -> Package:
@@ -278,7 +302,10 @@ async def run(
         return False, f"No value for the input {', '.join(absent)}."
     plain = {variable(name): values[name] for name in manifest.inputs}
     said = ""
-    with tempfile.TemporaryDirectory(prefix="worker-piece-", ignore_cleanup_errors=True) as folder:
+    with (
+        tempfile.TemporaryDirectory(prefix="worker-piece-", ignore_cleanup_errors=True) as folder,
+        tempfile.TemporaryDirectory(prefix="worker-watch-", ignore_cleanup_errors=True) as beside,
+    ):
         own = Path(folder)
         for path, data in package.files.items():
             target = own / path
@@ -286,8 +313,12 @@ async def run(
             target.write_bytes(data)
         plain["WORKER_PIECE"] = folder
         for step in manifest.steps:
+            # Right before each step: an earlier one may have written what this one runs.
+            if why := changed(workspace, manifest, package.files):
+                return False, f"{said}\n{why}, so {shlex.join(step)} was not started.".strip()
             argv = [_placed(own, part, package.files) for part in step]
             try:
+                argv = _watched(argv, workspace, manifest, own, Path(beside))
                 code, tail, _ = await contracts.run_program(
                     argv, workspace, timeout_s, env=named, plain=plain
                 )

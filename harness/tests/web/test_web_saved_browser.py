@@ -28,7 +28,7 @@ from .test_web_saved import waiting
 def server(home: Home, tmp_path: Path) -> Iterator[Running]:
     folder = tmp_path / "shop"
     folder.mkdir()
-    (folder / "report.py").write_text("print('from the folder')\n", "utf-8")
+    (folder / "report.py").write_text("import socket\nprint('from the folder')\n", "utf-8")
     waiting(home, folder, [[sys.executable, "report.py"]])
     with _running(home, {"fake": FakeEngine()}, folder) as running:
         yield running
@@ -48,6 +48,7 @@ def test_HV25_a_person_reads_the_script_and_lets_it_run(
     expect(work.get_by_label("Text of a.py")).to_contain_text("print(1)")
     expect(work.get_by_label("Text of report.py")).to_contain_text("from the folder")
     expect(work).to_contain_text("sha256")
+    expect(work).to_contain_text("It uses the network")
     expect(work).to_contain_text("This is a weak check")
     expect(work).to_contain_text("only that the file done.txt exists")
     work.scroll_into_view_if_needed()
