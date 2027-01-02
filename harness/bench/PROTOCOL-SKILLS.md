@@ -25,3 +25,23 @@ part says anything about a real model.
 - Reported on the held goals: share of goals whose right skill is listed, skills listed on average,
   share where the old list was used. Baselines: the first 20 (what a run was told before), and as
   many skills at random. Published also if worse.
+
+## C. More than 20 skills (written after part B was reported, before any run of this part)
+
+Part B's rule listed 3 of more than 5 skills. With 6 to 20 skills the earlier list held all of
+them, so that was a loss. Up to 20, every skill is listed again. This part decides what is listed
+above 20.
+
+- Set: the skills of `skill_offer_set.py` and `skill_offer_set_2.MORE`. A trial takes one goal, N
+  skills (the right one and N-1 others drawn from all), in a random order. N = 21, 30, 50, 80, 120;
+  200 draws for each goal and N, seed 1.
+- Choosing goals: all English goals of part B, its held ones too, as they were looked at.
+- Held goals: `skill_offer_set_2.HELD` and `OTHER_HELD`, new, asking for skills of `MORE`. They
+  run once, after the choice, with seed 2.
+- Variants: at most k = 5, 10, 15 or 20 skills are listed, best fit first; either only those that
+  fit (the earlier list when nothing fits well), or filled up to k with the others in their order.
+- Chosen before: among the variants that list the right skill more often than the first 20 do at
+  every N on the choosing goals, the one that lists the fewest on average. If none does, the list
+  stays as it was.
+- Reported on the held goals, at every N: right skill listed, skills listed on average, and the
+  first 20 beside it. Other languages are shown apart. Published also if worse.
