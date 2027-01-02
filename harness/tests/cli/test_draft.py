@@ -375,7 +375,7 @@ def test_GC05_every_entry_has_a_number_and_its_borders(drafter: Drafter) -> None
     (drafter.workspace / "ok.py").touch()
     drafter.answers(
         card(
-            work=[file("a b.txt", "x\n  9. run"), command("python", "no.py", "two words")],
+            work=[file("a b.txt", "x\n 9. run"), command("python", "no.py", "two words")],
             keep=[command("python", "ok.py")],
             protect=["ok.py"],
             eyes=["Is it short?"],
@@ -703,17 +703,32 @@ def test_GC03_a_package_line_that_cannot_be_shown_refuses_the_card(
     assert drafter.no_task()
 
 
-def test_GC05_runs_of_spaces_in_the_models_text_become_one(drafter: Drafter) -> None:
+def test_GC05_runs_of_spaces_in_a_question_become_one(drafter: Drafter) -> None:
     gap = " " * 40
-    drafter.answers(
-        card(
-            work=[file(f"a{gap}b", f"c{gap}d"), command("python", "no.py", f"e{gap}f")],
-            eyes=[f"g{gap}h"],
-        )
-    )
+    drafter.answers(card(eyes=[f"g{gap}h"]))
     code, out = drafter.do()
     assert code == 3, out
     assert "  " not in "".join(line.lstrip() for line in out.splitlines())
-    assert '"a b" exists and contains "c d"' in out
-    assert '"e f"' in out
     assert '"g h"' in out
+
+
+@pytest.mark.parametrize(
+    "check",
+    [file("a  b"), file("result.txt", "c  d"), command("python", "no.py", "e  f")],
+)
+def test_GC05_what_is_checked_or_run_is_never_changed_but_refused(
+    drafter: Drafter, check: dict[str, Any]
+) -> None:
+    """Two spaces in a row could start a row of their own, and one space is another check."""
+    drafter.answers(card(work=[check]))
+    code, out = drafter.do()
+    assert code == 1, out
+    assert "two spaces in a row" in out
+    assert drafter.no_task()
+
+
+def test_GC05_spaces_at_the_ends_of_a_text_to_look_for_are_dropped(drafter: Drafter) -> None:
+    drafter.answers(card(work=[file("result.txt", "    return done  ")]))
+    code, out = drafter.do()
+    assert code == 3, out
+    assert 'contains "return done"' in out

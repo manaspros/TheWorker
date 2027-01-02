@@ -178,8 +178,9 @@ the commands run. Tools also write what they always write (caches, `.coverage`, 
 fetch packages.
 
 The card is short enough to be read before the question: every check, protected pattern and question has a number of its own, with
-each word in quotes, at most 8 checks, 4 patterns and 3 questions, no long word or text, and at most 30 rows of 80 columns. Runs of
-spaces in the model's text are made one space. A card with characters that show as nothing or as another kind of space is refused. If
+each word in quotes, at most 8 checks, 4 patterns and 3 questions, no long word or text, and at most 30 rows of 80 columns. In a
+question, runs of spaces are made one space. A command, a file name or a text to look for with two spaces in a row is refused
+(spaces at the ends of a text are dropped). A card with characters that show as nothing or as another kind of space is refused. If
 the model finds no check at all, nothing is made and you are told so.
 
 The drafting run costs what a short run costs. It is in `worker usage` as "drafting checks" and counts for the caps of the day. It is

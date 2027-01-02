@@ -128,7 +128,7 @@ def parse(text: str) -> Card:
     return Card(
         tuple(_check(c) for c in card.work),
         tuple(_check(c) for c in card.keep),
-        tuple(_single(p) for p in card.protect),
+        tuple(_unchanged(p) for p in card.protect),
         tuple(_single(q) for q in card.eyes),
     )
 
@@ -146,14 +146,27 @@ def _no_constant(name: str) -> object:
 
 def _check(check: _Command | _File) -> CommandCheck | FileCheck:
     if isinstance(check, _Command):
-        return CommandCheck(argv=[_single(word) for word in check.argv])
-    path = _single(check.path).replace("\\", "/")
-    return FileCheck(path=path, contains=_single(check.contains or "") or None)
+        return CommandCheck(argv=[_unchanged(word) for word in check.argv])
+    path = _unchanged(check.path).replace("\\", "/")
+    # Without the spaces at its ends a text is still found wherever it was.
+    sought = re.sub("^ {2,}| {2,}$", "", check.contains or "")
+    return FileCheck(path=path, contains=_unchanged(sought) or None)
 
 
 def _single(text: str) -> str:
-    """Runs of spaces as one, so that no text of the model can start a row of its own."""
+    """Runs of spaces as one, so that no question can start a row of its own."""
     return re.sub(" {2,}", " ", text)
+
+
+def _unchanged(text: str) -> str:
+    """What is run or looked for stays as it is. With a run of spaces it could start a row of its
+    own, so it is refused: with one space instead, it would be something else."""
+    if "  " in text:
+        raise Refused(
+            "The drafted card has two spaces in a row in a command, a file name or a text to look"
+            " for, which it cannot show truthfully."
+        )
+    return text
 
 
 # --- Judging, by looking only ---------------------------------------------------------------------
