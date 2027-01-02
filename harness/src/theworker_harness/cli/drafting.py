@@ -116,7 +116,7 @@ def show(card: Card, workspace: Path) -> None:
 
     say()
     say(style("Drafted checks. They can be wrong or too weak: read them.", "bold"))
-    for line in lines(card):
+    for line in lines(card, workspace.resolve()):
         say(line)
     say(f"The commands run in {workspace}, with your rights, only after your yes.")
 

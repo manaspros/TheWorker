@@ -217,10 +217,31 @@ _REFUSED = [
     (command("python", "-mcompileall", "-b", "."), "is not in the list"),
     (command("go", "test", "-exec", "x"), "is not in the list"),
     (command("cargo", "test", "--config", "x"), "is not in the list"),
-    (command("make", "test", "CC=x"), "one target"),
-    (command("make", "send"), "which is for you to do"),
+    (command("make", "test"), "not a program in the list"),
+    (command("./ok.py"), "not a program in the list"),
+    (command(".venv/Scripts/python.exe", "-c", "print()"), "not a program in the list"),
+    (command("python", ".venv/x.py"), "made by a tool or brought in"),
+    (command("python", "node_modules/a/x.py"), "made by a tool or brought in"),
+    (command("python", "Vendor/x.py"), "made by a tool or brought in"),
+    (command("node", "dist/x.js"), "made by a tool or brought in"),
+    (command("node", "build/x.cjs"), "made by a tool or brought in"),
+    (command("python", ".hidden/x.py"), "made by a tool or brought in"),
+    (command("python", "myenv/x.py"), "made by a tool or brought in"),
+    (command("python", "-m", "coverage", "run", "venv/x.py"), "made by a tool or brought in"),
+    (command("python", "pytest.ini"), "a .py file"),
+    (command("node", "x.ts"), "no option before it"),
+    (command("python", "ok.py", "-oC:\\out.txt"), "outside the folder"),
+    (command("python", "ok.py", "-o/etc/passwd"), "outside the folder"),
+    (command("python", "ok.py", "-qo~/x"), "outside the folder"),
+    (command("python", "ok.py", "-o..\\x"), "outside the folder"),
+    (command("python", "ok.py", "-oC:x"), "outside the folder"),
+    (command("python", "ok.py", "--out=/nothing-here-yet"), "outside the folder"),
+    (command("python", "ok.py", "/nothing-here-yet"), "outside the folder"),
+    (command("pytest", "-c=C:/x"), "outside the folder"),
+    (command("python", "ok.py", "out=C:\\x"), "outside the folder"),
+    (command("pytest", "-kC:\\x"), "outside the folder"),
     (command("no-such-program-here"), "not a program in the list"),
-    (command("./absent.py"), "is not there"),
+    (command("./absent.py"), "not a program in the list"),
     (command("python", "absent.py"), "is not there"),
     (command("python", "../elsewhere.py"), "outside the folder"),
     (command("python", "ok.py", "--out=../x"), "outside the folder"),
@@ -236,7 +257,21 @@ _PACKAGE = {"scripts": {"test": "x", "deploy": "x", "ship": "git push", "build":
 
 def _project(workspace: Path) -> None:
     (workspace / "package.json").write_text(json.dumps(_PACKAGE), "utf-8")
-    (workspace / "Makefile").write_text("test:\n\tpytest\nsend:\n\t@git push\n", "utf-8")
+    (workspace / "Makefile").write_text("test:\n\tpytest\n", "utf-8")
+    for name in (
+        ".venv/x.py",
+        "node_modules/a/x.py",
+        "Vendor/x.py",
+        "dist/x.js",
+        "build/x.cjs",
+        ".hidden/x.py",
+        "myenv/x.py",
+        "venv/x.py",
+        "x.ts",
+    ):
+        (workspace / name).parent.mkdir(parents=True, exist_ok=True)
+        (workspace / name).write_text("", "utf-8")
+    (workspace / "myenv" / "pyvenv.cfg").write_text("", "utf-8")
     (workspace / "pytest.ini").write_text("[pytest]\n", "utf-8")
     (workspace / "tool.js").write_text("", "utf-8")
 
@@ -276,7 +311,8 @@ def test_GC03_a_card_that_asks_too_much_is_refused_and_nothing_runs(
         ("yarn", "run", "build"),
         ("cargo", "test", "--", "--nocapture"),
         ("go", "test", "-run=TestA", "./..."),
-        ("make", "test"),
+        ("python", "ok.py", "--url", "/health"),
+        ("go", "test", "-run=TestA/sub"),
         ("node", "tool.js", "--port=1"),
     ],
 )
@@ -349,7 +385,7 @@ def test_GC05_every_entry_has_a_number_and_its_borders(drafter: Drafter) -> None
     assert code == 3, out
     said = [line for line in out.splitlines() if line.startswith("  ")]
     assert said == [
-        '  1. the file "a b.txt" exists and contains "x\\n  9. run"',
+        '  1. the file "a b.txt" exists and contains "x\\n 9. run"',
         '  2. run "python" "no.py" "two words" (it exits with 0)',
         '  3. run "python" "ok.py" (it exits with 0)',
         '  4. "ok.py"',
@@ -620,3 +656,64 @@ def test_GC10_a_drafting_run_that_fails_makes_no_task_and_is_counted(
     assert "did not finish" in out
     assert drafter.no_task()
     assert [r.purpose for r in _since_ever(home)] == ["drafting checks"]
+
+
+# --- GC05 what a package script runs, and text that would start a row -----------------------------
+
+
+def _scripts(drafter: Drafter, scripts: dict[str, str], name: str) -> tuple[int, str]:
+    (drafter.workspace / "package.json").write_text(json.dumps({"scripts": scripts}), "utf-8")
+    drafter.answers(card(keep=[command("npm", "run", name)]))
+    return drafter.do()
+
+
+def test_GC05_the_card_shows_every_line_that_a_package_script_runs(drafter: Drafter) -> None:
+    scripts = {"preclean": "echo a", "clean": "rm -rf src", "postclean": "echo b"}
+    code, out = _scripts(drafter, scripts, "clean")
+    assert code == 3, out
+    shown = out.splitlines()
+    at = shown.index('  2. run "npm" "run" "clean" (it exits with 0)')
+    assert shown[at + 1 : at + 4] == [
+        '       package.json "preclean" runs "echo a"',
+        '       package.json "clean" runs "rm -rf src"',
+        '       package.json "postclean" runs "echo b"',
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "why"),
+    [
+        ("x" * 101, "too long"),
+        ("echo \u202e", "hidden"),
+        ("echo\nrm", "hidden"),
+        ("echo      x", "hidden"),
+        ("npm run other", "would not show"),
+        ("run-s a b", "would not show"),
+        ("git push", "for you to do"),
+    ],
+)
+@pytest.mark.parametrize("script", ["go", "prego"])
+def test_GC03_a_package_line_that_cannot_be_shown_refuses_the_card(
+    drafter: Drafter, line: str, why: str, script: str
+) -> None:
+    code, out = _scripts(drafter, {"go": "echo", script: line}, "go")
+    assert code == 1, out
+    assert why in out
+    assert "\u202e" not in out
+    assert drafter.no_task()
+
+
+def test_GC05_runs_of_spaces_in_the_models_text_become_one(drafter: Drafter) -> None:
+    gap = " " * 40
+    drafter.answers(
+        card(
+            work=[file(f"a{gap}b", f"c{gap}d"), command("python", "no.py", f"e{gap}f")],
+            eyes=[f"g{gap}h"],
+        )
+    )
+    code, out = drafter.do()
+    assert code == 3, out
+    assert "  " not in "".join(line.lstrip() for line in out.splitlines())
+    assert '"a b" exists and contains "c d"' in out
+    assert '"e f"' in out
+    assert '"g h"' in out

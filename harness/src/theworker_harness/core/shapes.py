@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -77,7 +76,14 @@ _CARGO_TEST = _flags("--nocapture --exact --quiet")
 _GO = _flags("-v -race -short -cover -failfast") | _taking("text", "-run -count -timeout")
 
 _MODULES = ("pytest", "unittest", "mypy", "ruff", "compileall", "coverage")
-_SENDS = frozenset({"deploy", "publish", "release", "push"})  # a script or a target by such a name
+_SENDS = frozenset({"deploy", "publish", "release", "push"})  # a script by such a name
+_PACKAGE = ("npm", "pnpm", "yarn")
+_URLS = ("--url", "--base-url")  # what follows them may be a part of an address, as /health
+_LONGEST_LINE = 100  # of a package script, which the card shows whole
+# Folders that a tool makes or that hold what was brought in: no script of the person is there.
+_BROUGHT = frozenset({"node_modules", "venv", "site-packages", "vendor", "target", "dist", "build"})
+# A line that starts these runs further lines, which the card would not show.
+_FURTHER = re.compile(r"\b(npm|pnpm|yarn|bun|npx|run-s|run-p|npm-run-all)\b")
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]*")
 
 
@@ -125,21 +131,49 @@ def place(root: Path, text: str) -> Path:
         return root / "-"
 
 
-def _own_argument(root: Path, word: str) -> None:
-    """A word that only the folder's own test or script reads. `/health` may be a text, but not
-    when there is something on this computer where it begins."""
-    for part in (word, word.partition("=")[2]):
-        first = re.match(r"[\\/]([^\\/]+)", part)
-        rooted = first and not part.startswith(("//", "\\\\")) and ".." not in part
-        if rooted and first and not Path("/", first[1]).exists():
+def _outside_in_words(root: Path, words: Sequence[str]) -> None:
+    """No word, and nothing joined to an option, may lead outside the folder."""
+    before = ""
+    for word in words:
+        url, before = before in _URLS, word
+        option = word.startswith("-")
+        name, equals, value = word.partition("=") if option else ("", "", word)
+        if option and not name.startswith("--"):
+            # What is joined to a short option, as -oC:\x or -o../x, is a path of its own.
+            if re.search(r"[\\/~]|\.\.|[A-Za-z]:", name):
+                raise NotAllowed(f"{quoted(plain(word))} leads outside the folder")
+        elif option and not equals:
+            if re.search(r"[\\/~]", name):
+                raise NotAllowed(f"{quoted(plain(word))} leads outside the folder")
             continue
-        if part:
-            place(root, part)
+        if (url or name in _URLS) and re.match(r"/(?![\\/])", value) and ".." not in value:
+            continue
+        # Also what follows a "=" in a word that is no option, as out=C:\x.
+        for part in (value, "" if option else value.partition("=")[2]):
+            if part:
+                place(root, part.removesuffix("..."))  # go writes ./... for all below
 
 
 def _file(root: Path, word: str, what: str) -> None:
     if not place(root, word).is_file():
         raise NotAllowed(f"{what} {quoted(plain(word))} is not there")
+
+
+def _script(root: Path, words: Sequence[str], *endings: str) -> None:
+    """`script args`: a file that is the folder's own. What follows belongs to the script."""
+    script = words[0]
+    if not script.endswith(endings):
+        raise NotAllowed(f"a script here is a {' or '.join(endings)} file")
+    _file(root, script, "the script")
+    # Both as it is named and where it really is, as a link may lead elsewhere in the folder.
+    for parts in (PurePosixPath(script.replace("\\", "/")), place(root, script).relative_to(root)):
+        for count, part in enumerate(parts.parts[:-1]):
+            folder = root.joinpath(*parts.parts[: count + 1])
+            made = (folder / "pyvenv.cfg").is_file()
+            if made or part.startswith(".") or part.lower() in _BROUGHT:
+                raise NotAllowed(
+                    f"{quoted(plain(script))} is in a folder that is made by a tool or brought in"
+                )
 
 
 # --- Options --------------------------------------------------------------------------------------
@@ -194,8 +228,6 @@ def _value(root: Path, name: str, kind: str | frozenset[str], value: str) -> Non
         _file(root, value, "the config")
     elif kind == "path":
         place(root, value.partition("::")[0])
-    elif name in ("--url", "--base-url"):
-        _own_argument(root, value)
 
 
 # --- The shapes -----------------------------------------------------------------------------------
@@ -206,41 +238,15 @@ def judge(root: Path, argv: Sequence[str]) -> None:
     if any(word.startswith("@") for word in argv):
         raise NotAllowed("a word that begins with @ reads more words from a file")
     program, rest = argv[0], list(argv[1:])
-    if "/" in program or "\\" in program:
-        _by_itself(root, program, rest)
-        return
     shape = _SHAPES.get(program)
     if shape is None:
         raise NotAllowed(f"{quoted(plain(program))} is not a program in the list")
+    _outside_in_words(root, rest)
     shape(root, rest)
     try:
         resolve_program(program, clean_env())
     except OSError as error:
         raise NotAllowed("that program is not there") from error
-
-
-def _by_itself(root: Path, program: str, rest: Sequence[str]) -> None:
-    """The file that the card names must be the file that runs."""
-    _file(root, program, "the program")
-    if sys.platform == "win32" and not program.lower().endswith((".exe", ".com")):
-        # Windows would add an ending and run another file, and starts no script by itself.
-        raise NotAllowed("on Windows only a .exe runs by itself, named with its ending")
-    named = place(root, program)
-    try:
-        runs = Path(resolve_program(str(named), clean_env())[-1]).resolve()
-    except OSError as error:
-        raise NotAllowed("that file cannot be run") from error
-    if runs != named:
-        raise NotAllowed(f"another file would run: {quoted(plain(runs.name))}")
-    for word in rest:
-        _own_argument(root, word)
-
-
-def _script(root: Path, words: Sequence[str]) -> None:
-    """`script args`: what follows belongs to the script."""
-    _file(root, words[0], "the script")
-    for word in words[1:]:
-        _own_argument(root, word)
 
 
 def _python(root: Path, words: Sequence[str]) -> None:
@@ -254,7 +260,7 @@ def _python(root: Path, words: Sequence[str]) -> None:
             _SHAPES[module](root, rest)
             return
         if not word.startswith("-"):
-            _script(root, [word, *rest])
+            _script(root, [word, *rest], ".py")
             return
         if word in _PYTHON and _PYTHON[word] is None:
             continue
@@ -267,9 +273,9 @@ def _python(root: Path, words: Sequence[str]) -> None:
 
 
 def _node(root: Path, words: Sequence[str]) -> None:
-    if not words or not words[0].endswith((".js", ".mjs", ".cjs", ".ts")):
+    if not words or words[0].startswith("-") or not words[0].endswith((".js", ".mjs", ".cjs")):
         raise NotAllowed("node takes a script of the folder, with no option before it")
-    _script(root, words)
+    _script(root, words, ".js", ".mjs", ".cjs")
 
 
 def _target(root: Path) -> Callable[[str], None]:
@@ -314,7 +320,7 @@ def _coverage(root: Path, words: Sequence[str]) -> None:
             return
         if not word.startswith("-"):
             _options(root, own, _COVERAGE_RUN, _target(root))
-            _script(root, [word, *rest])
+            _script(root, [word, *rest], ".py")
             return
         own.append(word)
         if _COVERAGE_RUN.get(word) is not None and rest:
@@ -334,50 +340,44 @@ def _uv(root: Path, words: Sequence[str]) -> None:
 
 
 def _package(root: Path, words: Sequence[str]) -> None:
-    said = [word for word in words if word not in _NPM]
-    if said[:1] == ["test"] and len(said) == 1:
-        name = "test"
-    elif said[:1] == ["run"] and len(said) == 2 and _NAME.fullmatch(said[1]):
-        name = said[1]
-    else:
-        raise NotAllowed("only `test` and `run <script>` are allowed, with no more words")
-    try:
-        scripts = json.loads((root / "package.json").read_text("utf-8-sig"))["scripts"]
-        lines = [str(scripts[name])]
-        lines += [str(scripts[one]) for one in (f"pre{name}", f"post{name}") if one in scripts]
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        raise NotAllowed(f"package.json has no script {quoted(plain(name))}") from error
-    _only_looks(name, lines)
-
-
-def _make(root: Path, words: Sequence[str]) -> None:
-    if len(words) != 1 or not _NAME.fullmatch(words[0]):
-        raise NotAllowed("make takes one target and nothing else")
-    found = None
-    for file in ("GNUmakefile", "makefile", "Makefile"):
-        if (root / file).is_file():
-            found = (root / file).read_text("utf-8", errors="replace").splitlines()
-            break
-    recipe: list[str] | None = None
-    for line in found or []:
-        if re.match(rf"{re.escape(words[0])}\s*:(?!=)", line):
-            recipe = [line.partition(";")[2]]
-        elif recipe is not None:
-            if not line.startswith("\t"):
-                break
-            recipe.append(line.strip().lstrip("@-+"))
-    if recipe is None:
-        raise NotAllowed(f"the Makefile has no target {quoted(plain(words[0]))}")
-    _only_looks(words[0], recipe)
-
-
-def _only_looks(name: str, lines: Sequence[str]) -> None:
-    """A script or target that says it sends something away is not run. Others are not read."""
-    if name.partition(":")[0].lower() in _SENDS:
-        raise NotAllowed(f"{quoted(plain(name))} is a name for sending something away")
-    for line in lines:
+    name = _script_name(words)
+    for one, line in package_lines(root, ["npm", "run", name]):
+        if name.partition(":")[0].lower() in _SENDS:
+            raise NotAllowed(f"{quoted(plain(name))} is a name for sending something away")
+        shown = f"the line of package.json script {quoted(plain(one))}"
+        if len(line) > _LONGEST_LINE:
+            raise NotAllowed(f"{shown} is too long to be shown")
+        if "  " in line or any(hidden(c) for c in line):
+            raise NotAllowed(f"{shown} has hidden or blank characters")
+        if _FURTHER.search(line):
+            raise NotAllowed(f"{shown} runs further scripts that the card would not show")
         if hit := outward.held(line):
             raise NotAllowed(f"{hit.why}, which is for you to do")
+
+
+def _script_name(words: Sequence[str]) -> str:
+    said = [word for word in words if word not in _NPM]
+    if said == ["test"]:
+        return "test"
+    if said[:1] == ["run"] and len(said) == 2 and _NAME.fullmatch(said[1]):
+        return said[1]
+    raise NotAllowed("only `test` and `run <script>` are allowed, with no more words")
+
+
+def package_lines(root: Path, argv: Sequence[str]) -> list[tuple[str, str]]:
+    """For npm, pnpm and yarn: every line of package.json that the command may run, in order."""
+    if argv[0] not in _PACKAGE:
+        return []
+    name = _script_name(argv[1:])
+    wrong = NotAllowed(f"package.json has no script {quoted(plain(name))}")
+    try:
+        scripts = json.loads((root / "package.json").read_text("utf-8-sig"))["scripts"]
+        found = [(n, scripts[n]) for n in (f"pre{name}", name, f"post{name}") if n in scripts]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise wrong from error
+    if name not in dict(found) or not all(isinstance(line, str) for _, line in found):
+        raise wrong
+    return found
 
 
 def _cargo(root: Path, words: Sequence[str]) -> None:
@@ -417,5 +417,4 @@ _SHAPES: dict[str, Callable[[Path, Sequence[str]], None]] = {
     "yarn": _package,
     "cargo": _cargo,
     "go": _go,
-    "make": _make,
 }
