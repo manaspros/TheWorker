@@ -308,6 +308,8 @@ LOCAL_ONLY = {
     ("GET", "/api/registry"),
     ("GET", "/api/registry/search"),
     ("GET", "/api/registry/updates"),
+    ("POST", "/api/registry/add"),
+    ("POST", "/api/registry/starters"),
     ("POST", "/api/registry/places"),
     ("POST", "/api/registry/places/remove"),
     ("POST", "/api/registry/install"),

@@ -79,7 +79,9 @@ def many(which: str) -> None:
             rows = [of_many([*CHOOSE, *HELD], n, 1, k, fill) for n in SIZES]
             better = all(found > first for found, _, first in rows)
             mean = sum(listed for _, listed, _ in rows) / len(rows)
-            said = "  ".join(f"{n}: {r[0]:.3f}/{r[2]:.3f}" for n, r in zip(SIZES, rows, strict=True))
+            said = "  ".join(
+                f"{n}: {r[0]:.3f}/{r[2]:.3f}" for n, r in zip(SIZES, rows, strict=True)
+            )
             print(f"k={k:2} fill={fill!s:5} better={better!s:5} listed={mean:.1f}  {said}")
         return
     for label, goals in (("English", more.HELD), ("other languages", more.OTHER_HELD)):

@@ -12,6 +12,7 @@ from measure_kit import Tools, engines, photo, proven, python, skill, told, writ
 
 from theworker_harness.core import forget, tasks, usage
 from theworker_harness.home import Home
+from theworker_harness.skills import copies as scratch_copies
 from theworker_harness.skills import measure, registry, verdict
 from theworker_harness.skills.package import SkillError
 from theworker_harness.store.locks import held
@@ -19,7 +20,7 @@ from theworker_harness.types import Contract, FileCheck, PersonCheck
 
 
 def copies(home: Home) -> list[Path]:
-    return list(Path(tempfile.gettempdir()).glob(measure.copies.prefix(home) + "*"))
+    return list(Path(tempfile.gettempdir()).glob(scratch_copies.prefix(home) + "*"))
 
 
 def test_HS15_the_word_follows_the_written_rule() -> None:

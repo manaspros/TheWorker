@@ -1144,7 +1144,8 @@ form.composer {
 }
 .behind span::before,
 .sheet[data-needs] .tab span::before,
-.count::before {
+.count::before,
+.item .mark::before {
   content: "";
   display: inline-block;
   width: 0.4375rem;
@@ -2194,4 +2195,11 @@ ul.report {
   margin-right: var(--g2);
   border-radius: 99px;
   background: var(--mark);
+}
+
+/* A row of a list is two lines: its description never makes it three. */
+button.item .one-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

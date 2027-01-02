@@ -144,3 +144,48 @@ def test_HS18_a_hosted_server_has_none_of_it(person: Callable[[str], TestClient]
     asha = person("asha")
     assert asha.get("/api/registry").status_code == 404
     assert asha.get("/api/skills").json()["can_change"] is False
+
+
+def test_HS09_the_empty_page_adds_from_a_folder_github_or_the_starters(
+    local: TestClient, home: Home, tmp_path: Path
+) -> None:
+    folder = tmp_path / "tidy-notes"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(
+        "---\nname: tidy-notes\ndescription: Notes.\n---\nBody.\n", "utf-8"
+    )
+    said = local.post("/api/registry/add", json={"folder": str(folder)}, headers=CHANGE)
+    digest = said.json()["digest"]
+    assert not registry.show(home, digest).approved, "adding is not approving"
+    for body in ({}, {"folder": "relative"}, {"folder": str(folder), "github": "x"}):
+        assert local.post("/api/registry/add", json=body, headers=CHANGE).status_code >= 400
+    assert local.post("/api/registry/starters", headers=CHANGE).json()["added"] > 0
+    assert len(registry.list_(home)) > 1
+
+
+def test_HS18_a_page_that_a_run_served_adds_nothing(
+    local: TestClient, home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WORKER_RUN_ID", "run_1")
+    for path, body in (
+        ("/api/registry/add", {"folder": str(tmp_path)}),
+        ("/api/registry/starters", {}),
+    ):
+        said = local.post(path, json=body, headers=CHANGE)
+        assert "process of a run" in said.json()["detail"], path
+    assert local.get("/api/registry/search").status_code == 403
+    assert registry.list_(home) == []
+
+
+def test_HS09_windows_line_ends_are_not_shown_as_marks(
+    local: TestClient, home: Home, tmp_path: Path
+) -> None:
+    folder = tmp_path / "tidy-notes"
+    folder.mkdir()
+    (folder / "SKILL.md").write_bytes(
+        b"---\r\nname: tidy-notes\r\ndescription: Notes.\r\n---\r\nBody.\rNot a line end.\r\n"
+    )
+    digest = registry.add(home, folder)
+    text = local.get(f"/api/skills/{digest}/text").json()["files"][0]["text"]
+    assert "Body.\\rNot a line end.\n" in text
+    assert text.count("\\r") == 1

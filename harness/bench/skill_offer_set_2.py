@@ -5,7 +5,10 @@ set. `HELD` goals ask for skills of `MORE` only, and were written before any var
 """
 
 MORE = [
-    ("kubernetes-rollout", "Roll out a new version to a cluster and roll back if health checks fail."),
+    (
+        "kubernetes-rollout",
+        "Roll out a new version to a cluster and roll back if health checks fail.",
+    ),
     ("terraform-plan", "Read an infrastructure plan and flag what would be destroyed."),
     ("cron-debug", "Find why a scheduled job did not run."),
     ("dns-records", "Set up domain records for mail and web hosting."),

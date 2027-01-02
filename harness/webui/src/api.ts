@@ -506,6 +506,7 @@ export interface Skill {
   findings: { severity: string; code: string; path: string; line: number; message: string }[];
 }
 export interface SkillPlace {
+  id: string;
   publisher: string;
   location: string;
   mine: boolean;
@@ -526,6 +527,7 @@ export interface SkillText {
 }
 export interface SkillOffer {
   place: string;
+  place_id: string;
   name: string;
   version: string;
   version_shown: string;
@@ -562,6 +564,7 @@ export interface MeasureResult {
   why: string;
   planned: number;
   done: number;
+  all: { measure: string }[];
   models: {
     model: string;
     word: string;

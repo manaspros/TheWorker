@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -121,7 +122,7 @@ def test_HS18_no_skills_command_stores_anything_for_a_run(
     assert worker("skills", "places", "add", where, "--as", "asha")[0] == 0
     assert worker("skills", "publish", "tidy-notes", where, "--as", "asha", "--yes")[0] == 0
     folder = str(tmp_path / "tidy-notes")
-    every = {
+    every: dict[str, list[tuple[str, ...]] | None] = {
         "list": [()],
         "search": [("notes",), ("notes", "--from", where)],
         "add": [(folder,), ("--starters",)],
@@ -145,12 +146,12 @@ def test_HS18_no_skills_command_stores_anything_for_a_run(
         "measure": [("tidy-notes",), ("tidy-notes", "--task", "task_1")],
         "leave-out": [("tidy-notes", "--model", "claude")],
     }
-    actions = next(
-        a for a in build_parser()._actions if isinstance(getattr(a, "choices", None), dict)
-    )
-    group = actions.choices["skills"]
-    known = next(a for a in group._actions if isinstance(getattr(a, "choices", None), dict))
-    assert set(known.choices) == set(every)
+
+    def commands(parser: Any) -> Any:
+        found = (getattr(a, "choices", None) for a in parser._actions)
+        return next(choices for choices in found if isinstance(choices, dict))
+
+    assert set(commands(commands(build_parser())["skills"])) == set(every)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("WORKER_RUN_ID", "run_1")
     before, outside = state(worker.home), sorted(Path(where).rglob("*"))
@@ -167,7 +168,8 @@ def test_HS10_publish_asks_for_a_yes(
     add(worker, tmp_path)
     where = str(tmp_path / "index")
     code, said = worker("skills", "publish", "tidy-notes", where, "--as", "asha")
-    assert code != 0 and "--yes" in said
+    assert code != 0
+    assert "--yes" in said
     monkeypatch.setattr(skills, "interactive", lambda: True)
     monkeypatch.setattr(skills, "yes", lambda _: False)
     assert worker("skills", "publish", "tidy-notes", where, "--as", "asha")[0] != 0
@@ -176,4 +178,5 @@ def test_HS10_publish_asks_for_a_yes(
     assert worker("skills", "publish", "tidy-notes", where, "--as", "asha")[0] == 0
     monkeypatch.setenv("WORKER_RUN_ID", "run_1")
     code, said = worker("skills", "publish", "tidy-notes", where, "--as", "asha", "--yes")
-    assert code != 0 and "process of a run" in said
+    assert code != 0
+    assert "process of a run" in said

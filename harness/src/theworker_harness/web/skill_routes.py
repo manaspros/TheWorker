@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import threading
 from dataclasses import asdict
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -18,7 +19,7 @@ from pydantic import Field
 
 from ..connect.person import is_a_run
 from ..connect.shown import brief, shown_text
-from ..skills import for_bots, measure, package, places, publishing, registry, sign, updates
+from ..skills import for_bots, measure, package, places, publishing, registry, sign, source, updates
 from ..skills.package import SkillError
 from .deps import Body, Ctx, Owner, Short
 
@@ -27,10 +28,20 @@ Long = Annotated[str, Field(max_length=1_000)]
 Names = Annotated[list[Short], Field(max_length=measure.MOST_TASKS)]
 
 
+def _file(text: str) -> str:
+    """The line ends of Windows are line ends. A return alone is still written out."""
+    return shown_text(text.replace("\r\n", "\n"))
+
+
 class AddPlace(Body):
     location: Long
     trust: Short | None = None
     own: Short | None = None
+
+
+class Added(Body):
+    folder: Long | None = None
+    github: Long | None = None
 
 
 class Named(Body):
@@ -105,6 +116,22 @@ def add_routes(app: FastAPI) -> None:
             "proven": [{"id": r["id"], "title": shown_text(r["title"])} for r in rows],
         }
 
+    @app.post("/api/registry/add")
+    def add(body: Added, owner: Owner, state: Ctx, _: Person) -> dict[str, str]:
+        """From a folder or GitHub, as `worker skills add` does. Nothing is approved."""
+        if (body.folder is None) == (body.github is None):
+            raise HTTPException(400, "Give one of a folder and a GitHub address.")
+        if body.github is not None:
+            return {"digest": source.add_github(state.home, body.github)}
+        folder = Path(body.folder or "")
+        if not folder.is_absolute():
+            raise HTTPException(400, "Give the full path of the skill's folder.")
+        return {"digest": source.add_folder(state.home, folder)}
+
+    @app.post("/api/registry/starters")
+    def starters(owner: Owner, state: Ctx, _: Person) -> dict[str, int]:
+        return {"added": len(registry.add_starters(state.home))}
+
     @app.post("/api/registry/places")
     def add_place(body: AddPlace, owner: Owner, state: Ctx, _: Person) -> dict[str, Any]:
         try:
@@ -177,21 +204,17 @@ def add_routes(app: FastAPI) -> None:
                     "path": shown_text(path),
                     "size": len(data),
                     "script": package.is_script(path, data),
-                    "text": shown_text(data.decode("utf-8")),
+                    "text": _file(data.decode("utf-8")),
                 }
                 for path, data in stored.files.items()
             ],
         }
 
     @app.get("/api/skills/{digest}/publish")
-    def preview(
-        digest: str, place: str, owner: Owner, state: Ctx, _: Person
-    ) -> dict[str, Any]:
+    def preview(digest: str, place: str, owner: Owner, state: Ctx, _: Person) -> dict[str, Any]:
         found = _own(state, place)
         made = publishing.preview(state.home, _digest(digest), found.location, found.publisher)
-        return asdict(made) | {
-            "files": {shown_text(p): shown_text(t) for p, t in made.files.items()}
-        }
+        return asdict(made) | {"files": {shown_text(p): _file(t) for p, t in made.files.items()}}
 
     @app.post("/api/skills/{digest}/publish")
     def publish(digest: str, body: Publish, owner: Owner, state: Ctx, _: Person) -> dict[str, int]:

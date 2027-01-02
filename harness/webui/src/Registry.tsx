@@ -1,7 +1,7 @@
-/* The Skills page: what is installed, what the places offer, and whether a skill helps.
-   Names and texts can come from another person, so they are only ever shown as text. */
+/* The Skills page: a list in the middle, the sheet of the opened one beside it. Names and texts can
+   come from another person, so they are only ever shown as text. A yes is under the text it is for. */
 
-import { useState } from "react";
+import { useState, type ReactNode, type SyntheticEvent } from "react";
 import {
   get,
   post,
@@ -10,112 +10,239 @@ import {
   type Registry,
   type Skill,
   type SkillOffer,
+  type SkillPlace,
   type SkillPreview,
   type SkillText,
   type SkillUpdate,
 } from "./api";
-import { Problem, sentence } from "./words";
+import { Listing, useDesk, type Sheet } from "./Desk";
 import { useLoad, useSend } from "./hooks";
-import { State } from "./Pages";
-
-/** The exact state is under "Which copy this is". */
-const SKILL_STATE: Record<string, string> = {
-  draft: "New",
-  candidate: "Not proven yet",
-  supported: "Proven",
-  suspended: "Paused",
-  revoked: "Withdrawn",
-  expired: "Out of date",
-};
+import { Problem, sentence } from "./words";
 
 const finding = (f: Skill["findings"][number]) =>
   `${f.severity}: ${f.message} (${f.path}${f.line ? ` line ${f.line}` : ""})`;
 
 const number = (n: number) => n.toLocaleString("en-US");
 
+/** It waits for a yes: nobody has approved these bytes, and nothing else stands in the way. */
+const waits = (s: Skill) => !s.approved && (s.status === "draft" || s.status === "candidate");
+
+/** In one or two words. The exact state is in the sheet. */
+function state(s: Skill): string {
+  if (waits(s)) return "Needs your yes";
+  if (s.status === "suspended") return "Paused";
+  if (s.status === "revoked") return "Withdrawn";
+  if (s.status === "expired") return "Out of date";
+  if (!s.active) return "Not in use";
+  return s.status === "supported" ? "Proven" : "On";
+}
+
+const record = (s: Skill) => (s.passed || s.failed ? `${String(s.passed ?? 0)} passed, ${String(s.failed ?? 0)} failed` : "");
+
+function cameFrom(s: Skill): string {
+  if (s.saved) return "A saved script: a run saved it for one of your jobs.";
+  const origin = s.origin ?? "";
+  if (origin === "local") return "Added from a folder on this computer.";
+  if (origin.startsWith("github:")) return `From GitHub: ${origin.slice(7)}`;
+  if (origin.startsWith("index:")) return `From the place ${origin.slice(6)}`;
+  return origin ? `From ${origin}` : "";
+}
+
+type Aside = "publish" | "help";
+type Offers = { offers: SkillOffer[]; problems: string[] };
+type Updates = { updates: SkillUpdate[]; revoked: string[]; problems: string[] };
+
 export function SkillsPage({ version }: { version: number }) {
   const loaded = useLoad("skills", () => get<{ can_change: boolean; skills: Skill[] }>("/api/skills"), version);
   const change = loaded.data?.can_change === true;
+  const registry = useLoad(
+    `registry:${String(change)}`,
+    () => (change ? get<Registry>("/api/registry") : Promise.resolve(null)),
+    version,
+  );
+  const reload = () => {
+    loaded.reload();
+    registry.reload();
+  };
   const [words, setWords] = useState("");
+  const [opened, setOpened] = useState<{ digest: string | null; aside: Aside | null; extra: "add" | "places" | null }>({
+    digest: null,
+    aside: null,
+    extra: null,
+  });
+  const all = loaded.data?.skills ?? [];
   const asked = words.trim().toLowerCase();
-  const skills = loaded.data?.skills.filter((s) => `${s.name} ${s.description}`.toLowerCase().includes(asked));
+  const skills = all.filter((s) => `${s.name} ${s.description}`.toLowerCase().includes(asked));
+  const chosen = all.find((s) => s.digest === opened.digest);
+  const places = registry.data?.places ?? [];
+
+  const sheets: Sheet[] = [];
+  if (opened.extra === "places" && registry.data)
+    sheets.push({ key: "places", title: "Places", body: <Places registry={registry.data} onChanged={reload} /> });
+  if (opened.extra === "add")
+    sheets.push({ key: "add", title: "Add a skill", body: <Add onAdded={(digest) => { reload(); open(digest); }} onPlace={() => { openExtra("places"); }} /> });
+  if (chosen) {
+    sheets.push({
+      key: `skill:${chosen.digest}`,
+      title: chosen.name,
+      status: state(chosen),
+      body: (
+        <One
+          key={chosen.digest}
+          skill={chosen}
+          change={change}
+          places={places.filter((p) => p.mine)}
+          onAside={(aside) => { openAside(aside); }}
+          onChanged={reload}
+        />
+      ),
+    });
+    if (opened.aside === "publish")
+      sheets.push({
+        key: `publish:${chosen.digest}`,
+        title: `Publish ${chosen.name}`,
+        body: <Publishing key={chosen.digest} skill={chosen} places={places.filter((p) => p.mine)} />,
+      });
+    if (opened.aside === "help" && registry.data)
+      sheets.push({
+        key: `help:${chosen.digest}`,
+        title: `Does ${chosen.name} help?`,
+        body: <Helps key={chosen.digest} skill={chosen} registry={registry.data} />,
+      });
+  }
+  const { front, show, desk, beside } = useDesk(sheets, "The skill", undefined, "Back to the list");
+  function open(digest: string) {
+    setOpened({ digest, aside: null, extra: null });
+    show(`skill:${digest}`);
+  }
+  function openAside(aside: Aside) {
+    setOpened((old) => ({ ...old, aside }));
+    if (opened.digest) show(`${aside}:${opened.digest}`);
+  }
+  function openExtra(extra: "add" | "places") {
+    setOpened((old) => ({ ...old, extra }));
+    show(extra);
+  }
+
   return (
-    <div className="page">
-      <h1>Skills</h1>
-      <p>A skill is a written guide an agent follows. It is used only after you approve it, and any change to it needs your approval again.</p>
-      <State loaded={loaded} what="skills" />
+    <Listing title="Skills" note="Written guides an agent follows, each only after your yes." desk={desk} beside={beside}>
+      <Problem text={loaded.error} />
+      {!loaded.data && !loaded.error && <p className="muted">Loading skills…</p>}
       {loaded.data && !change && (
         <p className="muted">
           Whoever runs this server approves and suspends skills, and adds places, publishes, updates and measures at the command line. You can
           read them here.
         </p>
       )}
-      {loaded.data?.skills.length === 0 && (
-        <p className="muted">
-          No skill is installed. Add one with <code>worker skills add FOLDER</code>.
-        </p>
+      {loaded.data && all.length === 0 && <p className="muted">No skill is installed.</p>}
+      {change && (
+        <Find
+          words={words}
+          onWords={setWords}
+          empty={all.length === 0}
+          places={places}
+          onAdd={() => { openExtra("add"); }}
+          onPlaces={() => { openExtra("places"); }}
+          onOpen={open}
+          onChanged={reload}
+        />
       )}
-      {change ? (
-        <Places version={version} words={words} onWords={setWords} skills={skills ?? []} onChanged={loaded.reload} />
-      ) : (
-        <List skills={skills ?? []} change={false} registry={null} onChanged={loaded.reload} />
-      )}
-    </div>
+      <ul className="items">
+        {skills.map((s) => (
+          <li key={s.digest}>
+            <button
+              type="button"
+              className="item"
+              aria-current={front?.endsWith(s.digest) || undefined}
+              onClick={() => { open(s.digest); }}
+            >
+              <b>
+                {waits(s) && <span className="mark" aria-hidden="true" />}
+                {s.name} <small className="muted">{s.version}</small>
+              </b>
+              <span>{state(s)}</span>
+              <span className="one-line">{s.description}</span>
+              <span>{record(s)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Listing>
   );
 }
 
-/** Everything that only the person at this computer can do. */
-function Places({
-  version,
+/** Finding one, here and in the places, and the ways to get more. */
+function Find({
   words,
   onWords,
-  skills,
+  empty,
+  places,
+  onAdd,
+  onPlaces,
+  onOpen,
   onChanged,
 }: {
-  version: number;
   words: string;
   onWords: (words: string) => void;
-  skills: Skill[];
+  empty: boolean;
+  places: SkillPlace[];
+  onAdd: () => void;
+  onPlaces: () => void;
+  onOpen: (digest: string) => void;
   onChanged: () => void;
 }) {
-  const registry = useLoad("registry", () => get<Registry>("/api/registry"), version);
-  const reload = () => {
-    registry.reload();
-    onChanged();
-  };
-  const { send, busy, error } = useSend(reload);
-  const [offers, setOffers] = useState<{ offers: SkillOffer[]; problems: string[] } | null>(null);
-  const [updates, setUpdates] = useState<{ updates: SkillUpdate[]; revoked: string[]; problems: string[] } | null>(null);
+  const { send, busy, error } = useSend(onChanged);
+  const [offers, setOffers] = useState<Offers | null>(null);
+  const [updates, setUpdates] = useState<Updates | null>(null);
   const search = async () => {
-    const found = await send(() => get<{ offers: SkillOffer[]; problems: string[] }>(`/api/registry/search?q=${encodeURIComponent(words)}`));
+    const found = await send(() => get<Offers>(`/api/registry/search?q=${encodeURIComponent(words)}`));
     if (found) setOffers(found);
   };
   const look = async () => {
-    const found = await send(() => get<{ updates: SkillUpdate[]; revoked: string[]; problems: string[] }>("/api/registry/updates"));
+    const found = await send(() => get<Updates>("/api/registry/updates"));
     if (found) setUpdates(found);
   };
+  const get_ = async (path: string, body: unknown) => {
+    const made = await send(() => post<{ digest: string }>(path, body));
+    if (made) onOpen(made.digest);
+  };
+  const more = offers?.offers.filter((o) => !o.here) ?? [];
   return (
     <>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void search();
-        }}
-      >
-        <label>
-          Find a skill, here and in your places
-          <input value={words} onChange={(e) => { onWords(e.target.value); }} />
-        </label>
-        <div className="actions">
-          <button type="submit" className="secondary" disabled={busy}>
-            Search my places
+      {!empty && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (places.length) void search();
+          }}
+        >
+          <input aria-label="Find a skill" placeholder="Find a skill" value={words} onChange={(e) => { onWords(e.target.value); }} />
+        </form>
+      )}
+      <div className="actions">
+        <button type="button" className={empty ? "" : "quiet"} onClick={onAdd}>
+          Add a skill
+        </button>
+        <button type="button" className={empty ? "secondary" : "quiet"} onClick={onPlaces}>
+          {places.length ? `Places (${places.length})` : "Add a place"}
+        </button>
+        {places.length > 0 && (
+          <>
+            <button type="button" className="quiet" disabled={busy} onClick={() => { void search(); }}>
+              Search my places
+            </button>
+            <button type="button" className="quiet" disabled={busy} onClick={() => { void look(); }}>
+              Look for updates
+            </button>
+          </>
+        )}
+        {empty && (
+          <button type="button" className="secondary" disabled={busy} onClick={() => { void send(() => post("/api/registry/starters")); }}>
+            Add the starter skills
           </button>
-          <button type="button" className="secondary" disabled={busy} onClick={() => { void look(); }}>
-            Look for updates
-          </button>
-        </div>
-      </form>
-      <Problem text={error} />
+        )}
+      </div>
+      <Problem text={error && sentence(error)} />
       {offers && (
         <section aria-label="Offered by your places">
           {offers.problems.map((p) => (
@@ -123,27 +250,23 @@ function Places({
               Not read: {p}
             </p>
           ))}
-          {offers.offers.filter((o) => !o.here).length === 0 && <p className="muted">Your places have nothing more that matches.</p>}
+          {more.length === 0 && <p className="muted">Your places have nothing more that matches.</p>}
           <ul className="records">
-            {offers.offers
-              .filter((o) => !o.here)
-              .map((o) => (
-                <li key={`${o.place}/${o.name}/${o.version}`}>
-                  <h2>
-                    {o.name} <span className="muted">{o.version_shown}, from {o.place}</span>
-                  </h2>
-                  <p>{o.description}</p>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      void send(() => post("/api/registry/install", { place: o.place, name: o.name, version: o.version })).then(search);
-                    }}
-                  >
-                    Install {o.name}
-                  </button>
-                </li>
-              ))}
+            {more.map((o) => (
+              <li key={`${o.place_id}/${o.name}/${o.version}`}>
+                <b>{o.name}</b> <span className="muted">{o.version_shown}, from {o.place}</span>
+                <p>{o.description}</p>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  aria-label={`Install ${o.name}`}
+                  onClick={() => { void get_("/api/registry/install", { place: o.place_id, name: o.name, version: o.version }); }}
+                >
+                  Install
+                </button>
+              </li>
+            ))}
           </ul>
         </section>
       )}
@@ -160,24 +283,55 @@ function Places({
             <p key={u.digest}>
               {u.name} {u.version} from {u.publisher}.{" "}
               {u.waiting ? (
-                "It waits below: read it, then approve it."
+                <button type="button" className="quiet" onClick={() => { onOpen(u.digest); }}>
+                  Read it
+                </button>
               ) : (
-                <button type="button" disabled={busy} onClick={() => { void send(() => post("/api/registry/update", { name: u.name })).then(look); }}>
-                  Get {u.name} {u.version}
+                <button type="button" className="quiet" disabled={busy} onClick={() => { void get_("/api/registry/update", { name: u.name }); }}>
+                  Get it
                 </button>
               )}
             </p>
           ))}
         </section>
       )}
-      <List skills={skills} change registry={registry.data} onChanged={reload} />
-      <State loaded={registry} what="places" />
-      {registry.data && <Settings registry={registry.data} onChanged={reload} />}
     </>
   );
 }
 
-function Settings({ registry, onChanged }: { registry: Registry; onChanged: () => void }) {
+function Add({ onAdded, onPlace }: { onAdded: (digest: string) => void; onPlace: () => void }) {
+  const [where, setWhere] = useState("");
+  const { send, busy, error } = useSend(() => {});
+  const add = (event: SyntheticEvent) => {
+    event.preventDefault();
+    const value = where.trim();
+    const body = /^(https?:\/\/|github:)/i.test(value) ? { github: value } : { folder: value };
+    void send(() => post<{ digest: string }>("/api/registry/add", body)).then((made) => {
+      if (made) onAdded(made.digest);
+    });
+  };
+  return (
+    <form onSubmit={add} aria-label="Add a skill">
+      <h3 className="big">Add a skill</h3>
+      <label>
+        Its address on GitHub, or the full path of its folder
+        <input className="mono" value={where} onChange={(e) => { setWhere(e.target.value); }} />
+      </label>
+      <button type="submit" disabled={busy || !where.trim()}>
+        Add it
+      </button>
+      <p className="muted">Nothing in it is run, and nothing uses it until you have read it and said yes.</p>
+      <p>
+        <button type="button" className="quiet" onClick={onPlace}>
+          Or add a place that has skills
+        </button>
+      </p>
+      <Problem text={error && sentence(error)} />
+    </form>
+  );
+}
+
+function Places({ registry, onChanged }: { registry: Registry; onChanged: () => void }) {
   const { send, busy, error } = useSend(onChanged);
   const [location, setLocation] = useState("");
   const [own, setOwn] = useState("");
@@ -198,17 +352,16 @@ function Settings({ registry, onChanged }: { registry: Registry; onChanged: () =
     }
   };
   return (
-    <details>
-      <summary>
-        Places skills come from ({registry.places.length})
-      </summary>
+    <article aria-label="Places skills come from">
+      <h3 className="big">Places</h3>
+      <p className="muted">A folder, git repository or https address with one publisher&apos;s signed skills.</p>
       <ul className="records">
         {registry.places.map((p) => (
-          <li key={p.location}>
+          <li key={p.id}>
             <b>{p.publisher}</b> <span className="muted">{p.mine ? "yours, you can publish to it" : ""}</span>
             <p className="muted">{p.location}</p>
-            <button type="button" className="secondary" disabled={busy} onClick={() => { void send(() => post("/api/registry/places/remove", { name: p.location })); }}>
-              Remove {p.publisher}
+            <button type="button" className="quiet danger" aria-label={`Remove ${p.publisher}`} disabled={busy} onClick={() => { void send(() => post("/api/registry/places/remove", { name: p.id })); }}>
+              Remove
             </button>
           </li>
         ))}
@@ -245,63 +398,47 @@ function Settings({ registry, onChanged }: { registry: Registry; onChanged: () =
         <input type="checkbox" checked={registry.daily} disabled={busy} onChange={(e) => { void send(() => post("/api/registry/daily", { on: e.target.checked })); }} />
         <span>Look for newer skills once a day. It uses no model and only tells you.</span>
       </label>
-      <Problem text={error} />
-    </details>
+      <Problem text={error && sentence(error)} />
+    </article>
   );
 }
 
-function List({ skills, change, registry, onChanged }: { skills: Skill[]; change: boolean; registry: Registry | null; onChanged: () => void }) {
-  return (
-    <ul className="records">
-      {skills.map((s) => (
-        <One key={s.digest} skill={s} change={change} registry={registry} onChanged={onChanged} />
-      ))}
-    </ul>
-  );
-}
-
-function One({ skill: s, change, registry, onChanged }: { skill: Skill; change: boolean; registry: Registry | null; onChanged: () => void }) {
+/** What it is, its text, and one main action for its state. The rest is quiet. */
+function One({
+  skill: s,
+  change,
+  places,
+  onAside,
+  onChanged,
+}: {
+  skill: Skill;
+  change: boolean;
+  places: SkillPlace[];
+  onAside: (aside: Aside) => void;
+  onChanged: () => void;
+}) {
   const { send, busy, error } = useSend(onChanged);
-  const [open, setOpen] = useState<"read" | "publish" | "help" | null>(null);
   const act = (what: string, body: unknown = {}) => {
     void send(() => post(`/api/skills/${s.digest}/${what}`, body));
   };
-  // What came from somebody else is approved only from where its text is shown.
-  const fromOthers = /^(index|github):/.test(s.origin ?? "");
-  const mine = registry?.places.filter((p) => p.mine) ?? [];
-  const toggle = (what: "read" | "publish" | "help") => (
-    <button type="button" className="secondary" aria-expanded={open === what} onClick={() => { setOpen(open === what ? null : what); }}>
-      {what === "read" ? "Read" : what === "publish" ? "Publish" : "Does it help?"} {what === "help" ? "" : s.name}
+  const usable = s.status === "draft" || s.status === "candidate" || s.status === "supported";
+  const waiting = waits(s) || (usable && !s.active);
+  const quiet = (label: string, press: () => void) => (
+    <button type="button" className="quiet" disabled={busy} aria-label={`${label} ${s.name}`} onClick={press}>
+      {label}
     </button>
   );
-  const approve = (
-    <button type="button" disabled={busy} onClick={() => { act("approve"); }}>
-      Approve {s.name}
-    </button>
-  );
-  const waits = !s.approved || !s.active;
   return (
-    <li>
-      <h2>
-        {s.name} <span className="muted">{s.version}</span>{" "}
-        <span className={s.status === "supported" ? "tag pass" : s.status === "suspended" || s.status === "revoked" ? "tag fail" : "tag"}>
-          {SKILL_STATE[s.status] ?? s.status}
-        </span>
-        {s.saved && <span className="tag">A saved script</span>}
-      </h2>
+    <article aria-label={s.name}>
+      <h3 className="big">
+        {s.name} <span className="muted">version {s.version}</span>
+      </h3>
       <p>{s.description}</p>
       <p className="muted">
-        {s.passed !== null && s.failed !== null ? `${s.passed} tasks passed, ${s.failed} failed with it. ` : ""}
-        {s.approved ? "Approved." : "Not approved."} {s.active ? "In use." : ""} {s.status_reason ?? ""}
+        {cameFrom(s)} {s.approved ? "Approved." : ""} {record(s) ? `${record(s)} tasks here.` : ""}
         {s.expires_at ? ` Used until ${s.expires_at.slice(0, 10)}.` : ""}
       </p>
-      <details>
-        <summary>Which copy this is</summary>
-        <p className="muted">
-          State: {s.status}. <code>{s.digest.slice(0, 19)}</code>
-          {s.origin ? ` from ${s.origin}` : ""}
-        </p>
-      </details>
+      {!usable && s.status_reason && <p className="error">{sentence(s.status_reason)}</p>}
       {s.findings.length > 0 ? (
         <details>
           <summary>
@@ -316,44 +453,41 @@ function One({ skill: s, change, registry, onChanged }: { skill: Skill; change: 
       ) : (
         <p className="muted">The scan flagged nothing. That does not show the skill is safe.</p>
       )}
-      <Problem text={error} />
       {change && (
-        <div className="actions">
-          {toggle("read")}
-          {waits && !fromOthers && approve}
-          {s.status !== "suspended" && s.status !== "revoked" && (
-            <button type="button" className="secondary" disabled={busy} onClick={() => { act("suspend"); }}>
-              Suspend {s.name}
+        <Reading skill={s} open={waiting}>
+          {waiting && (
+            <button type="button" disabled={busy} aria-label={`Approve ${s.name}`} onClick={() => { act("approve"); }}>
+              {s.approved ? "Use this version" : "Approve"}
             </button>
           )}
-          {s.status === "suspended" && (
-            <button type="button" disabled={busy} onClick={() => { act("restore"); }}>
-              Restore {s.name}
-            </button>
-          )}
-          {s.status !== "revoked" && (
-            <button type="button" className="secondary" disabled={busy} onClick={() => { act("expire", { days: s.expires_at ? null : 30 }); }}>
-              {s.expires_at ? `Keep ${s.name} for good` : `Stop using ${s.name} in 30 days`}
-            </button>
-          )}
-          {s.active && (
-            <button type="button" className="secondary" disabled={busy} onClick={() => { act("rollback"); }}>
-              Go back a version of {s.name}
-            </button>
-          )}
-          {mine.length > 0 && toggle("publish")}
-          {toggle("help")}
-        </div>
+        </Reading>
       )}
-      {open === "read" && <Reading skill={s}>{waits && fromOthers && approve}</Reading>}
-      {open === "publish" && <Publishing skill={s} places={mine.map((p) => p.publisher)} />}
-      {open === "help" && registry && <Helps skill={s} registry={registry} />}
-    </li>
+      {change && (
+        <>
+          {s.status === "suspended" && (
+            <div className="actions">
+              <button type="button" disabled={busy} aria-label={`Restore ${s.name}`} onClick={() => { act("restore"); }}>
+                Restore
+              </button>
+            </div>
+          )}
+          <div className="actions">
+            {usable && quiet("Suspend", () => { act("suspend"); })}
+            {s.active && quiet("Go back a version", () => { act("rollback"); })}
+            {s.status !== "revoked" &&
+              quiet(s.expires_at ? "Keep for good" : "Stop in 30 days", () => { act("expire", { days: s.expires_at ? null : 30 }); })}
+            {places.length > 0 && s.approved && usable && quiet("Publish", () => { onAside("publish"); })}
+            {s.approved && usable && quiet("Does it help?", () => { onAside("help"); })}
+          </div>
+        </>
+      )}
+      <Problem text={error && sentence(error)} />
+    </article>
   );
 }
 
 /** What a person reads before their yes, which is for this copy alone. */
-function Reading({ skill, children }: { skill: Skill; children: React.ReactNode }) {
+function Reading({ skill, open, children }: { skill: Skill; open: boolean; children: ReactNode }) {
   const loaded = useLoad(`text:${skill.digest}`, () => get<SkillText>(`/api/skills/${skill.digest}/text`));
   const read = loaded.data;
   if (!read) return loaded.error ? <Problem text={loaded.error} /> : <p className="muted">Loading the text…</p>;
@@ -382,14 +516,6 @@ function Reading({ skill, children }: { skill: Skill; children: React.ReactNode 
           </pre>
         </figure>
       ))}
-      {read.findings.map((f, i) => (
-        <p key={i}>
-          {sentence(f.message)}{" "}
-          <span className="muted">
-            {f.path}, line {f.line}
-          </span>
-        </p>
-      ))}
       {read.grants.length > 0 && (
         <>
           <p>Reading it, an agent would run or allow:</p>
@@ -402,23 +528,27 @@ function Reading({ skill, children }: { skill: Skill; children: React.ReactNode 
           </ul>
         </>
       )}
-      {read.files.map((f) => (
-        <figure key={f.path}>
-          <figcaption className="muted">
-            {f.path}, {number(f.size)} bytes{f.script ? ", a script" : ""}
-          </figcaption>
-          <pre tabIndex={0} aria-label={`Text of ${f.path}`}>
-            {f.text}
-          </pre>
-        </figure>
-      ))}
+      <details open={open}>
+        <summary>{read.files.length === 1 ? "The whole text" : `The whole text, ${read.files.length} files`}</summary>
+        {read.files.map((f) => (
+          <figure key={f.path}>
+            <figcaption className="muted">
+              {f.path}, {number(f.size)} bytes{f.script ? ", a script" : ""}
+            </figcaption>
+            <pre tabIndex={0} aria-label={`Text of ${f.path}`}>
+              {f.text}
+            </pre>
+          </figure>
+        ))}
+      </details>
       <div className="actions">{children}</div>
     </>
   );
 }
 
-function Publishing({ skill, places }: { skill: Skill; places: string[] }) {
-  const [place, setPlace] = useState(places[0] ?? "");
+/** What, to whom, what will be visible, and then the yes. */
+function Publishing({ skill, places }: { skill: Skill; places: SkillPlace[] }) {
+  const [place, setPlace] = useState(places[0]?.id ?? "");
   const [reason, setReason] = useState("");
   const [said, setSaid] = useState<string | null>(null);
   const preview = useLoad(`publish:${skill.digest}:${place}`, () =>
@@ -427,22 +557,27 @@ function Publishing({ skill, places }: { skill: Skill; places: string[] }) {
   const { send, busy, error } = useSend(preview.reload);
   const found = preview.data;
   return (
-    <section aria-label={`Publishing ${skill.name}`}>
+    <article aria-label={`Publishing ${skill.name}`}>
+      <h3 className="big">
+        Publish {skill.name} <span className="muted">version {skill.version}</span>
+      </h3>
       <label>
         To which place of yours
         <select value={place} onChange={(e) => { setPlace(e.target.value); setSaid(null); }}>
           {places.map((p) => (
-            <option key={p}>{p}</option>
+            <option key={p.id} value={p.id}>
+              {p.publisher} · {p.location}
+            </option>
           ))}
         </select>
       </label>
       <Problem text={preview.error} />
       {found && (
         <>
+          <h4>What others will see</h4>
           <p>
-            Whoever can read <code>{found.location}</code> will see the publisher name <b>{found.publisher}</b>, the key mark{" "}
-            <code>{found.key_mark}</code>, the counts {found.claims.passed_tasks} passed and {found.claims.failed_tasks} failed, and exactly these
-            files. It cannot be unread.
+            The publisher name <b>{found.publisher}</b>, the key mark <code>{found.key_mark}</code>, {found.claims.passed_tasks} passed and{" "}
+            {found.claims.failed_tasks} failed, and exactly these files:
           </p>
           {Object.entries(found.files).map(([path, text]) => (
             <details key={path}>
@@ -455,6 +590,7 @@ function Publishing({ skill, places }: { skill: Skill; places: string[] }) {
               {l.file}, line {l.line}: {l.what}. Nothing can be published until it is taken out.
             </p>
           ))}
+          <p className="muted">Whoever can read that place can keep it. It cannot be unread.</p>
           <div className="actions">
             <button
               type="button"
@@ -465,30 +601,37 @@ function Publishing({ skill, places }: { skill: Skill; places: string[] }) {
                 });
               }}
             >
-              Publish these files
+              Publish
             </button>
           </div>
         </>
       )}
-      <label>
-        To take it back, say why. Whoever reads the place then stops using it.
-        <input value={reason} onChange={(e) => { setReason(e.target.value); }} />
-      </label>
-      <button
-        type="button"
-        className="secondary"
-        disabled={busy || !reason.trim()}
-        onClick={() => {
-          void send(() => post(`/api/skills/${skill.digest}/unpublish`, { place, reason })).then((done) => {
-            if (done) setSaid("Taken back.");
-          });
-        }}
-      >
-        Take {skill.name} back
-      </button>
+      <details>
+        <summary>Take it back</summary>
+        <p className="muted">
+          Whoever reads the place then stops using it. The files stay in the place, and in its history if it is git. A key that was in them is
+          out: replace the key.
+        </p>
+        <label>
+          Why, for those who use it
+          <input value={reason} onChange={(e) => { setReason(e.target.value); }} />
+        </label>
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy || !reason.trim()}
+          onClick={() => {
+            void send(() => post(`/api/skills/${skill.digest}/unpublish`, { place, reason })).then((done) => {
+              if (done) setSaid("Taken back. The files are still in the place.");
+            });
+          }}
+        >
+          Take it back
+        </button>
+      </details>
       {said && <p role="status">{said}</p>}
-      <Problem text={error} />
-    </section>
+      <Problem text={error && sentence(error)} />
+    </article>
   );
 }
 
@@ -508,13 +651,15 @@ function Helps({ skill, registry }: { skill: Skill; registry: Registry }) {
   const wanted = { digest: skill.digest, tasks, times, models: model.split(/[\s,]+/).filter(Boolean) };
   const found = last.data?.result;
   return (
-    <section aria-label={`Does ${skill.name} help`}>
+    <article aria-label={`Does ${skill.name} help`}>
+      <h3 className="big">Does {skill.name} help?</h3>
       <p>Tasks that already passed are done again in copies, with the skill and without it, with the same checks. This starts models.</p>
       {found && (
         <>
           <p className="muted">
             {sentence(found.state)}: {found.done} of {found.planned} runs. {found.why}
           </p>
+          {found.all.length > 1 && <p className="muted">The words below are over all {found.all.length} measurements of this copy, added up.</p>}
           {found.models.map((m) => (
             <div key={m.model}>
               <p>
@@ -611,6 +756,6 @@ function Helps({ skill, registry }: { skill: Skill; registry: Registry }) {
         </div>
       )}
       <Problem text={error} />
-    </section>
+    </article>
   );
 }

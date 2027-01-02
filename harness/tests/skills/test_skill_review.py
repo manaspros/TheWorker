@@ -50,7 +50,8 @@ def published(home: Home, tmp_path: Path, body: str = "One.\n", **more: Any) -> 
 
 
 def index_of(where: str) -> dict[str, Any]:
-    return json.loads((Path(where) / "index.json").read_text("utf-8"))
+    found: dict[str, Any] = json.loads((Path(where) / "index.json").read_text("utf-8"))
+    return found
 
 
 def planted(home: Home, table: str, **given: object) -> None:
@@ -126,7 +127,8 @@ def test_HS11_a_git_place_that_moved_is_started_over(
     first = approved(home, make_skill(tmp_path / "one"))
     publishing.publish(home, first, str(bare), "asha")
     second = approved(home, make_skill(tmp_path / "two", body="Two, longer.\n"))
-    real, done = index._commit, []
+    real = index._commit
+    done: list[int] = []
 
     def meanwhile(folder: Path, message: str) -> None:
         if not done:
@@ -287,7 +289,7 @@ def test_HS14_a_run_that_the_token_limit_cut_counts_for_nothing(
 def test_HS12_without_versions_the_order_of_the_place_decides(
     home: Home, other: Home, tmp_path: Path
 ) -> None:
-    made = []
+    made: list[str] = []
     where = str(tmp_path / "index")
     for body in ("One.\n", "Two, longer.\n", "Three, longer still.\n"):
         folder = make_skill(tmp_path / f"v{len(made)}", body=body, version=None)
@@ -381,7 +383,8 @@ def test_HS14_no_path_is_kept_with_a_measurement(
         measure.start(home, made)
     why = home.db.read().execute("SELECT why FROM skill_measures").fetchone()["why"]
     assert why
-    assert str(workspace) not in why and workspace.name not in why
+    assert str(workspace) not in why
+    assert workspace.name not in why
 
 
 # 15 -------------------------------------------------------------------------------------------

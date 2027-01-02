@@ -466,12 +466,15 @@ def test_HW01_a_cut_shows_what_was_kept_and_skills_can_be_managed(
         _check(page, "15-cut-marker")
 
         _go_to(page, page.locator("aside"), "Skills")
+        page.get_by_role("button", name=re.compile(r"^tidy-notes")).click()
         page.get_by_text(re.compile(r"warnings? from the safety scan$")).click()
         _check(page, "16-skills-review")
         page.get_by_role("button", name="Approve tidy-notes").click()
-        expect(page.get_by_text("Approved.", exact=False)).to_be_visible()
+        expect(
+            page.get_by_role("article", name="tidy-notes").get_by_text("Approved.")
+        ).to_be_visible()
         page.get_by_role("button", name="Suspend tidy-notes").click()
-        expect(page.get_by_text("Paused", exact=True)).to_be_visible()
+        expect(page.locator(".items").get_by_text("Paused", exact=True)).to_be_visible()
     assert problems == []
 
 
