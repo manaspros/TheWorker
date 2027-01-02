@@ -62,7 +62,8 @@ def is_dead(name: str) -> bool:
             return False
         # An id is used again. What the process that has it now started is not from ours.
         return not any(
-            now_there is None or (_start_of(child) or 0) < now_there for child in _children(pid)
+            (now_there is None or (_start_of(child) or 0) < now_there) and not _never_ran(child)
+            for child in _children(pid)
         )
     except OSError as error:
         _log.debug("cannot tell whether worker %s still runs: %s", name, error)
@@ -71,6 +72,10 @@ def is_dead(name: str) -> bool:
 
 def _start_of(pid: int) -> int | None:
     return memory.start_of(pid)
+
+
+def _never_ran(pid: int) -> bool:
+    return sys.platform == "win32" and memory.never_ran(pid)
 
 
 def _children(pid: int) -> list[int]:

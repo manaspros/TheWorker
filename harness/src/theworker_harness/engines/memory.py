@@ -192,6 +192,11 @@ if sys.platform == "win32":
     _NO_MORE = 18
     _ALL_PROCESSES = 0x2
     _INVALID = ctypes.c_void_p(-1).value
+    _QUERY, _READ = 0x400, 0x10
+    _PARTIAL = 299  # ERROR_PARTIAL_COPY: its list of modules is not set up yet
+    _STUCK = 5 * 10_000_000  # 5 s in the units of a file time
+    _TO_1970 = 116_444_736_000_000_000
+    _TICKS = 500_000  # 50 ms: Windows may book a clock tick or two for making a process
 
     class _Entry(ctypes.Structure):
         # PROCESSENTRY32W
@@ -247,6 +252,12 @@ if sys.platform == "win32":
         wintypes.DWORD,
     )
     _kernel.GlobalMemoryStatusEx.argtypes = (ctypes.POINTER(_Status),)
+    _kernel.K32EnumProcessModules.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.HMODULE),
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
 
     class _Optimize(ctypes.Structure):
         # HEAP_OPTIMIZE_RESOURCES_INFORMATION
@@ -309,6 +320,36 @@ if sys.platform == "win32":
             ):
                 raise ctypes.WinError(ctypes.get_last_error())
             return int(made.dwHighDateTime) << 32 | int(made.dwLowDateTime)
+        finally:
+            _kernel.CloseHandle(handle)
+
+    def never_ran(pid: int) -> bool:
+        """A process that Windows made and nobody started: whoever makes one starts it a moment
+        later, and if it died in that moment, the process stays paused for ever. It is certain
+        only of one that is some seconds old, has run no code of its own and has loaded nothing."""
+        if sys.maxsize < 2**32:
+            return False  # a 32-bit program cannot list a 64-bit one and gets the same answer
+        handle = _kernel.OpenProcess(_QUERY | _READ, False, pid)
+        if not handle:
+            return False
+        try:
+            made, ended, system, user = (wintypes.FILETIME() for _ in range(4))
+            times = map(ctypes.byref, (made, ended, system, user))
+            if not _kernel.GetProcessTimes(handle, *times):
+                return False
+            used = [int(t.dwHighDateTime) << 32 | int(t.dwLowDateTime) for t in (user, system)]
+            if used[0] or used[1] > _TICKS:
+                return False
+            born = int(made.dwHighDateTime) << 32 | int(made.dwLowDateTime)
+            if time.time_ns() // 100 + _TO_1970 - born < _STUCK:
+                return False
+            module, needed = wintypes.HMODULE(), wintypes.DWORD()
+            size = ctypes.sizeof(module)
+            if _kernel.K32EnumProcessModules(
+                handle, ctypes.byref(module), size, ctypes.byref(needed)
+            ):
+                return False
+            return ctypes.get_last_error() == _PARTIAL
         finally:
             _kernel.CloseHandle(handle)
 
