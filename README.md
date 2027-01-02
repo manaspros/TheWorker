@@ -78,6 +78,7 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 | | |
 |---|---|
 | **Checks you choose** | A command, a file with a text in it, a web address, a receipt signed with a key, or your own word |
+| **Drafted checks** | `worker do "the request" --draft` has a model [propose the checks](harness/docs/GUIDE.md#let-the-harness-draft-the-checks). You read the card and say yes; nothing it wrote runs before that. Drafted checks can be wrong or too weak, and so far only scripted models have drafted one |
 | **Locked files** | `--protect "tests/*"` stops the task if the agent changes them. Known files that can steer a check, such as `conftest.py`, ask for your yes |
 | **What the report says** | What an agent says it did, such as "all tests pass", is [compared with the log](harness/docs/REPORTS.md). Code only, English only. On three sets of invented statements, each run once, "contradicted" was right 16 of 16, 17 of 18 (below the goal of 95%) and 22 of 23 times |
 | **No old results** | A file from an earlier run does not prove the next one. A check that had passed before the work is shown as "Done, but not checked" |
@@ -188,9 +189,9 @@ everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CO
 
 ### What was tested
 
-<a href="harness/docs/evidence/verify.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/evidence-dark.svg"><img alt="204 acceptance tests: 200 passed, 1 failed, 3 were not run." src="./docs/readme/evidence-light.svg" width="100%"></picture></a>
+<a href="harness/docs/evidence/verify.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/evidence-dark.svg"><img alt="214 acceptance tests: 210 passed, 1 failed, 3 were not run." src="./docs/readme/evidence-light.svg" width="100%"></picture></a>
 
-The full run on 2 January 2027 had 4,642 tests on Windows and no unexpected failure. The one point that fails is a known
+The full run on 2 January 2027 had 4,849 tests on Windows and no unexpected failure. The one point that fails is a known
 one: on the simulated day, 10 of 63 runs were needless. Five reviews of the code are in
 [harness/docs/evidence](harness/docs/evidence). The case study is a [paperwork app](docs/case-studies/paperwork-app.md) that files
 claims with a simulated office. There the harness stays on a claim until the office's signed receipt arrives.
