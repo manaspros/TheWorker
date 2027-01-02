@@ -262,9 +262,27 @@ def evidence(theme):
     return p
 
 
+def impact(theme):
+    # The saved script: harness/bench/RESULTS-SAVED.md, round 4, a steady schedule, 2,954,967 and 184,198.
+    facts = [
+        (f"{NEEDLESS_BEFORE} → {NEEDLESS}", "needless wake-ups of a model on a simulated calm day"),
+        (f"{2_954_967 / 184_198:.0f}× less", "tokens for a steady schedule that saved its script, in simulated jobs"),
+        (f"{DIRECT:,} → {CODE:,}", "input tokens with code mode, estimated, for 400 rows and 59 tools"),
+        ("0 tokens", "for a plain command on a schedule, as no model is asked"),
+    ]
+    p = Picture(880, 172, "What it saves: " + ". ".join(f"{a}: {b}" for a, b in facts) + ".", theme)
+    for i, (number, words) in enumerate(facts):
+        x = 32 + i * 212
+        assert width(number, 28, 650) < 196, number
+        p.node(x + 5, 30, "mark")
+        p.text(x, 74, number, 28, weight=650)
+        assert p.block(x, 100, words, 13.5, 184) < 172, words
+    return p
+
+
 def main():
     for theme in THEMES:
-        drawn = {"hero": hero(theme), "loop": loop(theme), "evidence": evidence(theme)}
+        drawn = {"hero": hero(theme), "loop": loop(theme), "evidence": evidence(theme), "impact": impact(theme)}
         drawn |= {f"card-{name}": card(name, theme) for name in CARDS}
         for name, picture in drawn.items():
             text = picture.svg()

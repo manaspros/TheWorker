@@ -58,6 +58,32 @@ of Rewind are from [round 4 of the benchmark](harness/bench/README.md) with a re
 everything had 56 of 58. The tokens of code mode are [estimates](harness/docs/CODE-MODE.md#from-the-benchmark-hm08) for filtering
 400 rows with 59 tools. One short call with 4 tools costs more with code mode than without.</sub>
 
+### What it changes
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/impact-dark.svg"><img alt="What it saves, on simulated days and jobs or as estimates: needless wake-ups of a model 106 to 10, 16 times fewer tokens for a steady schedule with a saved script, 27,389 to 3,894 input tokens with code mode, and no tokens for a plain command on a schedule." src="./docs/readme/impact-light.svg" width="100%"></picture>
+
+<sub>From a [simulated day](harness/bench/DAY.md) with a scripted model, [simulated jobs](harness/bench/RESULTS-SAVED.md)
+and [estimates](harness/docs/CODE-MODE.md#from-the-benchmark-hm08). None of it is from daily use.</sub>
+
+#### What we learned, and what we built from it
+
+Ordered by our own judgement of how much each one changes cost or trust.
+
+| | What we learned | What showed it | What we built |
+|---|---|---|---|
+| 1 | **"Done" has to be proved by code, and by this run** | A file left by an earlier run, or a check that already passed, could count as done | Old results [do not count](harness/docs/GUIDE.md#choose-what-proves-it), and a changed check script waits for your yes |
+| 2 | **Someone trying to break the work finds what the builder's tests miss** | In one [review](harness/docs/evidence/review-3.md), 29 protections were taken out one at a time. The tests noticed 10 | Risky parts get a second agent that writes a failing test for each fault, and those tests stay |
+| 3 | **Do not wake a model to find out there is nothing to do** | [Simulated day](harness/bench/DAY.md), calm: 106 of 158 runs had nothing to do, then 10 of 63. Input went from 597,772 to 352,724 tokens. The goal of 5% is not met | Code does the looking. An outage uses up no attempts. Caps for a day |
+| 4 | **A repeated job should end up with no model** | [Simulated jobs](harness/bench/RESULTS-SAVED.md): a steady schedule used 2,954,967 tokens, and 184,198 with a saved script | Jobs and saved scripts run as code. If one fails its checks, the agent takes over |
+| 5 | **List what is allowed, not what is forbidden** | A review got a drafted check past the list of forbidden commands, for example with `git diff --output` | [Drafted checks](harness/docs/GUIDE.md#let-the-harness-draft-the-checks) may only take known shapes, and nothing runs before your yes |
+| 6 | **Fewer tokens is not the same as lower cost** | [78% fewer input tokens cost the same](harness/bench/RESULTS-3.md), as the removed text had been read from the cache. [Clearing old results cost 75% more](harness/bench/RESULTS.md). At 1/40 of the price for cached text | Nothing is removed until a conversation nears its limit. Tools and system text stay the same within it |
+| 7 | **Keep the main agent small by never giving it the bulk** | In the simulated day, before the watches, about 85% of the input was system text and tools, sent again by each short run. What this design saves is not measured | Code directs the work, no model does. A task that splits starts afresh when its parts end, with at most 1,000 characters of each answer and 6,000 in all. Drafting checks is a run of its own |
+| 8 | **Installing a service can run its code before any yes** | [A review](harness/docs/evidence/review-5.md) found ways for a package to act before approval | [Nothing of a package is fetched before your yes](harness/docs/BOT-SETUP.md), which covers the command, version and checksum |
+| 9 | **Deleting and undoing are easy ways to destroy work** | A delete could be led outside its folder through a folder link | It follows no link. [Undo](harness/docs/UNDO.md) leaves what you changed after the run |
+| 10 | **Saving tokens can quietly cost missed work** | Once old results stopped counting, 20 of 71 runs of the [simulated day](harness/bench/DAY.md) were needless and 2 events were missed, until that was repaired | A test fails when the published numbers are not those of the code as it is |
+| 11 | **Test the clever version against the plain one** | A [notebook of extracted facts](harness/bench/RESULTS-MEMORY.md) won 3.8 points where 5 were needed. [Counting old texts less](harness/bench/RESULTS-MEMORY-4.md) failed 2 of 18 checks for harm. Both on made-up messages | The notebook was removed. Age is a setting, off by default |
+| 12 | **Long results should not pass through the model** | [Code mode](harness/docs/CODE-MODE.md#from-the-benchmark-hm08), estimated: 27,389 input tokens became 3,894. One short call with 4 tools costs more | A short program calls the tools in a sandbox. Off until an admin turns it on |
+
 ### How it looks
 
 <table>
