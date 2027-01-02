@@ -244,17 +244,17 @@ def card(name, theme):
 
 
 def evidence(theme):
-    p = Picture(880, 196, "136 acceptance tests: 132 passed, 1 failed, 3 were not run.", theme)
-    p.text(32, 62, "132 of 136", 38, weight=650)
+    p = Picture(880, 196, "204 acceptance tests: 200 passed, 1 failed, 3 were not run.", theme)
+    p.text(32, 62, "200 of 204", 38, weight=650)
     p.block(33, 92, "points of the specification have passed, each with its test named", 14.5, 250)
-    for i in range(136):
-        x, y = 324 + i % 34 * 16, 34 + i // 34 * 19.4
-        if i < 132:
-            p.box(x, y, 12, 12, 3, p.c["ink"])
-        elif i == 132:
-            p.box(x, y, 12, 12, 3, p.c["bad"])
+    for i in range(204):
+        x, y = 324 + i % 51 * 10.2, 36 + i // 51 * 18
+        if i < 200:
+            p.box(x, y, 8, 8, 2, p.c["ink"])
+        elif i == 200:
+            p.box(x, y, 8, 8, 2, p.c["bad"])
         else:
-            p.box(x + 0.75, y + 0.75, 10.5, 10.5, 3, "none", p.c["soft"])
+            p.box(x + 0.75, y + 0.75, 6.5, 6.5, 2, "none", p.c["soft"])
     p.box(324, 127, 11, 11, 3, p.c["bad"])
     p.text(343, 137, f"1 failed: {NEEDLESS / RUNS:.1%} needless runs on a simulated day, the goal is 5%", 13.5, "soft")
     p.box(324.75, 151.75, 9.5, 9.5, 3, "none", p.c["soft"])

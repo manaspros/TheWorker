@@ -1,10 +1,10 @@
 {
- "date": "2026-12-31T13:10:26+00:00",
- "commit": "10ff587",
+ "date": "2027-01-02T04:54:32+00:00",
+ "commit": "5228ec5",
  "uncommitted": false,
  "platform": "win32",
  "totals": {
-  "PASS": 132,
+  "PASS": 200,
   "FAIL": 1,
   "NOT RUN": 3
  },
@@ -14,13 +14,13 @@
    "id": "HL01",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "6 passed: random operations never break the rules[0] (+5 more)"
+   "evidence": "6 passed: every wait in a long life has one wake (+5 more)"
   },
   {
    "id": "HL02",
    "result": "PASS",
    "how": "real process",
-   "evidence": "worker processes killed mid-run: 28 passed: a worker killed at any stage[claimed-True] (+27 more)"
+   "evidence": "worker processes killed mid-run: 30 passed: a living worker is never dead and a killed one is soon (+29 more)"
   },
   {
    "id": "HL03",
@@ -32,7 +32,7 @@
    "id": "HL04",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "20 passed: raising the parents limit wakes the subtasks it stopped (+19 more)"
+   "evidence": "20 passed: waiting for someone else is not going in circles[NEXT: 2 h waiting for (+19 more)"
   },
   {
    "id": "HL05",
@@ -62,7 +62,7 @@
    "id": "HD01",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "9 passed: a passing trial and then a breaking edit is not done (+8 more)"
+   "evidence": "9 passed: a claim with a failing check is not done (+8 more)"
   },
   {
    "id": "HD02",
@@ -74,7 +74,7 @@
    "id": "HD03",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "292 passed: a trial sees changed protected files and runs nothing (+291 more)"
+   "evidence": "292 passed: ordinary work raises no question[argv0-files0] (+291 more)"
   },
   {
    "id": "HD04",
@@ -98,7 +98,7 @@
    "id": "HD07",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "30 passed: the page hears when a result does not prove its own run (+29 more)"
+   "evidence": "30 passed: a run that does nothing is not done by the last answer[False] (+29 more)"
   },
   {
    "id": "HA01",
@@ -110,7 +110,7 @@
    "id": "HA02",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "7 passed: a trial does not tell what the person said (+6 more)"
+   "evidence": "7 passed: controls have no way to approve or raise anything (+6 more)"
   },
   {
    "id": "HA03",
@@ -122,19 +122,19 @@
    "id": "HX01",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "2 passed: only the finding comes back (+1 more)"
+   "evidence": "2 passed: find keeps the search out from the start (+1 more)"
   },
   {
    "id": "HX02",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "5 passed: a wrong quote goes back to the scout (+4 more)"
+   "evidence": "5 passed: a quote beside a key is checked like any other (+4 more)"
   },
   {
    "id": "HX03",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "5 passed: a kept line says that its file has changed (+4 more)"
+   "evidence": "5 passed: a finding holds where the variable is not set (+4 more)"
   },
   {
    "id": "HX04",
@@ -146,13 +146,13 @@
    "id": "HX05",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "7 passed: below the limit every request is byte for byte that of keep[openai] (+6 more)"
+   "evidence": "7 passed: a run that died in the middle can go on (+6 more)"
   },
   {
    "id": "HX06",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "2 passed: what went can be recalled word for word (+1 more)"
+   "evidence": "2 passed: recall returns the original text to its owner only (+1 more)"
   },
   {
    "id": "HX07",
@@ -188,7 +188,7 @@
    "id": "HF10",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "4 passed: a false answer with a true quote is not shown as checked (+3 more)"
+   "evidence": "4 passed: a finding in the record is shown as a reading (+3 more)"
   },
   {
    "id": "HF11",
@@ -206,7 +206,7 @@
    "id": "HF13",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "6 passed: what one finds is the same with and without another (+5 more)"
+   "evidence": "6 passed: the search finds only what is ones own (+5 more)"
   },
   {
    "id": "HE01",
@@ -278,7 +278,7 @@
    "id": "HS05",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "58 passed: placing leaves scripts out until allowed (+57 more)"
+   "evidence": "58 passed: names that leave the folder or break windows are refused[../evil.md] (+57 more)"
   },
   {
    "id": "HS06",
@@ -297,6 +297,66 @@
    "result": "PASS",
    "how": "offline test",
    "evidence": "10 passed: publish search and install through a folder (+9 more)"
+  },
+  {
+   "id": "HS09",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "10 passed: places search install and take back (+9 more)"
+  },
+  {
+   "id": "HS10",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "9 passed: publish says what others see and refuses a path (+8 more)"
+  },
+  {
+   "id": "HS11",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "5 passed: paused skills can be taken back and github ones looked up (+4 more)"
+  },
+  {
+   "id": "HS12",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "6 passed: show has every file of the text (+5 more)"
+  },
+  {
+   "id": "HS13",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "3 passed: looking by itself is off until the person switches it on (+2 more)"
+  },
+  {
+   "id": "HS14",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "22 passed: measuring needs a terminal (+21 more)"
+  },
+  {
+   "id": "HS15",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: the word follows the written rule (+1 more)"
+  },
+  {
+   "id": "HS16",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "4 passed: up to twenty every skill is listed (+3 more)"
+  },
+  {
+   "id": "HS17",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: a load of an unchanged placed copy counts"
+  },
+  {
+   "id": "HS18",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "9 passed: a process of a run changes nothing from the command line (+8 more)"
   },
   {
    "id": "HR01",
@@ -332,31 +392,31 @@
    "id": "HO03",
    "result": "PASS",
    "how": "real process",
-   "evidence": "real git merges: 24 passed: a merge keeps the persons ignored files (+23 more)"
+   "evidence": "real git merges: 24 passed: a submodule the engine checked out is no obstacle (+23 more)"
   },
   {
    "id": "HF14",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "2 passed: the request of a copy begins like the last one of the agent (+1 more)"
+   "evidence": "2 passed: the asked agent does the same as without questions (+1 more)"
   },
   {
    "id": "HF15",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "13 passed: every tool that a copy calls is refused (+12 more)"
+   "evidence": "13 passed: a reader has no tools and what it calls is refused (+12 more)"
   },
   {
    "id": "HF16",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "12 passed: a quote holds only at the step it names[1-I chose port 4117, because 4 (+11 more)"
+   "evidence": "12 passed: only quotes that code finds are shown as found (+11 more)"
   },
   {
    "id": "HF17",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "8 passed: a copy answers what only the conversation holds (+7 more)"
+   "evidence": "8 passed: a planted fact is found in the record of every engine[claude] (+7 more)"
   },
   {
    "id": "HF18",
@@ -374,43 +434,43 @@
    "id": "HF20",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "40 passed: names that mean the same on the page (+39 more)"
+   "evidence": "40 passed: a pair is stored shown used and taken back (+39 more)"
   },
   {
    "id": "HF21",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "7 passed: a pair of somebody or somewhere else changes no byte (+6 more)"
+   "evidence": "7 passed: a person sees and changes only their own pairs (+6 more)"
   },
   {
    "id": "HF22",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "7 passed: false pairs join two services that are both talked about (+6 more)"
+   "evidence": "7 passed: the stored pairs have their share and grow with it (+6 more)"
   },
   {
    "id": "HF23",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "38 passed: another version gets all texts anew after a yes (+37 more)"
+   "evidence": "38 passed: of two changes at once one comes after the other (+37 more)"
   },
   {
    "id": "HF24",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "42 passed: a lie shows nothing that the asker may not read (+41 more)"
+   "evidence": "42 passed: the page is told which memory did not answer (+41 more)"
   },
   {
    "id": "HF25",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "25 passed: the only text that answers is found however old it is (+24 more)"
+   "evidence": "25 passed: what is on is what the test run allows (+24 more)"
   },
   {
    "id": "HF26",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "4 passed: a replaced note stands behind everything and says so (+3 more)"
+   "evidence": "4 passed: a note replaces another one (+3 more)"
   },
   {
    "id": "HF27",
@@ -422,13 +482,13 @@
    "id": "HW01",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "16 passed: protected files are accepted only as they were shown (+15 more)"
+   "evidence": "16 passed: the name of a page is on the left edge of its content[1360] (+15 more)"
   },
   {
    "id": "HW02",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "16 passed: a key says nothing about other people (+15 more)"
+   "evidence": "16 passed: hosted sign up and sign in work in a browser (+15 more)"
   },
   {
    "id": "HW03",
@@ -452,19 +512,19 @@
    "id": "HT01",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "21 passed: a finished task goes on as a watch that knows the list (+20 more)"
+   "evidence": "21 passed: an unchanged list starts no engine after the task that did it[look0] (+20 more)"
   },
   {
    "id": "HT02",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "5 passed: a change during the run is found by the next look (+4 more)"
+   "evidence": "5 passed: what came during the work is found by the first look (+4 more)"
   },
   {
    "id": "HT03",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "2 passed: a failing look is neither changed nor unchanged (+1 more)"
+   "evidence": "2 passed: a look that fails before the work stops nothing and is not trusted (+1 more)"
   },
   {
    "id": "HT04",
@@ -476,13 +536,13 @@
    "id": "HT05",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "52 passed: an engine that is down is not blamed for it (+51 more)"
+   "evidence": "52 passed: a kept message shows why and can be taken back and is answered by itse (+51 more)"
   },
   {
    "id": "HT06",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "29 passed: claude says why it was refused[Credit balance is too low-more0-money] (+28 more)"
+   "evidence": "29 passed: the person is told what to do[money-You have to add credit] (+28 more)"
   },
   {
    "id": "HT07",
@@ -500,25 +560,25 @@
    "id": "HP01",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "14 passed: run once leaves the plan and remove ends it (+13 more)"
+   "evidence": "14 passed: words are previewed with the next five times (+13 more)"
   },
   {
    "id": "HP02",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "9 passed: a paused schedule keeps one wake and starts nothing (+8 more)"
+   "evidence": "9 passed: pause resume run edit and remove (+8 more)"
   },
   {
    "id": "HP03",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "5 passed: the history explains every time (+4 more)"
+   "evidence": "5 passed: a run that reports no tokens is unknown not zero (+4 more)"
   },
   {
    "id": "HP04",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "13 passed: only a run of a schedule is offered change (+12 more)"
+   "evidence": "13 passed: a proposal shows what the yes covers (+12 more)"
   },
   {
    "id": "HP05",
@@ -536,7 +596,7 @@
    "id": "HP07",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "5 passed: an unanswered run is replaced and counts neither way (+4 more)"
+   "evidence": "5 passed: a replaced run is not judged rather than cancelled (+4 more)"
   },
   {
    "id": "HP08",
@@ -596,13 +656,13 @@
    "id": "HB03",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "5 passed: ten calls may wait and not more (+4 more)"
+   "evidence": "5 passed: a person signs in once and the waiting call runs once (+4 more)"
   },
   {
    "id": "HB04",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "8 passed: a sign in belongs to the epoch it was started in (+7 more)"
+   "evidence": "8 passed: a sign in that was declined or came elsewhere stores nothing (+7 more)"
   },
   {
    "id": "HB05",
@@ -632,7 +692,7 @@
    "id": "HB09",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "2 passed: the switch asks too if the bot had another account (+1 more)"
+   "evidence": "2 passed: to shared changes nothing until the admin has signed in (+1 more)"
   },
   {
    "id": "HB10",
@@ -656,7 +716,7 @@
    "id": "HB13",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "19 passed: a yes is judged by the account it was given for (+18 more)"
+   "evidence": "19 passed: a changed tool is named as changed and the address and scopes can be e (+18 more)"
   },
   {
    "id": "HB14",
@@ -668,43 +728,43 @@
    "id": "HB15",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "18 passed: a program and its arguments arrive on the card as they will run (+17 more)"
+   "evidence": "18 passed: a service that names no account and more tools than an engine gets (+17 more)"
   },
   {
    "id": "HU01",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "108 passed: an address with very many parts is answered at once (+107 more)"
+   "evidence": "108 passed: a server reads shorter texts (+107 more)"
   },
   {
    "id": "HU02",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "9 passed: what other programs have (+8 more)"
+   "evidence": "9 passed: what other programs have is listed (+8 more)"
   },
   {
    "id": "HU03",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "347 passed; 1 skipped: a name of a program is no path[up-itself] (+346 more)"
+   "evidence": "347 passed; 1 skipped: npm the newest becomes one exact version (+346 more)"
   },
   {
    "id": "HU04",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "18 passed: a shown value has no key in it[DATABASE URL-postgres://ann:sk-live-9zQ (+17 more)"
+   "evidence": "18 passed: a value that is no secret is marked (+17 more)"
   },
   {
    "id": "HU05",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "5 passed: a server leaves the programs out (+4 more)"
+   "evidence": "5 passed: a server reads no settings of other programs (+4 more)"
   },
   {
    "id": "HU06",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "18 passed: a program from paste to a tried tool (+17 more)"
+   "evidence": "18 passed: a website that is no service (+17 more)"
   },
   {
    "id": "HU07",
@@ -728,37 +788,37 @@
    "id": "HM01",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "37 passed: an import of the computer fails[os.path] (+36 more)"
+   "evidence": "37 passed: on only two tools are listed and off tools cannot be called (+36 more)"
   },
   {
    "id": "HM02",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "34 passed: a runaway program ends at a limit[while True: pass-TimeoutError] (+33 more)"
+   "evidence": "34 passed: more calls than a program may make (+33 more)"
   },
   {
    "id": "HM03",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "5 passed: each call of a program is checked and recorded like a direct one (+4 more)"
+   "evidence": "5 passed: worker mcp lists two tools and runs a program without the key (+4 more)"
   },
   {
    "id": "HM04",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "6 passed: the switch and the card of a call from a program (+5 more)"
+   "evidence": "6 passed: a missing right pauses the program like a sign in (+5 more)"
   },
   {
    "id": "HM05",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "38 passed: a saved state that was changed does not run (+37 more)"
+   "evidence": "38 passed: an unknown outcome is not raised inside the program (+37 more)"
   },
   {
    "id": "HM06",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "13 passed: nothing a program read is told after that service changed (+12 more)"
+   "evidence": "13 passed: what ends a waiting program[no] (+12 more)"
   },
   {
    "id": "HM07",
@@ -788,19 +848,19 @@
    "id": "HF02",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "13 passed: the same model under another name is not suggested[opus] (+12 more)"
+   "evidence": "13 passed: a bad model is stopped[0] (+12 more)"
   },
   {
    "id": "HF03",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "45 passed: a suggestion changes nothing (+44 more)"
+   "evidence": "45 passed: whether the model that answered is the one asked for[haiku-claude-haik (+44 more)"
   },
   {
    "id": "HF04",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "15 passed: it stops by itself and says so (+14 more)"
+   "evidence": "15 passed: until the usual cost is known every failed try is a loss (+14 more)"
   },
   {
    "id": "HF05",
@@ -812,7 +872,181 @@
    "id": "HF06",
    "result": "PASS",
    "how": "offline test",
-   "evidence": "6 passed: counted and left out are all ended tasks (+5 more)"
+   "evidence": "6 passed: first tries failed ones and their cost (+5 more)"
+  },
+  {
+   "id": "HK11",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "6 passed: a report is compared and does not change the task (+5 more)"
+  },
+  {
+   "id": "HK12",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "67 passed: an unknown runner after a failure leaves it open[python scripts/check. (+66 more)"
+  },
+  {
+   "id": "HK13",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: the development statements keep their goals"
+  },
+  {
+   "id": "HK14",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "7 passed: an engine without steps is never contradicted by missing ones (+6 more)"
+  },
+  {
+   "id": "HK15",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "5 passed: no notice when all is shown or only not shown (+4 more)"
+  },
+  {
+   "id": "HK16",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: unprotected test files and check settings are named"
+  },
+  {
+   "id": "HQ01",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "24 passed: every grouping adds up to what is stored[0] (+23 more)"
+  },
+  {
+   "id": "HQ02",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: what was not reported is said and jobs are counted (+1 more)"
+  },
+  {
+   "id": "HQ03",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: purposes and the day of the person (+1 more)"
+  },
+  {
+   "id": "HQ04",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "6 passed: the range holds the true week in 80 of 100[steady] (+5 more)"
+  },
+  {
+   "id": "HQ05",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "4 passed: fewer than five runs are not enough (+3 more)"
+  },
+  {
+   "id": "HQ06",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: what will not fit is said first with one thing to do"
+  },
+  {
+   "id": "HQ07",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: worker usage says the totals and the week"
+  },
+  {
+   "id": "HQ08",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: a hosted person sees only their own usage (+1 more)"
+  },
+  {
+   "id": "HG01",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "51 passed: an ignored file is not removed after another run took its picture[own  (+50 more)"
+  },
+  {
+   "id": "HG02",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "10 passed: a save that the listing does not show is not put back over[open handle (+9 more)"
+  },
+  {
+   "id": "HG03",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: the persons git is untouched and nothing of theirs runs"
+  },
+  {
+   "id": "HG04",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: links and junctions are never followed"
+  },
+  {
+   "id": "HG05",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "8 passed: a failed undo never loses work and never says nothing changed[undo-loc (+7 more)"
+  },
+  {
+   "id": "HG06",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "19 passed: a process of a run is refused[undo] (+18 more)"
+  },
+  {
+   "id": "HG07",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "4 passed: forgetting a task takes its pictures (+3 more)"
+  },
+  {
+   "id": "HG08",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: undo shows then does and redo does it again (+1 more)"
+  },
+  {
+   "id": "HG09",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "4 passed: files of a repository inside stay when the run removes its git (+3 more)"
+  },
+  {
+   "id": "HG10",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "5 passed: commits of the run stay and the command to see them is said (+4 more)"
+  },
+  {
+   "id": "HG11",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: old pictures go and the size is kept and off takes none"
+  },
+  {
+   "id": "HG12",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "181 passed: held[bash-git push] (+180 more)"
+  },
+  {
+   "id": "HG13",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "9 passed: a yes leads to the command or the task is not done[False] (+8 more)"
+  },
+  {
+   "id": "HG15",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: a process of a run does not speak for the person"
+  },
+  {
+   "id": "HG14",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "4 passed: the page shows what changes and does what was seen (+3 more)"
   },
   {
    "id": "HI01",
@@ -825,6 +1059,180 @@
    "result": "PASS",
    "how": "live record 2026-12-25 at 36ea58a + uncommitted",
    "evidence": "1 live test(s) passed; source changed since"
+  },
+  {
+   "id": "HV01",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: the same job is decided by the exact rule"
+  },
+  {
+   "id": "HV02",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "7 passed: a one off job is worth a script once it has come back (+6 more)"
+  },
+  {
+   "id": "HV03",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "8 passed: the simulation counts the runs since a try as the code does (+7 more)"
+  },
+  {
+   "id": "HV04",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: no saved work where it could not be trusted"
+  },
+  {
+   "id": "HV05",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "6 passed: checks that pass before any work get no script (+5 more)"
+  },
+  {
+   "id": "HV06",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "11 passed: every pinned file is shown with its text and digest (+10 more)"
+  },
+  {
+   "id": "HV07",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: nothing runs without the yes and nothing waits for it"
+  },
+  {
+   "id": "HV08",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "3 passed: a script that prints a check mark runs[stdout] (+2 more)"
+  },
+  {
+   "id": "HV09",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "62 passed: code that the yes did not cover never runs[a module of a package impor (+61 more)"
+  },
+  {
+   "id": "HV10",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "6 passed: a saved script is not judged by checks that pass already (+5 more)"
+  },
+  {
+   "id": "HV11",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "7 passed: a script that passed is not said to have failed (+6 more)"
+  },
+  {
+   "id": "HV12",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: runs that were asked and saved nothing still give the commands (+1 more)"
+  },
+  {
+   "id": "HV13",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: the value of a named variable is stored nowhere"
+  },
+  {
+   "id": "HV14",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: a hosted server has no saved work"
+  },
+  {
+   "id": "HV15",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: forget takes the script with the job"
+  },
+  {
+   "id": "HV16",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: a month of a daily job"
+  },
+  {
+   "id": "HV17",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "5 passed: a run cannot restore expire stop or run saved work (+4 more)"
+  },
+  {
+   "id": "HV18",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: the goal before the values is the same job"
+  },
+  {
+   "id": "HV19",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: a run of a script is no try of any model"
+  },
+  {
+   "id": "HV20",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: an approved skill runs by command and as a job (+1 more)"
+  },
+  {
+   "id": "HV21",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: saved lists switches and asks"
+  },
+  {
+   "id": "HV22",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: suspended skills are restored and expiry set by command"
+  },
+  {
+   "id": "HV23",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "27 passed: a step that changes the shell gives no suggestion[Set-Location sub] (+26 more)"
+  },
+  {
+   "id": "HV24",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "6 passed: a harmless read step does not stop a suggestion (+5 more)"
+  },
+  {
+   "id": "HV25",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "9 passed: a script that uses the network is kept and the card says it[import req (+8 more)"
+  },
+  {
+   "id": "HV26",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "6 passed: a schedule that would outlast its script is not asked[3] (+5 more)"
+  },
+  {
+   "id": "HV27",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "2 passed: where nothing is to be saved the prompt is as before[1] (+1 more)"
+  },
+  {
+   "id": "HV28",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "1 passed: no engine of a person may take the name of a kind of run"
+  },
+  {
+   "id": "HV29",
+   "result": "PASS",
+   "how": "offline test",
+   "evidence": "3 passed: the list of 2000 one off tasks takes about a second (+2 more)"
   }
  ],
  "problems": []
